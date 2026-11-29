@@ -312,3 +312,32 @@ steps:
     argv: [sh, -c, '"$(git rev-parse --show-toplevel)/scripts/mnemo/openspec-release.sh" "$@"', release, released, "${change}", "${merge.version}"]
     evidence:
       - command_ok: [sh, -c, '"$(git rev-parse --show-toplevel)/scripts/mnemo/openspec-release.sh" "$@"', release, released, "${change}", "${merge.version}"]
+
+  # One small step answered by LFM3-1.7B without reasoning (profile lfm3-1.7b-fast): what kind of change was
+  # released, in one line. It comes last so that a failure here can never block a release (a step that fails its
+  # last attempt fails the run). Each release run leaves one content trace, a training example for LFM3
+  # (poc-graphos training/, task step-work).
+  - id: classify
+    executor: llm
+    profile: lfm3-1.7b-fast
+    depends_on: [verify-release]
+    max_attempts: 3
+    timeout_seconds: 600
+    inputs:
+      idea: context.idea
+      proposal: {from: proposal.summary, cap: 400}
+      development: {from: develop.summary, cap: 400}
+    instruction: |
+      The inputs on your card describe one change that was just released: what the person wanted (`idea`), the
+      proposal that was accepted, and what the development did. Answer with a JSON object:
+      - `kind`: one of feature, fix, refactor, docs, infra;
+      - `one_line`: one sentence, under 25 words, saying what the change does for a user of the repository.
+    output:
+      type: object
+      required: [kind, one_line]
+      properties:
+        kind: {type: string, enum: [feature, fix, refactor, docs, infra]}
+        one_line: {type: string}
+    evidence:
+      - field_present: kind
+      - field_present: one_line
