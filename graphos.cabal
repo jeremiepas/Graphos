@@ -124,6 +124,7 @@ library
                       Graphos.UseCase.Extract.LSP
                       Graphos.UseCase.Extract.TreeSitter
                     Graphos.UseCase.Build
+                    Graphos.UseCase.CallResolution
                     Graphos.UseCase.Cluster
                     Graphos.UseCase.ClusterEval
                      Graphos.UseCase.Analyze
