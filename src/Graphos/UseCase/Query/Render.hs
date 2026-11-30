@@ -21,6 +21,8 @@ module Graphos.UseCase.Query.Render
   , renderAmbiguousJSON
   , renderNotFoundText
   , renderNotFoundJSON
+  , renderCallResultText
+  , renderCallResultJSON
 
      -- * Truncation
    , truncateOutput
@@ -41,7 +43,7 @@ import qualified Data.Text.Lazy.Encoding as TL (decodeUtf8)
 import Graphos.Domain.Graph.Score (ScoredNode(..), QueryResponse(..), showVerdict, truncateLabel, enforceByteBudget)
 import Graphos.Domain.Query.Cypher.Eval (CypherResult(..), MutationResult(..), MutationSummary(..))
 import Graphos.Domain.Types.Node (Node(..), NodeId)
-import Graphos.UseCase.Query (SymbolResult(..), NeighborsResult(..))
+import Graphos.UseCase.Query (SymbolResult(..), NeighborsResult(..), CallDirection(..), CallRow(..), CallQueryResult(..))
 import Graphos.UseCase.Query.Refine (EdgeMode(..))
 
 data CommonQueryOpts = CommonQueryOpts
@@ -303,7 +305,8 @@ renderAmbiguousText candidates =
   "Ambiguous: " <> T.pack (show (length candidates))
     <> " nodes match. Re-run with a node id:\n"
     <> T.unlines
-         [ "  " <> snLabel c <> " [" <> snNodeId c <> "] (" <> snSourceFile c <> ")"
+         [ "  " <> snLabel c <> " [" <> snNodeId c <> "]"
+             <> maybe "" (" " <>) (snKind c) <> " (" <> snSourceFile c <> ")"
          | c <- candidates ]
 
 -- | Render an ambiguous node-argument resolution as a single JSON document:
@@ -312,7 +315,7 @@ renderAmbiguousJSON :: [ScoredNode] -> Text
 renderAmbiguousJSON candidates = encodeText $ object
   [ "ambiguous"  .= True
   , "candidates" .=
-      [ object [ "id" .= snNodeId c, "label" .= snLabel c, "source_file" .= snSourceFile c ]
+      [ object [ "id" .= snNodeId c, "label" .= snLabel c, "kind" .= snKind c, "source_file" .= snSourceFile c ]
       | c <- candidates ]
   ]
 
@@ -323,3 +326,43 @@ renderNotFoundText arg = "Not found: no node id or label matches '" <> arg <> "'
 -- | Render a not-found node argument as a single JSON document: @{"not_found":<arg>}@.
 renderNotFoundJSON :: Text -> Text
 renderNotFoundJSON arg = encodeText $ object [ "not_found" .= arg ]
+
+-- | Name of a call direction as the commands spell it.
+callDirectionName :: CallDirection -> Text
+callDirectionName Callers = "callers"
+callDirectionName Callees = "callees"
+
+-- | Text rendering of @graphos callers@ / @callees@ (function-call-graph).
+-- One row per reached node: distance, label, kind, location, edge confidence.
+renderCallResultText :: Int -> CallDirection -> Text -> CallQueryResult -> Text
+renderCallResultText _ _ _ NoCallEdges =
+  "No call edges: this graph holds no `calls` edge, so callers and callees cannot be answered."
+    <> " Rebuild it with a version of graphos that emits them."
+renderCallResultText budget dir subject (CallRows rows) =
+  truncateOutput budget $ T.unlines $
+    (callDirectionName dir <> " of " <> subject <> ": " <> T.pack (show (length rows)))
+    : [ "  " <> T.pack (show (crDistance r)) <> "  " <> crLabel r
+          <> maybe "" (\k -> " (" <> k <> ")") (crKind r)
+          <> "  " <> crSourceFile r <> location r
+          <> "  [" <> T.pack (show (crConfidence r)) <> "]"
+      | r <- rows ]
+  where
+    location r = case (crLineStart r, crLineEnd r) of
+      (Just a, Just b) | a /= b -> ":" <> T.pack (show a) <> "-" <> T.pack (show b)
+      (Just a, _)               -> ":" <> T.pack (show a)
+      _                         -> ""
+
+-- | JSON rendering of @graphos callers@ / @callees@. A graph without call
+-- edges is the error object @{"error":"no_call_edges",...}@ (D4).
+renderCallResultJSON :: CallDirection -> NodeId -> Int -> CallQueryResult -> Text
+renderCallResultJSON _ _ _ NoCallEdges = encodeText $ object
+  [ "error"   .= ("no_call_edges" :: Text)
+  , "message" .= ("this graph holds no calls edge; rebuild it to get call edges" :: Text)
+  ]
+renderCallResultJSON dir nid depth (CallRows rows) = encodeText $ object
+  [ "direction" .= callDirectionName dir
+  , "node"      .= nid
+  , "depth"     .= depth
+  , "results"   .= map toJSON rows
+  ]
+
