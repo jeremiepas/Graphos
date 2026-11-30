@@ -42,7 +42,7 @@ import Graphos.Domain.Types
 import Graphos.Domain.Graph (makeStubNode)
 import Graphos.Infrastructure.Wiring (productionFileSystemPort)
 import Graphos.UseCase.Extract.Core
-  ( extractionConfigFingerprint, fileCacheFingerprint, partitionByExtractor )
+  ( extractionConfigFingerprint, fileCacheFingerprint, partitionByExtractor, callEdgesVersion )
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..))
 
 -- ───────────────────────────────────────────────
@@ -106,6 +106,12 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     -- every one of them differs from this fingerprint.
     fp `shouldSatisfy` T.isInfixOf (T.pack ("haskellDecls=" ++ haskellDeclsVersion))
     haskellDeclsVersion `shouldBe` "2"
+
+  it "carries the call-edge version, so caches from before body call edges miss (function-call-graph 2.3)" $ do
+    fp <- fingerprintOf (pipeline defaultGraphosConfig)
+    -- The fingerprint of 0.3.2 has no `callEdges=` entry at all.
+    fp `shouldSatisfy` T.isInfixOf (T.pack ("callEdges=" ++ callEdgesVersion))
+    callEdgesVersion `shouldBe` "1"
 
   it "identical configs fingerprint identically" $ do
     let cfg = pipeline (withCommandExtractor ["perl-extract", "{file}"])

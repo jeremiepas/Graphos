@@ -107,6 +107,7 @@ import qualified Graphos.Infrastructure.Scaffold.WriterSpec
 import qualified Graphos.Domain.ScaffoldSpec
 import qualified Graphos.UseCase.ScaffoldSpec
 import qualified Graphos.CLI.ParserSpec
+import qualified Graphos.UseCase.CallGraphSpec
 import qualified Graphos.Regression.ContextNoiseRegressionSpec
 import qualified Graphos.Infrastructure.Export.HTMLSpec
 import qualified Graphos.Infrastructure.Export.JGFSpec
@@ -231,6 +232,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.ScaffoldSpec.spec
   Graphos.UseCase.ScaffoldSpec.spec
   Graphos.CLI.ParserSpec.spec
+  Graphos.UseCase.CallGraphSpec.spec
   Graphos.Regression.ContextNoiseRegressionSpec.spec
   Graphos.Infrastructure.Export.HTMLSpec.spec
   Graphos.Infrastructure.Export.JGFSpec.spec
