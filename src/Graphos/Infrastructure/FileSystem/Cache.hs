@@ -252,6 +252,7 @@ data CachedExtraction = CachedExtraction
   { ceNodes      :: [Node]
   , ceEdges      :: [Edge]
   , ceErrors     :: [ExtractionError]
+  , cePendingCalls :: [PendingCall]
   } deriving (Eq, Show)
 
 instance ToJSON CachedExtraction where
@@ -259,23 +260,26 @@ instance ToJSON CachedExtraction where
     [ "nodes"      .= ceNodes ce
     , "edges"      .= ceEdges ce
     ] ++ [ "errors" .= ceErrors ce | not (null (ceErrors ce)) ]
+      ++ [ "pending_calls" .= cePendingCalls ce | not (null (cePendingCalls ce)) ]
 
 instance FromJSON CachedExtraction where
   parseJSON = withObject "CachedExtraction" $ \v -> CachedExtraction
     <$> v .: "nodes"
     <*> v .: "edges"
     <*> v .:? "errors" .!= []
+    <*> v .:? "pending_calls" .!= []
 
 extractionToCached :: Extraction -> CachedExtraction
 extractionToCached e = CachedExtraction
   { ceNodes      = Map.elems (extNodes e)
   , ceEdges      = Map.elems (extEdges e)
   , ceErrors     = extractionErrors e
+  , cePendingCalls = extractionPendingCalls e
   }
 
 cachedToExtraction :: CachedExtraction -> Extraction
 cachedToExtraction c = (extractionFromLists (ceNodes c) (ceEdges c))
-  { extractionErrors = ceErrors c }
+  { extractionErrors = ceErrors c, extractionPendingCalls = cePendingCalls c }
 
 -- ───────────────────────────────────────────────
 -- Helpers

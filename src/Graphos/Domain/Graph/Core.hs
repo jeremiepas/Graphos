@@ -221,6 +221,7 @@ mergeExtractions a b =
     { extractionNodes = mergedNodes
     , extractionEdges = mergedEdges
     , extractionErrors = extractionErrors a ++ extractionErrors b
+    , extractionPendingCalls = extractionPendingCalls a ++ extractionPendingCalls b
     }
 
 -- | On an id present in both extractions, keep the left node unless only the
