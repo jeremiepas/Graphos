@@ -39,4 +39,4 @@
 - [x] 6.1 `cabal build --flag dev` and `cabal test` pass. Check: paste the test summary line in `README.md`.
 - [x] 6.2 Rebuild the fixture from 1.1 in LSP mode with `call_hierarchy_max_symbols` at 5 and at 0. Record node count, `calls` edge count, the share of `calls` edges whose two ends are existing nodes, wall-clock time, and the Haskell `references` count against 1.3. Check: every expected call pair from 1.1 is present at cap 0, and the share is 100%. Note: Haskell `references` comparison not run, `haskell-language-server` not on `PATH` (README, 6.2).
 - [x] 6.3 Add the `CHANGELOG.md` entry, including the caller node id change for LSP graphs. Check: entry present under Unreleased.
-- [ ] 6.4 Comment on issues #293, #294 and #295 with the measured outcome and close the ones this change resolves. Check: each issue links the merged pull request.
+- [x] 6.4 Comment on issues #293, #294 and #295 with the measured outcome and close the ones this change resolves. Check: each issue links the merged pull request. Done after the merge of #301: #293, #294 and #295 commented with the measured outcome and closed.

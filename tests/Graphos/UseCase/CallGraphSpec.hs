@@ -1,0 +1,253 @@
+{-# LANGUAGE OverloadedStrings #-}
+-- | function-call-graph: call edges at function granularity (D1), cross-file
+-- callee resolution in the build stage (D2), and the callers / callees
+-- queries (D3, D4).
+--
+-- The TypeScript fixture is @test-corpus/ts-calls/@ (a.ts, b.ts). Expected
+-- call pairs:
+--
+--   * @verdict -> helper@  (same file, a.ts)
+--   * @wrap    -> verdict@ (b.ts → a.ts, imported)
+--   * @K.run   -> verdict@ (b.ts → a.ts, imported, from a method)
+module Graphos.UseCase.CallGraphSpec (spec) where
+
+import Test.Hspec
+import Data.Aeson (encode)
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Lazy.Char8 as BL
+import Data.List (isInfixOf, sort)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+import Data.Text (Text)
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
+import Data.Text.Short (toText)
+import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
+
+import Graphos.Domain.Config (Granularity(..))
+import Graphos.Domain.Graph (Graph)
+import Graphos.Domain.Graph.Core (mergeExtractions)
+import Graphos.Domain.Graph.Index (buildIndex)
+import Graphos.Domain.Types
+  ( Node(..), Edge(..), Relation(..), Extraction(..), PendingCall(..)
+  , NodeId, emptyExtraction )
+import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
+import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
+import Graphos.Infrastructure.Wiring (getGrammarPtr)
+import Graphos.Infrastructure.FileSystem.Cache (saveCachedFingerprinted, loadCachedFingerprinted)
+import Graphos.UseCase.Build (buildGraphFromExtractions)
+import Graphos.UseCase.CallResolution (CallResolutionStats(..), resolvePendingCalls)
+import Graphos.UseCase.Query
+  ( CallDirection(..), CallRow(..), CallQueryResult(..), callQuery
+  , NodeResolution(..), resolveNodeArg )
+
+fixtureDir :: FilePath
+fixtureDir = "test-corpus/ts-calls"
+
+-- | Parse source text with a grammar and convert it at a granularity.
+extractSource :: String -> Granularity -> FilePath -> Text -> IO Extraction
+extractSource grammar gran path src = do
+  lang <- maybe (fail ("no grammar " ++ grammar)) pure (getGrammarPtr grammar)
+  ts <- maybe (fail ("parse failed: " ++ path)) pure =<< parseWithGrammar lang (TE.encodeUtf8 src)
+  pure (tsNodesToExtraction (mkSourceFile path "") gran defaultTruncationBudget ts)
+
+extractFile :: Granularity -> FilePath -> IO Extraction
+extractFile gran path = do
+  src <- BS.readFile path
+  extractSource "typescript" gran path (TE.decodeUtf8 src)
+
+-- | The fixture extracted file by file and merged, as the pipeline does.
+fixtureExtraction :: Granularity -> IO Extraction
+fixtureExtraction gran = do
+  exs <- mapM (extractFile gran . (fixtureDir </>)) ["a.ts", "b.ts"]
+  pure (foldl mergeExtractions emptyExtraction exs)
+
+callPairs :: Extraction -> [(Text, Text)]
+callPairs ex = sort
+  [ (labelOf (edgeSource e), labelOf (edgeTarget e))
+  | e <- Map.elems (extractionEdges ex), edgeRelation e == Calls ]
+  where
+    labelOf nid = maybe nid (toText . nodeLabel) (Map.lookup nid (extractionNodes ex))
+
+callIds :: Extraction -> Set.Set (NodeId, NodeId)
+callIds ex = Set.fromList
+  [ (edgeSource e, edgeTarget e) | e <- Map.elems (extractionEdges ex), edgeRelation e == Calls ]
+
+-- | The node ids the fixture had at function granularity before this change
+-- (graphos 0.3.2, test-corpus/ts-calls).
+baselineFunctionNodeIds :: [NodeId]
+baselineFunctionNodeIds =
+  [ "42588_a_Function:helper", "42588_a_Function:verdict", "42588_a_Module:a.ts"
+  , "42588_b_Class:K", "42588_b_Function:wrap", "42588_b_Import:.a.js"
+  , "42588_b_Method:run", "42588_b_Module:b.ts" ]
+
+-- | The fixture built into a graph, pending calls resolved.
+fixtureGraph :: IO Graph
+fixtureGraph = do
+  ex <- fixtureExtraction GranularityFunction
+  pure (buildGraphFromExtractions True [fst (resolvePendingCalls ex)])
+
+rows :: CallQueryResult -> [(Text, Int)]
+rows NoCallEdges   = []
+rows (CallRows rs) = sort [ (crLabel r, crDistance r) | r <- rs ]
+
+nodeIdByLabel :: Graph -> Text -> IO NodeId
+nodeIdByLabel g lbl =
+  case resolveNodeArg lbl g (buildIndex g Map.empty) of
+    ResolvedSingle nid -> pure nid
+    other -> fail ("cannot resolve " ++ T.unpack lbl ++ ": " ++ show other)
+
+-- | Keep every edge (the `--edges all` mode).
+keepAll :: Edge -> Bool
+keepAll = const True
+
+spec :: Spec
+spec = describe "function-call-graph" $ do
+
+  describe "call edges at function granularity (D1)" $ do
+    it "emits the same-file call inside a body, and no node for the call" $ do
+      ex <- extractSource "typescript" GranularityFunction "src/m.ts"
+              "function a() {}\nfunction b() { a(); }\n"
+      callPairs ex `shouldBe` [("b", "a")]
+      sort [ toText k | n <- Map.elems (extractionNodes ex), Just k <- [nodeKind n] ]
+        `shouldBe` ["Function", "Function", "Module"]
+
+    it "agrees with fine granularity on calls between function-level nodes" $ do
+      forFn <- extractFile GranularityFunction (fixtureDir </> "a.ts")
+      forFine <- extractFile GranularityFine (fixtureDir </> "a.ts")
+      let fnNodes = Map.keysSet (extractionNodes forFn)
+          between = Set.filter (\(s, t) -> Set.member s fnNodes && Set.member t fnNodes)
+      between (callIds forFine) `shouldBe` callIds forFn
+      callIds forFn `shouldSatisfy` (not . Set.null)
+
+    it "keeps the node ids of the fixture unchanged" $ do
+      ex <- fixtureExtraction GranularityFunction
+      sort (Map.keys (extractionNodes ex)) `shouldBe` baselineFunctionNodeIds
+
+    it "does not take a function nested in a body as the caller" $ do
+      ex <- extractSource "typescript" GranularityFunction "src/n.ts"
+              "function a() {}\nfunction outer() { function inner() { a(); } inner(); }\n"
+      callPairs ex `shouldBe` [("outer", "a")]
+
+    it "Java: a method calls a sibling method from its body" $ do
+      ex <- extractSource "java" GranularityFunction "src/Svc.java"
+              "class Svc {\n  int helper() { return 1; }\n  int run() { return helper(); }\n}\n"
+      callPairs ex `shouldBe` [("run", "helper")]
+
+    it "Python: a function calls another from its body" $ do
+      ex <- extractSource "python" GranularityFunction "src/svc.py"
+              "def helper():\n    return 1\n\ndef run():\n    return helper()\n"
+      callPairs ex `shouldBe` [("run", "helper")]
+
+  describe "pending call records (D2)" $ do
+    it "records each call to an imported name with its callee name" $ do
+      ex <- extractFile GranularityFunction (fixtureDir </> "b.ts")
+      sort [ (pcCaller pc, pcCallee pc) | pc <- extractionPendingCalls ex ]
+        `shouldBe` [ ("42588_b_Function:wrap", "verdict"), ("42588_b_Method:run", "verdict") ]
+
+    it "records the original name of a renamed import" $ do
+      ex <- extractSource "typescript" GranularityFunction "src/b.ts"
+              "import { verdict as v } from './a.js';\nexport function wrap() { return v(); }\n"
+      map pcCallee (extractionPendingCalls ex) `shouldBe` ["verdict"]
+
+    it "records nothing for a same-file call" $ do
+      ex <- extractFile GranularityFunction (fixtureDir </> "a.ts")
+      extractionPendingCalls ex `shouldBe` []
+
+  describe "cross-file callee resolution in the build stage (D2)" $ do
+    it "ends a cross-file call on the function, not on the module" $ do
+      ex <- fixtureExtraction GranularityFunction
+      let (resolved, stats) = resolvePendingCalls ex
+      callPairs resolved `shouldBe` [("run", "verdict"), ("verdict", "helper"), ("wrap", "verdict")]
+      crsResolved stats `shouldBe` 2
+      [ e | e <- Map.elems (extractionEdges resolved)
+          , edgeRelation e == Calls, edgeTarget e == "42588_a_Module:a.ts" ] `shouldBe` []
+
+    it "resolves a renamed import through its binding" $ do
+      a <- extractSource "typescript" GranularityFunction "src/a.ts" "export function verdict() { return 1; }\n"
+      b <- extractSource "typescript" GranularityFunction "src/b.ts"
+             "import { verdict as v } from './a.ts';\nexport function wrap() { return v(); }\n"
+      let (resolved, _) = resolvePendingCalls (mergeExtractions a b)
+      callPairs resolved `shouldBe` [("wrap", "verdict")]
+
+    it "keeps the import target when the callee is outside the corpus" $ do
+      b <- extractSource "typescript" GranularityFunction "src/b.ts"
+             "import { join } from 'node:path';\nexport function wrap() { return join(); }\n"
+      let (resolved, stats) = resolvePendingCalls b
+      callIds resolved `shouldBe` callIds b
+      crsResolved stats `shouldBe` 0
+      crsKept stats `shouldBe` 1
+
+    it "keeps the module target when the imported file declares the name twice" $ do
+      a <- extractSource "typescript" GranularityFunction "src/a.ts"
+             "export function verdict() { return 1; }\nexport class C { verdict() { return 2; } }\n"
+      b <- extractSource "typescript" GranularityFunction "src/b.ts"
+             "import { verdict } from './a.ts';\nexport function wrap() { return verdict(); }\n"
+      let merged = mergeExtractions a b
+          (resolved, stats) = resolvePendingCalls merged
+      callIds resolved `shouldBe` callIds merged
+      crsKept stats `shouldBe` 1
+
+    it "consumes the records, so none reaches the built graph" $ do
+      ex <- fixtureExtraction GranularityFunction
+      let (resolved, _) = resolvePendingCalls ex
+      extractionPendingCalls resolved `shouldBe` []
+      BL.unpack (encode resolved) `shouldNotSatisfy` isInfixOf "pending"
+
+  describe "callers and callees (D3)" $ do
+    it "lists the direct callers of a function" $ do
+      g <- fixtureGraph
+      v <- nodeIdByLabel g "verdict"
+      rows (callQuery Callers keepAll 1 v g) `shouldBe` [("run", 1), ("wrap", 1)]
+
+    it "lists the direct callees of a function" $ do
+      g <- fixtureGraph
+      v <- nodeIdByLabel g "verdict"
+      rows (callQuery Callees keepAll 1 v g) `shouldBe` [("helper", 1)]
+
+    it "extends the traversal with the depth" $ do
+      g <- fixtureGraph
+      h <- nodeIdByLabel g "helper"
+      rows (callQuery Callers keepAll 2 h g) `shouldBe` [("run", 2), ("verdict", 1), ("wrap", 2)]
+
+    it "ignores edges of other relations" $ do
+      g <- fixtureGraph
+      h <- nodeIdByLabel g "helper"
+      -- a.ts contains helper; b.ts imports a.ts: neither is a caller.
+      map fst (rows (callQuery Callers keepAll 3 h g))
+        `shouldNotContain` ["a.ts"]
+      map fst (rows (callQuery Callers keepAll 3 h g))
+        `shouldNotContain` ["b.ts"]
+
+    it "does not guess an ambiguous name" $ do
+      a <- extractSource "typescript" GranularityFunction "src/a.ts" "function main() { return 1; }\n"
+      b <- extractSource "typescript" GranularityFunction "src/b.ts" "function main() { return 2; }\n"
+      let g = buildGraphFromExtractions True [a, b]
+      case resolveNodeArg "main" g (buildIndex g Map.empty) of
+        Ambiguous cands -> length cands `shouldBe` 2
+        other -> expectationFailure ("expected Ambiguous, got " ++ show other)
+
+  describe "a graph without call edges (D4)" $ do
+    it "is reported as such" $ do
+      ex <- extractSource "typescript" GranularityFile "src/a.ts" "function verdict() { return 1; }\n"
+      let g = buildGraphFromExtractions True [ex]
+      Map.null (extractionNodes ex) `shouldBe` False
+      sequence_ [ callQuery Callers keepAll 1 nid g `shouldBe` NoCallEdges
+                | nid <- Map.keys (extractionNodes ex) ]
+
+    it "keeps an empty result successful on a graph that has call edges" $ do
+      g <- fixtureGraph
+      w <- nodeIdByLabel g "wrap"
+      callQuery Callers keepAll 1 w g `shouldBe` CallRows []
+
+  describe "pending call records survive the extraction cache" $
+    it "round-trip through a cache entry" $
+      withSystemTempDirectory "graphos-calls-cache" $ \dir -> do
+        let path = dir </> "b.ts"
+        BS.readFile (fixtureDir </> "b.ts") >>= BS.writeFile path
+        ex <- extractFile GranularityFunction path
+        saveCachedFingerprinted "fp" path ex dir
+        loaded <- loadCachedFingerprinted "fp" path dir
+        fmap extractionPendingCalls loaded `shouldBe` Just (extractionPendingCalls ex)
+        fmap extractionPendingCalls loaded `shouldNotBe` Just []

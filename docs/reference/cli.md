@@ -80,6 +80,30 @@ node id or identifier). Flags: `--graph FILE`, `--budget N`, `--json`,
 name. Flags: `--depth N`, `--graph FILE`, `--budget N`, `--json`,
 `--label-width N`, `--edges MODE`.
 
+### `callers`
+
+`graphos callers NODE` — list the nodes that call NODE, following `calls` edges
+in the incoming direction. The node is resolved like `neighbors`; an ambiguous
+name lists the candidates (id, kind, source file) and exits non-zero. Each row
+gives the distance from NODE, the label, kind, source file and line range, and
+the confidence of the edge that reached it. Edges of any other relation are
+ignored. Flags: `--depth N` (hops to follow, default 1), `--graph FILE`,
+`--budget N`, `--json`, `--label-width N`, `--edges MODE` (`semantic`, the
+default, ignores edges under confidence 0.7), `--max-nodes N`, `--path GLOB`
+(keep rows whose source file matches).
+
+A graph that holds no `calls` edge cannot answer the question: the command says
+so and exits non-zero; with `--json` it prints
+`{"error":"no_call_edges",...}`. A node nobody calls in a graph that has call
+edges is an empty, successful result. Graphs built at `function` granularity
+hold the calls made inside function bodies, and a call to an imported name ends
+on the imported definition when the corpus declares exactly one.
+
+### `callees`
+
+`graphos callees NODE` — list the nodes NODE calls, following `calls` edges in
+the outgoing direction. Same flags, output and outcomes as `callers`.
+
 ### `source`
 
 `graphos source NODE` — print the source lines of a node from disk, numbered,

@@ -124,6 +124,7 @@ library
                       Graphos.UseCase.Extract.LSP
                       Graphos.UseCase.Extract.TreeSitter
                     Graphos.UseCase.Build
+                    Graphos.UseCase.CallResolution
                     Graphos.UseCase.Cluster
                     Graphos.UseCase.ClusterEval
                      Graphos.UseCase.Analyze
@@ -487,6 +488,7 @@ test-suite graphos-test
     Graphos.Domain.Query.Cypher.ParserSpec
     Graphos.Domain.Query.Cypher.EvalSpec
     Graphos.Infrastructure.Extract.TreeSitter.ConvertSpec
+    Graphos.UseCase.CallGraphSpec
     Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec
     Graphos.Infrastructure.Extract.TreeSitter.ImportsSpec
     Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammarSpec

@@ -34,6 +34,11 @@ module Graphos.UseCase.Query
   , neighborhoodExpansion
   , NodeResolution(..)
   , resolveNodeArg
+  , CallDirection(..)
+  , CallRow(..)
+  , CallQueryResult(..)
+  , relationTraversal
+  , callQuery
   ) where
 
 import Data.Map.Strict (Map)
@@ -497,3 +502,97 @@ queryBiconnectedComponents = biconnectedComponents
 -- Useful for control-flow analysis and understanding graph structure.
 queryDominatorTree :: Graph -> NodeId -> Map NodeId (Maybe NodeId)
 queryDominatorTree = dominators
+
+-- ───────────────────────────────────────────────
+-- Call graph queries (function-call-graph D3, D4)
+-- ───────────────────────────────────────────────
+
+-- | Which end of a @calls@ edge the traversal follows.
+data CallDirection
+  = Callers  -- ^ incoming: who calls the node
+  | Callees  -- ^ outgoing: what the node calls
+  deriving (Eq, Show, Generic)
+
+instance NFData CallDirection
+
+-- | One node reached by a call traversal.
+data CallRow = CallRow
+  { crNodeId     :: !NodeId
+  , crLabel      :: !Text
+  , crKind       :: !(Maybe Text)
+  , crSourceFile :: !Text
+  , crLineStart  :: !(Maybe Int)
+  , crLineEnd    :: !(Maybe Int)
+  , crDistance   :: !Int     -- ^ hops from the argument (1 = direct)
+  , crConfidence :: !Double  -- ^ confidence of the edge that reached the node
+  } deriving (Eq, Show, Generic)
+
+instance NFData CallRow
+
+instance ToJSON CallRow where
+  toJSON r = object $
+    [ "id"          .= crNodeId r
+    , "label"       .= crLabel r
+    , "kind"        .= crKind r
+    , "source_file" .= crSourceFile r
+    , "distance"    .= crDistance r
+    , "confidence"  .= crConfidence r
+    ] ++ [ "line_start" .= l | Just l <- [crLineStart r] ]
+      ++ [ "line_end"   .= l | Just l <- [crLineEnd r] ]
+
+-- | Outcome of 'callQuery'. A graph without any @calls@ edge cannot answer
+-- the question, so it is an outcome of its own (D4): an empty 'CallRows' on
+-- such a graph would read as "nothing calls it".
+data CallQueryResult
+  = NoCallEdges
+  | CallRows [CallRow]
+  deriving (Eq, Show, Generic)
+
+instance NFData CallQueryResult
+
+-- | Breadth-first traversal over the edges of one relation, in one
+-- direction, bounded by @depth@. Each reached node is returned once, with
+-- its distance and the highest confidence among the edges that reached it at
+-- that distance. The start node is never part of the result. Edges of any
+-- other relation are ignored; @keep@ filters the edges of the relation (the
+-- @--edges@ mode).
+relationTraversal :: Relation -> CallDirection -> (Edge -> Bool) -> Int -> NodeId -> Graph -> [(NodeId, Int, Double)]
+relationTraversal rel dir keep depth start g =
+  let es = [ e | e <- Map.elems (gEdges g), edgeRelation e == rel, keep e ]
+      step e = case dir of
+        Callees -> (edgeSource e, (edgeTarget e, unConfidence (edgeConfidence e)))
+        Callers -> (edgeTarget e, (edgeSource e, unConfidence (edgeConfidence e)))
+      adj = Map.fromListWith (++) [ (k, [v]) | e <- es, let (k, v) = step e ]
+      go d visited frontier acc
+        | d > depth || null frontier = reverse acc
+        | otherwise =
+            let reached = Map.fromListWith max
+                  [ (n, c)
+                  | f <- frontier
+                  , (n, c) <- Map.findWithDefault [] f adj
+                  , not (Set.member n visited) ]
+                rows = [ (n, d, c) | (n, c) <- Map.toList reached ]
+            in go (d + 1) (Set.union visited (Map.keysSet reached)) (Map.keys reached) (reverse rows ++ acc)
+  in go 1 (Set.singleton start) [start] []
+
+-- | @callers@ / @callees@ of a resolved node: 'relationTraversal' over
+-- @calls@ edges, rendered as rows sorted by distance then label. 'NoCallEdges'
+-- when the graph holds no @calls@ edge at all.
+callQuery :: CallDirection -> (Edge -> Bool) -> Int -> NodeId -> Graph -> CallQueryResult
+callQuery dir keep depth start g
+  | not (any ((== Calls) . edgeRelation) (Map.elems (gEdges g))) = NoCallEdges
+  | otherwise =
+      CallRows $ sortOn (\r -> (crDistance r, crLabel r, crNodeId r))
+        [ CallRow
+            { crNodeId     = nid
+            , crLabel      = toText (nodeLabel n)
+            , crKind       = fmap toText (nodeKind n)
+            , crSourceFile = toText (nodeSourceFile n)
+            , crLineStart  = nodeLineStart n
+            , crLineEnd    = nodeLineEnd n
+            , crDistance   = d
+            , crConfidence = c
+            }
+        | (nid, d, c) <- relationTraversal Calls dir keep depth start g
+        , Just n <- [Map.lookup nid (gNodes g)] ]
+

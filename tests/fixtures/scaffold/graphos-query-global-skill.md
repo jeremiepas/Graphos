@@ -60,8 +60,8 @@ graphos symbols NAME            Look up symbol by name
   --label-width N / --edges MODE
 
 graphos neighbors NODE          Expand neighborhood (id or display name)
-  --depth N / --graph FILE / --budget N
-  --json / --label-width N / --edges MODE
+graphos callers|callees NODE    Who calls NODE / what NODE calls (calls edges)
+  --depth N / --graph FILE / --budget N / --json / --label-width N / --edges MODE
 NODE/FROM/TO resolve exactly: id (65227_db_Function:dbGetById) or identifier (dbGetById, db.ts); repeated queries: `graphos serve`
 
 graphos ingest FILE             Ingest single file
