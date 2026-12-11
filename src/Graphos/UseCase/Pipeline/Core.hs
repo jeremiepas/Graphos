@@ -14,6 +14,7 @@ module Graphos.UseCase.Pipeline.Core
   , preFlightMemoryGuard
   , withHeapGuard
   , pipelineErrorHandler
+  , resolveCorpus
   ) where
 
 import Control.Concurrent.STM
@@ -81,7 +82,7 @@ import Graphos.UseCase.Port.ExportPort (ExportPort(..))
 import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiSources)
 import Graphos.UseCase.Extract (extractAll, collapseDetectedFiles)
 import Graphos.UseCase.Build (buildGraphFromExtractions, buildGraphFromExtractionsWithStats)
-import Graphos.Infrastructure.Extract.ImportResolution (loadPathsConfigs, resolveCorpusImports, ResolutionStats(..))
+import Graphos.Infrastructure.Extract.ImportResolution (PathsConfig, loadPathsConfigs, resolveCorpusImports, ResolutionStats(..))
 import Graphos.UseCase.CallResolution (resolvePendingCalls, CallResolutionStats(..))
 import Graphos.UseCase.Cluster
   ( joinCommunitiesToNodes, computeCommunityAggregates, runClustering, partitionQuality
@@ -147,6 +148,22 @@ withHeapGuard lp mBudget stage action = action `catch` handler
         ]
       exitWith (ExitFailure 2)
     handler other = throwIO other
+
+-- | The corpus-wide passes of the build stage, shared by the full and the
+-- incremental pipelines:
+--
+--   * bunch-real-projects D4: resolve extension-less, alias and tsconfig
+--     @paths@ import targets against the extracted corpus;
+--   * function-call-graph D2: a call to an imported name ends on the
+--     definition of that name in the imported file, when the corpus holds
+--     exactly one; runs after import targets reach their module nodes.
+--
+-- Both passes need the whole corpus, not only the files just extracted.
+resolveCorpus :: [PathsConfig] -> Extraction -> (Extraction, ResolutionStats, CallResolutionStats)
+resolveCorpus pathsConfigs ext =
+  let (importResolved, resolution) = resolveCorpusImports pathsConfigs ext
+      (resolved, callResolution) = resolvePendingCalls importResolved
+  in (resolved, resolution, callResolution)
 
 -- | Top-level pipeline exception handler: convert any stage exception to a
 -- Left error, but let ExitCode pass through so the heap-guard's controlled
@@ -619,11 +636,7 @@ runPipelineStages appEnv config = do
       -- bunch-real-projects D4: resolve extension-less, alias and tsconfig
       -- `paths` import targets against the extracted corpus.
       pathsConfigs <- loadPathsConfigs rawExtraction
-      let (importResolved, resolution) = resolveCorpusImports pathsConfigs rawExtraction
-      -- function-call-graph D2: a call to an imported name ends on the
-      -- definition of that name in the imported file, when the corpus holds
-      -- exactly one; runs after import targets reach their module nodes.
-          (extraction, callResolution) = resolvePendingCalls importResolved
+      let (extraction, resolution, callResolution) = resolveCorpus pathsConfigs rawExtraction
       lpLogInfo lp $ T.pack $ "  Corpus import resolution: "
         ++ show (rsExtension resolution) ++ " by extension/index, "
         ++ show (rsAlias resolution) ++ " by root alias, "

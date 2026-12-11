@@ -14,6 +14,7 @@ import qualified Data.ByteString.Lazy as BL
 import System.IO (stdout, BufferMode(..), hSetBuffering, hPutStr, hPutStrLn, hFlush)
 import qualified Data.Text.IO as TIO
 import System.IO (stderr)
+import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import System.Process (createProcess, proc, waitForProcess)
 import qualified System.Process as Process
 import System.Environment (getArgs, getExecutablePath, withArgs, lookupEnv, getEnvironment)
@@ -81,6 +82,7 @@ import Graphos.Infrastructure.Export.Neo4j (pushSubgraphToNeo4j, pushCommunityGr
 import Graphos.Infrastructure.Export.Memgraph (pushToMemgraphWithCommunities, pushSubgraphToMemgraph, pushCommunityGraphToMemgraph)
 import Graphos.Infrastructure.Observability.SDK
   ( initObservability
+  , initObservabilityWith
   , shutdownObservability
   , ObservabilityEnv(..)
   , OtelConfig(..)
@@ -91,7 +93,7 @@ import Graphos.Domain.Config.Clustering (ClusteringConfig(..), validClusteringCo
 import Graphos.Infrastructure.Config (loadConfig, loadConfigSilent, generateDefaultConfig, writeConfigYaml, configDocComments)
 import Graphos.Infrastructure.System.Memory (readMemInfo)
 import Graphos.Infrastructure.Server.Static (startServeServer)
-import Graphos.Infrastructure.Server.MCP (startMCPServerFromFile)
+import Graphos.Infrastructure.Server.MCP (startMCPServerFromFileOn)
 import Graphos.Infrastructure.FileSystem.Watcher (watchDirectory, watchSources, defaultGraphosWatchConfig, resolveWatchPaths)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -300,6 +302,15 @@ main = do
       activeBudget <- case reexecMarker of
         Just v  -> pure (readMaybe v :: Maybe Integer)
         Nothing -> establishMemoryBudget config
+      -- MCP mode: stdout is the JSON-RPC channel. Keep a handle on it for the
+      -- server and point stdout itself at stderr, so the config lines, the
+      -- log lines and the metrics thread never write into the protocol.
+      mcpOut <- case cfgMCP config of
+        Just _  -> do
+          out <- hDuplicate stdout
+          hDuplicateTo stderr stdout
+          pure (Just out)
+        Nothing -> pure Nothing
       -- Load graphos.yaml config and merge with CLI defaults
       graphosCfg <- loadConfig
       -- Effective output directory (multi-source-graphs 2.2): the CLI -o
@@ -360,7 +371,7 @@ main = do
       let logLevel = if cfgDebug config || obsDebug obsCfg then LogTrace
                       else if cfgVerbose config then LogDebug
                       else LogInfo
-      obsEnv <- initObservability (if cfgNoObservability config then LogError else logLevel) otelCfg metricsPort debugDir
+      obsEnv <- initObservabilityWith (not (cfgNoObservability config)) logLevel otelCfg metricsPort debugDir
       let _tracer = otelTracer obsEnv
           _metrics = otelMetrics obsEnv
           env = otelLogEnv obsEnv
@@ -376,8 +387,8 @@ main = do
       -- MCP mode: start MCP server and exit
       case cfgMCP config' of
          Just graphPath -> do
-           putStrLn $ "[graphos] Starting MCP server with " ++ graphPath
-           startMCPServerFromFile graphPath
+           hPutStrLn stderr $ "[graphos] Starting MCP server with " ++ graphPath
+           startMCPServerFromFileOn (fromMaybe stdout mcpOut) graphPath
          Nothing ->
            -- Watch mode: run initial pipeline, then watch for changes
            if cfgWatch config'

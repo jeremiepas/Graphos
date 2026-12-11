@@ -14,6 +14,7 @@ module Graphos.UseCase.Pipeline.Incremental
   , reclusterAffectedCommunities
   , boundedDeltaCommunities
   , clusterGraphBoundedDelta
+  , incrementalCorpus
   ) where
 
 import Control.Exception (catch, evaluate)
@@ -30,8 +31,10 @@ import System.FilePath ((</>))
 import Graphos.Domain.Types hiding (PushMode(..))
 import Graphos.Domain.Types.Pipeline (Neo4jStreamingConfig(..), Neo4jPushMode(..))
 import Graphos.Domain.Config (SemanticEdgesConfig(..))
-import Graphos.Domain.Graph (mergeGraphs, buildGraph, gNodes, gEdges, Graph, gDirected, gCompositions, gEmbeddings, gEmbeddingsPath, gAdjFwd, gAdjBack, subgraph)
-import Graphos.Domain.Graph.Mutation (deleteNodeIncident)
+import Graphos.Domain.Graph (buildGraph, gNodes, gEdges, Graph, gDirected, gCompositions, gEmbeddings, gEmbeddingsPath, gAdjFwd, gAdjBack, subgraph)
+import Graphos.Domain.Graph.Core (mergeExtractions)
+import Graphos.Infrastructure.Extract.ImportResolution (loadPathsConfigs, ResolutionStats(..))
+import Graphos.UseCase.CallResolution (CallResolutionStats(..))
 import Graphos.Domain.Community (Resolution(..), MergeStrategy(..), buildReverseIndex, scoreAllCohesion, computeCompositions)
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
@@ -55,6 +58,7 @@ import Graphos.UseCase.Pipeline.Core
   , withHeapGuard
   , pipelineErrorHandler
   , generateGraphEmbeddings
+  , resolveCorpus
   )
 import Graphos.Infrastructure.System.Memory (readMemInfo)
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
@@ -87,27 +91,32 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
     extractChangedFiles appEnv configWithStreaming changedFiles
 
   let directed = cfgDirected configWithStreaming
-      baseGraph = buildGraphFromExtractions directed [extraction]
   retained <- loadCleanRetainedGraph (cfgOutputDir configWithStreaming)
   -- Derive the removed/replaced node set R from the retained graph and the
-  -- churned file set (node source file ownership), then detach it with the
-  -- O(deg)-per-node deleteNodeIncident helper before merging additions.
+  -- churned file set (node source file ownership); 'incrementalCorpus'
+  -- replaces it with the new extraction of those files.
   let changedSet = Set.fromList (map (pathNormalize . T.pack) changedFiles)
-      addedA = [nid | nid <- Map.keys (gNodes baseGraph)
+      retainedOldP = maybe Map.empty communityMapFromGraph retained
+      removedR = case retained of
+        Just old -> [ nid | (nid, n) <- Map.toList (gNodes old)
+                          , pathNormalize (toText (nodeSourceFile n)) `Set.member` changedSet ]
+        Nothing -> []
+      corpus = incrementalCorpus (Set.fromList removedR) retained extraction
+  -- GH #305: the corpus passes of the full build (import targets, then
+  -- cross-file callees) run over the merged corpus, since the callee of a
+  -- changed file's call usually lives in an unchanged file.
+  pathsConfigs <- loadPathsConfigs corpus
+  let (resolvedCorpus, resolution, callResolution) = resolveCorpus pathsConfigs corpus
+      graph = buildGraphFromExtractions directed [resolvedCorpus]
+      addedA = [nid | nid <- Map.keys (gNodes graph)
                    , case retained of
                        Just old -> not (Map.member nid (gNodes old))
                        Nothing  -> True ]
-      retainedOldP = maybe Map.empty communityMapFromGraph retained
-      (removedR, oldWithoutR) =
-        case retained of
-          Just old ->
-            let rs = [ nid | (nid, n) <- Map.toList (gNodes old)
-                        , pathNormalize (toText (nodeSourceFile n)) `Set.member` changedSet ]
-            in (rs, Just (foldl' (\g nid -> fst (deleteNodeIncident nid g)) old rs))
-          Nothing -> ([], Nothing)
-      graph = case oldWithoutR of
-        Just old' -> mergeGraphs old' baseGraph
-        Nothing   -> baseGraph
+  lpLogInfo lp $ T.pack $ "  [watch] Corpus import resolution: "
+    ++ show (rsExtension resolution + rsAlias resolution + rsPaths resolution)
+    ++ " import target(s) resolved; cross-file call resolution: "
+    ++ show (crsResolved callResolution) ++ " call(s) retargeted to their definition, "
+    ++ show (crsKept callResolution) ++ " kept on the imported module"
 
   -- Wire-incremental-update 5.2: when embeddings are enabled, generate
   -- embeddings for the merged graph through the content-addressed cache.
@@ -209,6 +218,23 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
   lpLogInfo lp "[watch] Incremental pipeline complete!"
   pure $ Right result
   ) (pipelineErrorHandler "Incremental pipeline error")
+
+-- | The corpus an incremental run resolves against: the retained graph
+-- without the nodes R of the changed files, merged with the new extraction
+-- of those files (whose pending calls it carries).
+--
+-- The edges of R's nodes go with them, except those whose source stays: an
+-- unchanged caller's @calls@ edge (or an importer's @imports@ edge) into a
+-- changed file reattaches to the re-extracted node of the same id, and is
+-- dropped by the graph build only when that node is gone (GH #305).
+-- Retained nodes win on a shared id; 'mergeExtractions' still prefers a
+-- declaration over a line-less placeholder.
+incrementalCorpus :: Set.Set NodeId -> Maybe Graph -> Extraction -> Extraction
+incrementalCorpus _ Nothing new = new
+incrementalCorpus removed (Just old) new =
+  let keptNodes = [ n | n <- Map.elems (gNodes old), not (nodeId n `Set.member` removed) ]
+      keptEdges = [ e | e <- Map.elems (gEdges old), not (edgeSource e `Set.member` removed) ]
+  in mergeExtractions (extractionFromLists keptNodes keptEdges) new
 
 -- | Cluster then infer edges on a single graph. Pure and deterministic in its graph
 -- input: folding incremental batches into the running graph yields the same enriched

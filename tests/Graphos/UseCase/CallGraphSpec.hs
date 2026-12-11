@@ -24,18 +24,20 @@ import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 
 import Graphos.Domain.Config (Granularity(..))
-import Graphos.Domain.Graph (Graph)
+import Graphos.Domain.Graph (Graph, gNodes, gEdges)
 import Graphos.Domain.Graph.Core (mergeExtractions)
 import Graphos.Domain.Graph.Index (buildIndex)
 import Graphos.Domain.Types
   ( Node(..), Edge(..), Relation(..), Extraction(..), PendingCall(..)
-  , NodeId, emptyExtraction )
+  , NodeId, emptyExtraction, extractionFromLists )
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
 import Graphos.Infrastructure.FileSystem.Cache (saveCachedFingerprinted, loadCachedFingerprinted)
 import Graphos.UseCase.Build (buildGraphFromExtractions)
 import Graphos.UseCase.CallResolution (CallResolutionStats(..), resolvePendingCalls)
+import Graphos.UseCase.Pipeline.Core (resolveCorpus)
+import Graphos.UseCase.Pipeline.Incremental (incrementalCorpus)
 import Graphos.UseCase.Query
   ( CallDirection(..), CallRow(..), CallQueryResult(..), callQuery
   , NodeResolution(..), resolveNodeArg )
@@ -127,6 +129,28 @@ spec = describe "function-call-graph" $ do
       ex <- extractSource "typescript" GranularityFunction "src/n.ts"
               "function a() {}\nfunction outer() { function inner() { a(); } inner(); }\n"
       callPairs ex `shouldBe` [("outer", "a")]
+
+    -- extraction-semantic-enrichment 2.1b: the callee comes from the
+    -- grammar's own fields (C# `function` / `type`, Perl `function_name`).
+    it "C#: a method calls a sibling method and a constructor" $ do
+      ex <- extractSource "c_sharp" GranularityFunction "src/Svc.cs"
+              "class Repo { }\nclass Svc {\n  int Helper() { return 1; }\n  int Run() { var r = new Repo(); return this.Helper(); }\n}\n"
+      callPairs ex `shouldBe` [("Run", "Helper"), ("Run", "Repo")]
+
+    it "C#: a qualified call ends on the final name segment" $ do
+      ex <- extractSource "c_sharp" GranularityFunction "src/Svc.cs"
+              "class Svc {\n  static int Helper() { return 1; }\n  int Run() { return Svc.Helper(); }\n}\n"
+      callPairs ex `shouldBe` [("Run", "Helper")]
+
+    it "Perl: a sub calls another sub, with and without parentheses" $ do
+      ex <- extractSource "perl" GranularityFunction "lib/Svc.pm"
+              "sub helper { return 1; }\nsub other { return 2; }\nsub run { my $a = helper(); return other $a; }\n"
+      callPairs ex `shouldBe` [("run", "helper"), ("run", "other")]
+
+    it "Perl: a method invocation ends on the method" $ do
+      ex <- extractSource "perl" GranularityFunction "lib/Svc.pm"
+              "package Svc;\nsub helper { return 1; }\nsub run { my $self = shift; return $self->helper(); }\n"
+      callPairs ex `shouldBe` [("run", "helper")]
 
     it "Java: a method calls a sibling method from its body" $ do
       ex <- extractSource "java" GranularityFunction "src/Svc.java"
@@ -232,6 +256,35 @@ spec = describe "function-call-graph" $ do
       ex <- fixtureExtraction GranularityFunction
       let (resolved, _) = resolvePendingCalls ex
       extractionPendingCalls resolved `shouldBe` []
+
+  describe "cross-file callee resolution in the incremental pipeline (GH #305)" $ do
+    -- --watch / --update re-extract only the changed files; the retained
+    -- graph, minus those files' nodes, supplies the rest of the corpus.
+    let fullBuild = do
+          ex <- fixtureExtraction GranularityFunction
+          let (resolved, _, _) = resolveCorpus [] ex
+          pure (buildGraphFromExtractions True [resolved])
+        incremental changed = do
+          old <- fullBuild
+          new <- extractFile GranularityFunction (fixtureDir </> changed)
+          let file = T.pack (fixtureDir </> changed)
+              removed = Set.fromList
+                [ nodeId n | n <- Map.elems (gNodes old), toText (nodeSourceFile n) == file ]
+              (resolved, _, stats) = resolveCorpus [] (incrementalCorpus removed (Just old) new)
+          pure (resolved, stats)
+        graphCalls g = callIds (extractionFromLists [] (Map.elems (gEdges g)))
+
+    it "ends a changed file's cross-file call on the function in an unchanged file" $ do
+      (resolved, stats) <- incremental "b.ts"
+      callPairs resolved `shouldBe` [("run", "verdict"), ("verdict", "helper"), ("wrap", "verdict")]
+      crsResolved stats `shouldBe` 2
+
+    it "gives the same calls as a full build, whichever file changed" $ do
+      full <- fullBuild
+      mapM_ (\f -> do
+                (resolved, _) <- incremental f
+                graphCalls (buildGraphFromExtractions True [resolved]) `shouldBe` graphCalls full)
+            ["a.ts", "b.ts"]
 
   describe "callers and callees (D3)" $ do
     it "lists the direct callers of a function" $ do

@@ -8,6 +8,7 @@ module Graphos.Infrastructure.Server.MCP
   , allTools
   , startMCPServerFromFile
   , startMCPServerFromFileIn
+  , startMCPServerFromFileOn
   , defaultMCPMemoryDir
   , defaultMCPServerInfo
   -- * Handlers (exported for testing)
@@ -32,7 +33,8 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Vector (toList)
 import System.FilePath ((</>))
-import System.IO (hFlush, stdout, isEOF)
+import System.IO (Handle, hFlush, hPutStrLn, stdout, stderr, isEOF)
+import System.IO.Unsafe (unsafePerformIO)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.Time (getCurrentTime, formatTime, defaultTimeLocale)
  
@@ -74,6 +76,20 @@ defaultMCPServerInfo = ("graphos", "0.1.0")
 startMCPServerFromFile :: FilePath -> IO ()
 startMCPServerFromFile = startMCPServerFromFileIn defaultMCPMemoryDir
 
+-- | 'startMCPServerFromFile' writing its JSON-RPC responses to @out@ instead
+-- of the process stdout. The CLI passes a duplicate of the real stdout and
+-- points stdout itself at stderr, so no log line, banner or background
+-- thread can write into the protocol channel.
+startMCPServerFromFileOn :: Handle -> FilePath -> IO ()
+startMCPServerFromFileOn out path = do
+  writeIORef mcpOutput out
+  startMCPServerFromFile path
+
+-- | Where 'sendBSL' writes the protocol messages (stdout unless the CLI set it).
+mcpOutput :: IORef Handle
+mcpOutput = unsafePerformIO (newIORef stdout)
+{-# NOINLINE mcpOutput #-}
+
 -- | Start an MCP server from a graph file with an explicit conversation-memory
 -- directory (multi-source-graphs 2.2): callers resolve the effective output
 -- directory and pass @<outDir>/memory@ so a configured @output:@ relocates the
@@ -82,7 +98,7 @@ startMCPServerFromFileIn :: FilePath -> FilePath -> IO ()
 startMCPServerFromFileIn memDir path = do
   result <- loadGraphFromFile path
   case result of
-    Left err -> BSLC.putStrLn $ "Error loading graph: " `BSL.append` BSL.fromStrict (TE.encodeUtf8 err)
+    Left err -> hPutStrLn stderr $ "Error loading graph: " ++ T.unpack err
     Right loaded -> do
       let g = lrGraph loaded
           cohesion = lrCohesion loaded
@@ -524,7 +540,10 @@ instance FromJSON MCPRequest where
 -- ───────────────────────────────────────────────
 
 sendBSL :: BSL.ByteString -> IO ()
-sendBSL bs = BSLC.putStrLn bs >> hFlush stdout
+sendBSL bs = do
+  out <- readIORef mcpOutput
+  BSLC.hPutStrLn out bs
+  hFlush out
 
 sendError :: Int -> Text -> Maybe Value -> IO ()
 sendError code msg mid = do
