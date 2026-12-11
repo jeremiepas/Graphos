@@ -6,6 +6,13 @@ per-community drill-down) is unchanged — only where the data comes from change
 with `viewer-navigation` (deep links address slices) and `html-viewer-interaction` (facets
 apply to loaded slices).
 
+Ownership: since `split-graphos-studio` (#282) the viewer is the `graphos-studio` bundle
+served by `graphos serve --frontend-dir`; the client-side requirements below (boot, drill-down,
+eviction, load state) are implemented and verified in that repository. This repository
+supplies what they consume: the bounded endpoints of `graph-slice-api` (graph hash, totals,
+cursors and truncation flags on every response) and the export mode selection of the
+"Mode selection and export threshold" requirement.
+
 ## ADDED Requirements
 
 ### Requirement: Aggregates-first load
@@ -89,8 +96,10 @@ CLI flag SHALL force either mode. Embedded-mode behavior remains exactly as spec
 
 - **Plan**: Keeps the small-graph/file:// experience byte-compatible while making large
   graphs possible at all.
-- **Do**: Threshold check in the HTML export; remote documents carry the serve origin
-  relative-path convention already used by the query navigator.
+- **Do**: Threshold check in the HTML export (`--html-mode auto|embedded|remote`,
+  `--html-embed-threshold`, default 32 MiB of estimated payload at 200 B/node + 24 B/edge);
+  remote documents carry the serve origin relative-path convention already used by the query
+  navigator (`graphos-slice-api` = `api/slice/overview`).
 - **Check**: Scenarios below.
 - **Act**: Record the chosen default threshold in the design doc after measuring parse-time
   on reference hardware; revisit if browsers move.

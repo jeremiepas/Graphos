@@ -4,13 +4,21 @@ Obsidian-style groups: a named query plus a color, kept live while exploring. Gr
 evaluated server-side over the full graph (not just resident slices), so membership and
 counts are correct even for parts of a 4.4 GB graph the browser has never loaded.
 
+Ownership: the groups panel, coloring, hide/isolate rendering and browser persistence are
+client-side and live in the `graphos-studio` viewer (#282). This repository supplies group
+evaluation (`GET /api/groups/evaluate`), precedence resolution (`POST /api/groups/resolve`),
+the portable group-set document (version 1) and its file-backed store beside `graph.json`
+(`GET`/`PUT /api/groups`, `GET /api/groups/export`).
+
 ## ADDED Requirements
 
 ### Requirement: Group definition and management
 
 The viewer SHALL let the user create, edit, reorder and delete named groups, each defined by
 a query string (the `/api/query` engine's language — same text a user would type in search)
-and a color. The groups panel SHALL show each group's name, color, query and total member
+and a color. Group membership is the scored query's candidate set over the whole graph: every
+node matching at least one query term (terms longer than two characters), optionally
+restricted to a source-path glob (`scope`), ranked by score. The groups panel SHALL show each group's name, color, query and total member
 count. Group evaluation SHALL be read-only — defining groups never mutates the graph.
 
 - **Plan**: Mirrors Obsidian's graph-view groups (query → color) on the existing scored
@@ -35,7 +43,11 @@ count. Group evaluation SHALL be read-only — defining groups never mutates the
 
 The server SHALL expose an endpoint that evaluates a group query and returns the matching
 node ids (paged, bounded per `graph-slice-api` conventions) plus the total match count and
-per-community match counts. The viewer SHALL color resident members from this membership,
+per-community match counts. The server SHALL also resolve an ordered group set with
+first-match-wins precedence over the whole graph, returning per group its raw match count,
+its effective (post-precedence) count and effective per-community counts, and the winning
+group of each node id the client submits (bounded per `graph-slice-api` conventions, unknown
+ids listed). The viewer SHALL color resident members from this membership,
 SHALL show per-community group presence on the overview dots (so unloaded matches are
 discoverable), and SHALL treat membership as stale on graph-hash change.
 
@@ -54,6 +66,13 @@ discoverable), and SHALL treat membership as stale on graph-hash change.
 - **THEN** the panel shows 3,000, and overview dots of communities containing matches
   indicate the group's presence even for communities never drilled into
 
+#### Scenario: Precedence resolved over the whole graph
+
+- **WHEN** a client resolves groups "auth" then "tests", where 41 nodes match "tests" and
+  all 41 also match "auth"
+- **THEN** "tests" reports 41 matches and 0 effective members, and swapping the order makes
+  it report 41 effective members while "auth" loses those 41
+
 #### Scenario: Bounded membership pages
 
 - **WHEN** a group matches more nodes than the server response cap
@@ -70,7 +89,9 @@ precedence over community coloring while at least one group is enabled.
 
 - **Plan**: First-match-wins is the semantics Obsidian users already know; isolate is the
   "find node groups" ask — carve the cohort out of a huge graph.
-- **Do**: Precedence resolved client-side from panel order over the joined memberships.
+- **Do**: Precedence resolved from panel order: server-side for counts and for submitted
+  node ids (`POST /api/groups/resolve`), client-side over the joined memberships when
+  rendering.
 - **Check**: Scenarios below.
 - **Act**: If first-match-wins confuses (nodes "missing" from later groups), show
   multi-membership in the node detail panel rather than changing color semantics.
@@ -93,14 +114,21 @@ Group definitions (name, query, color, order, hide/isolate flags) SHALL persist 
 (keyed by graph hash) across sessions on the same browser, SHALL survive reload and
 graph-hash change (definitions persist; memberships re-evaluate), and SHALL be exportable
 and importable as a JSON document so a group set can be shared or versioned alongside the
-corpus.
+corpus. The server SHALL keep one group set per graph in `query-groups.json` beside the
+served `graph.json`: `GET /api/groups` returns it (an empty set when none was saved),
+`GET /api/groups/export` returns it as a download, and `PUT /api/groups` validates and saves
+(imports) a set, stamped with the current graph hash. Saving is the API's only write besides
+cypher mutations and SHALL require the same API token; an invalid set (unsupported version,
+empty name or query, non-hex color, duplicate names, more than 64 groups) SHALL be rejected
+with 400 and leave the stored set unchanged.
 
 - **Plan**: Groups are analysis artifacts; losing them on reload would make them toys.
-- **Do**: localStorage keyed by hash for persistence; explicit export/import for sharing
-  (group sets are too large for the `viewer-navigation` URL hash).
+- **Do**: localStorage keyed by hash for per-browser persistence; the file-backed store
+  beside `graph.json` for sharing and versioning alongside the corpus (group sets are too
+  large for the `viewer-navigation` URL hash).
 - **Check**: Scenarios below.
-- **Act**: If teams want server-side shared group sets, add a follow-up storing them under
-  `graphos-out/` — out of scope here.
+- **Act**: If concurrent editors overwrite each other's sets, add revision checks to
+  `PUT /api/groups` rather than per-user stores.
 
 #### Scenario: Groups survive reload
 
@@ -113,3 +141,15 @@ corpus.
 - **WHEN** a user exports their group set and imports it in another browser viewing the same
   graph
 - **THEN** the imported panel shows the same groups in the same order with the same colors
+
+#### Scenario: Stored set round-trips through the server
+
+- **WHEN** a client saves three groups with `PUT /api/groups`, then reads `GET /api/groups`
+- **THEN** the same three groups come back in the same order with the same colors and
+  hide/isolate flags, stamped with the graph hash, and `query-groups.json` exists beside
+  `graph.json`
+
+#### Scenario: Unauthenticated or invalid saves are refused
+
+- **WHEN** a client saves without the API token, or saves a set with a non-hex color
+- **THEN** the save is refused (401/403, respectively 400) and no group set file is written

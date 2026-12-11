@@ -81,8 +81,12 @@ per-corpus, survives reload, and deliberately not in the `viewer-navigation` URL
 sets and tuning are too large; deep links should address *positions*, not preferences —
 import/export covers sharing).
 
-Alternative considered: server-side persistence under `graphos-out/`. Deferred — adds write
-endpoints to a read-only server; revisit if teams need shared group sets.
+Alternative considered: server-side persistence under `graphos-out/`. Originally deferred
+(adds write endpoints to a read-only server); adopted for groups during implementation as a
+complement to localStorage, not a replacement: the frontend moved to `graphos-studio`
+(#282), so the server is the only place a group set can be versioned with the corpus. It is
+one file (`query-groups.json` beside `graph.json`), one token-gated `PUT`, and the same
+version-1 document as export/import. Tuning stays browser-only.
 
 ## Verification strategy
 
@@ -96,3 +100,41 @@ endpoints to a read-only server; revisit if teams need shared group sets.
 - Scenario verification on the reference corpus via `graphos serve`, plus one synthetic
   large corpus (≥ the response caps) to exercise paging, eviction, group counts over
   unloaded regions, and the remote-mode boot path end to end.
+
+## Implementation record (Haskell side)
+
+- **Split.** The viewer, tuning panel and groups panel live in `graphos-studio` since #282;
+  this repository implements the endpoints, the group document/store and the export mode.
+  Pure slice and group logic sits in `Graphos.UseCase.Query.Slice` / `.Groups` (reusing
+  `scopedMatches`, the candidate stage factored out of `queryGraphWithIndexScoredCached`);
+  `Graphos.Infrastructure.Server.SliceAPI` is the HTTP layer, routed from `QueryAPI`.
+- **Hard caps** (`defaultSliceLimits`): community page default 500 / cap 2,000 nodes; 20,000
+  edge or bridge entries per response; neighbourhood depth default 1 / cap 3, nodes default
+  200 / cap 2,000; group member page default 1,000 / cap 5,000 (also the cap on node ids per
+  resolve); 64 groups per set.
+- **Cost per request.** Community page: O(M log M + E_M) for a community of M members (rank
+  by degree, then keyed edge lookups); neighbourhood: bounded by the adjacency of returned
+  nodes, scan stops once both direction flags are known; groups: O(matches). Nothing is
+  proportional to the graph. Degree is the forward + backward adjacency size of the served
+  graph, so mutations are reflected.
+- **Cursors** are `<graph-hash prefix>:<offset>`; a cursor from a replaced graph gets 409.
+- **Group membership** is the scored query's candidate set (any term matches, optional
+  path-glob scope), not the BFS-expanded `/api/query` answer — a traversal neighbourhood
+  would make counts depend on budget and seeds, which is wrong for "colour this cohort".
+- **Export threshold.** Decided from `estimatePayloadBytes = 200 B × nodes + 24 B × edges`
+  (the html-lod-viewer budget figures), before writing, so a remote-mode export never builds
+  the payload. Default `--html-embed-threshold` = 32 MiB of estimate. Measured payload vs
+  estimate: Graphos repository graph (23,253 nodes / 82,854 edges) 6.29 MB vs 6.64 MB;
+  langgraph (1,368 / 1,457) 334 KB vs 309 KB; synthetic 300k-node corpus (300,000 / 637,869)
+  59.5 MB vs 75.3 MB. The budget's 104,101-node reference corpus estimates to 23.7 MB and stays
+  embedded; past roughly 135k–150k nodes (1–2 edges per node) an export goes remote. Browser parse time
+  was not measured here (viewer in `graphos-studio`); the threshold is a flag, revisit it
+  there.
+- **Synthetic large-corpus run** (`graphos serve --api-only`, 300,000 nodes, 637,869 edges,
+  3,000 communities, one of 12,000 members; resident ≈ 2.9 GB after load, +90 MB across the
+  whole session): overview 849 KB in 14–18 ms; community 483 page of 500 in 120–130 ms
+  (190 KB), page size 10^9 capped to 2,000 (710 KB, 145 ms); full walk 6 pages of 2,000 →
+  12,000 distinct nodes and all 19,909 internal edges once, 1.0 s total; neighbourhood depth
+  2 / cap 200 in 5–8 ms, depth 3 / cap 2,000 in 26–39 ms; group `auth token` (108,000 matches,
+  1,081 communities) in 275–290 ms; resolve of 3 groups over 57,000 matches each in ~600 ms.
+
