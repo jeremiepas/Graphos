@@ -1,26 +1,38 @@
 -- | Spec diff for @graphos view diff@ (openspec change @openspec-view@,
 -- capability @openspec-spec-diff@).
 --
--- A delta spec is read the way @openspec archive@ applies it: requirements
--- under @## ADDED Requirements@, @## MODIFIED Requirements@,
--- @## REMOVED Requirements@ and @## RENAMED Requirements@ are operations on
--- the main spec; a main requirement the delta does not mention is unchanged.
--- A delta without any operation section is compared as a full replacement of
--- the main spec, and every main requirement it lacks is reported as silently
--- dropped.
+-- A delta spec is read and applied the way OpenSpec 1.13.0 does it
+-- (@core/parsers/requirement-blocks.js@, @core/specs-apply.js@):
+--
+-- * requirement names match on the trimmed name, exactly; a name that
+--   differs only in case or interior whitespace is a near-miss and a
+--   validation issue, never a match;
+-- * operations apply in the order RENAMED, REMOVED, MODIFIED, ADDED;
+-- * @## REMOVED Requirements@ takes header blocks and the bullet form
+--   (@- \`### Requirement: X\`@, any of @-@, @*@, @+@);
+-- * a MODIFIED block that drops a scenario of the current requirement is an
+--   issue (OpenSpec's @findMissingCurrentScenarios@, multiplicity-aware);
+-- * an ADDED or MODIFIED block identical to the main one, a REMOVED name
+--   already gone and a RENAMED already applied are no-ops (OpenSpec's
+--   early-sync pattern), reported as warnings.
+--
+-- A main requirement the delta does not mention is unchanged. A delta
+-- without any operation section is compared as a full replacement of the
+-- main spec, and every main requirement it lacks is reported as dropped.
 --
 -- Requirement ids are the position in the main spec (@R1@, @R2@, ...); a
--- requirement new to the main spec gets the id it will take once appended.
--- Each report carries a validation list of structural mismatches.
+-- requirement new to the main spec gets the id it takes once appended.
 module Graphos.UseCase.OpenSpecView.SpecDiff
   ( Requirement(..)
-  , DeltaOp(..)
   , DeltaSpec(..)
   , parseRequirements
   , parseDeltaSpec
+  , foldName
+  , missingScenarios
   , DiffKind(..)
   , diffKindName
   , DiffEntry(..)
+  , DiffResult(..)
   , SpecDiffReport(..)
   , diffSpec
   , lineDiff
@@ -33,54 +45,80 @@ module Graphos.UseCase.OpenSpecView.SpecDiff
 import Control.Monad (filterM, forM)
 import Data.Array (Array, listArray, (!), array)
 import Data.Char (isSpace, toLower)
-import Data.List (isPrefixOf, nub, sort, (\\))
-import Data.Maybe (fromMaybe, isNothing)
+import Data.List (find, intercalate, isPrefixOf, nub, sort, stripPrefix, (\\))
+import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
 import System.FilePath ((</>), takeDirectory, takeFileName)
 
 import Graphos.UseCase.OpenSpecView.Common
 
--- | One @### Requirement:@ block.
+-- | One @### Requirement:@ block: from its header to the next requirement
+-- header or level-2 heading.
 data Requirement = Requirement
-  { reqName      :: String
+  { reqName      :: String    -- ^ trimmed name, matched exactly
   , reqLines     :: [String]  -- ^ the block, heading included, blank edges trimmed
-  , reqScenarios :: Int       -- ^ number of @#### Scenario:@ headings
+  , reqScenarios :: [String]  -- ^ level-4 headings, @Scenario:@ prefix stripped
   , reqSection   :: String    -- ^ the enclosing level-2 heading ("" when none)
   } deriving (Eq, Show)
 
-data DeltaOp = OpAdded | OpModified | OpRemoved | OpRenamed
-  deriving (Eq, Show, Enum, Bounded)
-
 data DeltaSpec = DeltaSpec
-  { dsHasOps   :: Bool                    -- ^ any operation section present
-  , dsOps      :: [(DeltaOp, Requirement)]
-  , dsRenames  :: [(String, String)]      -- ^ (from, to)
-  , dsLoose    :: [Requirement]           -- ^ requirements outside any operation section
+  { dsHasOps   :: Bool               -- ^ any operation section present
+  , dsAdded    :: [Requirement]
+  , dsModified :: [Requirement]
+  , dsRemoved  :: [String]           -- ^ header and bullet forms, in order
+  , dsRenames  :: [(String, String)] -- ^ (from, to)
+  , dsLoose    :: [Requirement]      -- ^ requirements outside any operation section
   } deriving (Eq, Show)
 
--- | Every requirement block of a spec, in document order.
-parseRequirements :: String -> [Requirement]
-parseRequirements content = go "" (classifyLines (lines content))
+data DeltaOp = OpAdded | OpModified | OpRemoved | OpRenamed
+  deriving (Eq, Show)
+
+-- | OpenSpec's @foldRequirementName@: case- and whitespace-insensitive, used
+-- only to detect near-misses.
+foldName :: String -> String
+foldName = normalizeName
+
+-- | Split classified lines at level-2 headings: (title, body). Text before
+-- the first one has no title.
+splitSections :: [(String, Maybe Heading)] -> [(Maybe String, [(String, Maybe Heading)])]
+splitSections ls =
+  let (pre, rest) = break isH2 ls
+  in (Nothing, pre) : go rest
   where
-    go _ [] = []
-    go sec ((l, mh) : rest) = case mh of
-      Just h
-        | headingLevel h <= 2 -> go (headingText h) rest
-        | headingLevel h == 3, Just name <- requirementName (headingText h) ->
-            let (body, rest') = break endsBlock rest
-                block = trimBlankLines (map (trimEnd . fst) ((l, mh) : body))
-                scenarios = length [ () | (_, Just h') <- body, headingLevel h' == 4
-                                        , "scenario" `isPrefixOf` map toLower (headingText h') ]
-            in Requirement name block scenarios sec : go sec rest'
-      _ -> go sec rest
-    endsBlock (_, mh) = maybe False ((<= 3) . headingLevel) mh
+    isH2 (_, mh) = maybe False ((== 2) . headingLevel) mh
+    go [] = []
+    go ((_, mh) : more) =
+      let (body, rest') = break isH2 more
+      in (headingText <$> mh, body) : go rest'
+
+requirementHeader :: (String, Maybe Heading) -> Maybe String
+requirementHeader (_, mh) = do
+  h <- mh
+  if headingLevel h == 3 then requirementName (headingText h) else Nothing
 
 requirementName :: String -> Maybe String
 requirementName t =
   let s = dropWhile isSpace t
   in if "requirement:" `isPrefixOf` map toLower s
-       then Just (trim (drop (length ("requirement:" :: String)) s))
+       then let n = trim (drop (length ("requirement:" :: String)) s)
+            in if null n then Nothing else Just n
        else Nothing
+
+-- | Requirement blocks of one section body.
+sectionBlocks :: String -> [(String, Maybe Heading)] -> [Requirement]
+sectionBlocks sec = go
+  where
+    go [] = []
+    go (l : rest) = case requirementHeader l of
+      Just name ->
+        let (body, rest') = break (isJust . requirementHeader) rest
+            block = trimBlankLines (map (trimEnd . fst) (l : body))
+            scenarios = [ scenarioName (headingText h) | (_, Just h) <- body, headingLevel h == 4 ]
+        in Requirement name block scenarios sec : go rest'
+      Nothing -> go rest
+    scenarioName t =
+      let s = trim t
+      in trim (if "scenario:" `isPrefixOf` map toLower s then drop (length ("scenario:" :: String)) s else s)
 
 opOfSection :: String -> Maybe DeltaOp
 opOfSection sec = case words (map toLower sec) of
@@ -90,35 +128,74 @@ opOfSection sec = case words (map toLower sec) of
   ["renamed", "requirements"]  -> Just OpRenamed
   _ -> Nothing
 
+-- | Every requirement block of a main spec: those of its @## Requirements@
+-- section(s) when there is one, otherwise all of them.
+parseRequirements :: String -> [Requirement]
+parseRequirements content =
+  let sections = splitSections (classifyLines (lines content))
+      blocksOf (mt, body) = sectionBlocks (fromMaybe "" mt) body
+      reqSections = [ sct | sct@(Just t, _) <- sections, map toLower (trim t) == "requirements" ]
+  in concatMap blocksOf (if null reqSections then sections else reqSections)
+
+-- | @`?### Requirement: NAME`?@ as written in a REMOVED bullet or a RENAMED line.
+headerRef :: String -> Maybe String
+headerRef s0 = do
+  let s1 = case s0 of
+        ('`' : r) -> r
+        _ -> s0
+  s2 <- stripPrefix "###" s1
+  s3 <- stripPrefix "Requirement:" (dropWhile isSpace s2)
+  let n = trim (dropTick (trimEnd s3))
+  if null n then Nothing else Just n
+  where
+    dropTick s = reverse (case reverse s of
+      ('`' : r) -> r
+      r -> r)
+
+dropBullet :: Bool -> String -> Maybe String
+dropBullet required l = case dropWhile isSpace l of
+  (c : rest) | c `elem` ("-*+" :: String) -> Just (dropWhile isSpace rest)
+  s | required -> Nothing
+    | otherwise -> Just s
+
 -- | Parse a delta spec into its operations.
 parseDeltaSpec :: String -> DeltaSpec
 parseDeltaSpec content = DeltaSpec
-  { dsHasOps  = any (\(_, mh) -> maybe False isOpHeading mh) classified
-  , dsOps     = [ (op, r) | r <- reqs, Just op <- [opOfSection (reqSection r)], op /= OpRenamed ]
-  , dsRenames = renames
-  , dsLoose   = [ r | r <- reqs, isNothing (opOfSection (reqSection r)) ]
+  { dsHasOps   = any (isJust . fst) opSections
+  , dsAdded    = concat [ sectionBlocks t b | (Just OpAdded, (t, b)) <- opSections ]
+  , dsModified = concat [ sectionBlocks t b | (Just OpModified, (t, b)) <- opSections ]
+  , dsRemoved  = concat [ mapMaybe removedName b | (Just OpRemoved, (_, b)) <- opSections ]
+  , dsRenames  = concat [ renamePairs b | (Just OpRenamed, (_, b)) <- opSections ]
+  , dsLoose    = concat [ sectionBlocks t b | (Nothing, (t, b)) <- opSections ]
   }
   where
-    classified = classifyLines (lines content)
-    isOpHeading h = headingLevel h == 2 && opOfSection (headingText h) /= Nothing
-    reqs = parseRequirements content
-    renames = pairUp (renameLines False classified)
-    -- FROM:/TO: lines of the RENAMED section, in order
-    renameLines _ [] = []
-    renameLines inRen ((l, mh) : rest) = case mh of
-      Just h | headingLevel h <= 2 -> renameLines (opOfSection (headingText h) == Just OpRenamed) rest
-      _ | inRen, Just m <- renameMarker l -> m : renameLines inRen rest
-        | otherwise -> renameLines inRen rest
-    renameMarker l =
-      let s = dropWhile (\c -> isSpace c || c `elem` ("-*" :: String)) l
-          low = map toLower s
-          value k = requirementName (filter (`notElem` ("`#" :: String)) (drop (length k) s))
-      in if "from:" `isPrefixOf` low then fmap Left (value ("from:" :: String))
-         else if "to:" `isPrefixOf` low then fmap Right (value ("to:" :: String))
-         else Nothing
-    pairUp (Left a : Right b : rest) = (a, b) : pairUp rest
-    pairUp (_ : rest) = pairUp rest
-    pairUp [] = []
+    opSections = [ (mt >>= opOfSection, (fromMaybe "" mt, body))
+                 | (mt, body) <- splitSections (classifyLines (lines content)) ]
+    removedName l = case requirementHeader l of
+      Just n -> Just n
+      Nothing | isNothing (snd l) -> dropBullet True (fst l) >>= headerRef
+              | otherwise -> Nothing
+    renamePairs b = pairUp Nothing (mapMaybe (renameMarker . fst) [ l | l <- b, isNothing (snd l) ])
+    renameMarker l = do
+      s <- dropBullet False l
+      case (stripPrefix "FROM:" s, stripPrefix "TO:" s) of
+        (Just r, _) -> Left <$> headerRef (dropWhile isSpace r)
+        (_, Just r) -> Right <$> headerRef (dropWhile isSpace r)
+        _ -> Nothing
+    pairUp _ [] = []
+    pairUp _ (Left a : rest) = pairUp (Just a) rest
+    pairUp (Just a) (Right b : rest) = (a, b) : pairUp Nothing rest
+    pairUp Nothing (Right _ : rest) = pairUp Nothing rest
+
+-- | Scenario names of the current block that the incoming block lacks,
+-- counting multiplicity (OpenSpec's @findMissingCurrentScenarios@).
+missingScenarios :: Requirement -> Requirement -> [String]
+missingScenarios current incoming = go (reqScenarios incoming) (reqScenarios current)
+  where
+    go _ [] = []
+    go avail (n : ns)
+      | n `elem` avail = go (avail \\ [n]) ns
+      | otherwise = n : go avail ns
 
 data DiffKind = DiffAdded | DiffModified | DiffRemoved
   deriving (Eq, Show, Enum, Bounded)
@@ -136,110 +213,167 @@ data DiffEntry = DiffEntry
   , deContent :: [String]  -- ^ full text (added), line diff (modified), removed text (removed)
   } deriving (Eq, Show)
 
+data DiffResult = DiffResult
+  { drEntries  :: [DiffEntry]
+  , drIssues   :: [String]  -- ^ mismatches: @openspec archive@ would refuse the delta
+  , drWarnings :: [String]  -- ^ no-ops OpenSpec accepts (already synced, ...)
+  } deriving (Eq, Show)
+
 data SpecDiffReport = SpecDiffReport
   { sdName     :: String
   , sdDelta    :: FilePath
   , sdMain     :: Maybe FilePath  -- ^ Nothing: no main spec (a new capability)
   , sdEntries  :: [DiffEntry]
   , sdIssues   :: [String]        -- ^ structural mismatches
+  , sdWarnings :: [String]        -- ^ accepted no-ops
   } deriving (Eq, Show)
 
+-- | A requirement slot while the delta is applied to the main spec.
+data Slot = Slot
+  { slId      :: String
+  , slOrig    :: Maybe Requirement  -- ^ the main block (Nothing: added)
+  , slCur     :: Requirement
+  , slRenamed :: Maybe String       -- ^ the name before a RENAMED
+  , slRemoved :: Bool
+  }
+
+data St = St
+  { stSlots :: [Slot]
+  , stNext  :: Int
+  , stIss   :: [String]
+  , stWarn  :: [String]
+  }
+
 -- | Diff a delta spec against its main spec (Nothing: the capability is new).
-diffSpec :: String -> Maybe String -> ([DiffEntry], [String])
+diffSpec :: String -> Maybe String -> DiffResult
 diffSpec deltaText mMainText
-  | dsHasOps delta = opDiff
-  | otherwise = fullDiff
+  | dsHasOps delta = finish (applyOps initial)
+  | otherwise = finish (fullReplacement initial)
   where
     delta = parseDeltaSpec deltaText
+    hasMain = isJust mMainText
     mainReqs = maybe [] parseRequirements mMainText
-    hasMain = mMainText /= Nothing
-    mainIndexed = zip [ "R" ++ show i | i <- [1 :: Int ..] ] mainReqs
-    newIds = [ "R" ++ show i | i <- [length mainReqs + 1 ..] ]
-    key = normalizeName
+    initial = St [ Slot ("R" ++ show i) (Just r) r Nothing False | (i, r) <- zip [1 :: Int ..] mainReqs ]
+                 (length mainReqs + 1) [] []
 
-    -- main requirements after the RENAMED operations, keyed by name
-    renameMap = [ (key a, b) | (a, b) <- dsRenames delta ]
-    renamedName r = fromMaybe (reqName r) (lookup (key (reqName r)) renameMap)
-    mainByName = [ (key (renamedName r), (rid, r)) | (rid, r) <- mainIndexed ]
-    findMain n = lookup (key n) mainByName
+    q n = "'" ++ n ++ "'"
+    live st = [ s | s <- stSlots st, not (slRemoved s) ]
+    findLive st n = find ((== n) . reqName . slCur) (live st)
+    nearMiss st except n = find (\s -> let k = reqName (slCur s) in k /= n && k /= except && foldName k == foldName n) (live st)
+    nearHint st except n = maybe "" (\s -> ", but " ++ q (reqName (slCur s)) ++ " exists; fix the header to match it exactly")
+                                 (nearMiss st except n)
+    issue m st = st { stIss = stIss st ++ [m] }
+    warn m st = st { stWarn = stWarn st ++ [m] }
+    update sid f st = st { stSlots = [ if slId s == sid then f s else s | s <- stSlots st ] }
+    append r st = st { stSlots = stSlots st ++ [Slot ("R" ++ show (stNext st)) Nothing r Nothing False]
+                     , stNext = stNext st + 1 }
+    noScenario r = "requirement " ++ q (reqName r) ++ " has no #### Scenario block"
+    dupIssues what ns = [ what ++ " lists " ++ q n ++ " more than once" | n <- nub (ns \\ nub ns) ]
 
-    deltaNames = map (reqName . snd) (dsOps delta) ++ map reqName (dsLoose delta)
-    duplicates = nub (deltaNamesNorm \\ nub deltaNamesNorm)
-    deltaNamesNorm = map key deltaNames
-    duplicateIssues = [ "requirement '" ++ n ++ "' appears more than once in the delta"
-                      | n <- nub deltaNames, key n `elem` duplicates ]
-    noScenario r = "requirement '" ++ reqName r ++ "' has no #### Scenario block"
-    emptyIssue = [ "the delta spec has no requirement" | null deltaNames && null (dsRenames delta) ]
+    addedN = map reqName (dsAdded delta)
+    modifiedN = map reqName (dsModified delta)
+    removedN = dsRemoved delta
 
-    opDiff =
-      let (entries, issues) = walk newIds (dsOps delta)
-          renameEntries = map renameEntry (dsRenames delta)
-          looseIssues = [ "requirement '" ++ reqName r ++ "' sits outside an ADDED/MODIFIED/REMOVED section"
-                          ++ (if null (reqSection r) then "" else " (under '" ++ reqSection r ++ "')")
-                        | r <- dsLoose delta ]
-      in ( map fst renameEntries ++ entries
-         , emptyIssue ++ concatMap snd renameEntries ++ issues ++ looseIssues ++ duplicateIssues )
+    preValidation =
+      dupIssues "ADDED" addedN ++ dupIssues "MODIFIED" modifiedN ++ dupIssues "REMOVED" removedN
+      ++ dupIssues "RENAMED FROM" (map fst (dsRenames delta)) ++ dupIssues "RENAMED TO" (map snd (dsRenames delta))
+      ++ [ "requirement " ++ q n ++ " is in both MODIFIED and REMOVED" | n <- nub modifiedN, n `elem` removedN ]
+      ++ [ "requirement " ++ q n ++ " is in both MODIFIED and ADDED" | n <- nub modifiedN, n `elem` addedN ]
+      ++ [ "requirement " ++ q n ++ " is in both ADDED and REMOVED" | n <- nub addedN, n `elem` removedN ]
+      ++ concat
+           [ [ "requirement " ++ q from ++ " is both RENAMED and REMOVED" | any ((== foldName from) . foldName) removedN ]
+             ++ [ "MODIFIED must use the new name " ++ q to ++ ", not " ++ q from | from `elem` modifiedN ]
+             ++ [ "RENAMED target " ++ q to ++ " collides with ADDED" | to `elem` addedN ]
+           | (from, to) <- dsRenames delta ]
+      ++ [ "the delta has no operation (no requirement under ADDED/MODIFIED/REMOVED/RENAMED)"
+         | null addedN && null modifiedN && null removedN && null (dsRenames delta) ]
+      ++ [ "there is no main spec: only ADDED is allowed for a new capability (MODIFIED/RENAMED present)"
+         | not hasMain && (not (null modifiedN) || not (null (dsRenames delta))) ]
+      ++ [ noScenario r | r <- dsAdded delta ++ dsModified delta, null (reqScenarios r) ]
+      ++ [ "requirement " ++ q (reqName r) ++ " sits outside an ADDED/MODIFIED/REMOVED section"
+           ++ (if null (reqSection r) then "" else " (under " ++ q (reqSection r) ++ ")")
+         | r <- dsLoose delta ]
 
-    renameEntry (from, to) =
-      let content = ["renamed from '" ++ from ++ "'"]
-      in case lookup (key from) [ (key (reqName r), rid) | (rid, r) <- mainIndexed ] of
-           Just rid -> (DiffEntry rid DiffModified to content, [])
-           Nothing -> (DiffEntry "R?" DiffModified to content,
-                       ["RENAMED requirement '" ++ from ++ "' has no counterpart in the " ++ mainWord])
+    applyOps st0 =
+      let st1 = st0 { stIss = preValidation }
+          st2 = foldl renameOp st1 (dsRenames delta)
+          st3 = foldl removeOp st2 removedN
+          st4 = foldl modifyOp st3 (dsModified delta)
+      in foldl addOp st4 (dsAdded delta)
 
-    walk _ [] = ([], [])
-    walk ids ((op, r) : rest) =
-      let (entry, issues, ids') = one ids op r
-          (es, iss) = walk ids' rest
-      in (maybe es (: es) entry, issues ++ iss)
+    renameOp st (from, to) = case findLive st from of
+      Nothing
+        | isJust (findLive st to) -> case nearMiss st to from of
+            Just s -> issue ("RENAMED source " ++ q from ++ " not found, but " ++ q (reqName (slCur s))
+                             ++ " exists; fix the header to match it exactly") st
+            Nothing -> warn ("RENAMED " ++ q from ++ " -> " ++ q to ++ " is already applied to the main spec") st
+        | otherwise -> issue ("RENAMED source " ++ q from ++ " not found" ++ nearHint st "" from) st
+      Just s
+        | isJust (findLive st to) -> issue ("RENAMED target " ++ q to ++ " already exists") st
+        | otherwise -> update (slId s) (\x -> x { slCur = renameReq to (slCur x)
+                                                , slRenamed = Just (fromMaybe from (slRenamed x)) }) st
 
-    one ids op r = case op of
-      OpAdded -> case findMain (reqName r) of
-        Just (rid, _) ->
-          ( Just (DiffEntry rid DiffAdded (reqName r) (reqLines r)), scen ++
-            ["ADDED requirement '" ++ reqName r ++ "' already exists in the main spec (" ++ rid ++ "); use MODIFIED"], ids )
-        Nothing -> fresh ids DiffAdded r (reqLines r) scen
-      OpModified -> case findMain (reqName r) of
-        Just (rid, m)
-          | normBlock (reqLines m) == normBlock (reqLines r) ->
-              (Nothing, scen ++ ["MODIFIED requirement '" ++ reqName r ++ "' is identical to the main spec (" ++ rid ++ ")"], ids)
-          | otherwise -> (Just (DiffEntry rid DiffModified (reqName r) (lineDiff (reqLines m) (reqLines r))), scen, ids)
-        Nothing -> fresh ids DiffModified r (map ("+ " ++) (reqLines r))
-                     (scen ++ ["MODIFIED requirement '" ++ reqName r ++ "' has no counterpart in the "
-                               ++ mainWord])
-      OpRemoved -> case findMain (reqName r) of
-        Just (rid, m) -> (Just (DiffEntry rid DiffRemoved (reqName r) (reqLines m)), [], ids)
-        Nothing -> (Just (DiffEntry "R?" DiffRemoved (reqName r) (reqLines r)),
-                    ["REMOVED requirement '" ++ reqName r ++ "' has no counterpart in the " ++ mainWord], ids)
-      OpRenamed -> (Nothing, [], ids)
-      where
-        scen = [ noScenario r | reqScenarios r == 0 ]
+    renameReq to r = r { reqName = to, reqLines = ("### Requirement: " ++ to) : drop 1 (reqLines r) }
 
-    mainWord = if hasMain then "main spec" else "main spec (there is no main spec)"
+    removeOp st n = case findLive st n of
+      Just s -> update (slId s) (\x -> x { slRemoved = True }) st
+      Nothing -> case nearMiss st "" n of
+        Just s -> issue ("REMOVED " ++ q n ++ " not found, but " ++ q (reqName (slCur s))
+                         ++ " exists; fix the header to match it exactly") st
+        Nothing -> warn ("REMOVED " ++ q n ++ " is not in the main spec; treated as already removed") st
 
-    fresh ids kind r content issues = case ids of
-      (i : is) -> (Just (DiffEntry i kind (reqName r) content), issues, is)
-      []       -> (Just (DiffEntry "R?" kind (reqName r) content), issues, [])
+    modifyOp st r = case findLive st (reqName r) of
+      Nothing
+        | hasMain -> issue ("MODIFIED " ++ q (reqName r) ++ " not found in the main spec" ++ nearHint st "" (reqName r)) st
+        | otherwise -> st  -- already reported by preValidation
+      Just s ->
+        let dropped = missingScenarios (slCur s) r
+            st' = if null dropped then st
+                  else issue ("MODIFIED " ++ q (reqName r) ++ " drops scenario(s) of the main spec: "
+                              ++ intercalate ", " (map q dropped)) st
+        in if normBlock (reqLines (slCur s)) == normBlock (reqLines r)
+             then warn ("MODIFIED " ++ q (reqName r) ++ " is identical to the main spec (" ++ slId s ++ "); already synced") st'
+             else update (slId s) (\x -> x { slCur = r }) st'
 
-    fullDiff =
-      let deltaReqs = dsLoose delta
-          step (ids, acc, iss) r = case findMain (reqName r) of
-            Nothing -> case fresh ids DiffAdded r (reqLines r) [] of
-              (e, _, ids') -> (ids', acc ++ maybe [] pure e, iss ++ [ noScenario r | reqScenarios r == 0 ])
-            Just (rid, m)
-              | normBlock (reqLines m) == normBlock (reqLines r) -> (ids, acc, iss)
-              | otherwise -> (ids, acc ++ [DiffEntry rid DiffModified (reqName r) (lineDiff (reqLines m) (reqLines r))], iss)
-          (_, entries, scenIssues) = foldl step (newIds, [], []) deltaReqs
-          inDelta = map (key . reqName) deltaReqs
-          dropped = [ (rid, m) | (rid, m) <- mainIndexed, key (reqName m) `notElem` inDelta ]
-          removedEntries = [ DiffEntry rid DiffRemoved (reqName m) (reqLines m) | (rid, m) <- dropped ]
-          droppedIssues = [ "requirement '" ++ reqName m ++ "' (" ++ rid
-                            ++ ") is missing from the delta without a REMOVED entry (silently dropped)"
-                          | (rid, m) <- dropped ]
-      in ( entries ++ removedEntries
-         , emptyIssue
-           ++ [ "the delta has no ADDED/MODIFIED/REMOVED/RENAMED section; compared as a full replacement" ]
-           ++ scenIssues ++ droppedIssues ++ duplicateIssues )
+    addOp st r = case findLive st (reqName r) of
+      Just s
+        | normBlock (reqLines (slCur s)) == normBlock (reqLines r) ->
+            warn ("ADDED " ++ q (reqName r) ++ " is already in the main spec (" ++ slId s ++ "); already synced") st
+        | otherwise -> issue ("ADDED " ++ q (reqName r) ++ " already exists in the main spec (" ++ slId s ++ "); use MODIFIED") st
+      Nothing -> append r st
+
+    fullReplacement st0 =
+      let loose = dsLoose delta
+          names = map reqName loose
+          st1 = st0 { stIss =
+                        [ "the delta has no ADDED/MODIFIED/REMOVED/RENAMED section; compared as a full replacement" ]
+                        ++ dupIssues "the delta" names
+                        ++ [ noScenario r | r <- loose, null (reqScenarios r) ] }
+          dropOne st s
+            | reqName (slCur s) `elem` names = st
+            | otherwise =
+                let st' = update (slId s) (\x -> x { slRemoved = True }) st
+                    near = [ n | n <- names, n /= reqName (slCur s), foldName n == foldName (reqName (slCur s)) ]
+                in issue ("requirement " ++ q (reqName (slCur s)) ++ " (" ++ slId s
+                          ++ ") is missing from the delta without a REMOVED entry (silently dropped)"
+                          ++ concatMap (\n -> "; " ++ q n ++ " differs only in case or spacing") near) st'
+          st2 = foldl dropOne st1 (live st1)
+          place st r = case findLive st (reqName r) of
+            Just s -> update (slId s) (\x -> x { slCur = r }) st
+            Nothing -> append r st
+      in foldl place st2 loose
+
+    finish st = DiffResult (mapMaybe entryOf (stSlots st)) (stIss st) (stWarn st)
+    entryOf s = case (slOrig s, slRemoved s) of
+      (Nothing, True) -> Nothing
+      (Nothing, False) -> Just (DiffEntry (slId s) DiffAdded (reqName (slCur s)) (reqLines (slCur s)))
+      (Just o, True) -> Just (DiffEntry (slId s) DiffRemoved (reqName o) (reqLines o))
+      (Just o, False)
+        | isJust (slRenamed s) || normBlock (reqLines o) /= normBlock (reqLines (slCur s)) ->
+            Just (DiffEntry (slId s) DiffModified (reqName (slCur s))
+                    (maybe [] (\f -> ["renamed from " ++ q f]) (slRenamed s)
+                     ++ lineDiff (reqLines o) (reqLines (slCur s))))
+        | otherwise -> Nothing
 
 normBlock :: [String] -> [String]
 normBlock = map (unwords . words) . filter (not . isBlank)
@@ -286,8 +420,9 @@ diffSpecFiles deltaPath mainPath = do
     (Nothing, _) -> Left ("spec file not found: " ++ deltaPath)
     (_, Nothing) -> Left ("spec file not found: " ++ mainPath)
     (Just d, Just m) ->
-      let (es, is) = diffSpec d (Just m)
-      in Right (SpecDiffReport (specNameOf deltaPath) deltaPath (Just mainPath) es is)
+      let res = diffSpec d (Just m)
+      in Right (SpecDiffReport (specNameOf deltaPath) deltaPath (Just mainPath)
+                  (drEntries res) (drIssues res) (drWarnings res))
 
 -- | Diff every delta spec of a change (@<change>/specs/<cap>/spec.md@)
 -- against @<specsRoot>/<cap>/spec.md@; a missing main spec is a new
@@ -306,8 +441,8 @@ diffChangeSpecs specsRoot changeDir = do
           mainPath = specsRoot </> cap </> "spec.md"
       d <- readUtf8File deltaPath
       mMain <- readUtf8FileIfExists mainPath
-      let (es, is) = diffSpec d mMain
-      pure (SpecDiffReport cap deltaPath (mainPath <$ mMain) es is)
+      let res = diffSpec d mMain
+      pure (SpecDiffReport cap deltaPath (mainPath <$ mMain) (drEntries res) (drIssues res) (drWarnings res))
     pure (Right reports)
 
 renderSpecDiffReport :: SpecDiffReport -> String
@@ -324,6 +459,7 @@ renderSpecDiffReport r = unlines $
      , "----------"
      ]
   ++ (if null (sdIssues r) then ["OK: no structural mismatch."] else map ("! " ++) (sdIssues r))
+  ++ map ("~ " ++) (sdWarnings r)
   where
     count k = show (length [ () | e <- sdEntries r, deKind e == k ])
     entry e = (deId e ++ " [" ++ diffKindName (deKind e) ++ "] " ++ deName e)

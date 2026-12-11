@@ -11,11 +11,14 @@
   `view artifacts` takes a change name as well as a directory, marks each
   artifact `done`, `pending` or `not-applicable` (a spec is expected for every
   capability the proposal names) and prints at `--depth summary|full|sections`.
-  `view diff` reads delta specs as OpenSpec applies them (ADDED / MODIFIED /
-  REMOVED / RENAMED; unmentioned requirements are unchanged, where it used to
-  report every one of them as removed), shows requirement ids and a line diff
-  for modified requirements, diffs a whole change with `--change`, and ends
-  with a validation section (`--strict` exits 1 on a mismatch). `view
+  `view diff` applies delta specs as OpenSpec 1.13.0 does (ADDED / MODIFIED /
+  REMOVED, bullet form included / RENAMED; exact name matching with
+  case/spacing near-misses reported; a MODIFIED block that drops a scenario
+  is flagged; unmentioned requirements are unchanged, where it used to report
+  every one of them as removed), shows requirement ids and a line diff for
+  modified requirements, diffs a whole change with `--change`, and ends with
+  a validation section (`--strict` exits 1 on a mismatch; already-synced
+  no-ops are warnings). `view
   dashboard` adds the archived count, spec count, artifact completeness,
   `lastModified` per change and risks for tasks without artifacts, artifacts
   without tasks, pending artifacts and stale changes (`--stale-days`, default

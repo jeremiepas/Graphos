@@ -9,7 +9,7 @@ import Data.List (isInfixOf, isPrefixOf)
 import Data.Maybe (isJust)
 import Data.Time (UTCTime(..), addUTCTime, fromGregorian, nominalDay)
 import Options.Applicative
-import System.Directory (createDirectoryIfMissing, setModificationTime)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, setModificationTime)
 import System.FilePath ((</>), takeDirectory)
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
@@ -143,13 +143,28 @@ spec = do
           expected = "{\"changes\":[{\"completedTasks\":1,\"lastModified\":\"2026-12-01T00:05:00.000Z\",\"name\":\"alpha\",\"status\":\"in-progress\",\"totalTasks\":2}]}"
       decode (encode (changeRowsJSON [row])) `shouldBe` (decode expected :: Maybe Value)
 
-    it "lists the real workspace, including this change (integration)" $ do
-      Right rows <- listChanges True "openspec/changes"
-      let mine = [ r | r <- rows, crName r == "openspec-view" || "-openspec-view" `isSuffixOf'` crName r ]
-      length mine `shouldBe` 1
-      map crTotal mine `shouldBe` [13]
+    it "lists the real workspace, including this change (integration)" $ whenActive $ do
+      Right rows <- listChanges False "openspec/changes"
+      map crTotal [ r | r <- rows, crName r == "openspec-view" ] `shouldBe` [13]
       all (isJust . crLastModified) rows `shouldBe` True
       sortChangeRows rows `shouldBe` rows
+
+    it "sorts a change without lastModified last" $ do
+      let row n m = ChangeRow n InProgress 0 1 m n
+          rows = [ row "empty" Nothing, row "old" (Just "2026-01-01T00:00:00.000Z")
+                 , row "new" (Just "2026-12-01T00:00:00.000Z") ]
+      map crName (sortChangeRows rows) `shouldBe` ["new", "old", "empty"]
+
+    it "makes --archived additive to a status filter" $ do
+      selectStatuses [] False `shouldBe` ([], False)
+      selectStatuses [] True `shouldBe` ([], True)
+      selectStatuses [Complete] True `shouldBe` ([Complete, Archived], True)
+      selectStatuses [Archived] False `shouldBe` ([Archived], True)
+      withSystemTempDirectory "osv" $ \dir -> do
+        root <- buildWorkspace dir
+        let (keep, readArchive) = selectStatuses [Complete] True
+        Right rows <- listChanges readArchive root
+        map crName (filterByStatus keep rows) `shouldBe` ["beta", "2026-11-01-delta"]
 
   describe "OpenSpecView artifact view" $ do
     it "reads capability names from the proposal's Capabilities section only" $ do
@@ -218,12 +233,21 @@ spec = do
         resolveChangeDir root "delta" `shouldReturn` Right (root </> "archive" </> "2026-11-01-delta")
         r <- resolveChangeDir root "nope"
         r `shouldSatisfy` either ("not found" `isInfixOf`) (const False)
-        r2 <- resolveChangeDir root "../beta"
+        r2 <- resolveChangeDir root "../no-such-beta"
         r2 `shouldSatisfy` either (const True) (const False)
 
-    it "shows every artifact of this change as done (integration)" $ do
-      Right dir <- resolveChangeDir "openspec/changes" "openspec-view"
-      v <- readArtifactView dir
+    it "looks a bare name up as a change, never as a directory of the current folder" $
+      withSystemTempDirectory "osv" $ \dir -> do
+        root <- buildWorkspace dir
+        -- `docs/` exists in the working directory (the repository root)
+        r <- resolveChangeDir root "docs"
+        r `shouldSatisfy` either ("change not found" `isInfixOf`) (const False)
+        writeAt t0 (root </> "docs" </> "proposal.md") "# docs change\n"
+        resolveChangeDir root "docs" `shouldReturn` Right (root </> "docs")
+        resolveChangeDir root "./docs" `shouldReturn` Right "./docs"
+
+    it "shows every artifact of this change as done (integration)" $ whenActive $ do
+      v <- readArtifactView activeChange
       map artifactLabel (specEntries v) `shouldBe`
         [ "specs/openspec-change-list/spec.md", "specs/openspec-artifact-view/spec.md"
         , "specs/openspec-spec-diff/spec.md", "specs/openspec-state-dashboard/spec.md" ]
@@ -233,7 +257,7 @@ spec = do
     it "parses requirement blocks with their scenarios and section" $ do
       let rs = parseRequirements mainSpec
       map reqName rs `shouldBe` ["First", "Second", "Third"]
-      map reqScenarios rs `shouldBe` [1, 1, 1]
+      map reqScenarios rs `shouldBe` [["one"], ["two"], ["three"]]
       map reqSection rs `shouldBe` replicate 3 "Requirements"
 
     it "categorizes ADDED, MODIFIED and REMOVED operations with main-spec ids" $ do
@@ -243,59 +267,111 @@ spec = do
             , "## MODIFIED Requirements", "", "### Requirement: Second", "The system SHALL do two, better.", ""
             , "#### Scenario: two", "- **WHEN** a", "- **THEN** b", ""
             , "## REMOVED Requirements", "", "### Requirement: Third", "**Reason**: gone." ]
-          (entries, issues) = diffSpec delta (Just mainSpec)
+          DiffResult entries issues _ = diffSpec delta (Just mainSpec)
       map (\e -> (deId e, deKind e, deName e)) entries `shouldBe`
-        [ ("R4", DiffAdded, "Fourth"), ("R2", DiffModified, "Second"), ("R3", DiffRemoved, "Third") ]
+        [ ("R2", DiffModified, "Second"), ("R3", DiffRemoved, "Third"), ("R4", DiffAdded, "Fourth") ]
       issues `shouldBe` []
-      let modified = deContent (entries !! 1)
+      let modified = deContent (entries !! 0)
       modified `shouldSatisfy` elem "- The system SHALL do two."
       modified `shouldSatisfy` elem "+ The system SHALL do two, better."
       modified `shouldSatisfy` elem "  #### Scenario: two"
-      deContent (entries !! 2) `shouldSatisfy` elem "The system SHALL do three."
+      deContent (entries !! 1) `shouldSatisfy` elem "The system SHALL do three."
 
     it "leaves main requirements the delta does not mention unchanged" $ do
       let delta = "## ADDED Requirements\n### Requirement: Fourth\nx\n#### Scenario: s\n- y\n"
-      fst (diffSpec delta (Just mainSpec)) `shouldSatisfy` all ((== DiffAdded) . deKind)
+      drEntries (diffSpec delta (Just mainSpec)) `shouldSatisfy` all ((== DiffAdded) . deKind)
+
+    it "matches requirement names exactly and reports case or spacing near-misses" $ do
+      let delta = unlines
+            [ "## MODIFIED Requirements", "### Requirement: second", "The system SHALL do two, better."
+            , "#### Scenario: two", "- x"
+            , "## REMOVED Requirements", "### Requirement: Third  requirement" ]
+          main' = mainSpec ++ "\n### Requirement: Third Requirement\nMore.\n\n#### Scenario: t\n- x\n"
+          DiffResult entries issues _ = diffSpec delta (Just main')
+      entries `shouldBe` []
+      issues `shouldSatisfy` any ("MODIFIED 'second' not found in the main spec, but 'Second' exists; fix the header to match it exactly" `isInfixOf`)
+      issues `shouldSatisfy` any ("REMOVED 'Third  requirement' not found, but 'Third Requirement' exists" `isInfixOf`)
+
+    it "reads the bullet form of REMOVED with any CommonMark marker" $ do
+      let delta = unlines
+            [ "## REMOVED Requirements", "- `### Requirement: Third`", "* `### Requirement: Second`"
+            , "+ ### Requirement: First" ]
+          DiffResult entries issues _ = diffSpec delta (Just mainSpec)
+      parseDeltaSpec delta `shouldSatisfy` ((== ["Third", "Second", "First"]) . dsRemoved)
+      map (\e -> (deId e, deKind e)) entries `shouldBe` [("R1", DiffRemoved), ("R2", DiffRemoved), ("R3", DiffRemoved)]
+      issues `shouldBe` []
+
+    it "flags a MODIFIED block that drops a scenario of the main requirement" $ do
+      let main' = unlines
+            [ "## Requirements", "### Requirement: Multi", "Text.", "#### Scenario: keep", "- a"
+            , "#### Scenario: lost", "- b", "#### Scenario: keep", "- c" ]
+          delta = unlines
+            [ "## MODIFIED Requirements", "### Requirement: Multi", "Text, new.", "#### Scenario: keep", "- a" ]
+          issues = drIssues (diffSpec delta (Just main'))
+      issues `shouldSatisfy` any ("MODIFIED 'Multi' drops scenario(s) of the main spec: 'lost', 'keep'" `isInfixOf`)
+      missingScenarios (head' (parseRequirements main')) (head' (dsModified (parseDeltaSpec delta)))
+        `shouldBe` ["lost", "keep"]
+
+    it "treats an ADDED or MODIFIED block identical to the main one as already synced" $ do
+      let delta = unlines
+            [ "## ADDED Requirements", "### Requirement: First", "The system SHALL do one.", "", "#### Scenario: one"
+            , "- **WHEN** a", "- **THEN** b"
+            , "## MODIFIED Requirements", "### Requirement: Third", "The system SHALL do three.", "", "#### Scenario: three"
+            , "- **WHEN** a", "- **THEN** b" ]
+          DiffResult entries issues warnings = diffSpec delta (Just mainSpec)
+      entries `shouldBe` []
+      issues `shouldBe` []
+      warnings `shouldSatisfy` any ("ADDED 'First' is already in the main spec (R1); already synced" `isInfixOf`)
+      warnings `shouldSatisfy` any ("MODIFIED 'Third' is identical to the main spec (R3)" `isInfixOf`)
 
     it "reports structural mismatches in the validation list" $ do
       let delta = unlines
             [ "## ADDED Requirements", "### Requirement: First", "dup of main", "#### Scenario: s", "- x"
             , "## MODIFIED Requirements", "### Requirement: Ghost", "no counterpart"
-            , "### Requirement: Third", "The system SHALL do three.", "", "#### Scenario: three", "- **WHEN** a", "- **THEN** b"
             , "## REMOVED Requirements", "### Requirement: Phantom", "gone"
             , "## Notes", "### Requirement: Stray", "outside" ]
-          issues = snd (diffSpec delta (Just mainSpec))
-      issues `shouldSatisfy` any ("ADDED requirement 'First' already exists in the main spec (R1)" `isInfixOf`)
-      issues `shouldSatisfy` any ("MODIFIED requirement 'Ghost' has no counterpart" `isInfixOf`)
+          DiffResult _ issues warnings = diffSpec delta (Just mainSpec)
+      issues `shouldSatisfy` any ("ADDED 'First' already exists in the main spec (R1); use MODIFIED" `isInfixOf`)
+      issues `shouldSatisfy` any ("MODIFIED 'Ghost' not found in the main spec" `isInfixOf`)
       issues `shouldSatisfy` any ("requirement 'Ghost' has no #### Scenario block" `isInfixOf`)
-      issues `shouldSatisfy` any ("MODIFIED requirement 'Third' is identical to the main spec (R3)" `isInfixOf`)
-      issues `shouldSatisfy` any ("REMOVED requirement 'Phantom' has no counterpart" `isInfixOf`)
       issues `shouldSatisfy` any ("requirement 'Stray' sits outside an ADDED/MODIFIED/REMOVED section (under 'Notes')" `isInfixOf`)
+      warnings `shouldSatisfy` any ("REMOVED 'Phantom' is not in the main spec; treated as already removed" `isInfixOf`)
+
+    it "reports section conflicts and duplicates" $ do
+      let delta = unlines
+            [ "## ADDED Requirements", "### Requirement: New", "x", "#### Scenario: s", "- x"
+            , "### Requirement: New", "x", "#### Scenario: s", "- x"
+            , "## MODIFIED Requirements", "### Requirement: Second", "y", "#### Scenario: two", "- x"
+            , "## REMOVED Requirements", "- `### Requirement: Second`" ]
+          issues = drIssues (diffSpec delta (Just mainSpec))
+      issues `shouldSatisfy` any ("ADDED lists 'New' more than once" `isInfixOf`)
+      issues `shouldSatisfy` any ("requirement 'Second' is in both MODIFIED and REMOVED" `isInfixOf`)
 
     it "treats a delta without operation sections as a full replacement and flags dropped requirements" $ do
       let delta = unlines
             [ "## Requirements", "### Requirement: First", "The system SHALL do one.", "", "#### Scenario: one"
             , "- **WHEN** a", "- **THEN** b" ]
-          (entries, issues) = diffSpec delta (Just mainSpec)
+          DiffResult entries issues _ = diffSpec delta (Just mainSpec)
       map (\e -> (deId e, deKind e)) entries `shouldBe` [("R2", DiffRemoved), ("R3", DiffRemoved)]
       issues `shouldSatisfy` any ("no ADDED/MODIFIED/REMOVED/RENAMED section" `isInfixOf`)
       issues `shouldSatisfy` any ("'Second' (R2) is missing from the delta without a REMOVED entry" `isInfixOf`)
 
-    it "applies RENAMED before MODIFIED" $ do
+    it "applies RENAMED before MODIFIED and reports the pair as one modification" $ do
       let delta = unlines
             [ "## RENAMED Requirements", "- FROM: `### Requirement: First`", "- TO: `### Requirement: Premier`"
             , "## MODIFIED Requirements", "### Requirement: Premier", "The system SHALL do one, renamed."
             , "", "#### Scenario: one", "- **WHEN** a", "- **THEN** b" ]
-          (entries, issues) = diffSpec delta (Just mainSpec)
-      map (\e -> (deId e, deKind e, deName e)) entries `shouldBe`
-        [("R1", DiffModified, "Premier"), ("R1", DiffModified, "Premier")]
+          DiffResult entries issues _ = diffSpec delta (Just mainSpec)
+      map (\e -> (deId e, deKind e, deName e)) entries `shouldBe` [("R1", DiffModified, "Premier")]
+      deContent (head' entries) `shouldSatisfy` elem "renamed from 'First'"
+      deContent (head' entries) `shouldSatisfy` elem "+ The system SHALL do one, renamed."
       issues `shouldBe` []
 
     it "treats a capability without main spec as all added, and MODIFIED there as a mismatch" $ do
       let delta = "## ADDED Requirements\n### Requirement: A\nx\n#### Scenario: s\n- y\n## MODIFIED Requirements\n### Requirement: B\nz\n#### Scenario: s\n- y\n"
-          (entries, issues) = diffSpec delta Nothing
-      map (\e -> (deId e, deKind e)) entries `shouldBe` [("R1", DiffAdded), ("R2", DiffModified)]
-      issues `shouldSatisfy` any ("MODIFIED requirement 'B' has no counterpart in the main spec (there is no main spec)" `isInfixOf`)
+          DiffResult entries issues _ = diffSpec delta Nothing
+      map (\e -> (deId e, deKind e)) entries `shouldBe` [("R1", DiffAdded)]
+      issues `shouldSatisfy` any ("only ADDED is allowed for a new capability" `isInfixOf`)
 
     it "produces an LCS line diff" $ do
       lineDiff ["a", "b", "c"] ["a", "x", "c"] `shouldBe` ["  a", "- b", "+ x", "  c"]
@@ -325,9 +401,8 @@ spec = do
       r <- diffSpecFiles "/nonexistent/delta.md" "/nonexistent/main.md"
       either id (const "") r `shouldSatisfy` ("spec file not found" `isInfixOf`)
 
-    it "diffs this change's delta specs as new capabilities without mismatch (integration)" $ do
-      Right dir <- resolveChangeDir "openspec/changes" "openspec-view"
-      Right reports <- diffChangeSpecs "openspec/specs" dir
+    it "diffs this change's delta specs without mismatch (integration)" $ whenActive $ do
+      Right reports <- diffChangeSpecs "openspec/specs" activeChange
       length reports `shouldBe` 4
       concatMap sdIssues reports `shouldBe` []
       all (not . null . sdEntries) reports `shouldBe` True
@@ -417,4 +492,14 @@ spec = do
     head' xs = case xs of
       (x : _) -> x
       [] -> error "empty"
-    isSuffixOf' suf s = reverse suf `isPrefixOf` reverse s
+
+-- | This change while it is active. Once `openspec archive` moves it (and
+-- syncs its specs into openspec/specs), the integration examples that read it
+-- are reported pending instead of failing.
+activeChange :: FilePath
+activeChange = "openspec/changes/openspec-view"
+
+whenActive :: Expectation -> Expectation
+whenActive act = do
+  active <- doesDirectoryExist activeChange
+  if active then act else pendingWith (activeChange ++ " is archived")

@@ -18,6 +18,7 @@ module Graphos.UseCase.OpenSpecView.Changes
   , sortChangeRows
   , listChanges
   , filterByStatus
+  , selectStatuses
   , renderChangeRows
   , changeRowsJSON
   , parseLastModified
@@ -26,7 +27,7 @@ module Graphos.UseCase.OpenSpecView.Changes
   ) where
 
 import Data.Aeson (Value, object, (.=))
-import Data.List (intercalate, sortBy)
+import Data.List (intercalate, nub, sortBy)
 import Data.Maybe (fromMaybe)
 import Data.Ord (Down(..), comparing)
 import Control.Monad (forM)
@@ -92,8 +93,12 @@ changeRowFromInfo dir ci = ChangeRow
       _          -> InProgress
 
 -- | Most recently modified first; ties broken by name, as @openspec list@ does.
+-- A change without any file (no @lastModified@) comes last.
 sortChangeRows :: [ChangeRow] -> [ChangeRow]
-sortChangeRows = sortBy (comparing (fmap Down . crLastModified) <> comparing crName)
+sortChangeRows = sortBy (comparing (recency . crLastModified) <> comparing crName)
+  where
+    recency :: Maybe String -> (Bool, Down String)
+    recency = maybe (True, Down "") (\t -> (False, Down t))
 
 -- | Read every change under @root@; with @withArchive@ also every change under
 -- @root/archive@, reported with status 'Archived'. A missing root is an error.
@@ -124,6 +129,14 @@ listChanges withArchive root = do
 filterByStatus :: [ChangeStatus] -> [ChangeRow] -> [ChangeRow]
 filterByStatus [] = id
 filterByStatus sts = filter ((`elem` sts) . crStatus)
+
+-- | The statuses to keep and whether to read the archive, from the
+-- @--status@ filter and the @--archived@ switch. @--archived@ is additive: it
+-- adds the archived changes to whatever the filter keeps.
+selectStatuses :: [ChangeStatus] -> Bool -> ([ChangeStatus], Bool)
+selectStatuses statuses withArchive =
+  ( if withArchive && not (null statuses) then nub (statuses ++ [Archived]) else statuses
+  , withArchive || Archived `elem` statuses )
 
 -- | The latest modification time of any file under a directory (recursive),
 -- formatted by 'formatLastModified'; Nothing for a directory without files.

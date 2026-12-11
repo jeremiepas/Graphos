@@ -37,7 +37,7 @@ import Graphos.UseCase.Cluster (joinCommunitiesToNodes)
 import Graphos.Domain.Community.Bunch (BunchConfig(..), defaultBunchConfig)
 import Graphos.Infrastructure.FileSystem.AtomicWrite (writeFileAtomic)
 import Graphos.UseCase.OpenSpecView.Changes
-  (ChangeStatus(..), listChanges, filterByStatus, renderChangeRows, changeRowsJSON)
+  (listChanges, filterByStatus, selectStatuses, renderChangeRows, changeRowsJSON)
 import Graphos.UseCase.OpenSpecView.Artifacts (readArtifactView, renderArtifactView, resolveChangeDir)
 import Graphos.UseCase.OpenSpecView.SpecDiff
   (SpecDiffReport(..), diffSpecFiles, diffChangeSpecs, renderSpecDiffReports)
@@ -1187,11 +1187,12 @@ main = do
       let viewFail msg = hPutStrLn stderr ("view: " ++ msg) >> exitWith (ExitFailure 1)
       case sub of
         ViewChanges root statuses withArchive asJson -> do
-          listed <- listChanges (withArchive || Archived `elem` statuses) root
+          let (keep, readArchive) = selectStatuses statuses withArchive
+          listed <- listChanges readArchive root
           case listed of
             Left err -> viewFail err
             Right rows -> do
-              let kept = filterByStatus statuses rows
+              let kept = filterByStatus keep rows
               if asJson
                 then BL.putStr (encode (changeRowsJSON kept)) >> putStrLn ""
                 else putStr (renderChangeRows kept)

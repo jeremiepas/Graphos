@@ -232,19 +232,22 @@ on every call. Every subcommand takes `--root ROOT` (default
   change: name, status (`in-progress`, `complete`, `archived`, `no-tasks`),
   completed/total tasks and `lastModified`, most recent first (ties by name).
   `--status` is repeatable; `--archived` (or `--status archived`) adds the
-  changes under `archive/`. `--json` prints the `changes` array of
+  changes under `archive/`, on top of any `--status` filter. A change with no
+  file sorts last. `--json` prints the `changes` array of
   `openspec list --json`.
 - `graphos view artifacts CHANGE [--depth summary|full|sections]` — the
   proposal, specs, design and tasks of one change, each `done`, `pending` or
-  `not-applicable`. `CHANGE` is a directory or a name looked up under `ROOT`,
-  then `ROOT/archive/` (with or without its `YYYY-MM-DD-` prefix). `summary`
+  `not-applicable`. `CHANGE` is a path when it contains a `/` (`./docs`),
+  otherwise a change name looked up under `ROOT`, then `ROOT/archive/` (with
+  or without its `YYYY-MM-DD-` prefix). `summary`
   prints status and title, `full` (default) the whole files, `sections` the
   content grouped by `##` section.
 - `graphos view diff DELTA MAIN` or `graphos view diff --change CHANGE
   [--specs-root openspec/specs]` — added, modified (line diff) and removed
   requirements with their ids (`R3`: position in the main spec), then a
-  `Validation` section listing structural mismatches. `--strict` exits 1 when
-  there is one.
+  `Validation` section: `!` lines are mismatches `openspec archive` would
+  refuse, `~` lines are no-ops it accepts (already synced). `--strict` exits 1
+  on a `!` line.
 - `graphos view dashboard [--stale-days N]` — counts by status, delta specs,
   tasks and artifact completeness, a per-change table (tasks, artifacts,
   `lastModified`) and the risks (default staleness: 30 days).
@@ -271,9 +274,14 @@ state file; follow them when writing a change.
   `## MODIFIED Requirements`, `## REMOVED Requirements` or
   `## RENAMED Requirements` (`- FROM: ...` / `- TO: ...` pairs), each as
   `### Requirement: <name>` with at least one `#### Scenario:` (REMOVED
-  excepted). A MODIFIED requirement repeats the whole requirement under the
-  main spec's name. A delta without these sections is diffed as a full
-  replacement and every main requirement it lacks is reported as dropped.
+  excepted). REMOVED also takes bullets (``- `### Requirement: X` ``, with
+  `-`, `*` or `+`). Names match the main spec exactly (trimmed); one that
+  differs only in case or spacing is reported as a near-miss. A MODIFIED
+  requirement repeats the whole requirement under the main spec's name,
+  every scenario included: dropping one is reported. Operations apply in the
+  order RENAMED, REMOVED, MODIFIED, ADDED, as in OpenSpec 1.13.0. A delta
+  without these sections is diffed as a full replacement and every main
+  requirement it lacks is reported as dropped.
 - **Risks.** The dashboard flags a change that has tasks but no proposal,
   design or spec; artifacts but no task; a pending artifact; no file
   modified for `--stale-days` days; or under 10% of its tasks done while in

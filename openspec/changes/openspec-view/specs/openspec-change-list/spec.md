@@ -11,7 +11,7 @@ The change list SHALL display the following fields for each change:
 - `totalTasks` — total number of tasks defined
 - `lastModified` — ISO 8601 timestamp of last modification
 
-Task counts SHALL come from the `- [ ]` / `- [x]` checkboxes of `tasks.md`; a change with no checkbox is `no-tasks`, a change with every checkbox checked is `complete`, any other is `in-progress`. A change under `openspec/changes/archive/` is `archived`; archived changes SHALL be listed only on request (`--archived`, or a status filter naming `archived`). `lastModified` SHALL be the latest modification time of any file of the change, in UTC with milliseconds, as `openspec list --json` prints it. The listing SHALL be available as JSON in the shape of `openspec list --json` (`{"changes":[{name, completedTasks, totalTasks, lastModified, status}]}`).
+Task counts SHALL come from the `- [ ]` / `- [x]` checkboxes of `tasks.md`; a change with no checkbox is `no-tasks`, a change with every checkbox checked is `complete`, any other is `in-progress`. A change under `openspec/changes/archive/` is `archived`; archived changes SHALL be listed only on request (`--archived`, which adds them to any status filter, or a status filter naming `archived`). `lastModified` SHALL be the latest modification time of any file of the change, in UTC with milliseconds, as `openspec list --json` prints it. The listing SHALL be available as JSON in the shape of `openspec list --json` (`{"changes":[{name, completedTasks, totalTasks, lastModified, status}]}`).
 
 #### Scenario: All changes listed with required fields
 WHEN a user requests the change list
@@ -23,7 +23,7 @@ THEN its `changes` array SHALL equal the `changes` array of `openspec list --jso
 
 ### Requirement: Change listing SHALL be sorted by recency
 
-The change list SHALL be sorted by `lastModified` in descending order (most recent first), ties broken by name in ascending order.
+The change list SHALL be sorted by `lastModified` in descending order (most recent first), ties broken by name in ascending order; a change without `lastModified` (no file) comes last.
 
 #### Scenario: Sorted output
 WHEN a change list is generated

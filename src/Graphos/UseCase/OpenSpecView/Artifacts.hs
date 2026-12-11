@@ -236,16 +236,18 @@ renderArtifactView depth v =
         [] -> ["(empty)"]
         ss -> intercalate [""] [("-- " ++ name ++ " --") : body | (name, body) <- ss]
 
--- | Resolve a change argument: an existing directory is used as is; a bare
--- name is looked up as @root/<name>@, then as @root/archive/<name>@ or
--- @root/archive/<date>-<name>@ (the latest one).
+-- | Resolve a change argument. An argument containing a @/@ is a path and
+-- must be an existing directory. A bare name is looked up only as a change:
+-- @root/<name>@, then @root/archive/<name>@ or @root/archive/<date>-<name>@
+-- (the latest one); a same-named directory in the current folder is never
+-- taken for it (use @./name@ for that).
 resolveChangeDir :: FilePath -> String -> IO (Either String FilePath)
-resolveChangeDir root arg = do
-  isDir <- doesDirectoryExist arg
-  if isDir then pure (Right arg) else
-    if null arg || '/' `elem` arg || arg `elem` [".", ".."]
-      then pure (Left ("change directory not found: " ++ arg))
-      else do
+resolveChangeDir root arg
+  | '/' `elem` arg = do
+      isDir <- doesDirectoryExist arg
+      pure (if isDir then Right arg else Left ("change directory not found: " ++ arg))
+  | null arg || arg `elem` [".", ".."] = pure (Left ("not a change name: " ++ show arg))
+  | otherwise = do
         active <- doesDirectoryExist (root </> arg)
         if active then pure (Right (root </> arg)) else do
           let archive = root </> "archive"
