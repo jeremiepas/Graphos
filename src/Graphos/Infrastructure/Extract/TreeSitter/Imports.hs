@@ -44,8 +44,12 @@ module Graphos.Infrastructure.Extract.TreeSitter.Imports
   , ResolvedImport(..)
   , resolveImportSites
   , resolvePythonSites
-  , discoverPythonRoots
+  , discoverPythonContext
+  , pythonContext
   , pythonRootsFor
+  , pythonStdlib
+  , saveImportContext
+  , loadImportContext
   , pythonImportCounts
     -- * Edges (pure)
   , importEdgesFor
@@ -60,7 +64,8 @@ module Graphos.Infrastructure.Extract.TreeSitter.Imports
 
 import Control.Exception (SomeException, try)
 import Control.Monad (filterM, guard)
-import Data.Aeson (Value(..), object, (.=))
+import Data.Aeson (Value(..), decode, encode, object, (.=))
+import qualified Data.ByteString.Lazy as BL
 import qualified Data.Aeson.KeyMap as KM
 import Data.Char (isAlphaNum, isSpace, isAlpha)
 import Data.List (isPrefixOf, isSuffixOf, nub, partition, sort, sortOn)
@@ -72,14 +77,14 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
 import Data.Text.Short (fromText, toText)
-import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, listDirectory)
 import System.FilePath (dropTrailingPathSeparator, splitDirectories, takeBaseName, takeDirectory, takeExtension, takeFileName, (</>), (<.>))
 
 import Graphos.Domain.Types
   ( Node(..), Edge(..), Extraction(..), NodeId, FileType(..), Relation(..)
   , Confidence(..), EdgeId(..), bitNodeKind, bitNodeExtra, setFieldPresent
   )
-import Graphos.Domain.Extraction (ImportContext(..))
+import Graphos.Domain.Extraction (ImportContext(..), RootNames(..))
 import Graphos.Domain.Config (Granularity(..))
 import Graphos.Infrastructure.Extract.TreeSitter.Core (TSNodeInfo(..), childByField)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId, tsNodesToExtraction)
@@ -513,12 +518,41 @@ isPythonFile f = takeExtension f `elem` [".py", ".pyw"]
 hasProjectFile :: FilePath -> IO Bool
 hasProjectFile d = or <$> mapM (doesFileExist . (d </>)) pythonProjectFiles
 
--- | Discover the Python source roots of a corpus, once per build
--- (python-import-resolution D2, "Python source roots"):
+-- | Top-level names of the Python standard library (CPython 3.13
+-- @sys.stdlib_module_names@, public names, plus the modules removed since
+-- 3.11 that older code still imports). An absolute import of one of them is
+-- the standard library, whatever a root of the corpus holds: an installed
+-- root comes after the standard library on @sys.path@. Only the directory of
+-- a script, which comes first, can shadow it.
+pythonStdlib :: Set.Set Text
+pythonStdlib = Set.fromList $ T.words
+  "abc aifc antigravity argparse array ast asynchat asyncio asyncore atexit audioop \
+  \base64 bdb binascii bisect builtins bz2 cProfile calendar cgi cgitb chunk cmath cmd \
+  \code codecs codeop collections colorsys compileall concurrent configparser contextlib \
+  \contextvars copy copyreg crypt csv ctypes curses dataclasses datetime dbm decimal \
+  \difflib dis distutils doctest email encodings ensurepip enum errno faulthandler fcntl \
+  \filecmp fileinput fnmatch fractions ftplib functools gc genericpath getopt getpass \
+  \gettext glob graphlib grp gzip hashlib heapq hmac html http idlelib imaplib imghdr imp \
+  \importlib inspect io ipaddress itertools json keyword lib2to3 linecache locale logging \
+  \lzma mailbox mailcap marshal math mimetypes mmap modulefinder msilib msvcrt \
+  \multiprocessing netrc nis nntplib nt ntpath nturl2path numbers opcode operator optparse \
+  \os ossaudiodev pathlib pdb pickle pickletools pipes pkgutil platform plistlib poplib \
+  \posix posixpath pprint profile pstats pty pwd py_compile pyclbr pydoc pydoc_data \
+  \pyexpat queue quopri random re readline reprlib resource rlcompleter runpy sched \
+  \secrets select selectors shelve shlex shutil signal site smtpd smtplib sndhdr socket \
+  \socketserver spwd sqlite3 sre_compile sre_constants sre_parse ssl stat statistics \
+  \string stringprep struct subprocess sunau symtable sys sysconfig syslog tabnanny \
+  \tarfile telnetlib tempfile termios textwrap this threading time timeit tkinter token \
+  \tokenize tomllib trace traceback tracemalloc tty turtle turtledemo types typing \
+  \unicodedata unittest urllib uu uuid venv warnings wave weakref webbrowser winreg \
+  \winsound wsgiref xdrlib xml xmlrpc zipapp zipfile zipimport zlib zoneinfo"
+
+-- | Discover the Python import context of a corpus, once per build
+-- (python-import-resolution D2, "Python source roots"). The roots are:
 --
---   1. every directory between @corpusRoot@ and a Python file of @files@
---      that holds a @pyproject.toml@, a @setup.py@ or a @setup.cfg@, and its
---      @src@ child when that exists;
+--   1. every directory, within one of the @bounds@ and on the way to a
+--      Python file of @files@, that holds a @pyproject.toml@, a @setup.py@ or
+--      a @setup.cfg@, and its @src@ child when that exists;
 --   2. for every Python file, the parent of the topmost directory of its
 --      unbroken chain of directories holding an @__init__.py@ (read from
 --      @files@), unless that parent is a namespace package of a root of the
@@ -528,22 +562,49 @@ hasProjectFile d = or <$> mapM (doesFileExist . (d </>)) pythonProjectFiles
 --      their full dotted name, and as a root of its own it would answer an
 --      absolute @import types@ with @langgraph/types.py@.
 --
--- The result is in the path form of @files@, sorted and without duplicates.
-discoverPythonRoots :: FilePath -> [FilePath] -> IO [FilePath]
-discoverPythonRoots corpusRoot files = do
+-- @bounds@ and @files@ must have the same path form; the result has it too.
+discoverPythonContext :: [FilePath] -> [FilePath] -> IO ImportContext
+discoverPythonContext bounds files = do
   let pyFiles = filter isPythonFile files
-      bound = dropTrailingPathSeparator corpusRoot
-      within d = d == bound || isUnder bound d
-      dirs = Set.toList (Set.fromList
-               [ d | f <- pyFiles, d <- ancestors (takeDirectory f), within d ])
       initDirs = Set.fromList [ takeDirectory f | f <- pyFiles, takeFileName f == "__init__.py" ]
-  rootsFrom dirs (`Set.member` initDirs) (map takeDirectory pyFiles)
+      dirs = Set.toList (Set.fromList
+               [ d | f <- pyFiles, d <- ancestors (takeDirectory f), withinBounds bounds d ])
+  roots <- rootsFrom dirs (`Set.member` initDirs) (map takeDirectory pyFiles)
+  pure (pythonContext bounds False roots files)
 
--- | The roots of one file when no corpus context was given: its ancestors
--- stand for the corpus, and @__init__.py@ files are looked up on disk.
-fileLocalPythonRoots :: FilePath -> IO [FilePath]
-fileLocalPythonRoots file = do
-  let dirs = ancestors (takeDirectory file)
+-- | The context for known roots: the top-level names of every root and of
+-- every script directory (see 'pythonRootsFor'), read off @files@.
+pythonContext :: [FilePath] -> Bool -> [FilePath] -> [FilePath] -> ImportContext
+pythonContext bounds configured roots files =
+  ImportContext roots configured names (map dropTrailingPathSeparator bounds)
+  where
+    pyFiles = filter isPythonFile files
+    initDirs = Set.fromList [ takeDirectory f | f <- pyFiles, takeFileName f == "__init__.py" ]
+    scriptDirs = [ d | f <- pyFiles, let d = takeDirectory f
+                     , not (Set.member d initDirs), not (any (`reaches` d) roots) ]
+    keyDirs = Set.fromList (roots ++ scriptDirs)
+    names = Map.fromListWith merge
+      [ (d, entry)
+      | f <- pyFiles, d <- ancestors (takeDirectory f), Set.member d keyDirs
+      , Just entry <- [nameUnder d f] ]
+    merge (RootNames a b) (RootNames c e) = RootNames (Set.union a c) (Set.union b e)
+    nameUnder d f = case splitDirectories (relativeTo d f) of
+      [m] | isPythonFile m, validDotted (T.pack (takeBaseName m)) ->
+              Just (RootNames (Set.singleton (T.pack (takeBaseName m))) Set.empty)
+      (p : _ : _) | validDotted (T.pack p) -> Just (RootNames Set.empty (Set.singleton (T.pack p)))
+      _ -> Nothing
+
+-- | @d@ is one of the @bounds@ or lies below one. No bound: anywhere.
+withinBounds :: [FilePath] -> FilePath -> Bool
+withinBounds [] _ = True
+withinBounds bounds d = any (\b -> d == b || isUnder b d) (map dropTrailingPathSeparator bounds)
+
+-- | The roots of one file when the context names none: its ancestors within
+-- the bounds of the context stand for the corpus, and @__init__.py@ files
+-- are looked up on disk.
+fileLocalPythonRoots :: [FilePath] -> FilePath -> IO [FilePath]
+fileLocalPythonRoots bounds file = do
+  let dirs = filter (withinBounds bounds) (ancestors (takeDirectory file))
   initDirs <- Set.fromList <$> filterM (\d -> doesFileExist (d </> "__init__.py")) dirs
   rootsFrom dirs (`Set.member` initDirs) [takeDirectory file]
 
@@ -565,6 +626,15 @@ rootsFrom dirs isInitDir fileDirs = do
               in if p /= d && isInitDir p then climb p else d
     namespaceOf p r = isUnder p r && reaches p r
 
+-- | One root as an importing file sees it: whether it belongs to the file's
+-- own project (an ancestor of the file, a configured root, or the file's
+-- script directory), and the names it offers.
+data PyRoot = PyRoot
+  { prDir   :: !FilePath
+  , prOwn   :: !Bool
+  , prNames :: !RootNames
+  }
+
 -- | The ordered roots one importing file tries: the configured roots in the
 -- order written; otherwise the discovered roots nearest first (ancestors of
 -- the file, deeper first, then the rest in ascending path order). An empty,
@@ -577,19 +647,39 @@ rootsFrom dirs isInitDir fileDirs = do
 -- @import helper@ next to @helper.py@ resolves in a directory of loose
 -- scripts with no project file.
 pythonRootsFor :: ImportContext -> FilePath -> IO [FilePath]
-pythonRootsFor ctx file
-  | icPythonRootsConfigured ctx = pure (icPythonRoots ctx)
+pythonRootsFor ctx file = map prDir <$> pyRootsFor ctx file
+
+pyRootsFor :: ImportContext -> FilePath -> IO [PyRoot]
+pyRootsFor ctx file
+  | icPythonRootsConfigured ctx = mapM (\r -> PyRoot r True <$> namesOf r) (icPythonRoots ctx)
   | otherwise = do
-      discovered <- if null (icPythonRoots ctx) then fileLocalPythonRoots file
-                                                 else pure (icPythonRoots ctx)
+      discovered <- if null (icPythonRoots ctx)
+                      then fileLocalPythonRoots (icCorpusBounds ctx) file
+                      else pure (icPythonRoots ctx)
       hasInit <- doesFileExist (dir </> "__init__.py")
       let isPackageDir = hasInit || any (`reaches` dir) discovered
-      pure (nub ([ dir | not isPackageDir ] ++ nearestFirst discovered))
+          (anc, rest) = partition (`isUnder` file) discovered
+          ordered = [ (r, True) | not isPackageDir, let r = dir ]
+                 ++ [ (r, True) | r <- sortOn (Down . length) anc ]
+                 ++ [ (r, False) | r <- sort rest, r /= dir ]
+      mapM (\(r, own) -> PyRoot r own <$> namesOf r) ordered
   where
     dir = takeDirectory file
-    nearestFirst rs =
-      let (anc, rest) = partition (`isUnder` file) rs
-      in sortOn (Down . length) anc ++ sort rest
+    namesOf r = maybe (namesOnDisk r) pure (Map.lookup r (icPythonNames ctx))
+
+-- | Top-level names of a directory the context does not know (the fallback
+-- with no corpus context): its @.py@ files, and its subdirectories that hold
+-- an @__init__.py@ or a @.py@ file.
+namesOnDisk :: FilePath -> IO RootNames
+namesOnDisk d = do
+  entries <- either (const []) id <$> (try (listDirectory d) :: IO (Either SomeException [FilePath]))
+  pkgs <- filterM isPkg [ e | e <- entries, takeExtension e == "" ]
+  pure (RootNames (Set.fromList [ T.pack (takeBaseName e) | e <- entries, takeExtension e == ".py" ])
+                  (Set.fromList (map T.pack pkgs)))
+  where
+    isPkg e = do
+      sub <- either (const []) id <$> (try (listDirectory (d </> e)) :: IO (Either SomeException [FilePath]))
+      pure (any (\x -> takeExtension x == ".py") sub)
 
 -- | The directory @d@ is the root @r@, or a package path below it: every
 -- directory between them is named like a Python identifier.
@@ -610,35 +700,40 @@ relativeTo dir p = drop (length dir + (if "/" `isSuffixOf` dir then 0 else 1)) p
 -- external module, or none when it is unresolved (python-import-resolution
 -- D6: counted, nothing created).
 --
+-- * A top-level name of the standard library is @external:<name>@, unless
+--   the file's script directory holds it.
 -- * Absolute @import a.b.c@ / @from a.b.c import *@: the file of the longest
 --   prefix of @a.b.c@ some root holds (@__init__.py@ of a package first, as
---   the import system does), every root tried in order.
+--   the import system does), the roots tried in order. A root of the file's
+--   own project offers its modules and packages; another root offers its
+--   packages only (a namespace package shared between distributions, a
+--   package of a sibling distribution), never a lone module such as
+--   @b/logging.py@ or @b/utils.py@, which belongs to that other project.
 -- * Absolute @from a.b import c@: per name, the submodule @a.b.c@ when one
 --   exists (D3), else the file of @a.b@ as above.
 -- * Relative (@from ..m import n@): one dot is the directory of the file,
 --   each further dot one directory up; that directory must lie below a root,
 --   then @m@ and the names resolve below it as for an absolute import.
--- * Nothing found: @external:<first name>@ when no root holds the first name
---   (no file and no directory of that name); unresolved otherwise.
+-- * Nothing found: @external:<first name>@ when no root offers the first
+--   name; unresolved otherwise.
 --
--- Each root's top-level entries are listed once per file, so a name no root
--- holds (the standard library, third-party packages: most imports) is
--- classified without probing the file system root by root.
+-- Which names a root offers comes from the context (the corpus' Python
+-- files, computed once per build), so a data directory named like a module
+-- offers nothing. The target file itself is then checked on disk.
 resolvePythonSites :: ImportContext -> FilePath -> [ImportSite] -> IO [(ImportSite, [ImportTarget])]
 resolvePythonSites _ _ [] = pure []
 resolvePythonSites ctx file sites = do
-  roots <- pythonRootsFor ctx file
-  tops <- mapM (\r -> (,) r <$> topLevelNames r) roots
-  let rootsHolding first = [ r | (r, names) <- tops, Set.member first names ]
-  mapM (\s -> (,) s . nub . filter (/= TargetFiles [file]) <$> resolvePythonSite rootsHolding roots file s) sites
-
--- | Names a root offers at its top: its entries, with @.py@ dropped from
--- module files. Unreadable roots offer nothing.
-topLevelNames :: FilePath -> IO (Set.Set Text)
-topLevelNames r = do
-  entries <- try (listDirectory r) :: IO (Either SomeException [FilePath])
-  pure $ Set.fromList
-    [ T.pack (if takeExtension e == ".py" then takeBaseName e else e) | e <- either (const []) id entries ]
+  roots <- pyRootsFor ctx file
+  let offers first r = Set.member first (rnPackages (prNames r))
+                       || (prOwn r && Set.member first (rnModules (prNames r)))
+      scriptHolds first = case [ r | r <- roots, prDir r == takeDirectory file, prOwn r ] of
+        (r : _) -> offers first r
+        []      -> False
+      rootsHolding first
+        | Set.member first pythonStdlib && not (scriptHolds first) = []
+        | otherwise = [ prDir r | r <- roots, offers first r ]
+  mapM (\s -> (,) s . nub . filter (/= TargetFiles [file])
+                <$> resolvePythonSite rootsHolding (map prDir roots) file s) sites
 
 resolvePythonSite :: (Text -> [FilePath]) -> [FilePath] -> FilePath -> ImportSite -> IO [ImportTarget]
 resolvePythonSite rootsHolding roots file site
@@ -658,11 +753,9 @@ resolvePythonSite rootsHolding roots file site
           else do
             modFile <- longestPrefixFile candidates segs
             mapM (\n -> maybe modFile Just <$> moduleFile candidates (segs ++ [n])) names
-        case catMaybes found of
-          [] -> do
-            held <- anyM (\r -> doesDirectoryExist (r </> T.unpack first)) candidates
-            pure [ TargetExternal first | not held ]
-          _ -> pure (files found)
+        pure $ case catMaybes found of
+          [] -> [ TargetExternal first | null candidates ]
+          _  -> files found
 
     relative = do
       let baseDir = iterate takeDirectory (takeDirectory file) !! (siteLevel site - 1)
@@ -692,9 +785,22 @@ firstJustM :: [IO (Maybe a)] -> IO (Maybe a)
 firstJustM [] = pure Nothing
 firstJustM (m : ms) = m >>= maybe (firstJustM ms) (pure . Just)
 
-anyM :: (a -> IO Bool) -> [a] -> IO Bool
-anyM _ [] = pure False
-anyM p (x : xs) = p x >>= \b -> if b then pure True else anyM p xs
+-- | Save the import context of a full build next to its extraction cache, so
+-- watch mode resolves changed files against the same roots.
+saveImportContext :: FilePath -> ImportContext -> IO ()
+saveImportContext outDir ctx = do
+  r <- try (do createDirectoryIfMissing True (outDir </> "cache")
+               BL.writeFile (importContextFile outDir) (encode ctx)) :: IO (Either SomeException ())
+  either (const (pure ())) pure r
+
+-- | The import context the last full build saved, if any.
+loadImportContext :: FilePath -> IO (Maybe ImportContext)
+loadImportContext outDir = do
+  r <- try (BL.readFile (importContextFile outDir)) :: IO (Either SomeException BL.ByteString)
+  pure (either (const Nothing) decode r)
+
+importContextFile :: FilePath -> FilePath
+importContextFile outDir = outDir </> "cache" </> "python-import-context.json"
 
 -- Rust ────────────────────────────────────────────
 

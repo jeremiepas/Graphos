@@ -178,6 +178,25 @@ per first name (`external:<name>`), shared by every importing file, as for the o
 absolute import whose first name a root holds but whose dotted name no root holds, not even by a
 prefix, SHALL be counted as unresolved and SHALL create nothing.
 
+A root holds a first name when a Python file of the corpus lies below it under that name: a module
+file `<name>.py` or a package directory `<name>/`; a directory with no Python file holds nothing. A
+root of the importing file's own project (an ancestor of the file, a configured root, or the
+directory of a script) offers its module files and its packages; any other root offers its
+packages only. A first name of the Python standard library SHALL resolve to `external:<name>`
+whatever a root holds, unless the directory of the importing script holds it.
+
+#### Scenario: A sibling project's module
+
+- **WHEN** `a/pyproject.toml` and `b/pyproject.toml` exist, `a/app/x.py` contains `import logging`
+  and `import utils`, and `b/logging.py` and `b/utils.py` exist
+- **THEN** the targets are `external:logging` and `external:utils`, and no edge goes to `b/`
+
+#### Scenario: A data directory named like a module
+
+- **WHEN** a root holds the directories `json/` and `html/` with no Python file, and a file of the
+  corpus contains `import json` and `import html`
+- **THEN** the targets are `external:json` and `external:html`, and nothing is counted as unresolved
+
 #### Scenario: A standard library module and a package
 
 - **WHEN** twelve files contain `import os.path` and five contain `from pydantic.fields import Field`

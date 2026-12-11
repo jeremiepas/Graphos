@@ -86,7 +86,21 @@ Each `imports` edge carries `sites` (how many import statements reach that
 target) and `deferred` (true when every one of them is in a function body or
 under `if TYPE_CHECKING:`). `resolve: { ".py": { kind: package, roots } }`
 replaces discovery with the roots listed, relative to the input directory, in
-that order. A change of roots re-extracts the Python files on the next build.
+that order. A change of roots or of their top-level packages re-extracts the
+Python files on the next build.
+
+A root offers the names of the Python files below it: a directory with no
+Python file (`json/` holding data) offers nothing. The importing file's own
+project offers its modules and packages; another project offers only its
+packages, so `b/utils.py` never answers `import utils` from `a/`. A
+standard-library name (`logging`, `json`, `html`, …) is always
+`external:<name>`, unless the directory of the importing script holds it.
+
+Two limits, shared with Go, Rust and Ruby: the target file is found on disk,
+so a module below an ignored directory can still be a target; and a cached
+importer keeps its edges when a module deeper in a package appears or
+disappears, until the importer itself changes. Watch mode resolves changed
+files against the roots the last full build saved.
 
 ## Non-code
 

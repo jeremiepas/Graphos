@@ -119,6 +119,19 @@ served from the cache still counts in the build statistics.
 
 ## Risks / Trade-offs
 
+- **Targets are checked on disk, not against the corpus.** Which top-level names a root offers is
+  read from the corpus' Python files, but the target file of a dotted name is found with a
+  file-existence test. A module below an ignored directory (`third_party/` in `.graphosignore`) can
+  therefore still be the target of an edge; the build keeps the placeholder node for it. Go, Rust
+  and Ruby resolve the same way.
+- **Cached importers go stale when their targets move.** The cache key of a Python file names the
+  roots and their top-level names, so a new or removed root or top-level package re-extracts every
+  Python file; a module added or removed deeper in a package does not, and the cached edges of its
+  importers stay as they were until those importers change. Go, Rust and Ruby have the same
+  property.
+- **Watch mode** resolves changed files against the context the last full build saved
+  (`cache/python-import-context.json`), so it gives the same edges as a full build; with no saved
+  context it discovers the roots of the changed files within the corpus.
 - **A cached extraction can outlive the file it points to.** The edges of `a.py` are cached under
   the content of `a.py`; when `b.py` is deleted, the cached edge to it remains until `a.py` changes.
   The five existing languages have the same property, and the build drops edges whose target is not

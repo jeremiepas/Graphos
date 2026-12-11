@@ -46,6 +46,7 @@ import qualified Data.Text as T
 import Data.Text (Text)
 import Data.Map (Map)
 import Data.Text.Short (fromText, toText)
+import Data.Maybe (fromMaybe)
 import System.Directory (canonicalizePath, doesFileExist)
 import System.FilePath (takeExtension, takeFileName, (</>))
 import Data.Char (toLower)
@@ -55,7 +56,7 @@ import System.Posix.Files (getFileStatus, fileSize, modificationTime)
 import Graphos.Domain.Config (PdfExtractionMode(..), ResolveConfig(..))
 import Graphos.Domain.Types (PipelineConfig(..), Extraction(..), ExtractionError(..), emptyExtraction, extractionFromLists, Detection(..), FileCategory(..), FileClass(..), isSourceClass, ExtractorMode(..), ExtractorConfig(..), ecMode, GraphosConfig(..), gcExtractors, gcGranularity, gcVision, gcPdfExtraction, gcResolve, Granularity(..), VisionConfig(..)  , NodeId, Node(..), Edge(..), EdgeId(..), FileType(..)  , bitNodeKind, bitNodeExtra, bitNodeSource, relationToText, setFieldPresent)
 import Graphos.Domain.Graph (mergeExtractions)
-import Graphos.Domain.Extraction (CommandOutcome(..), ImportContext(..), emptyImportContext)
+import Graphos.Domain.Extraction (CommandOutcome(..), ImportContext(..))
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..), AnnotatedPattern)
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..), CommandGate(..))
@@ -66,7 +67,7 @@ import Graphos.Infrastructure.Extract.Resolve
   ( resolveExtraction, resolveOverrideWarnings, resolveTotal
   , ResolveStats(..), absAgainst )
 import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile)
-import Graphos.Infrastructure.Extract.TreeSitter.Imports (pythonImportCounts)
+import Graphos.Infrastructure.Extract.TreeSitter.Imports (pythonImportCounts, saveImportContext, loadImportContext)
 import Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar
   ( QueryKind(..), queryKindFile, resolveRuntimePath )
 import Graphos.UseCase.Extract.Haskell (haskellDeclsVersion)
@@ -127,6 +128,7 @@ extractAll appEnv config detection mProvenance = do
   -- cache key names the roots its edges were resolved against.
   importCtx <- epImportContext ep config codeFiles
   logImportContext lp importCtx
+  saveImportContext (cfgOutputDir config) importCtx
   let cacheFp = importAwareFingerprint importCtx fingerprint
   let consultCache :: [FilePath] -> IO (Maybe ([(FilePath, Extraction)], [FilePath]))
       consultCache files
@@ -940,14 +942,14 @@ pythonImportsVersion = "1"
 -- | 'fileCacheFingerprint' plus, for a Python file, the resolver version and
 -- the source roots its @imports@ edges were resolved against: the same bytes
 -- resolve differently under other roots, so a change of roots (a new
--- @pyproject.toml@, a @resolve@ entry) re-extracts the Python files, and only
+-- @pyproject.toml@, a @resolve@ entry, a new top-level package) re-extracts the Python files, and only
 -- them (python-import-resolution D7). Other files keep their key unchanged.
 importAwareFingerprint :: ImportContext -> Text -> FilePath -> Text
 importAwareFingerprint ctx configFp fp
   | takeExtension fp `elem` [".py", ".pyw"] =
       fileCacheFingerprint configFp fp
         <> ";pythonImports=" <> T.pack pythonImportsVersion
-        <> ";pythonRoots=" <> T.pack (show (icPythonRootsConfigured ctx, icPythonRoots ctx))
+        <> ";pythonRoots=" <> T.pack (show (icPythonRootsConfigured ctx, icPythonRoots ctx, icPythonNames ctx))
   | otherwise = fileCacheFingerprint configFp fp
 
 -- | Name the Python source roots of the build, so a wrong one is visible in
@@ -1009,11 +1011,14 @@ extractChangedFiles appEnv config changedFiles = do
 
   absRoot <- canonicalizePath (cfgInputPath config)
   fingerprint <- extractionConfigFingerprint config
-  -- The changed files are not the corpus, so no Python root is discovered
-  -- from them: configured roots apply, otherwise each Python file falls back
-  -- to the roots of its own ancestors. Their cache keys say so, so a later
-  -- full build never reuses these entries.
-  importCtx <- epImportContext ep config []
+  -- The changed files are not the corpus: configured roots apply, else the
+  -- context the last full build saved, else roots discovered from the
+  -- changed files alone, within the corpus.
+  changedCtx <- epImportContext ep config changedFiles
+  savedCtx <- loadImportContext (cfgOutputDir config)
+  let importCtx
+        | icPythonRootsConfigured changedCtx = changedCtx
+        | otherwise = fromMaybe changedCtx savedCtx
   let cacheFp = importAwareFingerprint importCtx fingerprint
   let (tsFiles, lspFiles, commandFiles, stubFiles) = partitionByExtractor config changedFiles
 
@@ -1112,7 +1117,9 @@ countExtractedNodes
 countExtractedNodes appEnv config fp = do
    let (tsFiles, _, commandFiles, stubFiles) = partitionByExtractor config [fp]
    ext <- if not (null tsFiles)
-         then extractViaTreeSitterFFI appEnv emptyImportContext (granularityForFile config fp) (grammarSelectionForFile config fp) fp
+         then do
+           ctx <- epImportContext (extractionPort appEnv) config [fp]
+           extractViaTreeSitterFFI appEnv ctx (granularityForFile config fp) (grammarSelectionForFile config fp) fp
        else if not (null commandFiles)
          -- A collapsed command-mode file is represented by its stub node:
          -- counting does not spawn the external extractor a second time.

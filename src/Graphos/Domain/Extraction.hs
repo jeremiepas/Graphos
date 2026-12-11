@@ -9,6 +9,7 @@ module Graphos.Domain.Extraction
 
     -- * Corpus context of the per-file import resolvers
   , ImportContext(..)
+  , RootNames(..)
   , emptyImportContext
 
     -- * Validation
@@ -21,7 +22,10 @@ module Graphos.Domain.Extraction
   , LSPCallHierarchyItem(..)
   ) where
 
+import Data.Aeson (FromJSON, ToJSON)
 import qualified Data.Map.Strict as Map
+import Data.Set (Set)
+import GHC.Generics (Generic)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Text.Short (toText)
@@ -51,22 +55,42 @@ data CommandOutcome
 
 -- | What a per-file import resolver needs to know about the whole corpus,
 -- computed once per build before the files are extracted
--- (python-import-resolution D2).
+-- (python-import-resolution D2), and saved with the build so watch mode
+-- resolves the changed files against the same roots.
 --
 -- 'icPythonRoots' are the Python source roots, in the path form of the
 -- extracted files. When 'icPythonRootsConfigured' is set they come from a
 -- @resolve: { ".py": { kind: package, roots } }@ entry and are tried in the
 -- order written; otherwise they were discovered from the corpus and each
--- importing file tries them nearest first.
+-- importing file tries them nearest first. 'icPythonNames' holds the
+-- top-level names of every root and script directory, read off the Python
+-- files of the corpus (so a data directory offers no name).
+-- 'icCorpusBounds' are the directories discovery stays within.
 data ImportContext = ImportContext
   { icPythonRoots           :: ![FilePath]
   , icPythonRootsConfigured :: !Bool
-  } deriving (Eq, Show)
+  , icPythonNames           :: !(Map.Map FilePath RootNames)
+  , icCorpusBounds          :: ![FilePath]
+  } deriving (Eq, Show, Generic)
+
+instance ToJSON ImportContext
+instance FromJSON ImportContext
+
+-- | The top-level names a directory offers to an absolute import: module
+-- files (@x.py@) and packages (a directory holding Python files, with or
+-- without an @__init__.py@).
+data RootNames = RootNames
+  { rnModules  :: !(Set Text)
+  , rnPackages :: !(Set Text)
+  } deriving (Eq, Show, Generic)
+
+instance ToJSON RootNames
+instance FromJSON RootNames
 
 -- | No corpus knowledge: the Python resolver then discovers the roots of the
 -- importing file alone.
 emptyImportContext :: ImportContext
-emptyImportContext = ImportContext [] False
+emptyImportContext = ImportContext [] False Map.empty []
 
 validateExtraction :: Extraction -> Either [Text] Extraction
 validateExtraction ext =

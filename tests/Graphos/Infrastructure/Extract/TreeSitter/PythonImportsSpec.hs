@@ -19,12 +19,12 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Text.Short (toText)
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, listDirectory)
 import System.FilePath ((</>), takeDirectory, takeExtension)
 import System.IO.Temp (withSystemTempDirectory)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Config (ResolveConfig(..), ResolveKind(..), defaultOtelConfig)
+import Graphos.Domain.Config (ResolveConfig(..), ResolveKind(..), SourceConfig(..), defaultOtelConfig)
 import Graphos.Domain.Community.Bunch (FileMDG, foldToFileMDG, mdgEdgeCount, mdgFileCount)
 import Graphos.Domain.Community.MQ (Weighting(..))
 import Graphos.Domain.Extraction (ImportContext(..), emptyImportContext)
@@ -38,7 +38,7 @@ import Graphos.Infrastructure.Observability.SDK (initObservability, Observabilit
 import Graphos.Infrastructure.Wiring (getGrammarPtr, productionAppEnvWithConfig)
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Extract.Core
-  ( extractAll, extractionConfigFingerprint, fileCacheFingerprint, importAwareFingerprint )
+  ( extractAll, extractChangedFiles, extractionConfigFingerprint, fileCacheFingerprint, importAwareFingerprint )
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..))
 
 -- ───────────────────────────────────────────────
@@ -77,8 +77,7 @@ fixtureFiles = listTree fixture
 fixtureContext :: IO ImportContext
 fixtureContext = do
   files <- fixtureFiles
-  roots <- discoverPythonRoots fixture files
-  pure (ImportContext roots False)
+  discoverPythonContext [fixture] files
 
 -- | Extraction of one Python file at function granularity, import edges
 -- included: the path the production extraction port takes.
@@ -226,9 +225,9 @@ spec = describe "Python imports (python-import-resolution)" $ do
       withSystemTempDirectory "graphos-pyimports" $ \tmp -> do
         writeTree tmp
           [ ("one.py", "def b():\n    return 1\n"), ("two.py", "from one import b\nimport json\n") ]
-        roots <- discoverPythonRoots tmp [tmp </> "one.py", tmp </> "two.py"]
-        roots `shouldBe` []
-        ex <- extractPy (ImportContext roots False) (tmp </> "two.py")
+        ctx <- discoverPythonContext [tmp] [tmp </> "one.py", tmp </> "two.py"]
+        icPythonRoots ctx `shouldBe` []
+        ex <- extractPy ctx (tmp </> "two.py")
         targetFiles ex `shouldBe` sort ["external:json", t (tmp </> "one.py")]
 
     it "A namespace package directory is no script directory" $
@@ -238,9 +237,9 @@ spec = describe "Python imports (python-import-resolution)" $ do
           , ("proj/lgx/types.py", "X = 1\n")
           , ("proj/lgx/run.py", "import types\nfrom lgx.types import X\n") ]
         let files = [tmp </> "proj/lgx/types.py", tmp </> "proj/lgx/run.py"]
-        roots <- discoverPythonRoots tmp files
-        roots `shouldBe` [tmp </> "proj"]
-        ex <- extractPy (ImportContext roots False) (tmp </> "proj/lgx/run.py")
+        ctx <- discoverPythonContext [tmp] files
+        icPythonRoots ctx `shouldBe` [tmp </> "proj"]
+        ex <- extractPy ctx (tmp </> "proj/lgx/run.py")
         -- `import types` is the standard library, not lgx/types.py
         targetFiles ex `shouldBe` sort ["external:types", t (tmp </> "proj/lgx/types.py")]
         (metaOf (t (tmp </> "proj/lgx/types.py")) ex >>= extraField "sites") `shouldBe` Just (Number 1)
@@ -251,7 +250,7 @@ spec = describe "Python imports (python-import-resolution)" $ do
       appEnv <- quietAppEnv (tmp </> "traces") gcfg
       files <- fixtureFiles
       ctx <- epImportContext (extractionPort appEnv) (fixtureConfig tmp gcfg True) files
-      ctx `shouldBe` ImportContext [fx "dist-b"] True
+      (icPythonRoots ctx, icPythonRootsConfigured ctx) `shouldBe` ([fx "dist-b"], True)
       ex <- extractPy ctx engine
       -- dist-a is no root any more: ns.core.* is unresolved, ns.extra.* still resolves
       targetFiles ex `shouldSatisfy` all (\f -> not (fx "dist-a/ns/core/util.py" `isSuffixOf` T.unpack f))
@@ -260,7 +259,7 @@ spec = describe "Python imports (python-import-resolution)" $ do
     it "a corpus with no Python file gets the empty context" $ withSystemTempDirectory "graphos-pyimports" $ \tmp -> do
       appEnv <- quietAppEnv (tmp </> "traces") defaultGraphosConfig
       ctx <- epImportContext (extractionPort appEnv) (fixtureConfig tmp defaultGraphosConfig True) ["a.ts", "b.go"]
-      ctx `shouldBe` emptyImportContext
+      (icPythonRoots ctx, icPythonNames ctx) `shouldBe` (icPythonRoots emptyImportContext, icPythonNames emptyImportContext)
 
   describe "Python absolute import resolution" $ do
     it "A module file, a package __init__, a name that is a submodule or defined in the package" $ do
@@ -337,8 +336,8 @@ spec = describe "Python imports (python-import-resolution)" $ do
                  ++ [ ("app/p" ++ show i ++ ".py", "from pydantic.fields import Field\n") | i <- [1 .. 5 :: Int] ]
         writeTree tmp (("pyproject.toml", "[project]\nname = \"app\"\n") : files)
         let paths = map ((tmp </>) . fst) files
-        roots <- discoverPythonRoots tmp paths
-        exs <- mapM (extractPy (ImportContext roots False)) paths
+        ctx <- discoverPythonContext [tmp] paths
+        exs <- mapM (extractPy ctx) paths
         let merged = foldl mergeExtractions emptyExtraction exs
             externals = [ n | n <- Map.elems (extractionNodes merged), fmap toText (nodeKind n) == Just "External" ]
             incoming sf = length [ () | e <- importEdges merged
@@ -376,6 +375,88 @@ spec = describe "Python imports (python-import-resolution)" $ do
       let mdg = foldToFileMDG UnitWeights (buildGraph True ex)
       mdgFileCount mdg `shouldSatisfy` (> 0)
       mdgEdgeCount mdg `shouldSatisfy` (> 0)
+
+  describe "Roots of other projects, path forms and watch mode (review of #343)" $ do
+    it "a sibling project's module never answers a standard-library or third-party import" $
+      withSystemTempDirectory "graphos-pyimports" $ \tmp -> do
+        writeTree tmp
+          [ ("a/pyproject.toml", "[project]\nname = \"a\"\n")
+          , ("a/app/__init__.py", "y = 1\n")
+          , ("a/app/x.py", "import logging\nimport utils\nfrom app import y\nimport shared.tool\n")
+          , ("b/pyproject.toml", "[project]\nname = \"b\"\n")
+          , ("b/logging.py", "")
+          , ("b/utils.py", "")
+          , ("b/shared/__init__.py", "")
+          , ("b/shared/tool.py", "") ]
+        let files = map (tmp </>) ["a/app/__init__.py", "a/app/x.py", "b/logging.py", "b/utils.py", "b/shared/__init__.py", "b/shared/tool.py"]
+        ctx <- discoverPythonContext [tmp] files
+        icPythonRoots ctx `shouldBe` [tmp </> "a", tmp </> "b"]
+        ex <- extractPy ctx (tmp </> "a/app/x.py")
+        -- b/logging.py is not the standard library's logging, b/utils.py is
+        -- b's own module; b's package `shared` is a sibling distribution
+        targetFiles ex `shouldBe` sort
+          [ "external:logging", "external:utils"
+          , t (tmp </> "a/app/__init__.py"), t (tmp </> "b/shared/tool.py") ]
+
+    it "a data directory named like a module offers no name" $
+      withSystemTempDirectory "graphos-pyimports" $ \tmp -> do
+        writeTree tmp
+          [ ("proj/pyproject.toml", "[project]\nname = \"proj\"\n")
+          , ("proj/json/data.json", "{}\n")
+          , ("proj/html/index.html", "<p/>\n")
+          , ("proj/assets/logo.txt", "x\n")
+          , ("proj/pkg/__init__.py", "")
+          , ("proj/pkg/m.py", "import html\nimport json\nimport assets\n") ]
+        let files = map (tmp </>) ["proj/pkg/__init__.py", "proj/pkg/m.py"]
+        ctx <- discoverPythonContext [tmp] files
+        ex <- extractPy ctx (tmp </> "proj/pkg/m.py")
+        targetFiles ex `shouldBe` ["external:assets", "external:html", "external:json"]
+        pythonImportCounts ex `shouldBe` (0, 3, 0)
+
+    it "an absolute configured root takes the path form of the files" $ withSystemTempDirectory "graphos-pyimports" $ \tmp -> do
+      absB <- canonicalizePath (fx "dist-b")
+      let gcfg = defaultGraphosConfig
+            { gcResolve = Map.singleton ".py" (ResolveConfig ResolvePackage [absB] Nothing) }
+      appEnv <- quietAppEnv (tmp </> "traces") gcfg
+      files <- fixtureFiles
+      ctx <- epImportContext (extractionPort appEnv) (fixtureConfig tmp gcfg True) files
+      icPythonRoots ctx `shouldBe` [fx "dist-b"]
+      reg <- extractPy ctx (fx "dist-b/ns/extra/registry.py")
+      targetFiles reg `shouldBe` [t (fx "dist-b/ns/extra/plugin.py")]
+
+    it "a sources: build (canonical absolute paths) finds the same roots and counts" $ withSystemTempDirectory "graphos-pyimports" $ \tmp -> do
+      absFixture <- canonicalizePath fixture
+      absFiles <- listTree absFixture
+      let gcfg = defaultGraphosConfig { gcSources = [SourceConfig "fx" absFixture []] }
+          config = (fixtureConfig tmp gcfg True) { cfgInputPath = "." }
+      appEnv <- quietAppEnv (tmp </> "traces") gcfg
+      ctx <- epImportContext (extractionPort appEnv) config absFiles
+      icPythonRoots ctx `shouldBe` map (absFixture </>) ["dist-a", "dist-b", "srcproj", "srcproj/src", "tools"]
+      ex <- extractAll appEnv config (fixtureDetection absFiles) Nothing
+      pythonImportCounts ex `shouldBe` (20, 4, 2)
+
+    it "discovery of one file without roots stays within the corpus" $ withSystemTempDirectory "graphos-pyimports" $ \tmp -> do
+      writeTree tmp
+        [ ("pyproject.toml", "[project]\nname = \"outside\"\n")
+        , ("corpus/pkg/__init__.py", "")
+        , ("corpus/pkg/a.py", "import pkg\n") ]
+      let file = tmp </> "corpus/pkg/a.py"
+      unbounded <- pythonRootsFor emptyImportContext file
+      unbounded `shouldContain` [tmp]
+      bounded <- pythonRootsFor emptyImportContext { icCorpusBounds = [tmp </> "corpus"] } file
+      bounded `shouldBe` [tmp </> "corpus"]
+
+    it "watch mode resolves a changed file as the full build did" $ withSystemTempDirectory "graphos-pyimports" $ \tmp -> do
+      files <- fixtureFiles
+      appEnv <- quietAppEnv (tmp </> "traces") defaultGraphosConfig
+      let config = fixtureConfig tmp defaultGraphosConfig False
+          edgesOf ex f = sort [ (edgeTarget e, show (edgeExtra e)) | e <- importEdges ex
+                                , fmap (toText . nodeSourceFile) (Map.lookup (edgeSource e) (extractionNodes ex)) == Just (t f) ]
+      full <- extractAll appEnv config (fixtureDetection files) Nothing
+      forM_ [engine, fx "dist-b/ns/extra/registry.py", fx "srcproj/cli.py"] $ \f -> do
+        inc <- extractChangedFiles appEnv config { cfgFresh = True } [f]
+        edgesOf inc f `shouldBe` edgesOf full f
+        edgesOf inc f `shouldSatisfy` (not . null)
 
   describe "Cached Python extractions are refreshed" $ do
     it "Incremental update over an old cache" $ withSystemTempDirectory "graphos-pyimports" $ \tmp -> do
