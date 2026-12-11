@@ -55,4 +55,4 @@
 
 - [x] 6.1 `openspec validate bunch-real-projects --strict`
   - Valid on 2026-11-19 (after the `report-consistency` delta took in the `modularity-undirected-view` scenarios).
-- [ ] 6.2 Replace the external workarounds (`graphos-out-bunch-dataset/c4_project.py`, `refine_record.py`, `dataset-discovery/scripts/c4/c4_build.py` resolvers) with plain `graphos … --cluster-algorithm bunch`; archive the change
+- [x] 6.2 Graphos side complete: plain `graphos … --cluster-algorithm bunch` now does what the external workarounds did — no 500-file split (D1, D3 partitioned search: pc26's 3,929 files in one run, 5.3), refinement in the search (D3), and corpus-aware import targets instead of the `c4_build.py` resolvers (D4) — validated on real repositories in section 5. Out of repo, not done here: deleting `c4_project.py` / `refine_record.py` in `~/Documents/solario/graphos-out-bunch-dataset` and the resolvers in `dataset-discovery-c4/scripts/c4/c4_build.py`; those belong to the Solario dataset workspace (not a git repository of this project) and can be retired there by switching its builds to the plain command.
