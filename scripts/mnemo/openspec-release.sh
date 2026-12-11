@@ -232,7 +232,9 @@ check() {
       err "the commit is not atomic or not conventional: ${subject}"
       bad=1
     fi
-  done < <(git -C "${tree}" log --format='%s' "origin/main..HEAD")
+  # Merge commits are skipped: updating the branch from main is a merge (no
+  # force-push here), and the squash merge never carries it onto main.
+  done < <(git -C "${tree}" log --no-merges --format='%s' "origin/main..HEAD")
   ((bad == 0)) || return 1
 
   (cd "${tree}" && openspec validate "${change}" --strict)
