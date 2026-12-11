@@ -44,7 +44,7 @@ import Graphos.UseCase.IntentCheck (runIntentCheck, renderIntentReport, reportVe
 import Graphos.UseCase.Impact (runImpact, renderImpactReport, reportAdmissible, runImpactGate)
 import Graphos.Domain.Impact (Discharge(..), stableSignature)
 import Graphos.Domain.IntentCheck (parseSpecDocument, witnesses)
-import Graphos.Domain.Types (PipelineConfig(..), Node(..), Edge(..), relationToText, edgeConfidence, Detection(..), emptyExclusionCounts, defaultConfig, Analysis(..), NullModel(..))
+import Graphos.Domain.Types (PipelineConfig(..), Node(..), Edge(..), relationToText, edgeConfidence, Confidence(..), Detection(..), emptyExclusionCounts, defaultConfig, Analysis(..), NullModel(..))
 import qualified Graphos.Domain.Types.Graph as LG (LabeledGraph(..))
 import Graphos.UseCase.Subgraph (extractSubgraph, SubgraphConfig(..))
 import Graphos.Infrastructure.Export.JSON (exportSubgraphJSON, exportGraphWithLabels)
@@ -57,7 +57,7 @@ import Graphos.UseCase.SpecCheck (runSpecCheck', renderSpecReport, reportGates, 
 import Graphos.Infrastructure.SpecParse (parseSpecCorpus)
 import qualified Graphos.UseCase.SpecAdjudicate as SpecAdjudicate
 import Graphos.Domain.Config (defaultLabelingConfig)
-import Graphos.UseCase.Query (queryGraphWithIndexScoredScoped, symbolLookup, neighborhoodExpansion, resolveNodeArg, NodeResolution(..), QueryResponse(..), findSuggestions)
+import Graphos.UseCase.Query (queryGraphWithIndexScoredScoped, symbolLookup, neighborhoodExpansion, resolveNodeArg, NodeResolution(..), QueryResponse(..), findSuggestions, CallDirection(..), CallRow(..), CallQueryResult(..), callQuery)
 import Graphos.Domain.Query.Cypher.Parser (parseStatement)
 import Graphos.Domain.Query.Cypher.AST (CypherStatement(..))
 import Graphos.Domain.Query.Cypher.Eval (evaluateStatement)
@@ -69,10 +69,10 @@ import qualified Graphos.UseCase.Merge as Merge (mrGraph)
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, gAdjFwd, gAdjBack, neighbors, degree)
 import Graphos.Domain.Graph.Query (shortestPath)
 import Graphos.Domain.Graph.Analysis (articulationPoints, toCachedFGL)
-import Graphos.Domain.Graph.Index (communityOfNode)
-import Graphos.UseCase.Query.Refine (RefineConfig(..), refineResponse)
+import Graphos.Domain.Graph.Index (communityOfNode, pathGlobFilter)
+import Graphos.UseCase.Query.Refine (RefineConfig(..), refineResponse, EdgeMode(..))
 import Graphos.UseCase.Source (readNodeSource, renderSourceText, renderSourceJSON, sourceSucceeded, sourceWarnings)
-import Graphos.UseCase.Query.Render (CommonQueryOpts(..), renderQueryResponseText, renderQueryResponseJSON, renderSymbolResultText, renderSymbolResultJSON, renderNeighborsResultText, renderNeighborsResultJSON, renderPathResultJSON, renderExplainResultJSON, renderAmbiguousText, renderAmbiguousJSON, renderNotFoundText, renderNotFoundJSON, renderMutationResultText, renderMutationResultJSON)
+import Graphos.UseCase.Query.Render (CommonQueryOpts(..), renderQueryResponseText, renderQueryResponseJSON, renderSymbolResultText, renderSymbolResultJSON, renderNeighborsResultText, renderNeighborsResultJSON, renderPathResultJSON, renderExplainResultJSON, renderAmbiguousText, renderAmbiguousJSON, renderNotFoundText, renderNotFoundJSON, renderCallResultText, renderCallResultJSON, renderMutationResultText, renderMutationResultJSON)
 import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
 import Graphos.Domain.Community (detectCommunities, scoreAllCohesion, Resolution(..), MergeStrategy(..))
 import Graphos.Infrastructure.LSP.Capabilities (LanguageServerInfo(..), discoverLanguageServers)
@@ -652,6 +652,10 @@ main = do
                 else putStrLn $ T.unpack $ renderNotFoundText nodeArg
               exitWith (ExitFailure 1)
 
+    CallersCmd nodeArg depth callOpts -> runCallQuery Callers nodeArg depth callOpts
+
+    CalleesCmd nodeArg depth callOpts -> runCallQuery Callees nodeArg depth callOpts
+
     SourceCmd nodeArg root context srcOpts -> do
       let asJson = cqoJson srcOpts
       loadResult <- loadGraphOpt (cqoStrictGraph srcOpts) (cqoGraphPath srcOpts)
@@ -1212,6 +1216,53 @@ main = do
 -- ───────────────────────────────────────────────
 -- Helpers
 -- ───────────────────────────────────────────────
+
+-- | @graphos callers@ / @graphos callees@ (function-call-graph): resolve the
+-- argument like every node-argument command, then follow `calls` edges. A
+-- graph with no `calls` edge, an unknown or an ambiguous argument exit 1.
+runCallQuery :: CallDirection -> T.Text -> Int -> CommonQueryOpts -> IO ()
+runCallQuery dir nodeArg depth opts = do
+  let asJson = cqoJson opts
+  loadResult <- loadGraphOpt (cqoStrictGraph opts) (cqoGraphPath opts)
+  case loadResult of
+    Left err -> do
+      hPutStrLn stderr $ "Error: " ++ T.unpack err
+      exitWith (ExitFailure 1)
+    Right loaded -> do
+      let g = lrGraph loaded
+          idx = lrIndex loaded
+      case resolveNodeArg nodeArg g idx of
+        NotFound -> do
+          putStrLn $ T.unpack $ if asJson then renderNotFoundJSON nodeArg else renderNotFoundText nodeArg
+          exitWith (ExitFailure 1)
+        Ambiguous cands -> do
+          putStrLn $ T.unpack $ if asJson then renderAmbiguousJSON cands else renderAmbiguousText cands
+          exitWith (ExitFailure 1)
+        ResolvedSingle nid -> do
+          let keep e = cqoEdges opts == All || edgeConfidence e >= Confidence 0.7
+              labelWidth = case cqoMaxLabelChars opts of
+                Just n | n > 0 -> n
+                _              -> cqoLabelWidth opts
+              inScope rows = case cqoPath opts of
+                Nothing   -> rows
+                Just glob ->
+                  let ok = pathGlobFilter (gNodes g) glob (Set.fromList (map crNodeId rows))
+                  in filter (\r -> Set.member (crNodeId r) ok) rows
+              capped rows = case cqoMaxNodes opts of
+                Just n | n > 0 -> take n rows
+                _              -> rows
+              shape r = r { crLabel = if labelWidth > 0 && T.length (crLabel r) > labelWidth
+                                        then T.take labelWidth (crLabel r) <> "…" else crLabel r }
+              result = case callQuery dir keep depth nid g of
+                NoCallEdges -> NoCallEdges
+                CallRows rs -> CallRows (map shape (capped (inScope rs)))
+              subject = maybe nid (toText . nodeLabel) (Map.lookup nid (gNodes g))
+          putStrLn $ T.unpack $ if asJson
+            then renderCallResultJSON dir nid depth result
+            else renderCallResultText (cqoBudget opts) dir subject result
+          case result of
+            NoCallEdges -> exitWith (ExitFailure 1)
+            CallRows _  -> pure ()
 
 -- | Convert the rich 'Graph' (edges keyed by endpoint pair) into the plain
 -- 'LabeledGraph' used by the pure subgraph module.

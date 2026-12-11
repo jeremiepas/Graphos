@@ -11,6 +11,8 @@ module Graphos.CLI.Parser
   , researchOpts
   , symbolsOpts
   , neighborsOpts
+  , callersOpts
+  , calleesOpts
   , pathOpts
   , explainOpts
   , cypherOpts
@@ -67,6 +69,8 @@ data Command
   | ExplainCmd Text CommonQueryOpts
   | SymbolsCmd Text CommonQueryOpts
   | NeighborsCmd Text Int CommonQueryOpts
+  | CallersCmd Text Int CommonQueryOpts   -- ^ who calls NODE, through `calls` edges (function-call-graph)
+  | CalleesCmd Text Int CommonQueryOpts   -- ^ what NODE calls, through `calls` edges (function-call-graph)
   | SourceCmd Text FilePath Int CommonQueryOpts
   | PushCmd FilePath String String String Neo4jPushMode Int
   | PushMemgraphCmd FilePath String String String MemgraphPushMode Int
@@ -372,6 +376,23 @@ neighborsOpts = NeighborsCmd
   <*> option auto (long "depth" <> value 2 <> help "BFS depth (default: 2)")
   <*> commonQueryOptsP
 
+-- | @graphos callers <node>@ / @graphos callees <node>@ (function-call-graph):
+-- follow `calls` edges in one direction, up to @--depth@ hops.
+callersOpts :: Parser Command
+callersOpts = CallersCmd
+  <$> argument str (metavar "NODE")
+  <*> callDepthP
+  <*> commonQueryOptsP
+
+calleesOpts :: Parser Command
+calleesOpts = CalleesCmd
+  <$> argument str (metavar "NODE")
+  <*> callDepthP
+  <*> commonQueryOptsP
+
+callDepthP :: Parser Int
+callDepthP = option auto (long "depth" <> metavar "N" <> value 1 <> help "Hops of calls edges to follow (default: 1)")
+
 -- | @graphos source <node>@ (function-source-access): print a node's lines.
 sourceOpts :: Parser Command
 sourceOpts = SourceCmd
@@ -512,7 +533,7 @@ migrateGraphOpts = MigrateGraphCmd
 -- reference documents the whole surface.
 subcommandNames :: [Text]
 subcommandNames =
-  [ "query", "cypher", "path", "explain", "symbols", "neighbors", "source"
+  [ "query", "cypher", "path", "explain", "symbols", "neighbors", "callers", "callees", "source"
   , "push", "push-memgraph", "merge", "ingest", "subgraph", "migrate-graph"
   , "speccheck", "intentcheck", "impact", "view", "clustereval", "lservers"
   , "serve", "init", "install-skill", "research"
@@ -526,6 +547,8 @@ commandOpts = subparser
   <> command "explain" (info (explainOpts <**> helper) (progDesc "Explain a node"))
   <> command "symbols" (info (symbolsOpts <**> helper) (progDesc "Look up an exact symbol by name"))
   <> command "neighbors" (info (neighborsOpts <**> helper) (progDesc "Expand neighborhood around a node"))
+  <> command "callers" (info (callersOpts <**> helper) (progDesc "List the functions that call a node, through calls edges" <> footer "Example: graphos callers verdict --depth 2"))
+  <> command "callees" (info (calleesOpts <**> helper) (progDesc "List the functions a node calls, through calls edges" <> footer "Example: graphos callees verdict --json"))
   <> command "source" (info (sourceOpts <**> helper) (progDesc "Print the source lines of a node from disk" <> footer "Example: graphos source lspInitialize --root . --context 2"))
   <> command "push"  (info (pushOpts <**> helper) (progDesc "Push graph.json to Neo4j (no extraction needed)"))
   <> command "push-memgraph" (info (pushMemgraphOpts <**> helper) (progDesc "Push graph.json to Memgraph (no extraction needed)"))
@@ -608,8 +631,8 @@ renderCommandReference = unlines $
   , "  --label-width N / --edges MODE"
   , ""
   , "graphos neighbors NODE          Expand neighborhood (id or display name)"
-  , "  --depth N / --graph FILE / --budget N"
-  , "  --json / --label-width N / --edges MODE"
+  , "graphos callers|callees NODE    Who calls NODE / what NODE calls (calls edges)"
+  , "  --depth N / --graph FILE / --budget N / --json / --label-width N / --edges MODE"
   , "NODE/FROM/TO resolve exactly: id (65227_db_Function:dbGetById) or identifier (dbGetById, db.ts); repeated queries: `graphos serve`"
   , ""
   , "graphos ingest FILE             Ingest single file"

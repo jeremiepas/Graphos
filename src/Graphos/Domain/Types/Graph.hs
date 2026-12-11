@@ -3,6 +3,7 @@ module Graphos.Domain.Types.Graph
   ( -- * Extraction types
     Extraction(..)
   , ExtractionError(..)
+  , PendingCall(..)
   , emptyExtraction
   , extractionFromLists
   , extNodes
@@ -72,9 +73,40 @@ data Extraction = Extraction
   { extractionNodes  :: !(Map NodeId Node)
   , extractionEdges  :: !(Map EdgeId Edge)
   , extractionErrors :: ![ExtractionError]
+  , extractionPendingCalls :: ![PendingCall]
+    -- ^ Calls to an imported name whose callee definition lives in another
+    -- file (function-call-graph D2). Resolved against the merged corpus by
+    -- 'Graphos.UseCase.CallResolution.resolvePendingCalls' before the graph
+    -- is built; never written to @graph.json@.
   } deriving (Eq, Show, Generic)
 
 instance NFData Extraction
+
+-- | A @calls@ edge whose callee is bound by an import (function-call-graph
+-- D2). The extractor emitted the edge @caller -> importTarget@ (edge id
+-- @caller->call:importTarget@); the build stage retargets it to the
+-- definition named 'pcCallee' in the imported file when that file is in the
+-- corpus and declares exactly one definition of that name.
+data PendingCall = PendingCall
+  { pcCaller       :: !NodeId  -- ^ node of the calling definition
+  , pcImportTarget :: !NodeId  -- ^ target the extractor gave the edge (the import's module node)
+  , pcCallee       :: !Text    -- ^ the callee's name in the imported file (original name of a renamed import)
+  } deriving (Eq, Ord, Show, Generic)
+
+instance NFData PendingCall
+
+instance ToJSON PendingCall where
+  toJSON pc = object
+    [ "caller" .= pcCaller pc
+    , "target" .= pcImportTarget pc
+    , "callee" .= pcCallee pc
+    ]
+
+instance FromJSON PendingCall where
+  parseJSON = withObject "PendingCall" $ \v -> PendingCall
+    <$> v .: "caller"
+    <*> v .: "target"
+    <*> v .: "callee"
 
 -- | A non-fatal extraction failure for one file (custom-extractors 1.4).
 --
@@ -107,6 +139,7 @@ emptyExtraction = Extraction
   { extractionNodes = Map.empty
   , extractionEdges = Map.empty
   , extractionErrors = []
+  , extractionPendingCalls = []
   }
 
 extractionFromLists :: [Node] -> [Edge] -> Extraction
@@ -114,6 +147,7 @@ extractionFromLists nodes edges = Extraction
   { extractionNodes = Map.fromList [(nodeId n, n) | n <- nodes]
   , extractionEdges = Map.fromList [(edgeId e, e) | e <- edges]
   , extractionErrors = []
+  , extractionPendingCalls = []
   }
 
 extNodes :: Extraction -> Map NodeId Node
@@ -133,6 +167,7 @@ instance FromJSON Extraction where
     <$> v .: "nodes"
     <*> v .: "edges"
     <*> v .:? "errors" .!= []
+    <*> pure []
 
 data LabeledGraph = LabeledGraph
   { gNodes  :: !(Map NodeId Node)

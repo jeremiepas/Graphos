@@ -3,6 +3,22 @@
 ## Unreleased
 
 ### Added
+- **`graphos callers <node>` and `graphos callees <node>`.** Both resolve the
+  node like `neighbors` and follow `calls` edges in one direction, up to
+  `--depth` hops (default 1); each row carries the distance, the node's kind,
+  file and line range, and the edge confidence. A graph with no `calls` edge
+  is reported as such (exit 1, JSON `{"error":"no_call_edges"}`) instead of
+  an empty list (openspec change `function-call-graph`, #297).
+- **`calls` edges at the default `function` granularity.** The tree-sitter
+  extractor now collects calls inside function and method bodies, which stay
+  opaque for nodes: no node is added. On the `test-corpus/ts-calls` fixture
+  the graph goes from 0 to 3 `calls` edges with the same 8 nodes.
+- **A call nested in another call emits its own `calls` edge.** `parse({ x: f(y) })`,
+  `f(x).map(g)` and `send(toView(x))` now give an edge to `f` and `toView`; before,
+  only the outermost call did. Only the Ruby wrapper pair (`method_call` over its
+  `call`) counts once. On solario-core the
+  graph goes from 37,686 to 63,019 `calls` edges with the same nodes. Cached
+  extractions are rebuilt (`callEdges=2` in the fingerprint).
 - **`mode: lsp` keeps its server alive and emits `calls` edges.** `initialize`
   now sends the real Graphos process id (the constant `42` made
   `typescript-language-server` exit after 3 s) and declares the `references`
@@ -37,6 +53,12 @@
   cached Haskell extractions are invalidated by the extraction fingerprint.
 
 ### Changed
+- **A cross-file call ends on the called function.** A call to an imported
+  name now ends on the definition of that name in the imported file when the
+  corpus declares exactly one, instead of on that file's module node; a
+  callee outside the corpus or declared twice keeps the module target. Cached
+  extractions from earlier versions are not reused (`callEdges=1` in the
+  extraction fingerprint).
 - **LSP `calls` edges start at the caller's own file.** The source node id of
   an incoming call is built from `from.uri`, not from the callee's file, so a
   cross-file caller id changes from "callee file + caller name" to "caller

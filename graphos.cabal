@@ -1,7 +1,7 @@
 cabal-version: 3.0
 name:          graphos
 -- Release policy §2: final cabal version MUST equal the released tag.
-version:       0.3.2.0
+version:       0.3.3.0
 synopsis:      Universal knowledge graph builder using LSP for language-agnostic AST extraction
 description:   Graphos turns any folder of code, docs, papers, or images into a navigable
                knowledge graph with community detection. Unlike tree-sitter based tools,
@@ -124,6 +124,7 @@ library
                       Graphos.UseCase.Extract.LSP
                       Graphos.UseCase.Extract.TreeSitter
                     Graphos.UseCase.Build
+                    Graphos.UseCase.CallResolution
                     Graphos.UseCase.Cluster
                     Graphos.UseCase.ClusterEval
                      Graphos.UseCase.Analyze
@@ -487,6 +488,7 @@ test-suite graphos-test
     Graphos.Domain.Query.Cypher.ParserSpec
     Graphos.Domain.Query.Cypher.EvalSpec
     Graphos.Infrastructure.Extract.TreeSitter.ConvertSpec
+    Graphos.UseCase.CallGraphSpec
     Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec
     Graphos.Infrastructure.Extract.TreeSitter.ImportsSpec
     Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammarSpec

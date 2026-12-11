@@ -2,6 +2,7 @@ module Graphos.CLI.ParserSpec where
 
 import Test.Hspec
 import Data.List (isInfixOf)
+import qualified Data.Text as T
 import Options.Applicative
 import Options.Applicative.Help (renderHelp, parserHelp)
 
@@ -102,6 +103,17 @@ spec = do
       parseWith pathOpts ["a", "b", "--json"] `shouldSatisfy` isRight
     it "explain accepts --json" $ do
       parseWith explainOpts ["node", "--json"] `shouldSatisfy` isRight
+    it "callers and callees take a node, --depth (default 1) and the query flags (function-call-graph)" $ do
+      case parseWith callersOpts ["verdict"] of
+        Right (CallersCmd n d _) -> (T.unpack n, d) `shouldBe` ("verdict", 1)
+        other -> expectationFailure (show (fmap (const ()) other))
+      case parseWith calleesOpts ["verdict", "--depth", "3", "--json", "--graph", "g.json"
+                                 , "--budget", "100", "--label-width", "40", "--edges", "all"
+                                 , "--max-nodes", "5", "--path", "src/**"] of
+        Right (CalleesCmd n d _) -> (T.unpack n, d) `shouldBe` ("verdict", 3)
+        other -> expectationFailure (show (fmap (const ()) other))
+      renderCommandReference `shouldSatisfy` isInfixOf "graphos callers|callees NODE"
+
     it "neighbors accepts a display-name argument (metavar widened)" $ do
       parseWith neighborsOpts ["Some.Display.Name", "--depth", "1"] `shouldSatisfy` isRight
     it "cypher accepts a positional query plus --json / --budget" $ do

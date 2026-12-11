@@ -82,6 +82,7 @@ import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiS
 import Graphos.UseCase.Extract (extractAll, collapseDetectedFiles)
 import Graphos.UseCase.Build (buildGraphFromExtractions, buildGraphFromExtractionsWithStats)
 import Graphos.Infrastructure.Extract.ImportResolution (loadPathsConfigs, resolveCorpusImports, ResolutionStats(..))
+import Graphos.UseCase.CallResolution (resolvePendingCalls, CallResolutionStats(..))
 import Graphos.UseCase.Cluster
   ( joinCommunitiesToNodes, computeCommunityAggregates, runClustering, partitionQuality
   , clusterAlgorithmFromConfig, capPartition, isBunchPartition, stepFiveClustering
@@ -618,13 +619,20 @@ runPipelineStages appEnv config = do
       -- bunch-real-projects D4: resolve extension-less, alias and tsconfig
       -- `paths` import targets against the extracted corpus.
       pathsConfigs <- loadPathsConfigs rawExtraction
-      let (extraction, resolution) = resolveCorpusImports pathsConfigs rawExtraction
+      let (importResolved, resolution) = resolveCorpusImports pathsConfigs rawExtraction
+      -- function-call-graph D2: a call to an imported name ends on the
+      -- definition of that name in the imported file, when the corpus holds
+      -- exactly one; runs after import targets reach their module nodes.
+          (extraction, callResolution) = resolvePendingCalls importResolved
       lpLogInfo lp $ T.pack $ "  Corpus import resolution: "
         ++ show (rsExtension resolution) ++ " by extension/index, "
         ++ show (rsAlias resolution) ++ " by root alias, "
         ++ show (rsPaths resolution) ++ " by tsconfig paths/suffix ("
         ++ show (length pathsConfigs) ++ " config(s)); "
         ++ show (rsDropped resolution) ++ " placeholder node(s) dropped"
+      lpLogInfo lp $ T.pack $ "  Cross-file call resolution: "
+        ++ show (crsResolved callResolution) ++ " call(s) retargeted to their definition, "
+        ++ show (crsKept callResolution) ++ " kept on the imported module"
       extractEnd <- getCurrentTime
       collapsedNodes <- if dcMode effectiveDetection == Collapse
             then collapseDetectedFiles appEnv configWithStreaming (detectionClassification detection)

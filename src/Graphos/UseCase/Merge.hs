@@ -51,6 +51,7 @@ mergeGraphsAndAnalyze graphA graphB density res seCfg force =
                { extractionNodes = gNodes merged
                , extractionEdges = Map.fromList [(edgeId e, e) | e <- Map.elems (gEdges merged) ++ allInferred]
                , extractionErrors = []
+               , extractionPendingCalls = []
                }]
 
       -- Step 4: Re-cluster on enriched graph and analyze

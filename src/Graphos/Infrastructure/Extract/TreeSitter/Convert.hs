@@ -46,7 +46,7 @@ import qualified Data.Set as Set
 
 import Graphos.Domain.Config (Granularity(..))
 import Graphos.Domain.Types
-  ( Node(..), Edge(..), Extraction(..), extractionFromLists
+  ( Node(..), Edge(..), Extraction(..), extractionFromLists, PendingCall(..)
   , NodeId, FileType(..), Relation(..), Confidence(..), EdgeId(..)
   , bitNodeKind, bitNodeLineStart, bitNodeLineEnd
   , bitNodeSignature, bitNodeExtra )
@@ -571,11 +571,14 @@ tsNodesToExtraction sf gran budget nodes =
                  ++ importTargetNodes sf [ t | (_src, t) <- imports ]
                  ++ notableNodes notables
       nodeIds = Set.fromList (map nodeId graphNodes)
-      callEdges = [ mkCallEdge s' t'
-                  | (s, t) <- callEdgePairs sf gran nodes
-                  , let s' = remap s
-                  , let t' = remap t
-                  , s' `Set.member` nodeIds, t' `Set.member` nodeIds ]
+      callTriples = [ (s', t', orig)
+                    | (s, t, orig) <- callEdgeTriples sf gran nodes
+                    , let s' = remap s
+                    , let t' = remap t
+                    , s' `Set.member` nodeIds, t' `Set.member` nodeIds ]
+      callEdges = [ mkCallEdge s' t' | (s', t', _) <- callTriples ]
+      pendingCalls = Set.toList $ Set.fromList
+        [ PendingCall s' t' name | (s', t', Just name) <- callTriples ]
       annRefEdges = [ mkReferencesEdge 1.0 s' tid
                     | (srcKey, tid) <- annotationRefPairs sf gran nodes
                     , let s' = remap2 srcKey
@@ -590,7 +593,7 @@ tsNodesToExtraction sf gran budget nodes =
             ++ callEdges
             ++ annRefEdges
             ++ notableRefEdges
-  in extractionFromLists graphNodes edges
+  in (extractionFromLists graphNodes edges) { extractionPendingCalls = pendingCalls }
 
 -- | Given a file's raw nodes, assign each a final id: the first occurrence
 -- (by ascending start line) of a base id keeps the plain base id; every
@@ -701,6 +704,7 @@ foldChildren sf gran budget parentEmitted isExported children =
 -- | File-wide context for best-effort, name-based `calls` resolution.
 data CallsCtx = CallsCtx
   { callsCtxImports :: Map.Map Text NodeId  -- ^ import binding name -> import target node id
+  , callsCtxImportNames :: Map.Map Text Text  -- ^ import binding name -> name in the imported file
   , callsCtxLocal   :: Map.Map Text NodeId  -- ^ top-level definition name -> base node id
   }
 
@@ -811,11 +815,15 @@ allDefinitions gran = go
 -- (`new ClientData()` where `ClientData` comes from another file) or an
 -- *imported* annotation (`@GET` from `javax.ws.rs.GET`) never resolves for
 -- these five grammars in production — only same-file resolution does. Both
--- 'callEdgePairs' and 'annotationRefPairs' inherit this limitation; wiring
+-- 'callEdgeTriples' and 'annotationRefPairs' inherit this limitation; wiring
 -- @Imports.hs@'s resolved bindings into this map is unimplemented.
 collectCallsCtx :: SourceFile -> Granularity -> [TSNodeInfo] -> CallsCtx
 collectCallsCtx sf gran roots = CallsCtx
   { callsCtxImports = Map.fromList (concatMap importBindings top)
+  , callsCtxImportNames = Map.fromList
+      [ pair | n <- top, tsnType n `elem` importExportTypes
+             , isJust (importTargetIdOf sf n)
+             , pair <- importNamePairs (bindingRuns n) ]
   , callsCtxLocal   = Map.fromList
       [ (name, nid)
       | n <- concatMap (allDefinitions gran) roots
@@ -835,8 +843,11 @@ collectCallsCtx sf gran roots = CallsCtx
             Nothing  -> []
       | otherwise = []
 
-    -- Every identifier run in the import text before `from <specifier>`.
-    bindingNames n =
+    -- The local names an import clause binds: @verdict as v@ binds @v@ only,
+    -- so a same-file @verdict@ is not taken for the import.
+    bindingNames = map fst . importNamePairs . bindingRuns
+
+    bindingRuns n =
       let txt  = normalizeText (tsnText n)
           body = T.strip (fst (T.breakOnEnd "from" (T.drop (T.length "import") txt)))
       in identifierRuns body
@@ -852,35 +863,64 @@ collectCallsCtx sf gran roots = CallsCtx
                : identifierRuns (T.dropWhile (`elem` identChars) rest)
            _ -> []
 
--- | (enclosing definition id, callee target id) for every resolvable top-level
--- call. Calls nested inside a call's arguments are excluded; unresolvable
--- callees (globals) are dropped.
-callEdgePairs :: SourceFile -> Granularity -> [TSNodeInfo] -> [(NodeId, NodeId)]
-callEdgePairs sf gran roots = concatMap (walk Nothing False) roots
+-- | (enclosing definition id, callee target id, imported name) for every
+-- resolvable call, including calls nested in another call's arguments
+-- (@parse({ x: f(y) })@) or receiver (@f(x).map(g)@, Java
+-- @helper(1).other()@, PHP @helper()->go()@). The one call node skipped is the
+-- @method@ field of a Ruby @method_call@: that pair is a grammar wrapper
+-- around one call, not a second call.
+-- Unresolvable callees (globals) are dropped. For a callee bound by
+-- an import, the third component is its name in the imported file (the
+-- original name of a renamed import): the data of a 'PendingCall'
+-- (function-call-graph D2).
+--
+-- At @function@ granularity the walk descends into the bodies that are
+-- opaque for node emission (function-call-graph D1), as 'envRefPairs' does,
+-- so a call inside a function body is attributed to that function. Inside
+-- an opaque body no definition becomes the edge source: a nested function
+-- emits no node at this level, so the nearest emitted definition stays the
+-- source. @file@ granularity keeps its gate: its bodies are not walked.
+callEdgeTriples :: SourceFile -> Granularity -> [TSNodeInfo] -> [(NodeId, NodeId, Maybe Text)]
+callEdgeTriples sf gran roots = concatMap (walk Nothing False False) roots
   where
     ctx = collectCallsCtx sf gran roots
 
-    walk enc inside n =
+    -- @wrapped@: @n@ is the @method@ field of a Ruby @method_call@ (see above).
+    walk enc wrapped opaque n =
       let tType   = tsnType n
           isCall  = tType `elem` callTypes
-          emitted = tsnIsNamed n && tType `elem` typesFor gran && not (isTransparent n)
+          emitted = not opaque && tsnIsNamed n && tType `elem` typesFor gran && not (isTransparent n)
           enc'    = if emitted && (tType `elem` functionBoundaryTypes || tType `elem` moduleTypes)
                       then maybe enc Just (definitionBaseId sf gran n)
                       else enc
-          here    = [ (src, tgt)
-                    | isCall, not inside
+          here    = [ (src, tgt, orig)
+                    | isCall, not wrapped
                     , Just src <- [enc]
                     , Just callee <- [calleeNameOf n]
-                    , Just tgt <- [resolveCallee callee] ]
-          kids    = if descendInto gran emitted n
-                      then concatMap (walk enc' (inside || isCall)) (tsnChildren n)
+                    , Just (tgt, orig) <- [resolveCallee callee] ]
+          gate    = descendInto gran emitted n
+          kids    = if gate || gran == GranularityFunction
+                      then concatMap (\k -> walk enc' (wrapperOf n k) (opaque || not gate) k) (tsnChildren n)
                       else []
       in here ++ kids
 
+    wrapperOf parent k = tsnType parent == "method_call" && tsnFieldName k == Just "method"
+
     resolveCallee callee =
       case Map.lookup callee (callsCtxImports ctx) of
-        Just i  -> Just i
-        Nothing -> Map.lookup callee (callsCtxLocal ctx)
+        Just i  -> Just (i, Just (Map.findWithDefault callee callee (callsCtxImportNames ctx)))
+        Nothing -> fmap (\l -> (l, Nothing)) (Map.lookup callee (callsCtxLocal ctx))
+
+-- | Pair each local binding of an import clause with its name in the
+-- imported file: @verdict as v@ gives @(v, verdict)@, a plain @verdict@
+-- gives @(verdict, verdict)@. Input is the identifier runs of the clause.
+importNamePairs :: [Text] -> [(Text, Text)]
+importNamePairs (orig : "as" : local : rest) = (local, orig) : importNamePairs rest
+importNamePairs ("as" : local : rest)        = (local, local) : importNamePairs rest
+importNamePairs (x : rest)
+  | x `elem` ["type", "typeof"] = importNamePairs rest
+  | otherwise                   = (x, x) : importNamePairs rest
+importNamePairs []                            = []
 
 -- | First `identifier` text in a preorder walk of a list of nodes.
 firstIdentifierInList :: [TSNodeInfo] -> Maybe Text
@@ -1135,7 +1175,7 @@ envVarName n =
 
 -- | (enclosing definition's (base id, line) key, env var name) pairs for
 -- every environment-read reachable anywhere in the file. Unlike
--- 'callEdgePairs' this walk ignores the granularity's opaque-body gating
+-- 'callEdgeTriples' this walk ignores the granularity's opaque-body gating
 -- entirely, so a `System.getenv(...)` deep in a method body still surfaces
 -- even when that method's body would otherwise be opaque at Function
 -- granularity.

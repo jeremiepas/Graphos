@@ -10,6 +10,7 @@ module Graphos.UseCase.Extract.Core
   , granularityForFile
   , granularityName
   , extractionConfigFingerprint
+  , callEdgesVersion
   , fileCacheFingerprint
   , isStubExtraction
   , StubCoverage(..)
@@ -811,6 +812,15 @@ stubCoverageWarning sc
 -- editing one invalidates every cached extraction that used it
 -- (custom-extractors 5.3 / runtime-tree-sitter-grammar: "Grammar change
 -- invalidates cache").
+-- | Version of the tree-sitter call-edge output, part of the extraction
+-- fingerprint. @1@: @calls@ edges are collected inside the bodies that are
+-- opaque at @function@ granularity, and a call to an imported name carries a
+-- pending call record (function-call-graph), so a cached extraction from
+-- before that change is never reused. @2@: calls nested in another call's
+-- arguments or receiver are emitted too (function-call-graph D5).
+callEdgesVersion :: String
+callEdgesVersion = "2"
+
 extractionConfigFingerprint :: PipelineConfig -> IO Text
 extractionConfigFingerprint config = do
   extractorEntries <- mapM extractorEntry (Map.toAscList (gcExtractors gcfg))
@@ -828,6 +838,9 @@ extractionConfigFingerprint config = do
         , "idScheme=3"  -- 3: nameless definitions keyed `anonymous`, nameless const/var lists not emitted
           -- Haskell declarations carry line range and signature (function-source-access)
         , "haskellDecls=" ++ haskellDeclsVersion
+          -- tree-sitter call edges inside function bodies and pending call
+          -- records (function-call-graph)
+        , "callEdges=" ++ callEdgesVersion
           -- command extractors change the output of an unchanged file when the
           -- gate or their invocation plan changes (custom-extractors 5.3)
         , "allowCommand=" ++ show (cfgAllowCommandExtractors config)

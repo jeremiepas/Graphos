@@ -31,6 +31,13 @@ So three things are missing:
 - In the built graph, a call to an imported name ends on the definition of that name
   in the imported file when that file is in the corpus and defines it. Otherwise it
   keeps today's target (the import or module node).
+- A call nested in another call's arguments or receiver (`Schema.parse({ x: f(y) })`,
+  `f(x).map(g)`, `send(toView(x))`) emits its own `calls` edge. Today only the outermost
+  call does: on solario-core (`9f45bb2f5`) that exclusion hid 25,333 of 63,019 call
+  edges, and recall against tsserver's call hierarchy rose from 0.63 to 1.00 on
+  `src/api` and from 0.68 to 0.92 on `src/infrastructure` once it was lifted
+  (`README.md` §5.4). Only the `call` node in the `method` field of a Ruby
+  `method_call` stays skipped: that pair is one call wrapped by the grammar.
 - New commands `graphos callers <node>` and `graphos callees <node>`, with the flags
   of the query family, `--depth` and `--path`.
 - When the graph holds no `calls` edge at all, both commands say so explicitly
@@ -47,8 +54,9 @@ Graph size: more edges at `function` granularity, no additional node.
 
 ### Modified Capabilities
 
-None. The per-file edge shape stays as the `extraction` capability defines it; the new
-requirements describe the granularity gate and the built graph.
+- `extraction`: the requirement "Tree-Sitter emits `calls` edges for call/new
+  expressions" no longer excludes calls nested in a call's arguments; it excludes only
+  the Ruby wrapper pair (`method_call` over `call`). The edge shape is unchanged.
 
 ## Impact
 

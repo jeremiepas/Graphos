@@ -73,6 +73,7 @@ mkExtraction ns es = Extraction
   { extractionNodes = Map.fromList [ (nodeId n, n) | n <- ns ]
   , extractionEdges = Map.fromList [ (edgeId e, e) | e <- es ]
   , extractionErrors = []
+  , extractionPendingCalls = []
   }
 
 -- | Source files (relative) an importer's @imports@ edges point at.

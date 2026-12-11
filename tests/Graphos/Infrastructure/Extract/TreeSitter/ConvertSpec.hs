@@ -2,6 +2,7 @@
 module Graphos.Infrastructure.Extract.TreeSitter.ConvertSpec (spec) where
 
 import Test.Hspec
+import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import Data.Text.Short (toText, fromText)
@@ -309,11 +310,22 @@ spec = do
       let ex = run [ fnWith "b" [callNode "new_expression" "Date"] ]
       callsOf ex `shouldBe` []
 
-    it "only the top-level call of a nested call emits an edge" $ do
+    it "a call nested in another call's arguments emits its own edge" $ do
       let inner = callNode "call_expression" "a"
           outer = tsNode "call_expression" "c(a())" [ident "c", tsNode "arguments" "(a())" [inner]]
           ex = run [ func "a", func "c", fnWith "b" [outer] ]
-      callsOf ex `shouldBe` [ (makeNodeId sf "Function" "b", makeNodeId sf "Function" "c") ]
+      sort (callsOf ex) `shouldBe` sort
+        [ (makeNodeId sf "Function" "b", makeNodeId sf "Function" "c")
+        , (makeNodeId sf "Function" "b", makeNodeId sf "Function" "a") ]
+
+    it "a call in the receiver of a chained call emits its own edge" $ do
+      -- a(x).map(f): the outer call's callee is a member expression whose
+      -- object is the call a(x).
+      let inner = callNode "call_expression" "a"
+          member = tsNode "member_expression" "a().map" [inner, tsNode "property_identifier" "map" []]
+          outer = tsNode "call_expression" "a().map(f)" [member, tsNode "arguments" "(f)" [ident "f"]]
+          ex = run [ func "a", fnWith "b" [outer] ]
+      callsOf ex `shouldBe` [ (makeNodeId sf "Function" "b", makeNodeId sf "Function" "a") ]
 
     it "an imported callee targets the import's target node" $ do
       let imp = tsNode "import_statement" "import { Foo } from './foo'" [tsNode "string" "'./foo'" []]
