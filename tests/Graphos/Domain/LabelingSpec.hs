@@ -7,7 +7,6 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Map.Strict as Map
 import Test.QuickCheck (property, (==>), (===))
-import Data.Aeson (toJSON)
 import Data.Text.Short (fromText)
 import qualified Data.Set as Set
 import Data.Set (Set)
@@ -42,6 +41,9 @@ testNode nid = Node
   , nodePresentBits  = 0
   }
 
+testFileNode :: Text -> FileType -> Node
+testFileNode nid ft = (testNode nid) { nodeFileType = ft }
+
 testDocNode :: Text -> Node
 testDocNode nid = Node
   { nodeId           = nid
@@ -63,96 +65,102 @@ testDocNode nid = Node
 spec :: Spec
 spec = do
   describe "labelPrompt" $ do
-    it "includes 'concept' and 'unifies' in preamble when compositions available" $ do
-      let ext = extractionFromLists [testNode "auth"] []
-          g = buildGraph False ext
-          commMap = Map.fromList [(0, ["auth"])]
-          cohesion = Map.empty
-          cids = [0 :: Int]
-      let prompt = labelPrompt g commMap cohesion cids
-      prompt `shouldSatisfy` (T.isInfixOf "CONCEPT")
-      prompt `shouldSatisfy` (T.isInfixOf "unifies")
+    let mixedNodes =
+          [ testNode "verifyToken", testNode "AuthMiddleware", testNode "refreshToken"
+          , testDocNode "JWT validation", testDocNode "Auth flow" ]
+        mixedMembers = ["verifyToken", "AuthMiddleware", "refreshToken", "JWT validation", "Auth flow"]
+        mixedGraph = buildGraph False (extractionFromLists mixedNodes [])
+        mixedComm = Map.fromList [(483, mixedMembers)]
+        withComps g cs = g { gCompositions = Just (Map.fromList cs) }
 
-    it "splits top nodes into code and doc categories for mixed community" $ do
-      let ext = extractionFromLists
-            [ testNode "verifyToken"
-            , testNode "AuthMiddleware"
-            , testDocNode "JWT validation"
-            , testDocNode "Auth flow"
-            ]
-            []
-          g = buildGraph False ext
-          compMap :: Map.Map Int CommunityComposition
-          compMap = Map.fromList
-            [ (0, CommunityComposition 2 2 0 Nothing 0.5 0)
-            ]
-          gWithComps = g { gCompositions = Just (toJSON compMap) }
-          commMap = Map.fromList [(0, ["verifyToken", "AuthMiddleware", "JWT validation", "Auth flow"])]
-          cohesion = Map.empty
-          cids = [0 :: Int]
-      let prompt = labelPrompt gWithComps commMap cohesion cids
-      prompt `shouldSatisfy` (T.isInfixOf "Top code nodes:")
-      prompt `shouldSatisfy` (T.isInfixOf "Top doc nodes:")
+    it "mixed cluster: composition line and split code / doc lines" $ do
+      let g = withComps mixedGraph [(483, CommunityComposition 3 2 0 (Just "function") (2/3) 3)]
+          prompt = labelPrompt g mixedComm (Map.fromList [(483, 0.72)]) [483]
+      prompt `shouldSatisfy` T.isInfixOf
+        "Community 483 (cohesion: 0.72, size: 5, composition: 3 code + 2 docs, 3 code↔doc links):"
+      prompt `shouldSatisfy` T.isInfixOf "Top code nodes: "
+      prompt `shouldSatisfy` T.isInfixOf "Top doc nodes: "
+      prompt `shouldSatisfy` (not . T.isInfixOf "Top nodes:")
 
-    it "shows only 'Top code nodes:' for pure-code community" $ do
-      let ext = extractionFromLists
-            [ testNode "verifyToken"
-            , testNode "AuthMiddleware"
-            ]
-            []
-          g = buildGraph False ext
-          compMap :: Map.Map Int CommunityComposition
-          compMap = Map.fromList
-            [ (0, CommunityComposition 2 0 0 Nothing 0.0 0)
-            ]
-          gWithComps = g { gCompositions = Just (toJSON compMap) }
-          commMap = Map.fromList [(0, ["verifyToken", "AuthMiddleware"])]
-          cohesion = Map.empty
-          cids = [0 :: Int]
-      let prompt = labelPrompt gWithComps commMap cohesion cids
-      prompt `shouldSatisfy` (T.isInfixOf "Top code nodes:")
+    it "tags each top node by nodeFileType on the matching line" $ do
+      let g = withComps mixedGraph [(483, CommunityComposition 3 2 0 Nothing (2/3) 0)]
+          ls = T.lines (labelPrompt g mixedComm Map.empty [483])
+          lineWith p = filter (T.isInfixOf p) ls
+      case (lineWith "Top code nodes:", lineWith "Top doc nodes:") of
+        ([codeLine], [docLine]) -> do
+          mapM_ (\n -> codeLine `shouldSatisfy` T.isInfixOf (n <> " (code)"))
+                ["verifyToken", "AuthMiddleware", "refreshToken"]
+          mapM_ (\n -> docLine `shouldSatisfy` T.isInfixOf (n <> " (doc)"))
+                ["JWT validation", "Auth flow"]
+          codeLine `shouldSatisfy` (not . T.isInfixOf "(doc)")
+          docLine `shouldSatisfy` (not . T.isInfixOf "(code)")
+        other -> expectationFailure ("expected one code and one doc line, got " ++ show other)
+
+    it "pure-code cluster: only the code line and a 0-docs composition" $ do
+      let nodes = [testNode (T.pack ("f" ++ show i)) | i <- [1 .. 10 :: Int]]
+          g = withComps (buildGraph False (extractionFromLists nodes []))
+                [(0, CommunityComposition 10 0 0 (Just "function") 0.0 0)]
+          prompt = labelPrompt g (Map.fromList [(0, map nodeId nodes)]) Map.empty [0]
+      prompt `shouldSatisfy` T.isInfixOf "composition: 10 code + 0 docs"
+      prompt `shouldSatisfy` T.isInfixOf "Top code nodes:"
       prompt `shouldSatisfy` (not . T.isInfixOf "Top doc nodes:")
 
-    it "shows composition line with code/doc counts and edges" $ do
-      let ext = extractionFromLists
-            [ testNode "verifyToken"
-            , testNode "AuthMiddleware"
-            , testDocNode "JWT validation"
-            , testDocNode "Auth flow"
-            ]
-            []
-          g = buildGraph False ext
-          compMap :: Map.Map Int CommunityComposition
-          compMap = Map.fromList
-            [ (0, CommunityComposition 2 2 0 Nothing 0.5 3)
-            ]
-          gWithComps = g { gCompositions = Just (toJSON compMap) }
-          commMap = Map.fromList [(0, ["verifyToken", "AuthMiddleware", "JWT validation", "Auth flow"])]
-          cohesion = Map.empty
-          cids = [0 :: Int]
-      let prompt = labelPrompt gWithComps commMap cohesion cids
-      prompt `shouldSatisfy` (T.isInfixOf "composition:")
-      prompt `shouldSatisfy` (T.isInfixOf "2 code")
-      prompt `shouldSatisfy` (T.isInfixOf "2 docs")
-      prompt `shouldSatisfy` (T.isInfixOf "3 code")
+    it "pure-doc cluster: only the doc line" $ do
+      let g = withComps (buildGraph False (extractionFromLists [testDocNode "Intro", testDocNode "Usage"] []))
+                [(0, CommunityComposition 0 2 0 Nothing 0.0 0)]
+          prompt = labelPrompt g (Map.fromList [(0, ["Intro", "Usage"])]) Map.empty [0]
+      prompt `shouldSatisfy` T.isInfixOf "composition: 0 code + 2 docs"
+      prompt `shouldSatisfy` T.isInfixOf "Top doc nodes: "
+      prompt `shouldSatisfy` (not . T.isInfixOf "Top code nodes:")
 
-    it "falls back to flat format when compositions absent" $ do
-      let ext = extractionFromLists
-            [ testNode "verifyToken"
-            , testNode "AuthMiddleware"
-            , testDocNode "JWT validation"
-            ]
-            []
-          g = buildGraph False ext
-          gNoComps = g { gCompositions = Nothing }
-          commMap = Map.fromList [(0, ["verifyToken", "AuthMiddleware", "JWT validation"])]
-          cohesion = Map.empty
-          cids = [0 :: Int]
-      let prompt = labelPrompt gNoComps commMap cohesion cids
-      prompt `shouldSatisfy` (T.isInfixOf "Top nodes:")
+    it "a paper node is tagged as doc, not code" $ do
+      let g = withComps (buildGraph False (extractionFromLists [testNode "solve", testFileNode "Theorem 1" PaperFile] []))
+                [(0, CommunityComposition 1 1 0 Nothing 1.0 0)]
+          prompt = labelPrompt g (Map.fromList [(0, ["solve", "Theorem 1"])]) Map.empty [0]
+      prompt `shouldSatisfy` T.isInfixOf "Theorem 1 (doc)"
+      prompt `shouldSatisfy` (not . T.isInfixOf "Theorem 1 (code)")
+
+    it "preamble names the unifying concept when compositions are available" $ do
+      let g = withComps mixedGraph [(483, CommunityComposition 3 2 0 Nothing (2/3) 0)]
+          prompt = labelPrompt g mixedComm Map.empty [483]
+      prompt `shouldSatisfy` T.isInfixOf "code-and-knowledge architecture analyst"
+      prompt `shouldSatisfy` T.isInfixOf "CONCEPT"
+      prompt `shouldSatisfy` T.isInfixOf "unifies"
+
+    it "legacy graph (no compositions): original preamble and flat untagged list" $ do
+      let prompt = labelPrompt mixedGraph mixedComm Map.empty [483]
+      prompt `shouldSatisfy` T.isInfixOf
+        "You are a code architecture analyst. Given these communities of related code nodes,"
+      prompt `shouldSatisfy` (not . T.isInfixOf "CONCEPT")
+      prompt `shouldSatisfy` T.isInfixOf "Community 483 (cohesion: N/A, size: 5):"
+      prompt `shouldSatisfy` T.isInfixOf "Top nodes: "
       prompt `shouldSatisfy` (not . T.isInfixOf "Top code nodes:")
       prompt `shouldSatisfy` (not . T.isInfixOf "Top doc nodes:")
       prompt `shouldSatisfy` (not . T.isInfixOf "composition:")
+      prompt `shouldSatisfy` (not . T.isInfixOf "(code)")
+      prompt `shouldSatisfy` (not . T.isInfixOf "(doc)")
+      -- every member label is listed (the flat list is not filtered by corpus)
+      mapM_ (\n -> prompt `shouldSatisfy` T.isInfixOf n) mixedMembers
+
+    it "an empty compositions map is treated like a legacy graph" $ do
+      let prompt = labelPrompt (mixedGraph { gCompositions = Just Map.empty }) mixedComm Map.empty [483]
+      prompt `shouldSatisfy` T.isInfixOf "Top nodes: "
+      prompt `shouldSatisfy` (not . T.isInfixOf "composition:")
+
+    it "a community missing from the compositions map falls back to the flat list" $ do
+      let comm = Map.insert 7 ["refreshToken"] (Map.fromList [(483, ["verifyToken", "Auth flow"])])
+          g = withComps mixedGraph [(483, CommunityComposition 1 1 0 Nothing 1.0 0)]
+          prompt = labelPrompt g comm Map.empty [483, 7]
+      prompt `shouldSatisfy` T.isInfixOf "Community 7 (cohesion: N/A, size: 1):\n  Top nodes: refreshToken"
+      prompt `shouldSatisfy` T.isInfixOf "composition: 1 code + 1 docs"
+
+    it "lists at most 10 top nodes" $ do
+      let nodes = [testNode (T.pack ("n" ++ show i)) | i <- [1 .. 15 :: Int]]
+          g = buildGraph False (extractionFromLists nodes [])
+          prompt = labelPrompt g (Map.fromList [(0, map nodeId nodes)]) Map.empty [0]
+      case [l | l <- T.lines prompt, "  Top nodes: " `T.isPrefixOf` l] of
+        [topLine] -> length (T.splitOn ", " (T.drop (T.length "  Top nodes: ") topLine)) `shouldBe` 10
+        other     -> expectationFailure ("expected one Top nodes line, got " ++ show other)
 
   describe "batchCommunities" $ do
     it "splits communities into batches of given size" $ do

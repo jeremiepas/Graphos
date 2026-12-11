@@ -32,7 +32,7 @@ module Graphos.Domain.Graph.Core
   ) where
 
 import Control.DeepSeq (NFData(..))
-import Data.Aeson (Value, ToJSON(..), FromJSON(..), object, (.=), (.:), (.:?), withObject)
+import Data.Aeson (ToJSON(..), FromJSON(..), object, (.=), (.:), (.:?), withObject)
 import Data.Bits (xor, shiftR, (.&.))
 import Data.List (sort)
 import Data.Maybe (isJust, isNothing)
@@ -47,6 +47,7 @@ import Data.Word (Word32)
 import qualified Data.Vector.Unboxed as VU
 
 import Graphos.Domain.Types
+import Graphos.Domain.Community.Composition (CompositionMap)
 
 -- ───────────────────────────────────────────────
 -- Internal graph representation
@@ -59,7 +60,7 @@ data Graph = Graph
   , gAdjFwd        :: Map NodeId (Set NodeId)   -- forward adjacency
   , gAdjBack       :: Map NodeId (Set NodeId)   -- backward adjacency (for undirected queries)
   , gDirected      :: Bool
-  , gCompositions  :: Maybe Value               -- per-community composition metadata
+  , gCompositions  :: Maybe CompositionMap      -- per-community composition metadata (Nothing on legacy graphs)
   , gHash          :: !Text                     -- deterministic hash over graph structure
   , gEmbeddings    :: Maybe (Map NodeId (VU.Vector Double))  -- node embeddings (transient; loaded from sidecar)
   , gEmbeddingsPath :: Maybe FilePath          -- pointer to embeddings.json sidecar
@@ -77,9 +78,11 @@ instance ToJSON Graph where
     , "adj_fwd"    .= gAdjFwd g
     , "adj_back"   .= gAdjBack g
     , "directed"   .= gDirected g
-    , "compositions" .= gCompositions g
     , "hash"       .= gHash g
     ]
+    ++ case gCompositions g of
+         Just cs -> [ "compositions" .= cs ]
+         Nothing -> []
     ++ case gEmbeddingsPath g of
          Just p  -> [ "embeddings_path" .= p ]
          Nothing -> []
@@ -91,7 +94,7 @@ instance FromJSON Graph where
     <*> v .: "adj_fwd"
     <*> v .: "adj_back"
     <*> v .: "directed"
-    <*> v .: "compositions"
+    <*> v .:? "compositions"   -- absent on legacy graphs
     <*> v .: "hash"
     <*> pure (Nothing :: Maybe (Map NodeId (VU.Vector Double)))
      <*> v .:? "embeddings_path"

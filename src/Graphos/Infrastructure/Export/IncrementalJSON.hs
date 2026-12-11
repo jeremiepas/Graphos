@@ -40,10 +40,11 @@ module Graphos.Infrastructure.Export.IncrementalJSON
   , writeEmbeddingsPath
   ) where
 
-import Data.Aeson (Value(..), encode, object)
+import Data.Aeson (Value(..), encode)
 import qualified Data.ByteString.Lazy as BSL
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Map.Strict (Map, empty)
+import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as TEE
@@ -51,6 +52,7 @@ import qualified Data.Vector as V
 import System.IO (hFlush, hClose, hPutStr)
 
 import Graphos.Domain.Types
+import Graphos.Domain.Community.Composition (CompositionMap)
 import qualified Graphos.Domain.Types.Writer as W
 import Graphos.Infrastructure.FileSystem.AtomicWrite
   ( commitAtomicHandle
@@ -199,10 +201,12 @@ writeCommunityAggregates iw aggregates = do
   writeGraphosKey iw "\"community_aggregates\""
   safePut iw (encode aggregates)
 
-writeCompositions :: W.IncrementalWriter -> Maybe Value -> IO ()
+-- | Write the @compositions@ section. Absent compositions are written as an
+-- empty object so the key set stays stable (graph-json-contract symmetry).
+writeCompositions :: W.IncrementalWriter -> Maybe CompositionMap -> IO ()
 writeCompositions iw mCompositions = do
   writeGraphosKey iw "\"compositions\""
-  safePut iw (encode (maybe (object []) id mCompositions))
+  safePut iw (encode (maybe (Map.empty :: CompositionMap) id mCompositions))
 
 writeEmbeddingsPath :: W.IncrementalWriter -> Maybe Text -> IO ()
 writeEmbeddingsPath iw mp = case mp of

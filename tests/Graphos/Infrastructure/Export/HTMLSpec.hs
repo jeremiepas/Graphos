@@ -18,7 +18,8 @@ import qualified Data.Text.IO as TIO
 import qualified Data.List as L
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes, gEdges)
+import Graphos.Domain.Graph (Graph, buildGraph, gNodes, gEdges, gCompositions)
+import Graphos.Domain.Community.Composition (CommunityComposition(..))
 import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.Community (detectCommunities, scoreAllCohesion)
 import Graphos.Infrastructure.Export.HTML
@@ -94,6 +95,38 @@ spec = do
           aggs = communityAggregatesToJSON g commMap labels
       length aggs `shouldBe` 2
       map vcaLabel aggs `shouldMatchList` [T.pack "Community 1", T.pack "Parser"]
+
+  describe "composition in the viewer payload (cluster-composition)" $ do
+    let g0 = buildGraph False (extractionFromLists [mkNode "a" "A" "a.hs" Nothing, mkNode "b" "B" "b.hs" Nothing] [])
+        commMap = Map.fromList [(1, [T.pack "a", T.pack "b"])]
+        comp = CommunityComposition 2 0 0 (Just "function") 0.0 0
+        aggJson a = A.toJSON a
+        compositionKey a = case aggJson a of
+          A.Object km -> KM.lookup "composition" km
+          _           -> Nothing
+
+    it "carries the composition record for the badge when the graph has compositions" $ do
+      let g = g0 { gCompositions = Just (Map.fromList [(1, comp)]) }
+      case communityAggregatesToJSON g commMap Nothing of
+        [a] -> do
+          vcaComposition a `shouldBe` Just comp
+          vcaDominantKind a `shouldBe` Just "function"
+          compositionKey a `shouldBe` Just (A.toJSON comp)
+        other -> expectationFailure ("expected one aggregate, got " ++ show (length other))
+
+    it "emits a null composition on a legacy graph so the badge is omitted" $ do
+      case communityAggregatesToJSON g0 commMap Nothing of
+        [a] -> do
+          vcaComposition a `shouldBe` Nothing
+          compositionKey a `shouldBe` Just A.Null
+        other -> expectationFailure ("expected one aggregate, got " ++ show (length other))
+
+    it "attaches the composition to precomputed aggregates in computePayload" $ do
+      let g = g0 { gCompositions = Just (Map.fromList [(1, comp)]) }
+          analysis = analyze g commMap (scoreAllCohesion g commMap)
+          agg = (\a -> a { vcaComposition = Nothing }) <$> communityAggregatesToJSON g0 commMap Nothing
+          payload = computePayload g analysis Nothing agg
+      map vcaComposition (vpAggregates payload) `shouldBe` [Just comp]
 
   describe "computePayload interning" $ do
     let nodes =

@@ -65,6 +65,7 @@ import qualified Graphos.UseCase.FormatContextBudgetSpec
 import qualified Graphos.UseCase.FormatContextHintsSpec
 import qualified Graphos.UseCase.ConversationSpec
 import qualified Graphos.UseCase.LoadSpec
+import qualified Graphos.UseCase.LabelSpec
 import qualified Graphos.UseCase.ReportSpec
 import qualified Graphos.UseCase.StartupValidationSpec
 import qualified Graphos.Domain.Graph.ScoreSpec
@@ -190,6 +191,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.FormatContextHintsSpec.spec
   Graphos.UseCase.ConversationSpec.spec
   Graphos.UseCase.LoadSpec.spec
+  Graphos.UseCase.LabelSpec.spec
   Graphos.UseCase.ReportSpec.spec
   Graphos.UseCase.StartupValidationSpec.spec
   Graphos.Domain.Graph.ScoreSpec.spec

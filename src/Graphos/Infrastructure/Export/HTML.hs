@@ -24,7 +24,7 @@ module Graphos.Infrastructure.Export.HTML
   , VisPayload(..)
   ) where
 
-import Data.Aeson (ToJSON(..), object, (.=), encode, eitherDecode, Value)
+import Data.Aeson (ToJSON(..), object, (.=), encode, Value)
 import GHC.Generics (Generic)
 import qualified Data.ByteString.Lazy as BSL
 import qualified Data.Aeson.Key as Key
@@ -61,6 +61,7 @@ convertAggregate ca = VisCommunityAggregate
   , vcaDominantKind           = caDominantKind ca
   , vcaMixedRatio             = caMixedRatio ca
   , vcaCodeDocEdges           = caCodeDocEdges ca
+  , vcaComposition            = Nothing  -- attached from the graph in 'computePayload'
   }
 
 -- | Export graph as interactive HTML with multi-depth LOD viewer.
@@ -141,10 +142,15 @@ computePayload g analysis mLabels aggregates =
             | e <- Map.elems edgeMap
             ]
 
-    -- 4. Build Aggregates from the pre-computed list
+    -- 4. Build Aggregates from the pre-computed list. The canonical
+    -- aggregate carries no per-corpus counts, so the composition record for
+    -- the viewer badge is attached from the graph's compositions here.
     aggregates' = case aggregates of
       [] -> communityAggregatesToJSON g commMap mLabels
-      _  -> aggregates
+      _  -> map withComposition aggregates
+    withComposition a = case vcaComposition a of
+      Just _  -> a
+      Nothing -> a { vcaComposition = gCompositions g >>= Map.lookup (vcaId a) }
 
   in VisPayload
        { vpNodes      = nodes
@@ -307,6 +313,10 @@ data VisCommunityAggregate = VisCommunityAggregate
   , vcaDominantKind           :: Maybe Text
   , vcaMixedRatio             :: Double
   , vcaCodeDocEdges           :: Int
+  , vcaComposition            :: Maybe CommunityComposition
+    -- ^ Full composition record (code / doc / other counts, cross-type edges)
+    -- for the viewer's composition badge; @null@ when the graph has no
+    -- compositions (legacy), so the viewer omits the badge.
   } deriving (Show, Generic)
 
 instance ToJSON VisCommunityAggregate where
@@ -322,6 +332,7 @@ instance ToJSON VisCommunityAggregate where
     , "dominant_kind"            .= vcaDominantKind ca
     , "mixed_ratio"              .= vcaMixedRatio ca
     , "code_doc_edges"           .= vcaCodeDocEdges ca
+    , "composition"              .= vcaComposition ca
     ]
 
 -- | Full interned payload for the viewer
@@ -357,11 +368,7 @@ communityAggregatesToJSON g commMap mLabels =
       isBridge m = case Map.lookup m nodeMap of
         Just n -> sanitize (nodeId n) `Set.member` artSet
         Nothing -> False
-      compMap = case gCompositions g of
-        Just cv -> case eitherDecode (encode cv) of
-          Right comps -> Map.fromList [(cid, comp) | (cid, comp) <- Map.toList comps]
-          Left _ -> Map.empty
-        Nothing -> Map.empty
+      compMap = maybe Map.empty id (gCompositions g)
    in [ VisCommunityAggregate
           { vcaId                     = cid
           , vcaMemberCount            = length members
@@ -373,29 +380,14 @@ communityAggregatesToJSON g commMap mLabels =
                                         Nothing -> T.pack ("Community " ++ show cid)
           , vcaRepresentativeLabels   = take 3 [truncateLabel (sanitize (toText (nodeLabel n))) | nid <- take 10 members, Just n <- [Map.lookup nid nodeMap]]
           , vcaInterCommunityEdges    = 0
-          , vcaDominantKind           = compDominantKind comp
-          , vcaMixedRatio             = compMixedRatio comp
-          , vcaCodeDocEdges           = compCodeDocEdges comp
+          , vcaDominantKind           = mComp >>= ccDominantKind
+          , vcaMixedRatio             = maybe 0.0 ccMixedRatio mComp
+          , vcaCodeDocEdges           = maybe 0 ccCodeDocEdges mComp
+          , vcaComposition            = mComp
           }
         | (cid, members) <- Map.toList commMap
-        , let comp = Map.findWithDefault emptyComp cid compMap
+        , let mComp = Map.lookup cid compMap
         ]
-  where
-    emptyComp :: CommunityComposition
-    emptyComp = CommunityComposition
-      { ccCodeCount    = 0
-      , ccDocCount     = 0
-      , ccOtherCount   = 0
-      , ccDominantKind = Nothing
-      , ccMixedRatio   = 0.0
-      , ccCodeDocEdges = 0
-      }
-    compDominantKind :: CommunityComposition -> Maybe Text
-    compDominantKind c = ccDominantKind c
-    compMixedRatio :: CommunityComposition -> Double
-    compMixedRatio c = ccMixedRatio c
-    compCodeDocEdges :: CommunityComposition -> Int
-    compCodeDocEdges c = ccCodeDocEdges c
 
 -- | Render a ResearchView as a self-contained interactive HTML document.
 --

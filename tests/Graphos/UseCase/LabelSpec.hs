@@ -11,8 +11,10 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 -- (no aeson import needed)
 -- BSL not needed
-import Graphos.Domain.Types (CommunityId, CommunityMap)
-import Graphos.Domain.Graph (Graph(..))
+import Data.Text.Short (fromText)
+import Graphos.Domain.Types (CommunityId, CommunityMap, Node(..), Edge(..), EdgeId(..), Confidence(..), FileType(..), Relation(..), extractionFromLists)
+import Graphos.Domain.Graph (Graph(..), buildGraph)
+import Graphos.Domain.Community (computeCompositions)
 import Graphos.Domain.Config (defaultLabelingConfig, LabelingConfig(..))
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Label (labelCommunities)
@@ -71,8 +73,59 @@ mkAppEnv logRef callsRef _outDir = AppEnv
   , llmPort            = countingLabelLLM callsRef
   }
 
+-- | An LLM port that records every prompt it receives.
+promptCapturingLLM :: IORef [T.Text] -> LLMPort
+promptCapturingLLM promptsRef = LLMPort
+  { lpCallLLM = \_cfg prompt -> do
+      modifyIORef' promptsRef (prompt :)
+      pure (Right "{\"1\":\"Authentication\"}")
+  , lpParseLabelsFromResponse = parseLabelsFromResponse
+  , lpGenerateEmbedding = \_ _ -> pure (Left "unused")
+  , lpGenerateEmbeddings = \_ _ -> pure (Left "unused")
+  , lpAnalyzeImage = \_ _ _ -> pure (Left "unused")
+  , lpValidateUrl = pure
+  }
+
+-- | One code node and one doc node, linked by a references edge.
+mixedGraph :: Graph
+mixedGraph = buildGraph False $ extractionFromLists
+  [ mkNode "verifyToken" CodeFile, mkNode "JWT validation" DocFile ]
+  [ Edge (EdgeId "r1") "verifyToken" "JWT validation" References 1.0 (Confidence 1.0) Nothing ]
+  where
+    mkNode nid ft = Node nid (fromText nid) ft (fromText "f") Nothing
+      (Just 1) Nothing Nothing Nothing Nothing Nothing Nothing Nothing 0
+
+capturePrompt :: FilePath -> Graph -> IO T.Text
+capturePrompt dir g = do
+  let outDir = dir </> "out"
+  createDirectoryIfMissing True outDir
+  logRef <- newIORef []
+  callsRef <- newIORef (0 :: Int)
+  promptsRef <- newIORef []
+  let appEnv = (mkAppEnv logRef callsRef outDir) { llmPort = promptCapturingLLM promptsRef }
+      cfg = defaultLabelingConfig { labelingModel = "m1", labelingBatchSize = 20 }
+      comm = Map.fromList [(1 :: CommunityId, ["verifyToken", "JWT validation"])] :: CommunityMap
+  _ <- labelCommunities appEnv g comm Map.empty cfg outDir
+  T.concat <$> readIORef promptsRef
+
 spec :: Spec
 spec = do
+  describe "labelCommunities composition-aware prompt (cluster-composition)" $ do
+    it "uses the composition-aware prompt when the graph carries compositions" $
+      withSystemTempDirectory "label-comp" $ \dir -> do
+        let g = mixedGraph { gCompositions = Just (computeCompositions mixedGraph
+                  (Map.fromList [(1, ["verifyToken", "JWT validation"])])) }
+        prompt <- capturePrompt dir g
+        prompt `shouldSatisfy` T.isInfixOf "composition: 1 code + 1 docs, 1 code↔doc links"
+        prompt `shouldSatisfy` T.isInfixOf "Top code nodes: verifyToken (code)"
+        prompt `shouldSatisfy` T.isInfixOf "Top doc nodes: JWT validation (doc)"
+    it "keeps the original flat prompt on a legacy graph" $
+      withSystemTempDirectory "label-legacy" $ \dir -> do
+        prompt <- capturePrompt dir mixedGraph
+        prompt `shouldSatisfy` T.isInfixOf "You are a code architecture analyst."
+        prompt `shouldSatisfy` T.isInfixOf "Top nodes: "
+        prompt `shouldSatisfy` (not . T.isInfixOf "composition:")
+
   describe "label cache load tolerance" $ do
     it "missing file -> empty" $ withSystemTempDirectory "label-cache-missing" $ \dir -> do
       r <- loadLabelCache (dir </> "out")
@@ -105,8 +158,8 @@ spec = do
       c2 <- readIORef callsRef
       c2 `shouldBe` 0
 
-      logs <- readIORef logRef
-      (any (T.isInfixOf "cache:") logs) `shouldBe` True
+      -- (The cost-accounting line is printed to stdout by labelCommunities,
+      -- not sent to the logging port, so it is not asserted here.)
 
       -- cache contains exactly 2 communities
       cached <- loadLabelCache outDir

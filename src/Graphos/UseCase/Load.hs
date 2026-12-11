@@ -43,6 +43,7 @@ import System.FilePath (takeDirectory, (</>), isAbsolute)
 
 import Graphos.Domain.Types
 import Graphos.Domain.Graph (Graph, buildGraph, gCompositions, gEmbeddings, gEmbeddingsPath)
+import Graphos.Domain.Community.Composition (CompositionMap)
 import Graphos.Domain.Graph.Index (GraphIndex, buildIndexWithLabels)
 import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
 
@@ -55,7 +56,7 @@ data LoadResult = LoadResult
   , lrCohesion            :: CohesionMap
   , lrGodNodes            :: [GodNode]
   , lrCommunityLabels     :: Map Int Text
-  , lrCompositions        :: Maybe Value
+  , lrCompositions        :: Maybe CompositionMap
   , lrCommunityAggregates :: [CommunityAggregate]
   , lrDegradedRelations   :: Int
   , lrDegradedFileTypes   :: Int
@@ -213,7 +214,7 @@ parseGraphFileLegacy strict path km = do
   cohesion    <- parseSection "cohesion" km (empty :: CohesionMap)
   godNodes    <- parseSection "god_nodes" km ([] :: [GodNode])
   labels      <- parseSection "community_labels" km (empty :: Map Int Text)
-  compositions <- parseSection "compositions" km (Nothing :: Maybe Value)
+  compositions <- parseCompositions strict km
   aggregates  <- parseSection "community_aggregates" km ([] :: [CommunityAggregate])
   embeddingsPath <- optionalText "embeddings_path" km
   let extraction = extractionFromLists nodes edges
@@ -246,6 +247,20 @@ parseSection name km defaultVal =
     Just v  -> case fromJSON v of
       Success a -> Right a
       Error e   -> Left $ "graph.json: failed to parse \"" <> name <> "\": " <> T.pack e
+
+-- | The optional @compositions@ section (cluster-composition). Absent on
+-- legacy graphs, which load with 'Nothing'. The section is derived metadata
+-- that the next build recomputes, so outside strict mode an unreadable one is
+-- dropped rather than failing the load: consumers (labeling, query) then fall
+-- back exactly as they do for a legacy graph. Strict mode rejects it.
+parseCompositions :: Bool -> KM.KeyMap Value -> Either Text (Maybe CompositionMap)
+parseCompositions strict km = case KM.lookup (Key.fromText "compositions") km of
+  Nothing -> Right Nothing
+  Just v  -> case fromJSON v of
+    Success cs -> Right (Just cs)
+    Error e
+      | strict    -> Left $ "graph.json: failed to parse \"compositions\": " <> T.pack e
+      | otherwise -> Right Nothing
 
 -- | Validate the schema version against supported major versions.
 -- Absent version is the pre-versioning baseline and always loads.
