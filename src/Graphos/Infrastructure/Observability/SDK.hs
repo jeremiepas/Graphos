@@ -21,6 +21,7 @@
 module Graphos.Infrastructure.Observability.SDK
   ( -- * Initialization
     initObservability
+  , initObservabilityWith
   , shutdownObservability
   , ObservabilityEnv(..)
 
@@ -448,10 +449,18 @@ startMetricsServer ms listenPort = do
 --   * No OTLP export, no tracing provider
 --   * Still creates metrics store and debug trace
 initObservability :: LogLevel -> OtelConfig -> Maybe Int -> FilePath -> IO ObservabilityEnv
-initObservability logLevel otelCfg metricsPort debugDir = do
+initObservability = initObservabilityWith True
+
+-- | 'initObservability' with debug tracing gated separately from the console
+-- level. The JSONL debug trace is written only when @allowDebugTrace@ holds
+-- and the level is debug or trace; the console keeps @logLevel@ either way,
+-- so @--no-observability@ can turn tracing off without silencing INFO lines
+-- (GH #317).
+initObservabilityWith :: Bool -> LogLevel -> OtelConfig -> Maybe Int -> FilePath -> IO ObservabilityEnv
+initObservabilityWith allowDebugTrace logLevel otelCfg metricsPort debugDir = do
   logEnv <- defaultLogEnv logLevel
   metrics <- newMetricsStore
-  debugTrace <- newDebugTraceEnv (logLevel <= LogDebug) debugDir
+  debugTrace <- newDebugTraceEnv (allowDebugTrace && logLevel <= LogDebug) debugDir
 
   mProvider <- if otelEnabled otelCfg
     then do

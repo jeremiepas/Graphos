@@ -81,6 +81,7 @@ import Graphos.Infrastructure.Export.Neo4j (pushSubgraphToNeo4j, pushCommunityGr
 import Graphos.Infrastructure.Export.Memgraph (pushToMemgraphWithCommunities, pushSubgraphToMemgraph, pushCommunityGraphToMemgraph)
 import Graphos.Infrastructure.Observability.SDK
   ( initObservability
+  , initObservabilityWith
   , shutdownObservability
   , ObservabilityEnv(..)
   , OtelConfig(..)
@@ -360,7 +361,7 @@ main = do
       let logLevel = if cfgDebug config || obsDebug obsCfg then LogTrace
                       else if cfgVerbose config then LogDebug
                       else LogInfo
-      obsEnv <- initObservability (if cfgNoObservability config then LogError else logLevel) otelCfg metricsPort debugDir
+      obsEnv <- initObservabilityWith (not (cfgNoObservability config)) logLevel otelCfg metricsPort debugDir
       let _tracer = otelTracer obsEnv
           _metrics = otelMetrics obsEnv
           env = otelLogEnv obsEnv
