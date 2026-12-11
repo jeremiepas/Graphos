@@ -14,6 +14,8 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 
 import Graphos.Infrastructure.Observability.SDK
+import Data.IORef (readIORef)
+import Graphos.Domain.Logging (LogLevel(..), LogEnv(..))
 
 -- | Remove a directory if it exists, ignoring errors if it doesn't.
 cleanDir :: FilePath -> IO ()
@@ -50,6 +52,27 @@ spec = do
       file `shouldSatisfy` (\f -> ".jsonl" `T.isSuffixOf` T.pack f)
       -- Clean up after test
       cleanDir tmp
+
+  describe "initObservabilityWith: tracing gated apart from the console level (GH #317)" $ do
+    let traceWritten allow level name = do
+          tmp <- mkTempPath name
+          cleanDir tmp
+          env <- initObservabilityWith allow level defaultOtelConfig Nothing tmp
+          debugTraceEvent (otelDebugTrace env) "test_event" Map.empty
+          flushDebugTrace (otelDebugTrace env)
+          written <- doesDirectoryExist tmp
+          cleanDir tmp
+          lvl <- readIORef (leLevel (otelLogEnv env))
+          pure (written, lvl)
+
+    it "keeps the console level and writes no trace when tracing is not allowed" $
+      traceWritten False LogDebug "no-obs" `shouldReturn` (False, LogDebug)
+
+    it "keeps INFO on the console when tracing is not allowed" $
+      traceWritten False LogInfo "no-obs-info" `shouldReturn` (False, LogInfo)
+
+    it "writes the trace at debug level when tracing is allowed" $
+      traceWritten True LogDebug "obs" `shouldReturn` (True, LogDebug)
 
   describe "Span store (bounded, keep last N)" $ do
     it "retains only the last 1000 spans when more than 10000 are inserted" $ do
