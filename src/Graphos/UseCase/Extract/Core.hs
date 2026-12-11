@@ -817,9 +817,11 @@ stubCoverageWarning sc
 -- opaque at @function@ granularity, and a call to an imported name carries a
 -- pending call record (function-call-graph), so a cached extraction from
 -- before that change is never reused. @2@: calls nested in another call's
--- arguments or receiver are emitted too (function-call-graph D5).
+-- arguments or receiver are emitted too (function-call-graph D5). @3@: a
+-- qualified callee no longer resolves through an import binding, and a
+-- default plus namespace import binds both names.
 callEdgesVersion :: String
-callEdgesVersion = "2"
+callEdgesVersion = "3"
 
 extractionConfigFingerprint :: PipelineConfig -> IO Text
 extractionConfigFingerprint config = do
