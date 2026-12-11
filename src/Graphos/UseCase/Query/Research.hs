@@ -52,6 +52,7 @@ import Graphos.Domain.Community (CommunityComposition(..))
 import Graphos.Domain.Query.Research
 import Graphos.Domain.Graph.Core (Graph(..), gHash, gNodes, gEdges)
 import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
+import Graphos.Domain.Graph.Query (degree)
 import Graphos.Domain.Graph.Index (GraphIndex(..), communityOfNode, communityMembers)
 import Graphos.UseCase.Load (LoadResult(..))
 import Graphos.UseCase.Query
@@ -193,7 +194,7 @@ buildResearchViewWith opts g idx fgl commMap labels comps terms0 seeds0 =
       finalIds = Set.fromList (map (nodeId . rnNode) filledNodes)
 
       induced :: [Edge]
-      induced = inducedEdges (roEdgeMode opts) allNodes finalIds (Map.elems (gEdges g))
+      induced = inducedEdges (roEdgeMode opts) g finalIds (Map.elems (gEdges g))
 
       commIds :: [CommunityId]
       commIds = Set.toList (Set.fromList
@@ -247,8 +248,12 @@ runTermQuery opts g idx fgl term =
 -- | Edges of the graph with both endpoints in the node set. In semantic mode
 -- trivia-target @contains@ edges and self-edges are dropped (the same rules
 -- the query family applies); @all@ keeps every induced edge.
-inducedEdges :: EdgeMode -> Map NodeId Node -> Set NodeId -> [Edge] -> [Edge]
-inducedEdges mode nodeMap ids = filter keep
+--
+-- 'refineEdges' consults the target's degree for its long-leaf-label rule;
+-- loaded nodes carry no stored degree, so it is computed from the graph's
+-- adjacency here. Without it every @contains@ edge would be dropped.
+inducedEdges :: EdgeMode -> Graph -> Set NodeId -> [Edge] -> [Edge]
+inducedEdges mode g ids = filter keep
   where
     keep e =
       edgeSource e `Set.member` ids
@@ -258,8 +263,11 @@ inducedEdges mode nodeMap ids = filter keep
       All      -> True
       Semantic ->
         edgeSource e /= edgeTarget e
-          && not (null (refineEdges Semantic nodeMap
+          && not (null (refineEdges Semantic (targetWithDegree (edgeTarget e))
                           [(edgeSource e, edgeTarget e, relationToText (edgeRelation e), edgeWeight e)]))
+    targetWithDegree tgt = case Map.lookup tgt (gNodes g) of
+      Nothing -> Map.empty
+      Just n  -> Map.singleton tgt n { nodeDegree = nodeDegree n <|> Just (degree g tgt) }
 
 unattributedNode :: Node -> ResearchNode
 unattributedNode n = ResearchNode

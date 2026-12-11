@@ -204,6 +204,18 @@ spec = do
       Set.member ("AuthModule", "AuthLogin") (edgePairs semantic) `shouldBe` True
       Set.member ("AuthModule", "foo") (edgePairs allMode) `shouldBe` True
 
+    it "semantic mode keeps non-trivia contains edges (loaded nodes carry no degree)" $ do
+      let g = buildGraph False (extractionFromLists
+                [testNode "AuthModule", testNode "AuthHandler", testNode "AuthLeaf"]
+                [ testEdgeR Contains "AuthModule" "AuthHandler"
+                , testEdgeR Contains "AuthModule" "AuthLeaf"
+                , testEdge "AuthHandler" "AuthLeaf" ])
+          rv = research g ["auth"] [] Semantic
+      map (nodeDegree . rnNode) (rvNodes rv) `shouldSatisfy` all (== Nothing)
+      Set.member ("AuthModule", "AuthHandler") (edgePairs rv) `shouldBe` True
+      Set.member ("AuthModule", "AuthLeaf") (edgePairs rv) `shouldBe` True
+      edgePairs rv `shouldBe` edgePairs (research g ["auth"] [] All)
+
     it "semantic mode drops self-edges; all keeps them" $ do
       let g0 = buildGraph False (extractionFromLists [testNode "AuthModule"] [])
           self = testEdge "AuthModule" "AuthModule"

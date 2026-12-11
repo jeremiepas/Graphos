@@ -39,6 +39,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Text.Short (fromText)
 import System.Directory (doesFileExist)
+import System.IO (hPutStrLn, stderr)
 import System.FilePath (takeDirectory, (</>), isAbsolute)
 
 import Graphos.Domain.Types
@@ -98,7 +99,7 @@ loadGraphFromFile' strict path = do
               lr <- loadEmbeddingsSidecar path lr0
               when (lrDegradedRelations lr > 0 || lrDegradedFileTypes lr > 0
                     || lrSkippedNodes lr > 0 || lrSkippedEdges lr > 0) $
-                putStrLn $ "WARNING: " ++ show (lrDegradedRelations lr) ++ " degraded relations, "
+                hPutStrLn stderr $ "WARNING: " ++ show (lrDegradedRelations lr) ++ " degraded relations, "
                            ++ show (lrDegradedFileTypes lr) ++ " degraded file types, "
                            ++ show (lrSkippedNodes lr) ++ " skipped nodes, "
                            ++ show (lrSkippedEdges lr) ++ " skipped edges"
@@ -116,13 +117,13 @@ loadEmbeddingsSidecar graphPath lr =
       exists <- doesFileExist sidecar
       if not exists
         then do
-          putStrLn $ "WARNING: embeddings sidecar not found: " ++ sidecar
+          hPutStrLn stderr $ "WARNING: embeddings sidecar not found: " ++ sidecar
           pure lr
         else do
           bs <- BSL.readFile sidecar
           case (eitherDecode bs :: Either String (Map NodeId (VU.Vector Double))) of
             Left err -> do
-              putStrLn $ "WARNING: failed to parse embeddings sidecar " ++ sidecar ++ ": " ++ err
+              hPutStrLn stderr $ "WARNING: failed to parse embeddings sidecar " ++ sidecar ++ ": " ++ err
               pure lr
             Right embs ->
               pure $ lr { lrGraph = (lrGraph lr) { gEmbeddings = Just embs } }
