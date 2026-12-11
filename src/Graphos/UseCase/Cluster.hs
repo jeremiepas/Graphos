@@ -61,6 +61,7 @@ import Graphos.Domain.Config.Clustering
 import Graphos.Domain.Graph (Graph(..), buildGraph)
 import Graphos.Domain.Graph.Query (breadthFirstSearch, subgraph)
 import Graphos.Domain.Community (detectCommunitiesWithResolution, Resolution(..), defaultResolution, scoreAllCohesion, undirectedView, modularity, capCommunitySizes)
+import Graphos.Domain.Community.Composition (CommunityComposition(..))
 import Graphos.Domain.Community.MQ (Weighting(..), modularizationQuality, mqValue, mqIntraFraction)
 import Graphos.Domain.Community.Agglomerative
   ( Distance(..)
@@ -208,6 +209,9 @@ computeCommunityAggregates graph commMap cohesionMap artPoints mLabels =
     in map (\(cid, members) ->
           let repLabels = representativeLabels members
               lbl = cleanLabel cid repLabels
+              -- Composition fields come from the graph's compositions
+              -- (cluster-composition); zero/Nothing when absent.
+              comp = gCompositions graph >>= Map.lookup cid
           in CommunityAggregate
           { caId                     = T.pack (show cid)
           , caMemberCount            = length members
@@ -219,9 +223,9 @@ computeCommunityAggregates graph commMap cohesionMap artPoints mLabels =
                 Nothing   -> lbl
           , caRepresentativeLabels   = repLabels
            , caInterCommunityEdges    = Map.toList (Map.findWithDefault Map.empty cid interEdgeCounts)
-          , caDominantKind           = Nothing
-          , caMixedRatio             = 0.0
-          , caCodeDocEdges           = 0
+          , caDominantKind           = comp >>= ccDominantKind
+          , caMixedRatio             = maybe 0.0 ccMixedRatio comp
+          , caCodeDocEdges           = maybe 0 ccCodeDocEdges comp
           }
         ) (Map.toList commMap)
 

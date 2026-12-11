@@ -14,14 +14,14 @@ module Graphos.Domain.Labeling
   , matchCommunity
   ) where
 
-import Data.List (sortOn, partition, sortBy)
+import Data.List (sortOn, sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Text.Short (toText)
-import Data.Aeson (Value, eitherDecode, encode, ToJSON(..), FromJSON(..), object, (.=), (.:), withObject)
+import Data.Aeson (ToJSON(..), FromJSON(..), object, (.=), (.:), withObject)
 import qualified Data.Set as Set
 import Data.Set (Set)
 import qualified Data.ByteString as BS
@@ -32,7 +32,7 @@ import Data.Word (Word8)
 import Graphos.Domain.Types (CommunityId, Node(..), CommunityMap, FileType(..))
 import Graphos.Domain.Types.Node (NodeId)
 import Graphos.Domain.Graph (Graph, gNodes, degree, gCompositions)
-import Graphos.Domain.Community (CommunityComposition(..))
+import Graphos.Domain.Community.Composition (CommunityComposition(..), CompositionMap, isDocLikeFileType)
 
 -- | Result of LLM community labeling.
 data LabelingResult = LabelingResult
@@ -46,83 +46,106 @@ data LabelingResult = LabelingResult
   } deriving (Eq, Show)
 
 -- | Build a labeling prompt for a batch of communities.
--- Includes top member nodes (by degree), internal edge types, and cohesion.
+--
+-- Each community lists its top member nodes (by degree, at most 10) with its
+-- cohesion and size. When the graph carries compositions (cluster-composition)
+-- the prompt is composition-aware: the preamble frames the task as mixed
+-- code-and-knowledge analysis and asks for the concept that unifies each
+-- community, each community header carries a composition summary, and the top
+-- nodes are tagged @(code)@ / @(doc)@ by 'nodeFileType' and split into
+-- @Top code nodes:@ / @Top doc nodes:@ lines (an empty side is omitted; media
+-- nodes go on a @Top other nodes:@ line). Without compositions (a legacy
+-- graph) the prompt keeps the original flat format: one untagged
+-- @Top nodes:@ line and the original preamble.
 labelPrompt :: Graph -> CommunityMap -> Map CommunityId Double -> [CommunityId] -> Text
 labelPrompt g commMap cohesion cids =
-  let compMap = case gCompositions g of
-        Just cv -> case parseComps cv of
-          Right comps -> comps
-          Left _ -> Map.empty
-        Nothing -> Map.empty
-      communitySections = map (formatCommunity g commMap cohesion compMap) cids
-  in T.unlines
-      [ "You are a code-and-knowledge architecture analyst. Given these communities of related nodes"
-      , "(code and documentation), assign a concise 2-4 word label that names the CONCEPT that"
-      , "unifies each community — not the most frequent word."
-      , ""
-      , T.intercalate "\n" communitySections
+  case gCompositions g of
+    Just comps | not (Map.null comps) ->
+      renderPrompt compositionPreamble (map (formatCommunity g commMap cohesion (Just comps)) cids)
+    _ ->
+      renderPrompt legacyPreamble (map (formatCommunity g commMap cohesion Nothing) cids)
+  where
+    renderPrompt preamble sections = T.unlines $
+      preamble ++
+      [ ""
+      , T.intercalate "\n" sections
       , "Respond ONLY with a JSON object mapping community IDs to labels."
       , "Example: {\"483\": \"Export Module\", \"484\": \"Config Parsing\"}"
       ]
-  where
-    parseComps :: Value -> Either String (Map CommunityId CommunityComposition)
-    parseComps v = case eitherDecode (encode v) of
-      Right comps -> Right (Map.fromList [(cid, comp) | (cid, comp) <- Map.toList comps])
-      Left err -> Left err
 
--- | Format a single community for the labeling prompt.
-formatCommunity :: Graph -> CommunityMap -> Map CommunityId Double -> Map CommunityId CommunityComposition -> CommunityId -> Text
-formatCommunity g commMap cohesion compMap cid =
+-- | Preamble used when compositions are available.
+compositionPreamble :: [Text]
+compositionPreamble =
+  [ "You are a code-and-knowledge architecture analyst. Given these communities of related nodes"
+  , "(code and documentation), assign a concise 2-4 word label that names the CONCEPT that"
+  , "unifies each community — not the most frequent word."
+  ]
+
+-- | The original preamble, kept for graphs without compositions.
+legacyPreamble :: [Text]
+legacyPreamble =
+  [ "You are a code architecture analyst. Given these communities of related code nodes,"
+  , "assign a concise 2-4 word label that describes each community's purpose."
+  ]
+
+-- | Corpus side of a top node in a composition-aware prompt.
+data Corpus = CodeCorpus | DocCorpus | OtherCorpus
+  deriving (Eq)
+
+corpusOf :: FileType -> Corpus
+corpusOf ft
+  | ft == CodeFile        = CodeCorpus
+  | isDocLikeFileType ft  = DocCorpus
+  | otherwise             = OtherCorpus
+
+-- | Format a single community for the labeling prompt. @Nothing@ compositions
+-- selects the legacy flat format; a composition map without an entry for this
+-- community also falls back to the flat format for that community.
+formatCommunity :: Graph -> CommunityMap -> Map CommunityId Double -> Maybe CompositionMap -> CommunityId -> Text
+formatCommunity g commMap cohesion mComps cid =
   case Map.lookup cid commMap of
     Nothing -> ""
     Just members ->
-      let comp = Map.lookup cid compMap
-          (codeNodes, docNodes) = partitionNodes members
-          coh = case Map.lookup cid cohesion of
-                  Just c -> T.pack $ show c
-                  Nothing -> "N/A"
+      let top = topNodes members
+          coh = maybe "N/A" (T.pack . show) (Map.lookup cid cohesion)
           size = T.pack (show (length members))
-      in case comp of
-        Just cc ->
-          let compLine = "composition: "
-                       <> T.pack (show (ccCodeCount cc)) <> " code + "
-                       <> T.pack (show (ccDocCount cc)) <> " docs, "
-                       <> T.pack (show (ccCodeDocEdges cc)) <> " code↔doc links"
-          in T.concat
-                [ "Community ", T.pack (show cid), " (cohesion: ", coh
-                , ", size: ", size
-                , ", " <> compLine <> "):"
-                , "\n  Top code nodes: ", T.intercalate ", " codeNodes
-                , case docNodes of
-                    [] -> ""
-                    ds -> "\n  Top doc nodes: " <> T.intercalate ", " ds
-                , "\n"
-                ]
-        Nothing ->
-          let labels = map (\nid -> case Map.lookup nid (gNodes g) of
-                               Just n -> toText (nodeLabel n)
-                               Nothing -> "unknown") $ take 10 codeNodes
-          in T.concat
-                [ "Community ", T.pack (show cid), " (cohesion: ", coh
-                , ", size: ", size, "):"
-                , "\n  Top nodes: ", T.intercalate ", " labels
-                , "\n"
-                ]
+          header extra = T.concat
+            [ "Community ", T.pack (show cid), " (cohesion: ", coh, ", size: ", size, extra, "):" ]
+          line name ns
+            | null ns   = []
+            | otherwise = ["\n  " <> name <> T.intercalate ", " ns]
+          label n = toText (nodeLabel n)
+          tagged tag corpus = [label n <> " (" <> tag <> ")" | n <- top, corpusOf (nodeFileType n) == corpus]
+      in case mComps >>= Map.lookup cid of
+        Just cc -> T.concat $
+          [ header (", " <> compositionSummary cc) ]
+          ++ line "Top code nodes: " (tagged "code" CodeCorpus)
+          ++ line "Top doc nodes: " (tagged "doc" DocCorpus)
+          ++ line "Top other nodes: " (tagged "other" OtherCorpus)
+          ++ ["\n"]
+        Nothing -> T.concat
+          [ header ""
+          , "\n  Top nodes: ", T.intercalate ", " (map label top)
+          , "\n"
+          ]
   where
-    partitionNodes :: [NodeId] -> ([Text], [Text])
-    partitionNodes members =
-      let topNodes = take 10 $ map snd $ reverse $ sortOn fst
-            [(degree g nid, nid) | nid <- members, Map.member nid (gNodes g)]
-          (codeNodes, docNodes) = partition (\nid -> case Map.lookup nid (gNodes g) of
-                                                      Just n -> nodeFileType n `elem` [CodeFile, PaperFile]
-                                                      Nothing -> False) topNodes
-       in ( map (\nid -> case Map.lookup nid (gNodes g) of
-                          Just n -> toText (nodeLabel n) <> " (code)"
-                          Nothing -> "unknown (code)") codeNodes
-          , map (\nid -> case Map.lookup nid (gNodes g) of
-                          Just n -> toText (nodeLabel n) <> " (doc)"
-                          Nothing -> "unknown (doc)") docNodes
-          )
+    -- At most 10 members by descending degree; ties broken by node id so the
+    -- prompt is deterministic.
+    topNodes :: [NodeId] -> [Node]
+    topNodes members = take 10
+      [ n | (_, nid) <- sortOn (\(d, nid) -> (negate d, nid))
+                          [(degree g nid, nid) | nid <- members, Map.member nid (gNodes g)]
+          , Just n <- [Map.lookup nid (gNodes g)] ]
+
+-- | The composition summary of a community header, e.g.
+-- @composition: 12 code + 4 docs, 3 code↔doc links@.
+compositionSummary :: CommunityComposition -> Text
+compositionSummary cc = T.concat
+  [ "composition: "
+  , T.pack (show (ccCodeCount cc)), " code + "
+  , T.pack (show (ccDocCount cc)), " docs, "
+  , T.pack (show (ccCodeDocEdges cc)), " code↔doc links"
+  ]
 
 -- | Split community IDs into batches of given size.
 batchCommunities :: [CommunityId] -> Int -> [[CommunityId]]

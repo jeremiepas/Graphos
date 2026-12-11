@@ -2,21 +2,20 @@
 module Graphos.UseCase.LoadSpec (spec) where
 
 import Control.Monad (forM_)
-import Data.Aeson (Value(..))
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import Data.Maybe (fromJust)
 import Data.Text (Text)
 import Data.Text.Short (fromText)
 import qualified Data.Text as T
-import qualified Data.Aeson.KeyMap as KM
 import System.IO.Temp (withSystemTempDirectory)
 import System.FilePath ((</>))
 
 import Test.Hspec
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (gNodes, gEdges, gEmbeddings, gEmbeddingsPath)
+import Graphos.Domain.Graph (gNodes, gEdges, gEmbeddings, gEmbeddingsPath, gCompositions)
+import Graphos.Domain.Community.Composition (CommunityComposition(..))
 import qualified Data.Vector.Unboxed as VU
 import Graphos.UseCase.Load (LoadResult(..), loadGraphFromFile, loadGraphFromFileStrict)
 import qualified Graphos.Infrastructure.Export.IncrementalJSON as Inc
@@ -121,6 +120,35 @@ spec = do
   describe "writer/loader round-trip" $ do
     it "preserves all top-level sections" roundTripTest
 
+  describe "compositions section (cluster-composition)" $ do
+    it "loads a legacy graph without compositions as Nothing" $ do
+      res <- withTempGraph legacyGraph loadGraphFromFile
+      case res of
+        Left e -> fail $ "expected success, got: " <> T.unpack e
+        Right lr -> do
+          lrCompositions lr `shouldBe` Nothing
+          gCompositions (lrGraph lr) `shouldBe` Nothing
+    it "loads persisted compositions onto the graph" $ do
+      res <- withTempGraph compositionsGraph loadGraphFromFile
+      case res of
+        Left e -> fail $ "expected success, got: " <> T.unpack e
+        Right lr -> do
+          let expected = Map.fromList [(0, CommunityComposition 1 1 0 (Just "function") 1.0 1)]
+          lrCompositions lr `shouldBe` Just expected
+          gCompositions (lrGraph lr) `shouldBe` Just expected
+    it "drops an unreadable compositions section outside strict mode" $ do
+      res <- withTempGraph badCompositionsGraph loadGraphFromFile
+      case res of
+        Left e -> fail $ "expected success, got: " <> T.unpack e
+        Right lr -> do
+          nodeCount lr `shouldBe` 2
+          gCompositions (lrGraph lr) `shouldBe` Nothing
+    it "rejects an unreadable compositions section in strict mode" $ do
+      res <- withTempGraph badCompositionsGraph loadGraphFromFileStrict
+      case res of
+        Right _ -> fail "expected failure"
+        Left e -> T.isInfixOf "compositions" e `shouldBe` True
+
   describe "embeddings sidecar" $ do
     it "loads node embeddings from the sidecar referenced by embeddings_path" $ do
       res <- withTempGraphAndSidecar embeddingsGraph (Just sidecarJSON)
@@ -162,7 +190,7 @@ roundTripTest = withSystemTempDirectory "graphos-roundtrip" $ \dir -> do
       cohMap = Map.fromList [(1, 0.8)] :: CohesionMap
       gods = [ GodNode "a" "A" 5 ]
       labels = Map.fromList [(1, "auth")] :: Map Int Text
-      comps = Just (Object (KM.fromList [("1", Object KM.empty)]))
+      comps = Just (Map.fromList [(1, CommunityComposition 2 0 0 (Just "function") 0.0 0)])
       aggs = [ CommunityAggregate "1" 2 0.8 0 "blue" "auth" ["A", "B"] [(1, 2)] (Just "code") 0.1 3 ]
   Inc.writeNodes iw nodes
   Inc.writeEdges iw edges
@@ -184,6 +212,7 @@ roundTripTest = withSystemTempDirectory "graphos-roundtrip" $ \dir -> do
       lrGodNodes lr `shouldBe` gods
       lrCommunityLabels lr `shouldBe` labels
       lrCompositions lr `shouldBe` comps
+      gCompositions (lrGraph lr) `shouldBe` comps
       lrCommunityAggregates lr `shouldBe` aggs
       lrDegradedRelations lr `shouldBe` 0
       lrDegradedFileTypes lr `shouldBe` 0
@@ -205,6 +234,16 @@ baseEdges =
 
 legacyGraph :: Text
 legacyGraph = "{\"nodes\":" <> baseNodes <> ",\"edges\":" <> baseEdges <> "}"
+
+compositionsGraph :: Text
+compositionsGraph =
+  "{\"nodes\":" <> baseNodes <> ",\"edges\":" <> baseEdges
+  <> ",\"compositions\":{\"0\":{\"code\":1,\"doc\":1,\"other\":0,\"dominant_kind\":\"function\""
+  <> ",\"mixed_ratio\":1.0,\"code_doc_edges\":1}}}"
+
+badCompositionsGraph :: Text
+badCompositionsGraph =
+  "{\"nodes\":" <> baseNodes <> ",\"edges\":" <> baseEdges <> ",\"compositions\":{\"0\":{\"code\":\"many\"}}}"
 
 unknownRelGraph :: Text
 unknownRelGraph =

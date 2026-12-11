@@ -34,7 +34,7 @@ import qualified Graphos.Domain.Types.JGF as JGF
   ( jgfDocument, jgfGraphDirectives, jgfNodesObject, edgeToJGF, graphosMetadata
   )
 import qualified Graphos.Domain.Types.Graph as G (LabeledGraph(..))
-import Graphos.Domain.Graph (Graph, gNodes, gEdges, gHash)
+import Graphos.Domain.Graph (Graph, gNodes, gEdges, gHash, gCompositions)
 import Graphos.Infrastructure.FileSystem.AtomicWrite (writeFileAtomic)
 
 -- | Export graph as JSON
@@ -59,6 +59,7 @@ exportGraphWithLabels g analysis mLabels path =
       , ("community_labels", toJSON (maybe (Map.empty :: Map Int Text) id mLabels))
       , ("graph_hash",       toJSON (gHash g))
       ]
+      ++ [ ("compositions", toJSON cs) | Just cs <- [gCompositions g] ]
 
 -- | Assemble the @graph@ object: JGF directives + node/edge payload +
 -- @metadata.graphos@.

@@ -1,8 +1,8 @@
 # cluster-composition
 
 Post-clustering computation of per-community `CommunityComposition` (code/doc/other counts,
-dominant kind, mixed ratio, cross-type edge count), persisted to `graph.json` and surfaced
-in the HTML viewer as a cluster badge.
+dominant kind, mixed ratio, cross-type edge count), persisted to `graph.json` and exposed in
+the viewer payload for the `graphos-studio` cluster badge.
 
 ## ADDED Requirements
 
@@ -56,22 +56,27 @@ SHALL be persisted to `graph.json` under a `compositions` key.
 - **WHEN** `graph.json` has no `compositions` key
 - **THEN** the loader returns an empty compositions map and queries succeed without error
 
-### Requirement: HTML viewer renders composition badge
+### Requirement: Composition data available to the viewer
 
-The `graph.html` viewer SHALL render a composition badge on every community dot (overview
-mode) and on every community drill-down header. The badge SHALL display code count, doc
-count, and cross-type edge count in a compact form (e.g. `🔧 12 / 📄 4 / 🌉 3`). The badge
-SHALL be visible at all depth levels that show communities. When compositions are absent
-(legacy graph), the badge SHALL be omitted gracefully (no error, no placeholder).
+The graph viewer is owned by the separate `graphos-studio` frontend (the in-repo viewer was
+removed by split-graphos-studio, #282); graphos SHALL supply the data the viewer needs to render
+a composition badge (code count, doc count, cross-type edge count, e.g. `🔧 12 / 📄 4 / 🌉 3`)
+on community dots and drill-down headers, and SHALL NOT ship viewer rendering code. The
+`compositions` key of `graph.json` SHALL carry one record per community, and every community
+aggregate of the HTML document payload SHALL carry a `composition` field holding that
+community's record. When compositions are absent (legacy graph), the payload `composition`
+field SHALL be `null` so the viewer omits the badge (no error, no placeholder).
 
-#### Scenario: Badge on community dot
-- **WHEN** the viewer renders community 483 in overview mode and compositions are present
-- **THEN** the dot's tooltip shows `🔧 12 / 📄 4 / 🌉 3`
+#### Scenario: Payload carries the composition record
+- **WHEN** the HTML payload is built for a graph whose compositions include community 483
+- **THEN** the aggregate for 483 has a `composition` field equal to the persisted
+  composition record (`code`, `doc`, `other`, `dominant_kind`, `mixed_ratio`, `code_doc_edges`)
 
-#### Scenario: Badge on drill-down
-- **WHEN** the user drills into community 483
-- **THEN** the community header shows the composition badge next to the label
+#### Scenario: Canonical aggregate reflects the composition
+- **WHEN** community aggregates are computed for a graph with compositions
+- **THEN** each aggregate's `dominant_kind`, `mixed_ratio` and `code_doc_edges` equal the
+  community's composition, instead of placeholder values
 
-#### Scenario: Legacy graph omits badge
-- **WHEN** the viewer renders a graph without `compositions` in the embedded JSON
-- **THEN** no badge is rendered and no error is logged
+#### Scenario: Legacy graph yields a null composition
+- **WHEN** the HTML payload is built for a graph without compositions
+- **THEN** each aggregate's `composition` field is `null` and the payload builds without error

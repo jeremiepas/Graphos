@@ -13,7 +13,8 @@ import Data.Text.Short (fromText, toText)
 import Test.Hspec
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes, gEdges)
+import Graphos.Domain.Graph (Graph, buildGraph, gNodes, gEdges, gCompositions)
+import Graphos.Domain.Community.Composition (CommunityComposition(..))
 import Graphos.Domain.Community (Resolution(..), MergeStrategy(..), modularity, capCommunitySizes, undirectedView)
 import Graphos.Domain.Community.Bunch (BunchConfig(..), defaultBunchConfig, foldToFileMDG, mdgFileCount, mdgEdgeCount, bunchCluster, BunchResult(..), BunchRun(..))
 import Graphos.Domain.Community.MQ (Weighting(..))
@@ -34,6 +35,24 @@ spec = do
   configSpec
   agglomerativeSpec
   realProjectsSpec
+  aggregateCompositionSpec
+
+-- | cluster-composition: the canonical community aggregate takes its
+-- composition fields from the graph's compositions instead of placeholders.
+aggregateCompositionSpec :: Spec
+aggregateCompositionSpec = describe "computeCommunityAggregates composition fields" $ do
+  let g0 = buildGraph False (extractionFromLists [nodeIn "a.hs" "a", nodeIn "b.hs" "b"] [])
+      commMap = Map.fromList [(1, ["a", "b"])]
+  it "copies dominant kind, mixed ratio and cross-type edges from gCompositions" $ do
+    let comp = CommunityComposition 1 1 0 (Just "function") 1.0 2
+        g = g0 { gCompositions = Just (Map.fromList [(1, comp)]) }
+    case computeCommunityAggregates g commMap Map.empty [] Nothing of
+      [a] -> (caDominantKind a, caMixedRatio a, caCodeDocEdges a) `shouldBe` (Just "function", 1.0, 2)
+      other -> expectationFailure ("expected one aggregate, got " ++ show (length other))
+  it "keeps neutral values when the graph has no compositions" $
+    case computeCommunityAggregates g0 commMap Map.empty [] Nothing of
+      [a] -> (caDominantKind a, caMixedRatio a, caCodeDocEdges a) `shouldBe` (Nothing, 0.0, 0)
+      other -> expectationFailure ("expected one aggregate, got " ++ show (length other))
 
 -- ───────────────────────────────────────────────
 -- Fixtures

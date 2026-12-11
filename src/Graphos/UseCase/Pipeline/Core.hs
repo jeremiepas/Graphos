@@ -30,7 +30,7 @@ import Data.Maybe (isJust, fromJust)
 import qualified Data.Set as Set
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Aeson (toJSON, encode)
+import Data.Aeson (encode)
 import Data.List (intercalate)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -911,8 +911,8 @@ clusterGraph appEnv graph config _embeddingsPath = do
                            ++ ", intra-edge fraction = " ++ show (cqIntraFraction quality)
 
       let compMap = computeCompositions enrichedGraph' finalComm
-          graphWithComps = enrichedGraph' { gCompositions = Just (toJSON compMap) }
-          joinedGraph = joinCommunitiesToNodes enrichedGraph' finalComm
+          graphWithComps = enrichedGraph' { gCompositions = Just compMap }
+          joinedGraph = joinCommunitiesToNodes graphWithComps finalComm
 
       let lblCfg = gcLabeling (cfgGraphosConfig config)
       llmLabels <- if cfgLabel config
@@ -923,7 +923,7 @@ clusterGraph appEnv graph config _embeddingsPath = do
                                  ++ " baseUrl=" ++ labelingBaseUrl lblCfg
                                  ++ " batchSize=" ++ show (labelingBatchSize lblCfg)
           labelingStart <- getCurrentTime
-          result <- labelCommunities appEnv enrichedGraph' finalComm finalCohes lblCfg (cfgOutputDir config)
+          result <- labelCommunities appEnv graphWithComps finalComm finalCohes lblCfg (cfgOutputDir config)
           labelingEnd <- getCurrentTime
           lpLogInfo lp $ T.pack $ "  Labeled " ++ show (Map.size (lrLabels result)) ++ " communities in "
                                  ++ show (diffUTCTime labelingEnd labelingStart) ++ "s"

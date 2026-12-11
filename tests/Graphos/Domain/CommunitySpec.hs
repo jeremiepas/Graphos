@@ -420,6 +420,110 @@ spec = do
           comps = computeCompositions g commMap
       Map.size comps `shouldBe` Map.size commMap
 
+  describe "computeCompositions (cluster-composition)" $ do
+    it "dominant kind is the most frequent kind, not the alphabetically first" $ do
+      let g = buildGraph False $ extractionFromLists
+            [ testNodeWithKind "a" (Just "function")
+            , testNodeWithKind "b" (Just "section")
+            , testNodeWithKind "c" (Just "section")
+            , testNodeWithKind "d" (Just "section")
+            , testNodeWithKind "e" Nothing
+            ] []
+          comps = computeCompositions g (Map.fromList [(0, ["a","b","c","d","e"])])
+      fmap ccDominantKind (Map.lookup 0 comps) `shouldBe` Just (Just "section")
+
+    it "3 References + 5 contains edges crossing code/doc count as 3" $ do
+      let codes = ["c1","c2","c3","c4","c5"]
+          docs  = ["d1","d2","d3","d4","d5"]
+          g = buildGraph True $ extractionFromLists
+                (map testNode codes ++ map testDocNode docs)
+                ( [ testEdgeWithRelation References c d | (c, d) <- zip ["c1","c2","c3"] ["d1","d2","d3"] ]
+                  ++ [ testEdgeWithRelation Contains d c | (c, d) <- zip codes docs ] )
+          comps = computeCompositions g (Map.fromList [(483, codes ++ docs)])
+      fmap ccCodeDocEdges (Map.lookup 483 comps) `shouldBe` Just 3
+
+    it "does not count References edges leaving the community or staying on one side" $ do
+      let g = buildGraph True $ extractionFromLists
+                [ testNode "a", testNode "b", testDocNode "x", testDocNode "y" ]
+                [ testEdgeWithRelation References "a" "x"   -- crosses, same community: counted
+                , testEdgeWithRelation References "b" "y"   -- crosses, different communities
+                , testEdgeWithRelation References "a" "b"   -- code to code
+                , testEdgeWithRelation References "x" "a"   -- doc to code, same community: counted
+                ]
+          comps = computeCompositions g (Map.fromList [(0, ["a","x"]), (1, ["b"]), (2, ["y"])])
+      fmap ccCodeDocEdges (Map.lookup 0 comps) `shouldBe` Just 2
+      fmap ccCodeDocEdges (Map.lookup 1 comps) `shouldBe` Just 0
+      fmap ccCodeDocEdges (Map.lookup 2 comps) `shouldBe` Just 0
+
+    it "office and paper count as doc; image, video, audio count as other" $ do
+      let g = buildGraph False $ extractionFromLists
+                [ testNode "c", testNodeWithFile "o" OfficeFile, testNodeWithFile "p" PaperFile
+                , testDocNode "d", testNodeWithFile "i" ImageFile, testNodeWithFile "v" VideoFile
+                , testNodeWithFile "s" AudioFile ] []
+          comps = computeCompositions g (Map.fromList [(0, ["c","o","p","d","i","v","s"])])
+      fmap (\c -> (ccCodeCount c, ccDocCount c, ccOtherCount c)) (Map.lookup 0 comps)
+        `shouldBe` Just (1, 3, 3)
+      fmap ccMixedRatio (Map.lookup 0 comps) `shouldBe` Just (1 / 3)
+
+    it "the spec example community persists as the documented JSON record" $ do
+      let codes = [T.pack ("f" ++ show i) | i <- [1 .. 12 :: Int]]
+          docs  = [T.pack ("s" ++ show i) | i <- [1 .. 4 :: Int]]
+          g = buildGraph True $ extractionFromLists
+                ([testNodeWithKind c (Just "function") | c <- codes] ++ map testDocNode docs)
+                [ testEdgeWithRelation References c d | (c, d) <- zip codes (take 3 docs) ]
+          comps = computeCompositions g (Map.fromList [(483, codes ++ docs)])
+      case Map.lookup 483 comps of
+        Nothing -> expectationFailure "missing community 483"
+        Just c -> do
+          (ccCodeCount c, ccDocCount c, ccOtherCount c, ccDominantKind c, ccCodeDocEdges c)
+            `shouldBe` (12, 4, 0, Just "function", 3)
+          abs (ccMixedRatio c - 1 / 3) `shouldSatisfy` (< 1e-9)
+          toJSON comps `shouldBe` object
+            [ "483" .= object
+                [ "code" .= (12 :: Int), "doc" .= (4 :: Int), "other" .= (0 :: Int)
+                , "dominant_kind" .= ("function" :: Text), "mixed_ratio" .= ccMixedRatio c
+                , "code_doc_edges" .= (3 :: Int) ] ]
+
+    it "property: counts partition the members and mixed ratio is min/max in [0,1]" $
+      forAll genComposed $ \(g, cm) ->
+        let comps = computeCompositions g cm
+            fileTypeOf nid = nodeFileType <$> Map.lookup nid (gNodes g)
+            check (cid, members) = case Map.lookup cid comps of
+              Nothing -> counterexample ("missing community " ++ show cid) False
+              Just c ->
+                let code = length [() | m <- members, fileTypeOf m == Just CodeFile]
+                    doc  = ccDocCount c
+                    expectedRatio = if max code doc == 0 then 0
+                                    else fromIntegral (min code doc) / fromIntegral (max code doc)
+                in counterexample (show (cid, c)) $
+                     (ccCodeCount c + ccDocCount c + ccOtherCount c === length members)
+                     .&&. (ccCodeCount c === code)
+                     .&&. (ccMixedRatio c === expectedRatio)
+                     .&&. counterexample "ratio out of [0,1]" (ccMixedRatio c >= 0 && ccMixedRatio c <= 1)
+        in (Map.keys comps === Map.keys cm) .&&. foldr ((.&&.) . check) (counterexample "" True) (Map.toList cm)
+
+    it "property: cross-type edges never exceed the References edges inside communities" $
+      forAll genComposed $ \(g, cm) ->
+        let comps = computeCompositions g cm
+            commOf = buildReverseIndex cm
+            internalRefs = length
+              [ () | e <- Map.elems (gEdges g), edgeRelation e == References
+                   , Just a <- [Map.lookup (edgeSource e) commOf]
+                   , Just b <- [Map.lookup (edgeTarget e) commOf], a == b ]
+        in counterexample (show comps) $ sum (map ccCodeDocEdges (Map.elems comps)) <= internalRefs
+
+  describe "Graph JSON compositions field" $ do
+    let g0 = buildGraph False (extractionFromLists [testNode "a", testDocNode "b"] [testEdgeWithRelation References "a" "b"])
+        comps = Map.fromList [(0, CommunityComposition 1 1 0 Nothing 1.0 1)]
+    it "round-trips a graph with compositions" $ do
+      let g = g0 { gCompositions = Just comps }
+      fmap gCompositions (eitherDecode (encode g)) `shouldBe` Right (Just comps)
+    it "omits the key when compositions are absent and decodes back to Nothing" $ do
+      case toJSON g0 of
+        Object km -> KeyMap.member "compositions" km `shouldBe` False
+        _         -> expectationFailure "expected a JSON object"
+      fmap gCompositions (eitherDecode (encode g0)) `shouldBe` Right Nothing
+
   describe "gCompositions legacy compatibility" $ do
     it "legacy graph without compositions key loads with gCompositions = Nothing" $ do
       let ext = extractionFromLists [testNode "a", testNode "b"] [testEdge "a" "b"]
@@ -729,6 +833,23 @@ testNodeWithFile nid ft = Node
   , nodeSignature = Nothing
   , nodePresentBits = 0
   }
+
+-- | A random graph over mixed file types and relations with a random
+-- partition, for the composition properties.
+genComposed :: Gen (Graph, CommunityMap)
+genComposed = do
+  n <- choose (1, 12 :: Int)
+  let ns = [ T.pack ("n" ++ show i) | i <- [0 .. n - 1] ]
+  fts <- vectorOf n (elements [CodeFile, DocFile, PaperFile, OfficeFile, ImageFile, VideoFile, AudioFile])
+  arcs <- sublistOf [ (u, v) | u <- ns, v <- ns, u /= v ]
+  rels <- vectorOf (length arcs) (elements [References, Contains, Calls, Imports])
+  k <- choose (1, n)
+  labels <- vectorOf n (choose (0, k - 1))
+  let g = buildGraph True $ extractionFromLists
+            [ testNodeWithFile nid ft | (nid, ft) <- zip ns fts ]
+            [ testEdgeWithRelation r u v | ((u, v), r) <- zip arcs rels ]
+      cm = Map.fromListWith (flip (++)) [ (l, [nid]) | (nid, l) <- zip ns labels ]
+  pure (g, cm)
 
 -- | All-pairs edges over a node list (undirected clique).
 cliqueEdges :: [Text] -> [Edge]

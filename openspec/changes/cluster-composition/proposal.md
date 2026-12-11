@@ -68,8 +68,9 @@ pure clusters, which is honest).
   - `src/Graphos/UseCase/Load.hs` — parse `compositions` (empty/`Nothing` on legacy)
   - `src/Graphos/Domain/Labeling.hs` — `labelPrompt` tags nodes, splits lines, includes
     composition, updates preamble
-  - `src/Graphos/Infrastructure/Export/HTML.hs` — render composition badge on community dots
-    + drill-down headers
+  - `src/Graphos/Infrastructure/Export/HTML.hs` — expose the composition record in the viewer
+    payload aggregates (the viewer itself, and so the badge rendering, lives in the separate
+    `graphos-studio` repo since split-graphos-studio, #282)
 - **APIs**: `graph.json` gains optional `compositions` field (additive; legacy loads
   unchanged). No CLI surface change in this change — `explorer-queries` adds the
   `--mixed-only` filter that consumes `ccMixedRatio`.

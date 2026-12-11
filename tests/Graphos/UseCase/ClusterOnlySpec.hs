@@ -21,7 +21,10 @@ import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (buildGraph)
+import qualified Data.Map.Strict as Map
+import Graphos.Domain.Graph (buildGraph, gCompositions)
+import Graphos.Domain.Community.Composition (CommunityComposition(..))
+import Graphos.UseCase.Load (LoadResult(..), loadGraphFromFile)
 import Graphos.Domain.Config (defaultOtelConfig)
 import Graphos.Infrastructure.Logging (LogLevel(..))
 import Graphos.Infrastructure.Observability.SDK (initObservability, ObservabilityEnv(..))
@@ -55,6 +58,17 @@ spec = describe "runClusterOnlyPipeline" $
       doesFileExist checkpointPath `shouldReturn` True
       bs <- BSL.readFile graphPath
       communityCount (decode bs) `shouldSatisfy` (> 0)
+      -- cluster-composition: the clustered graph.json carries one composition
+      -- per community, and the loader puts them back on the graph.
+      loaded <- loadGraphFromFile graphPath
+      case loaded of
+        Left e -> expectationFailure (T.unpack e)
+        Right lr -> case gCompositions (lrGraph lr) of
+          Nothing -> expectationFailure "graph.json has no compositions"
+          Just comps -> do
+            Map.keys comps `shouldBe` Map.keys (lrCommunities lr)
+            sum (map ccCodeCount (Map.elems comps)) `shouldBe` length fixtureNodes
+            sum (map ccDocCount (Map.elems comps)) `shouldBe` 0
 
 -- | Number of entries under @graph.metadata.graphos.communities@.
 communityCount :: Maybe Value -> Int
