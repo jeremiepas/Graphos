@@ -9,7 +9,7 @@
    - ✅ fresh re-detection (UQI-4) — UQIFreshRedetectionSpec.hs integrated
    - ✅ monotonicity boundary (UQI-5) — UQIMonotonicitySpec.hs integrated into Spec.hs
    - ✅ cohesion cross-reading (UQI-6) — UQICohesionSpec.hs integrated into Spec.hs
-   - ⬜ cost model (UQI-7) — not yet implemented
+   - ✅ cost model (UQI-7) — UQICommunitySpec "UQI-7 per-query cost model (structural)", now run from tests/Spec.hs
    - ✅ order-independence/old-wins AC-2 extension (UQI-8) — UQIOrderSpec.hs
 
 2. **C3 Optional Test**

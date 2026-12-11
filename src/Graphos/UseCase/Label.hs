@@ -34,6 +34,7 @@ import Graphos.Domain.Labeling
   )
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.LLMPort (LLMPort(..))
+import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
 import Graphos.UseCase.Port.FileSystemPort (fspLoadLabelCache, fspSaveLabelCache)
 
 -- | Label communities using an LLM, consulting and updating the label cache.
@@ -62,10 +63,10 @@ labelCommunities appEnv g commMap cohesion cfg outputDir = do
       fuzzyHits = length [ () | (_, FuzzyMatch, _) <- hits ]
       decMap = Map.fromList [ (cid, (kind, entry)) | (cid, kind, entry) <- hits ]
 
-  TIO.putStrLn $ "[label] Labeling " <> T.pack (show (length cids))
-               <> " communities: " <> T.pack (show exactHits) <> " exact, "
-               <> T.pack (show fuzzyHits) <> " fuzzy, " <> T.pack (show (length misses))
-               <> " new (LLM)"
+  lpLogInfo (loggingPort appEnv) $ "[label] Labeling " <> T.pack (show (length cids))
+               <> " communities (cache: " <> T.pack (show exactHits) <> " exact, "
+               <> T.pack (show fuzzyHits) <> " fuzzy; " <> T.pack (show (length misses))
+               <> " new via LLM)"
 
   -- Only misses go to the LLM, batched.
   let missBatches = batchCommunities misses (labelingBatchSize cfg)
