@@ -324,6 +324,30 @@ spec = do
       warnings `shouldSatisfy` any ("ADDED 'First' is already in the main spec (R1); already synced" `isInfixOf`)
       warnings `shouldSatisfy` any ("MODIFIED 'Third' is identical to the main spec (R3)" `isInfixOf`)
 
+    it "compares blocks as OpenSpec does: only the ends of the whole block are trimmed" $ do
+      let firstBlock = [ "### Requirement: First", "The system SHALL do one.", "", "#### Scenario: one"
+                       , "- **WHEN** a", "- **THEN** b" ]
+          addedWith body = unlines ("## ADDED Requirements" : body)
+          extraBlank = addedWith (take 2 firstBlock ++ [""] ++ drop 2 firstBlock)
+          reflowed = addedWith (take 1 firstBlock ++ ["The system  SHALL do one."] ++ drop 2 firstBlock)
+          trailing = addedWith (firstBlock ++ ["", "   ", ""])
+          crlf = concatMap (++ "\r\n") ("## ADDED Requirements" : firstBlock)
+      drIssues (diffSpec extraBlank (Just mainSpec)) `shouldSatisfy`
+        any ("ADDED 'First' already exists in the main spec (R1); use MODIFIED" `isInfixOf`)
+      drWarnings (diffSpec extraBlank (Just mainSpec)) `shouldBe` []
+      drIssues (diffSpec reflowed (Just mainSpec)) `shouldSatisfy`
+        any ("ADDED 'First' already exists in the main spec (R1)" `isInfixOf`)
+      drIssues (diffSpec trailing (Just mainSpec)) `shouldBe` []
+      drWarnings (diffSpec trailing (Just mainSpec)) `shouldSatisfy` any ("already synced" `isInfixOf`)
+      drIssues (diffSpec crlf (Just mainSpec)) `shouldBe` []
+      drWarnings (diffSpec crlf (Just mainSpec)) `shouldSatisfy` any ("already synced" `isInfixOf`)
+
+    it "reads no requirement from a main spec without a ## Requirements section" $ do
+      let main' = "# x\n\n## Purpose\nP.\n\n### Requirement: Loose\nText.\n\n#### Scenario: s\n- a\n"
+          delta = "## MODIFIED Requirements\n### Requirement: Loose\nText 2.\n\n#### Scenario: s\n- a\n"
+      parseRequirements main' `shouldBe` []
+      drIssues (diffSpec delta (Just main')) `shouldSatisfy` any ("MODIFIED 'Loose' not found in the main spec" `isInfixOf`)
+
     it "reports structural mismatches in the validation list" $ do
       let delta = unlines
             [ "## ADDED Requirements", "### Requirement: First", "dup of main", "#### Scenario: s", "- x"

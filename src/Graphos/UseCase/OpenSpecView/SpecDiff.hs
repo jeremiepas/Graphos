@@ -112,7 +112,7 @@ sectionBlocks sec = go
     go (l : rest) = case requirementHeader l of
       Just name ->
         let (body, rest') = break (isJust . requirementHeader) rest
-            block = trimBlankLines (map (trimEnd . fst) (l : body))
+            block = trimBlankLines (map fst (l : body))  -- per-line content kept as written
             scenarios = [ scenarioName (headingText h) | (_, Just h) <- body, headingLevel h == 4 ]
         in Requirement name block scenarios sec : go rest'
       Nothing -> go rest
@@ -128,14 +128,28 @@ opOfSection sec = case words (map toLower sec) of
   ["renamed", "requirements"]  -> Just OpRenamed
   _ -> Nothing
 
--- | Every requirement block of a main spec: those of its @## Requirements@
--- section(s) when there is one, otherwise all of them.
+-- | Every requirement block of a main spec, as OpenSpec's
+-- @extractRequirementsSection@ reads it: the blocks of the first
+-- @## Requirements@ section; none when the spec has no such section.
 parseRequirements :: String -> [Requirement]
 parseRequirements content =
-  let sections = splitSections (classifyLines (lines content))
-      blocksOf (mt, body) = sectionBlocks (fromMaybe "" mt) body
+  let sections = splitSections (classifyLines (lines (normalizeEol content)))
       reqSections = [ sct | sct@(Just t, _) <- sections, map toLower (trim t) == "requirements" ]
-  in concatMap blocksOf (if null reqSections then sections else reqSections)
+  in case reqSections of
+       ((t, body) : _) -> sectionBlocks (fromMaybe "" t) body
+       [] -> []
+
+-- | OpenSpec's line-ending normalization: drop a leading BOM, turn CRLF and
+-- lone CR into LF.
+normalizeEol :: String -> String
+normalizeEol = go . dropBom
+  where
+    dropBom ('\xFEFF' : r) = r
+    dropBom r = r
+    go ('\r' : '\n' : r) = '\n' : go r
+    go ('\r' : r) = '\n' : go r
+    go (c : r) = c : go r
+    go [] = []
 
 -- | @`?### Requirement: NAME`?@ as written in a REMOVED bullet or a RENAMED line.
 headerRef :: String -> Maybe String
@@ -170,7 +184,7 @@ parseDeltaSpec content = DeltaSpec
   }
   where
     opSections = [ (mt >>= opOfSection, (fromMaybe "" mt, body))
-                 | (mt, body) <- splitSections (classifyLines (lines content)) ]
+                 | (mt, body) <- splitSections (classifyLines (lines (normalizeEol content))) ]
     removedName l = case requirementHeader l of
       Just n -> Just n
       Nothing | isNothing (snd l) -> dropBullet True (fst l) >>= headerRef
@@ -331,13 +345,13 @@ diffSpec deltaText mMainText
             st' = if null dropped then st
                   else issue ("MODIFIED " ++ q (reqName r) ++ " drops scenario(s) of the main spec: "
                               ++ intercalate ", " (map q dropped)) st
-        in if normBlock (reqLines (slCur s)) == normBlock (reqLines r)
+        in if sameBlock (reqLines (slCur s)) (reqLines r)
              then warn ("MODIFIED " ++ q (reqName r) ++ " is identical to the main spec (" ++ slId s ++ "); already synced") st'
              else update (slId s) (\x -> x { slCur = r }) st'
 
     addOp st r = case findLive st (reqName r) of
       Just s
-        | normBlock (reqLines (slCur s)) == normBlock (reqLines r) ->
+        | sameBlock (reqLines (slCur s)) (reqLines r) ->
             warn ("ADDED " ++ q (reqName r) ++ " is already in the main spec (" ++ slId s ++ "); already synced") st
         | otherwise -> issue ("ADDED " ++ q (reqName r) ++ " already exists in the main spec (" ++ slId s ++ "); use MODIFIED") st
       Nothing -> append r st
@@ -369,14 +383,18 @@ diffSpec deltaText mMainText
       (Nothing, False) -> Just (DiffEntry (slId s) DiffAdded (reqName (slCur s)) (reqLines (slCur s)))
       (Just o, True) -> Just (DiffEntry (slId s) DiffRemoved (reqName o) (reqLines o))
       (Just o, False)
-        | isJust (slRenamed s) || normBlock (reqLines o) /= normBlock (reqLines (slCur s)) ->
+        | isJust (slRenamed s) || not (sameBlock (reqLines o) (reqLines (slCur s))) ->
             Just (DiffEntry (slId s) DiffModified (reqName (slCur s))
                     (maybe [] (\f -> ["renamed from " ++ q f]) (slRenamed s)
                      ++ lineDiff (reqLines o) (reqLines (slCur s))))
         | otherwise -> Nothing
 
-normBlock :: [String] -> [String]
-normBlock = map (unwords . words) . filter (not . isBlank)
+-- | OpenSpec's identity test (@normalizeBlockRaw@): the blocks are equal once
+-- the whole text is trimmed at both ends; spacing and blank lines inside
+-- count.
+sameBlock :: [String] -> [String] -> Bool
+sameBlock a b = blockText a == blockText b
+  where blockText = trim . intercalate "\n"
 
 -- | Line diff (longest common subsequence): unchanged lines are prefixed with
 -- two spaces, removed ones with @- @ and added ones with @+ @. Above

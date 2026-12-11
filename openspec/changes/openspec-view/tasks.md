@@ -2,7 +2,7 @@
 
 Evidence paths are relative to the repository root. `OSV` is
 `src/Graphos/UseCase/OpenSpecView/`; the tests are in
-`tests/Graphos/UseCase/OpenSpecViewSpec.hs` (`--match OpenSpecView`, 47 examples).
+`tests/Graphos/UseCase/OpenSpecViewSpec.hs` (`--match OpenSpecView`, 49 examples).
 The base reader package `openspec-view` lives in the graphos-studio repository
 (extracted by #280, split-graphos-studio); it was first merged here by #187/#189.
 

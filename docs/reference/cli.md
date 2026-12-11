@@ -246,7 +246,8 @@ on every call. Every subcommand takes `--root ROOT` (default
   [--specs-root openspec/specs]` — added, modified (line diff) and removed
   requirements with their ids (`R3`: position in the main spec), then a
   `Validation` section: `!` lines are mismatches `openspec archive` would
-  refuse, `~` lines are no-ops it accepts (already synced). `--strict` exits 1
+  refuse, `~` lines are no-ops it accepts (already synced: the block is
+  identical once its ends are trimmed). `--strict` exits 1
   on a `!` line.
 - `graphos view dashboard [--stale-days N]` — counts by status, delta specs,
   tasks and artifact completeness, a per-change table (tasks, artifacts,
