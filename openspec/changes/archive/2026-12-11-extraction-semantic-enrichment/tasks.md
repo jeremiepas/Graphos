@@ -44,14 +44,16 @@ headline gaps and should land first; 3 and 4 are independent of each other.
       Ruby's real invocation node is `method_call` (not bare `call`, the
       no-arg/no-paren dotted form); PHP's `object_creation_expression` has no
       fields at all.
-- [ ] 2.1b Still unverified: C# field names (no `node-types.json` vendored
-      here; only type-name string presence grep-confirmed in `parser.c` —
-      `invocation_expression`/`object_creation_expression` are in `callTypes`
-      but resolve callees via the positional fallback only) and Perl's
-      call-node type (not added to `callTypes` at all — deliberately left
-      out rather than guessed). Follow-up, not a blocker: Perl calls are
-      simply absent until this is done; C# calls work via fallback callee
-      resolution already.
+- [x] 2.1b C# and Perl callees verified by parsing, not by grepping
+      `parser.c`: `CallGraphSpec` ("C#: a method calls a sibling method and
+      a constructor", "C#: a qualified call ends on the final name
+      segment", "Perl: a sub calls another sub, with and without
+      parentheses", "Perl: a method invocation ends on the method").
+      C# `invocation_expression` / `object_creation_expression` resolve
+      through their `function` / `type` fields (both in `calleeFields`).
+      Perl's `call_expression` and `method_invocation` share their names
+      with entries already in `callTypes`, so Perl calls were never absent;
+      the callee resolves to the right sub through the rightmost-name walk.
 - [x] 2.2 Delta spec on `extraction` (MODIFIED, layered on the archived
       AVI-1447 requirement — see "Dependency" below).
 - [x] 2.3 Implemented as one global `callTypes` union list (not a

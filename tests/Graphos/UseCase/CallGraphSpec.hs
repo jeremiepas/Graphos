@@ -128,6 +128,28 @@ spec = describe "function-call-graph" $ do
               "function a() {}\nfunction outer() { function inner() { a(); } inner(); }\n"
       callPairs ex `shouldBe` [("outer", "a")]
 
+    -- extraction-semantic-enrichment 2.1b: the callee comes from the
+    -- grammar's own fields (C# `function` / `type`, Perl `function_name`).
+    it "C#: a method calls a sibling method and a constructor" $ do
+      ex <- extractSource "c_sharp" GranularityFunction "src/Svc.cs"
+              "class Repo { }\nclass Svc {\n  int Helper() { return 1; }\n  int Run() { var r = new Repo(); return this.Helper(); }\n}\n"
+      callPairs ex `shouldBe` [("Run", "Helper"), ("Run", "Repo")]
+
+    it "C#: a qualified call ends on the final name segment" $ do
+      ex <- extractSource "c_sharp" GranularityFunction "src/Svc.cs"
+              "class Svc {\n  static int Helper() { return 1; }\n  int Run() { return Svc.Helper(); }\n}\n"
+      callPairs ex `shouldBe` [("Run", "Helper")]
+
+    it "Perl: a sub calls another sub, with and without parentheses" $ do
+      ex <- extractSource "perl" GranularityFunction "lib/Svc.pm"
+              "sub helper { return 1; }\nsub other { return 2; }\nsub run { my $a = helper(); return other $a; }\n"
+      callPairs ex `shouldBe` [("run", "helper"), ("run", "other")]
+
+    it "Perl: a method invocation ends on the method" $ do
+      ex <- extractSource "perl" GranularityFunction "lib/Svc.pm"
+              "package Svc;\nsub helper { return 1; }\nsub run { my $self = shift; return $self->helper(); }\n"
+      callPairs ex `shouldBe` [("run", "helper")]
+
     it "Java: a method calls a sibling method from its body" $ do
       ex <- extractSource "java" GranularityFunction "src/Svc.java"
               "class Svc {\n  int helper() { return 1; }\n  int run() { return helper(); }\n}\n"
