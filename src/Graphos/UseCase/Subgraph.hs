@@ -18,6 +18,14 @@ module Graphos.UseCase.Subgraph
   , SubgraphTier(..)
   , EdgeProvenance(..)
   , architecturalLayer
+    -- * Seed mode (consumable-graph-outputs, subgraph-extraction-cli)
+  , parseSeedLines
+  , matchSeedPattern
+  , seedNodeIds
+  , expandHops
+  , SeedExtraction(..)
+  , extractSeeded
+  , toLabeledGraph
   ) where
 
 import Control.DeepSeq (NFData)
@@ -37,6 +45,8 @@ import GHC.Generics (Generic)
 import System.FilePath (takeDirectory, takeExtension, dropExtension, normalise, (</>))
 
 import Graphos.Domain.Graph.Index (matchGlob)
+import qualified Graphos.Domain.Graph.Core as GC
+import Graphos.Domain.Graph.Query (subgraph)
 import Graphos.Domain.Types
 import Graphos.Domain.Types.Graph (LabeledGraph(..))
 
@@ -423,3 +433,81 @@ extractSubgraph g config =
     , gAdjFwd = newAdjFwd
     , gAdjBack = newAdjBack
     }
+
+-- ───────────────────────────────────────────────
+-- Seed mode
+-- ───────────────────────────────────────────────
+
+-- | Seed patterns from a seed file or stdin: one pattern per line, blank
+-- lines and @#@ comment lines ignored, surrounding whitespace trimmed.
+parseSeedLines :: Text -> [Text]
+parseSeedLines =
+  filter (\l -> not (T.null l) && not ("#" `T.isPrefixOf` l)) . map T.strip . T.lines
+
+-- | Does a seed pattern select a source file? Glob semantics of
+-- 'matchGlob' (@*@ within one segment, @**@ across segments, @?@ one
+-- character), case-insensitive, over the normalized path. A relative pattern
+-- matches at any directory depth (it is read as @**\/PATTERN@, since graphs
+-- usually store absolute source paths); a pattern starting with @/@ is
+-- anchored at the root. A pattern with no wildcard also selects everything
+-- under it when it names a directory (@src/domain@ ≡ @src/domain/**@).
+matchSeedPattern :: Text -> Text -> Bool
+matchSeedPattern pat0 path0 = globHit || dirHit
+  where
+    pat      = T.toLower (normalizePath (T.strip pat0))
+    path     = T.toLower (normalizePath path0)
+    anchored = "/" `T.isPrefixOf` pat
+    globHit  = matchGlob (if anchored then pat else "**/" <> pat) path
+    literal  = not (T.any (`elem` ("*?" :: String)) pat)
+    dir      = T.dropWhileEnd (== '/') pat
+    dirHit   = literal && not (T.null dir) &&
+      (if anchored then (dir <> "/") `T.isPrefixOf` path
+                   else ("/" <> dir <> "/") `T.isInfixOf` ("/" <> path))
+
+-- | Ids of the nodes whose @source_file@ matches any pattern. One pass over
+-- the nodes: O(nodes × patterns). Nodes without a source file never match.
+seedNodeIds :: [Text] -> GC.Graph -> Set.Set NodeId
+seedNodeIds pats g = Map.keysSet (Map.filter matches (GC.gNodes g))
+  where
+    matches n =
+      let src = toText (nodeSourceFile n)
+      in not (T.null src) && any (`matchSeedPattern` src) pats
+
+-- | Expand a node set by @k@ undirected hops over every edge, using the
+-- adjacency maps: cost is the summed degree of the visited frontier, never a
+-- scan of the whole edge map per hop.
+expandHops :: Int -> GC.Graph -> Set.Set NodeId -> Set.Set NodeId
+expandHops k g seeds = go k seeds seeds
+  where
+    go n visited frontier
+      | n <= 0 || Set.null frontier = visited
+      | otherwise =
+          let next = foldl' (\acc nid -> acc `Set.union` around nid) Set.empty (Set.toList frontier)
+              fresh = next `Set.difference` visited
+          in go (n - 1) (visited `Set.union` fresh) fresh
+    around nid = Map.findWithDefault Set.empty nid (GC.gAdjFwd g)
+       `Set.union` Map.findWithDefault Set.empty nid (GC.gAdjBack g)
+
+-- | Result of a seed-driven extraction.
+data SeedExtraction = SeedExtraction
+  { seSeeds :: !(Set.Set NodeId)   -- ^ nodes matched by the patterns
+  , seGraph :: !GC.Graph           -- ^ seeds + hop expansion, induced edges only
+  }
+
+-- | Seed-driven extraction: seeds by pattern, @hops@ undirected expansion,
+-- then the induced sub-graph (every edge whose two endpoints were kept).
+extractSeeded :: [Text] -> Int -> GC.Graph -> SeedExtraction
+extractSeeded pats hops g =
+  let seeds = seedNodeIds pats g
+      kept  = expandHops hops g seeds
+  in SeedExtraction seeds (subgraph g kept)
+
+-- | View a 'GC.Graph' as the edge-id-keyed 'LabeledGraph' the JSON exporter
+-- takes.
+toLabeledGraph :: GC.Graph -> LabeledGraph
+toLabeledGraph gr = LabeledGraph
+  { gNodes   = GC.gNodes gr
+  , gEdges   = Map.fromList [ (edgeId e, e) | e <- Map.elems (GC.gEdges gr) ]
+  , gAdjFwd  = GC.gAdjFwd gr
+  , gAdjBack = GC.gAdjBack gr
+  }

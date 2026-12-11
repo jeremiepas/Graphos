@@ -128,6 +128,13 @@ import qualified Graphos.Infrastructure.Export.Neo4jSpec
 import qualified Graphos.Infrastructure.Export.PersistMutationSpec
 import qualified Graphos.Infrastructure.Export.ResearchHTMLSpec
 import qualified Graphos.UseCase.SubgraphSpec
+import qualified Graphos.UseCase.DiffSpec
+import qualified Graphos.UseCase.SubgraphSeedSpec
+import qualified Graphos.UseCase.Query.CypherFormatSpec
+import qualified Graphos.Infrastructure.Export.CanvasSpec
+import qualified Graphos.Infrastructure.Export.GraphMLSpec
+import qualified Graphos.CLI.SubcommandHelpSpec
+import qualified Graphos.CLI.GraphOutputsSpec
 import qualified Graphos.UseCase.ResearchSpec
 import qualified Graphos.CLI.ResearchSpec
 import qualified Graphos.Infrastructure.Server.ResearchAPISpec
@@ -269,6 +276,13 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.Export.PersistMutationSpec.spec
   Graphos.Infrastructure.Export.ResearchHTMLSpec.spec
   Graphos.UseCase.SubgraphSpec.spec
+  Graphos.UseCase.DiffSpec.spec
+  Graphos.UseCase.SubgraphSeedSpec.spec
+  Graphos.UseCase.Query.CypherFormatSpec.spec
+  Graphos.Infrastructure.Export.CanvasSpec.spec
+  Graphos.Infrastructure.Export.GraphMLSpec.spec
+  Graphos.CLI.SubcommandHelpSpec.spec
+  Graphos.CLI.GraphOutputsSpec.spec
   Graphos.UseCase.ResearchSpec.spec
   Graphos.CLI.ResearchSpec.spec
   Graphos.Infrastructure.Server.ResearchAPISpec.spec

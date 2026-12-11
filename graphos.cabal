@@ -121,6 +121,7 @@ library
                       Graphos.UseCase.Pipeline.Incremental
                       Graphos.UseCase.Pipeline.Staging
                       Graphos.UseCase.Subgraph
+                      Graphos.UseCase.Diff
                      Graphos.UseCase.Detect
                       Graphos.UseCase.Extract
                       Graphos.UseCase.Extract.Haskell
@@ -226,6 +227,7 @@ library
                      Graphos.Infrastructure.Export.JSON
                      Graphos.Infrastructure.Export.HTML
                      Graphos.Infrastructure.Export.Obsidian
+                     Graphos.Infrastructure.Export.Canvas
                       Graphos.Infrastructure.Export.Neo4j
                        Graphos.Infrastructure.Export.Memgraph
                        Graphos.Infrastructure.Export.GraphML
@@ -282,6 +284,8 @@ library
                      -- CLI
                      Graphos.CLI.Parser
                      Graphos.CLI.Research
+                     Graphos.CLI.GraphOutputs
+                     Graphos.CLI.Cypher
                      -- Domain - research-view term palette (exposed for tests)
                      Graphos.Domain.HexColor
 
@@ -539,6 +543,14 @@ test-suite graphos-test
     Graphos.Infrastructure.Export.PersistMutationSpec
     Graphos.Infrastructure.Export.ResearchHTMLSpec
     Graphos.UseCase.SubgraphSpec
+    Graphos.ConsumableFixtures
+    Graphos.UseCase.DiffSpec
+    Graphos.UseCase.SubgraphSeedSpec
+    Graphos.UseCase.Query.CypherFormatSpec
+    Graphos.Infrastructure.Export.CanvasSpec
+    Graphos.Infrastructure.Export.GraphMLSpec
+    Graphos.CLI.SubcommandHelpSpec
+    Graphos.CLI.GraphOutputsSpec
     Graphos.UseCase.ResearchSpec
     Graphos.CLI.ResearchSpec
     Graphos.Infrastructure.Server.ResearchAPISpec

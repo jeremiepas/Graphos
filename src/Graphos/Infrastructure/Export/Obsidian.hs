@@ -1,5 +1,6 @@
 -- | Obsidian vault export - full implementation
 -- Generates one markdown note per node, community overview notes, and graph.canvas
+-- (the canvas writer is shared: "Graphos.Infrastructure.Export.Canvas")
 module Graphos.Infrastructure.Export.Obsidian
   ( exportObsidian
   ) where
@@ -12,8 +13,9 @@ import Data.Text.Short (toText, fromString)
 import System.Directory (createDirectoryIfMissing)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, gNodes, gEdges, neighbors, degree)
+import Graphos.Domain.Graph (Graph, gNodes, neighbors, degree)
 import Graphos.Infrastructure.FileSystem.AtomicWrite (writeStringFileAtomic)
+import Graphos.Infrastructure.Export.Canvas (writeVaultCanvas)
 
 -- | Export as Obsidian vault
 exportObsidian :: Graph -> Analysis -> FilePath -> IO ()
@@ -31,7 +33,7 @@ exportObsidian g analysis dir = do
   mapM_ (writeCommunityNote g dir cohesion) (Map.toList commMap)
 
   -- Create graph.canvas
-  writeCanvasFile g dir commMap
+  writeVaultCanvas g dir commMap
 
 -- | Write a single node's markdown note
 writeNodeNote :: Graph -> FilePath -> (NodeId, Node) -> IO ()
@@ -81,25 +83,6 @@ writeCommunityNote g dir cohesion (cid, members) = do
         , memberList
         ]
   writeStringFileAtomic filepath (T.unpack content)
-
--- | Write graph.canvas file for Obsidian
-writeCanvasFile :: Graph -> FilePath -> CommunityMap -> IO ()
-writeCanvasFile g dir commMap = do
-  let filepath = dir ++ "/graph.canvas"
-      nodesSection = concatMap (uncurry (formatCanvasNodesInCommunity g)) (Map.toList commMap)
-      edgesSection = [formatCanvasEdge src tgt | ((src, tgt), _) <- Map.toList (gEdges g)]
-      canvas = unlines (["---", "nodes:"] ++ nodesSection ++ ["edges:"] ++ edgesSection)
-  writeStringFileAtomic filepath canvas
-
-formatCanvasNodesInCommunity :: Graph -> CommunityId -> [NodeId] -> [String]
-formatCanvasNodesInCommunity _g cid members =
-  [ "  - id: " ++ show (cid * 1000 + idx) ++ "\n    node: " ++ T.unpack nid ++ "\n    community: " ++ show cid
-  | (idx, nid) <- zip [0..] members
-  ]
-
-formatCanvasEdge :: NodeId -> NodeId -> String
-formatCanvasEdge src tgt =
-  "  - from: " ++ T.unpack src ++ "\n    to: " ++ T.unpack tgt
 
 -- ───────────────────────────────────────────────
 -- Formatting helpers

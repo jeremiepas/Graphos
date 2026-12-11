@@ -9,7 +9,7 @@ import Control.Concurrent.MVar (newMVar)
 import Control.Monad (forM, forM_, when)
 import Data.Maybe (isJust, fromMaybe)
 import Data.Char (toLower)
-import Data.Aeson (encode, decode)
+import Data.Aeson (encode)
 import qualified Data.ByteString.Lazy as BL
 import System.IO (stdout, BufferMode(..), hSetBuffering, hPutStr, hPutStrLn, hFlush)
 import qualified Data.Text.IO as TIO
@@ -21,6 +21,8 @@ import System.Environment (getArgs, getExecutablePath, withArgs, lookupEnv, getE
 import Text.Read (readMaybe)
 import System.FilePath ((</>), isAbsolute)
 import Graphos.CLI.Research (runResearch, ResearchRun(..))
+import Graphos.CLI.GraphOutputs (runSubgraph, runDiff, stdinSeeds)
+import Graphos.CLI.Cypher (runCypher)
 
 import Graphos.CLI.Parser
 import Graphos.UseCase.ClusterEval
@@ -44,9 +46,7 @@ import Graphos.UseCase.Impact (runImpact, renderImpactReport, reportAdmissible, 
 import Graphos.Domain.Impact (Discharge(..), stableSignature)
 import Graphos.Domain.IntentCheck (parseSpecDocument, witnesses)
 import Graphos.Domain.Types (PipelineConfig(..), Node(..), Edge(..), relationToText, edgeConfidence, Confidence(..), Detection(..), emptyExclusionCounts, defaultConfig, Analysis(..), NullModel(..))
-import qualified Graphos.Domain.Types.Graph as LG (LabeledGraph(..))
-import Graphos.UseCase.Subgraph (extractSubgraph, SubgraphConfig(..))
-import Graphos.Infrastructure.Export.JSON (exportSubgraphJSON, exportGraphWithLabels)
+import Graphos.Infrastructure.Export.JSON (exportGraphWithLabels)
 import Graphos.Domain.Types.Pipeline (Neo4jPushMode(..), MemgraphPushMode(..))
 import Graphos.UseCase.Pipeline (runPipeline, runClusterOnlyPipeline, runIncrementalPipeline, runSingleFilePipeline, PipelineResult(..), SingleFileResult(..))
 import Graphos.Infrastructure.Wiring (productionAppEnvWithConfig, productionLLMPort, productionSourceReaderPort)
@@ -57,13 +57,9 @@ import Graphos.Infrastructure.SpecParse (parseSpecCorpus)
 import qualified Graphos.UseCase.SpecAdjudicate as SpecAdjudicate
 import Graphos.Domain.Config (defaultLabelingConfig)
 import Graphos.UseCase.Query (queryGraphWithIndexScoredScoped, symbolLookup, neighborhoodExpansion, resolveNodeArg, NodeResolution(..), QueryResponse(..), findSuggestions, CallDirection(..), CallRow(..), CallQueryResult(..), callQuery)
-import Graphos.Domain.Query.Cypher.Parser (parseStatement)
-import Graphos.Domain.Query.Cypher.AST (CypherStatement(..))
-import Graphos.Domain.Query.Cypher.Eval (evaluateStatement)
-import qualified Graphos.Domain.Query.Cypher.Eval as MutEval (mrGraph)
 import Graphos.UseCase.Merge (mergeGraphsAndAnalyze, MergeResult(..))
 import qualified Graphos.UseCase.Merge as Merge (mrGraph)
-import Graphos.Domain.Graph (Graph, gNodes, gEdges, gAdjFwd, gAdjBack, neighbors, degree)
+import Graphos.Domain.Graph (gNodes, gEdges, neighbors, degree)
 import Graphos.Domain.Graph.Query (shortestPath)
 import Graphos.Domain.Graph.Analysis (articulationPoints, toCachedFGL)
 import Graphos.Domain.Graph.Index (communityOfNode, pathGlobFilter)
@@ -74,8 +70,7 @@ import Graphos.UseCase.Query.Explorer
   , filterSymbolResult, filterNeighborsResult
   , renderAroundJSON, renderAroundText, renderClusterJSON, renderClusterText )
 import Graphos.UseCase.Source (readNodeSource, renderSourceText, renderSourceJSON, sourceSucceeded, sourceWarnings)
-import Graphos.UseCase.Query.Render (CommonQueryOpts(..), renderQueryResponseText, renderQueryResponseJSON, renderSymbolResultText, renderSymbolResultJSON, renderNeighborsResultText, renderNeighborsResultJSON, renderPathResultJSON, renderExplainResultJSON, renderAmbiguousText, renderAmbiguousJSON, renderNotFoundText, renderNotFoundJSON, renderCallResultText, renderCallResultJSON, renderMutationResultText, renderMutationResultJSON)
-import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
+import Graphos.UseCase.Query.Render (CommonQueryOpts(..), renderQueryResponseText, renderQueryResponseJSON, renderSymbolResultText, renderSymbolResultJSON, renderNeighborsResultText, renderNeighborsResultJSON, renderPathResultJSON, renderExplainResultJSON, renderAmbiguousText, renderAmbiguousJSON, renderNotFoundText, renderNotFoundJSON, renderCallResultText, renderCallResultJSON)
 import Graphos.Domain.Community (detectCommunities, scoreAllCohesion, Resolution(..), MergeStrategy(..), resolutionEcho)
 import Graphos.Infrastructure.LSP.Capabilities (LanguageServerInfo(..), discoverLanguageServers)
 import Graphos.Infrastructure.Logging (LogLevel(..), defaultLogEnv, LogEnv(..), logInfo, logDebug, logError)
@@ -497,39 +492,8 @@ main = do
             then putStrLn $ T.unpack $ renderQueryResponseJSON refinedResp
             else putStrLn $ T.unpack $ renderQueryResponseText budget refinedResp
 
-    CypherCmd queryText allowWrite copts -> do
-      env <- defaultLogEnv (if cqoJson copts then LogError else LogInfo)
-      let graphPath = cqoGraphPath copts
-          budget    = cqoBudget copts
-      logInfo env $ "Cypher: " <> queryText
-      loadResult <- loadGraphOpt (cqoStrictGraph copts) graphPath
-      case loadResult of
-        Left err -> (if cqoJson copts then hPutStrLn stderr else putStrLn) $ "Error: " ++ T.unpack err
-        Right loaded -> do
-          let g = lrGraph loaded
-              idx = lrIndex loaded
-          case parseStatement queryText of
-            Left err -> (if cqoJson copts then hPutStrLn stderr else putStrLn) $ "Cypher error: " ++ T.unpack err
-            Right st -> case st of
-              MutStatement _ | not allowWrite -> do
-                let msg = "Write statements require --write (or cypher_mutate MCP / POST /api/cypher/mutate); this surface is read-only"
-                (if cqoJson copts then hPutStrLn stderr else putStrLn) $ "Cypher error: " ++ msg
-              _ -> case evaluateStatement budget st g idx of
-                Left err -> (if cqoJson copts then hPutStrLn stderr else putStrLn) $ "Cypher error: " ++ T.unpack err
-                Right mr -> do
-                  let useJson = cqoJson copts
-                  if useJson
-                    then putStrLn $ T.unpack $ renderMutationResultJSON mr
-                    else putStrLn $ T.unpack $ renderMutationResultText budget mr
-                  when allowWrite $ case st of
-                    MutStatement _ -> do
-                      res <- persistMutatedGraph graphPath loaded (MutEval.mrGraph mr)
-                      case res of
-                        Left err -> hPutStrLn stderr $ "Persist error: " ++ T.unpack err
-                        Right backup -> do
-                          putStrLn $ "Persisted to " ++ graphPath ++ " (backup: " ++ backup ++ ")"
-                          putStrLn "Note: the next extraction run overwrites graph.json and discards mutations."
-                    _ -> pure ()
+    CypherCmd queryText allowWrite mFormat copts ->
+      runCypher stdout stderr queryText allowWrite mFormat copts >>= exitWith
 
     PathCmd from to popts fopts -> withExplorerFilter fopts $ \ef -> do
       noOpFilterNote "path" ef
@@ -1017,31 +981,9 @@ main = do
                 then exitWith (ExitFailure 1)
                 else exitSuccess
 
-    SubgraphCmd graphPath mConfigPath outPath boundaryHops noDerive -> do
-      case mConfigPath of
-        Nothing -> do
-          hPutStrLn stderr "[graphos] subgraph: --config is required (JSON: named subsystems with path patterns)"
-          exitWith (ExitFailure 1)
-        Just configPath -> do
-          putStrLn $ "[graphos] Subgraph: loading " ++ graphPath
-          loadResult <- loadGraphFromFile graphPath
-          case loadResult of
-            Left err -> do
-              putStrLn $ "Error: " ++ T.unpack err
-              exitWith (ExitFailure 1)
-            Right loaded -> do
-              mCfg <- decode <$> BL.readFile configPath
-              case mCfg of
-                Nothing -> do
-                  hPutStrLn stderr $ "[graphos] subgraph: failed to parse config: " ++ configPath
-                  exitWith (ExitFailure 1)
-                Just cfg -> do
-                  let subCfg = cfg { scMaxHops = boundaryHops, scIncludeDerived = not noDerive }
-                      sub = extractSubgraph (toLabeledGraph (lrGraph loaded)) subCfg
-                  putStrLn $ "[graphos] Subgraph: " ++ show (Map.size (LG.gNodes sub))
-                           ++ " nodes, " ++ show (Map.size (LG.gEdges sub)) ++ " edges"
-                  exportSubgraphJSON sub outPath
-                  putStrLn $ "[graphos] Subgraph written to " ++ outPath
+    SubgraphCmd sa -> runSubgraph stdout stderr stdinSeeds sa >>= exitWith
+
+    DiffCmd da -> runDiff stdout stderr da >>= exitWith
 
     LServers -> do
       putStrLn "[graphos] Discovering available LSP servers..."
@@ -1310,16 +1252,6 @@ runCallQuery dir nodeArg depth opts = do
           case result of
             NoCallEdges -> exitWith (ExitFailure 1)
             CallRows _  -> pure ()
-
--- | Convert the rich 'Graph' (edges keyed by endpoint pair) into the plain
--- 'LabeledGraph' used by the pure subgraph module.
-toLabeledGraph :: Graph -> LG.LabeledGraph
-toLabeledGraph gr = LG.LabeledGraph
-  { LG.gNodes   = gNodes gr
-  , LG.gEdges   = Map.fromList [(edgeId e, e) | e <- Map.elems (gEdges gr)]
-  , LG.gAdjFwd  = gAdjFwd gr
-  , LG.gAdjBack = gAdjBack gr
-  }
 
 
 -- ───────────────────────────────────────────────
