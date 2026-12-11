@@ -57,7 +57,7 @@ import Graphos.Domain.Config.Memory
 import Graphos.Infrastructure.System.Memory (readMemInfo)
 import Graphos.Domain.Embedding (prepare)
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, gCompositions, gEmbeddings, gEmbeddingsPath, addEdges)
-import Graphos.Domain.Community (computeCompositions, Resolution(..), MergeStrategy(..), oversizedCommunities)
+import Graphos.Domain.Community (computeCompositions, Resolution(..), MergeStrategy(..), oversizedCommunities, resolutionEcho)
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.LLMPort (LLMPort(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
@@ -823,6 +823,7 @@ clusterGraph appEnv graph config _embeddingsPath = do
         }
     else do
       lpLogInfo lp "Step 4: Detecting communities..."
+      lpLogInfo lp $ T.pack $ resolutionEcho (cfgResolution config)
       clusterStart <- getCurrentTime
       let res = Resolution { resGamma = cfgResolution config
                            , resMinSize = cfgMinCommSize config
