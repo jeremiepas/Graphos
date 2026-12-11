@@ -250,6 +250,7 @@ data ClusteringConfig
     , ccAgglomerative        :: AgglomerativeFileConfig  -- ^ @clustering.agglomerative.*@
     , ccCountTarget          :: Maybe Int                -- ^ @clustering.count_target@: community-count target of the shape post-pass ('Nothing' = auto @K(N)@)
     , ccMergeToTarget        :: Bool                     -- ^ @clustering.merge_to_target@: whether the post-pass merges to the target (default on)
+    , ccSeededRecluster      :: Bool                     -- ^ @clustering.seeded_recluster@: seed the Step 5 Leiden re-cluster of a 100k+ graph from Step 4 (default on)
     } deriving (Eq, Show, Generic)
 
 instance NFData ClusteringConfig
@@ -268,8 +269,9 @@ instance FromJSON ClusteringConfig where
     agg     <- v .:? "agglomerative"          .!= ccAgglomerative d
     target  <- (<|>) <$> v .:? "count_target" <*> v .:? "countTarget"
     mergeOn <- (<|>) <$> v .:? "merge_to_target" <*> v .:? "mergeToTarget"
+    seeded  <- (<|>) <$> v .:? "seeded_recluster" <*> v .:? "seededRecluster"
     pure $ ClusteringConfig frac enabled algo seed bunch agg target
-             (maybe (ccMergeToTarget d) id mergeOn)
+             (maybe (ccMergeToTarget d) id mergeOn) (maybe (ccSeededRecluster d) id seeded)
 
 -- | Default clustering configuration: Leiden, cap any community above 5% of
 -- total nodes, with the cap enabled.
@@ -283,6 +285,7 @@ defaultClusteringConfig = ClusteringConfig
   , ccAgglomerative        = defaultAgglomerativeFileConfig
   , ccCountTarget          = Nothing
   , ccMergeToTarget        = True
+  , ccSeededRecluster      = True
   }
 
 -- | Validating smart constructor: rejects a non-positive fraction (which would
@@ -355,6 +358,7 @@ mergeClusteringConfig project global =
         }
     , ccCountTarget          = pick ccCountTarget
     , ccMergeToTarget        = pick ccMergeToTarget
+    , ccSeededRecluster      = pick ccSeededRecluster
     }
   where
     pick :: Eq a => (ClusteringConfig -> a) -> a

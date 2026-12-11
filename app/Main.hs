@@ -349,7 +349,8 @@ main = do
                            baseCc { ccMaxCommunityFraction = effFraction
                                   , ccCommunityCapEnabled  = effEnabled
                                   , ccCountTarget   = cfgCountTargetOverride config <|> ccCountTarget baseCc
-                                  , ccMergeToTarget = ccMergeToTarget baseCc && not (cfgCommunityMergeDisabled config) }
+                                  , ccMergeToTarget = ccMergeToTarget baseCc && not (cfgCommunityMergeDisabled config)
+                                  , ccSeededRecluster = ccSeededRecluster baseCc && not (cfgSeededReclusterDisabled config) }
           config' = config { cfgOutputDir    = outputDir
                            , cfgGraphosConfig = graphosCfg { gcVision = (gcVision graphosCfg) { vcEnabled = cfgVision config || vcEnabled (gcVision graphosCfg) }
                                                            , gcClustering = effCc }

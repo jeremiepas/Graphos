@@ -274,6 +274,10 @@ spec = do
            (parsePipeline ["--community-count-target", "80", "--no-community-merge"])
         `shouldBe` Right (Just 80, True)
 
+    it "parses --no-seeded-recluster (unset by default)" $ do
+      fmap cfgSeededReclusterDisabled (parsePipeline []) `shouldBe` Right False
+      fmap cfgSeededReclusterDisabled (parsePipeline ["--no-seeded-recluster"]) `shouldBe` Right True
+
     it "rejects a count target below 1" $
       parsePipeline ["--community-count-target", "0"] `shouldSatisfy` isLeft
 

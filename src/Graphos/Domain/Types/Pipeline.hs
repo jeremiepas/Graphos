@@ -116,6 +116,7 @@ data PipelineConfig = PipelineConfig
 , cfgCommunityCapDisabled   :: Bool                    -- ^ CLI --no-community-cap flag (default False). Combined with config-file enable in Main
 , cfgCountTargetOverride    :: Maybe Int               -- ^ CLI --community-count-target override of clustering.count_target (community-shape-control D7); resolved by Main
 , cfgCommunityMergeDisabled :: Bool                    -- ^ CLI --no-community-merge flag: no merge-to-target in the shape post-pass; resolved by Main
+, cfgSeededReclusterDisabled :: Bool                   -- ^ CLI --no-seeded-recluster flag: Step 5 of a 100k+ graph re-clusters from singletons; resolved by Main
 , cfgClusteringOverrides    :: ClusteringOverrides     -- ^ CLI --cluster-algorithm / --seed / --bunch-* overrides; Main applies them to gcClustering
 , cfgAllowCommandExtractors :: Bool                    -- ^ allow external command extractors (custom-extractors 3.4).
                                                        --   CLI default: True; library default ('defaultConfig'): False.
@@ -219,6 +220,7 @@ defaultConfig = PipelineConfig
 , cfgCommunityCapDisabled = False
 , cfgCountTargetOverride = Nothing
 , cfgCommunityMergeDisabled = False
+, cfgSeededReclusterDisabled = False
 , cfgClusteringOverrides = noClusteringOverrides
 , cfgAllowCommandExtractors = False
 , cfgHtmlMode = HtmlModeEmbedded

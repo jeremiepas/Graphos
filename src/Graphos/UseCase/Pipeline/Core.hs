@@ -59,6 +59,7 @@ import Graphos.Domain.Embedding (prepare)
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, gCompositions, gEmbeddings, gEmbeddingsPath, addEdges)
 import Graphos.Domain.Community (computeCompositions, Resolution(..), scoreAllCohesion, undirectedView, resolutionEcho)
 import Graphos.Domain.Community.Shape (ShapeReport(..), noShapeReport, resolveResolution)
+import Graphos.Domain.Config.Clustering (ClusteringConfig(..))
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.LLMPort (LLMPort(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
@@ -87,7 +88,7 @@ import Graphos.Infrastructure.Extract.ImportResolution (PathsConfig, loadPathsCo
 import Graphos.UseCase.CallResolution (resolvePendingCalls, CallResolutionStats(..))
 import Graphos.UseCase.Cluster
   ( joinCommunitiesToNodes, computeCommunityAggregates, runClustering, partitionQuality
-  , clusterAlgorithmFromConfig, isBunchPartition, stepFiveClustering
+  , clusterAlgorithmFromConfig, isBunchPartition, stepFiveClusteringWith
   , ClusterAlgorithm(..), AutoSettings(..)
   , ShapeSettings(..), shapeSettingsFromConfig, shapePartition, shapeLargeGraph
   )
@@ -893,7 +894,7 @@ clusterGraph appEnv graph config _embeddingsPath = do
       -- (its MDG excludes every relation inference adds) — bunch-real-projects D2.
       -- A large graph's Leiden re-cluster starts from the shaped Step 4
       -- partition (community-shape-control D5).
-      let (rawComm, rawCohes, rawQuality) = stepFiveClustering algo res step4 enrichedGraph'
+      let (rawComm, rawCohes, rawQuality) = stepFiveClusteringWith (ccSeededRecluster clusterCfg) algo res step4 enrichedGraph'
           -- The shape post-pass (split above the cap, merge to the count
           -- target) applies to Leiden partitions only (bunch-real-projects D1).
           (finalComm, shape5) = shapePartition rawQuality shapeCfg enrichedGraph' rawComm

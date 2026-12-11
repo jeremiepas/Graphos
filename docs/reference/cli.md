@@ -44,6 +44,7 @@ and exports to `graphos-out/`.
 | `--no-community-cap` | cap on | Keep raw Leiden communities (disable the size cap) |
 | `--community-count-target N` | `N/1000` from 100k nodes, none below | Merge the smallest communities until this many remain, never above the cap (`clustering.count_target`) |
 | `--no-community-merge` | merge on | Skip the merge-to-target half of the community-shape post-pass (`clustering.merge_to_target: false`) |
+| `--no-seeded-recluster` | seeding on | From 100k nodes, re-cluster Step 5 from singletons instead of the Step 4 partition (`clustering.seeded_recluster: false`) |
 | `--cluster-algorithm NAME` | `leiden` | `leiden` or `bunch` |
 | `--ignore GLOB` | — | Extra ignore pattern (repeatable) |
 | `--no-command-extractors` | command extractors on | Disable external `mode: command` extractors declared in `graphos.yaml` |

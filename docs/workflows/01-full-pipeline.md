@@ -254,6 +254,7 @@ With `--no-cluster`, the pipeline runs stages 1–3, skips 4–5, and goes direc
 | `--max-leiden-iterations N` | auto by size (50 … 12) | Cluster stage: max iterations |
 | `--community-count-target N` | N/1000 from 100k nodes | Cluster stage: community-count target of the shape post-pass |
 | `--no-community-merge` | merge on | Cluster stage: skip the merge-to-target half of the shape post-pass |
+| `--no-seeded-recluster` | seeding on | Cluster stage: from 100k nodes, re-cluster Step 5 from singletons |
 | `--community-graph` | off | Export stage: community-level graph |
 | `--edge-density N` | 0.0 | Infer stage: edge inference density |
 | `--obsidian` | off | Export stage: Obsidian vault |

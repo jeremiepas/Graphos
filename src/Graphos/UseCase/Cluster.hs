@@ -43,6 +43,7 @@ module Graphos.UseCase.Cluster
   , restrictToRelations
   , isBunchPartition
   , stepFiveClustering
+  , stepFiveClusteringWith
   , BunchRunInfo(..)
   , defaultBunchFilesPerRun
   , defaultBunchFileCap
@@ -540,8 +541,17 @@ stepFiveClustering :: ClusterAlgorithm -> Resolution
                    -> (CommunityMap, CohesionMap, ClusterQuality)  -- ^ Step-4 result
                    -> Graph                                       -- ^ enriched graph
                    -> (CommunityMap, CohesionMap, ClusterQuality)
-stepFiveClustering algo res (comm4, _, q4) enriched
-  | cqAlgorithm q4 == "leiden" && shapeLargeGraph enriched =
+stepFiveClustering = stepFiveClusteringWith True
+
+-- | 'stepFiveClustering' with the seeding of a large graph's Leiden
+-- re-cluster switchable (@clustering.seeded_recluster@,
+-- @--no-seeded-recluster@): 'False' always re-clusters from singletons.
+stepFiveClusteringWith :: Bool -> ClusterAlgorithm -> Resolution
+                       -> (CommunityMap, CohesionMap, ClusterQuality)
+                       -> Graph
+                       -> (CommunityMap, CohesionMap, ClusterQuality)
+stepFiveClusteringWith seeded algo res (comm4, _, q4) enriched
+  | seeded && cqAlgorithm q4 == "leiden" && shapeLargeGraph enriched =
       let comm = detectCommunitiesSeeded enriched res comm4
       in ( comm, scoreAllCohesion (undirectedView enriched) comm
          , partitionQuality "leiden" enriched comm (cqSkip q4) )

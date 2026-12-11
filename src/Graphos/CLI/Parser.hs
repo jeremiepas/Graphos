@@ -174,6 +174,7 @@ pipelineOpts = PipelineConfig
       <*> switch (long "no-community-cap" <> help "Disable the post-Leiden community-size cap (keep raw Leiden communities)")
       <*> optional (option (boundedIntReader "--community-count-target" 1 maxBound) (long "community-count-target" <> metavar "N" <> help "Community-count target of the shape post-pass (default: N/1000 from 100k nodes, none below); supersedes clustering.count_target"))
       <*> switch (long "no-community-merge" <> help "Disable the merge-to-target half of the community-shape post-pass")
+      <*> switch (long "no-seeded-recluster" <> help "Re-cluster Step 5 of a 100k+ node graph from singletons instead of the Step 4 partition")
       <*> clusteringOverridesOpts
       <*> flag True False (long "no-command-extractors"
              <> help "Disable external command extractors declared with `mode: command` in graphos.yaml (default: enabled)")

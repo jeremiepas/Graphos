@@ -211,6 +211,11 @@ spec = do
       decode "{\"countTarget\":7}"
         `shouldBe` Just defaultClusteringConfig { ccCountTarget = Just 7 }
 
+    it "decodes clustering.seeded_recluster (on by default)" $ do
+      ccSeededRecluster defaultClusteringConfig `shouldBe` True
+      decode "{\"seeded_recluster\":false}"
+        `shouldBe` Just defaultClusteringConfig { ccSeededRecluster = False }
+
     it "rejects a count target below 1 and lets a project value win over the global one" $ do
       validClusteringConfig defaultClusteringConfig { ccCountTarget = Just 0 }
         `shouldSatisfy` either (const True) (const False)
