@@ -76,6 +76,7 @@ library
                     Graphos.Domain.Graph
                     Graphos.Domain.Graph.Core
                     Graphos.Domain.Graph.Query
+                    Graphos.Domain.Graph.Bounded
                     Graphos.Domain.Graph.Analysis
                     Graphos.Domain.Graph.Diff
                     Graphos.Domain.SpecCheck
@@ -265,6 +266,7 @@ library
                        Graphos.Domain.Config.Cache
                        Graphos.Domain.Config.Ingest
                        Graphos.Domain.Config.Memory
+                       Graphos.Domain.Config.MCP
                        Graphos.Domain.Config.Observability
                        Graphos.Domain.Config.Output
                        Graphos.Domain.Config.Resolve
@@ -475,6 +477,7 @@ test-suite graphos-test
     Graphos.UseCase.ReportSpec
     Graphos.UseCase.StartupValidationSpec
     Graphos.Domain.Graph.ScoreSpec
+    Graphos.Domain.Graph.BoundedSpec
     Graphos.Domain.Graph.IndexSpec
      Graphos.Domain.Graph.CollisionSpec
      Graphos.Domain.Graph.NaturTransformationSpec
@@ -512,6 +515,7 @@ test-suite graphos-test
     Graphos.Infrastructure.LLM.EmbeddingCacheSpec
     Graphos.Infrastructure.Observability.SDKSpec
     Graphos.Infrastructure.Server.MCPQuerySpec
+    Graphos.Infrastructure.Server.MCPResilienceSpec
     Graphos.Infrastructure.Server.QueryAPISpec
     Graphos.Infrastructure.Server.SliceAPISpec
     Graphos.UseCase.Query.SliceSpec

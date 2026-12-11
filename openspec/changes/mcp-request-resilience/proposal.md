@@ -14,6 +14,8 @@ whole MCP session.
   rather than a hard `-32001`.
 - When a request hits a cap or timeout, return results plus a `truncated: true`
   flag and an `omitted` count instead of failing.
+- **BREAKING**: `get_neighbors` returns an object with the (capped) neighbours and
+  truncation metadata instead of a bare array.
 - Make caps and timeout configurable (config + MCP tool params).
 
 ## Capabilities
@@ -23,8 +25,13 @@ whole MCP session.
   returning partial results with truncation metadata instead of errors.
 
 ### Modified Capabilities
-<!-- Confirm during specs phase whether existing MCP tool specs change their
-     response contract; the truncation fields are additive. -->
+- `mcp-server`: **breaking** for `get_neighbors`, which now returns an object
+  `{node_id, neighbors, returned, truncated, omitted}` instead of a bare array and
+  lists at most `maxRequestNodes` neighbours. `get_community`, `select_context`,
+  `god_nodes`, `query_graph`, `cypher_query`/`cypher_mutate` and
+  `conversation_history` gain caps and truncation fields (additive for callers
+  within the caps). `cypher_mutate` evaluates under the timeout and applies
+  outside it.
 
 ## Impact
 

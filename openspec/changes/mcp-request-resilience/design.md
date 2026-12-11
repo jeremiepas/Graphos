@@ -39,7 +39,8 @@ is unbounded work per request, not a specific bug.
 
 ## Migration Plan
 
-- Additive; defaults chosen to comfortably exceed typical requests.
+- Additive except `get_neighbors`, whose response becomes an object (neighbours plus
+  truncation metadata); defaults chosen to comfortably exceed typical requests.
 - Rollback: set caps very high and timeout to a large value.
 - Verify with `cabal test` (bounded-expansion properties) and MCP smoke tests
   against a graph with a known mega-community confirming no `-32001`.
