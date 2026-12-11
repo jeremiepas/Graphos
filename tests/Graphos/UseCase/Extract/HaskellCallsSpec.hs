@@ -28,7 +28,16 @@ import qualified Data.Text as T
 import Data.Text.Short (toText)
 import System.FilePath ((</>))
 
+import qualified Data.Text.Encoding as TE
+
+import Graphos.Domain.Graph (gNodes, gEdges)
 import Graphos.Domain.Graph.Core (mergeExtractions)
+import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
+import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
+import Graphos.Infrastructure.Wiring (getGrammarPtr)
+import Graphos.UseCase.Build (buildGraphFromExtractions)
+import Graphos.UseCase.Pipeline.Core (resolveCorpus)
+import Graphos.UseCase.Pipeline.Incremental (incrementalCorpus)
 import Graphos.Domain.Types
 import Graphos.UseCase.CallResolution (CallResolutionStats(..), resolvePendingCalls)
 import Graphos.UseCase.Extract.Haskell
@@ -245,9 +254,48 @@ spec = describe "haskell-call-edges" $ do
       crsInferred stats `shouldBe` 2
       length (callTargets ex) `shouldBe` 3
 
-    it "leaves tree-sitter records as they were (no candidate list)" $ do
+    it "counts no tree-sitter record on a Haskell-only corpus" $ do
       (_, stats) <- fixtureResolved
       (crsResolved stats, crsKept stats) `shouldBe` (0, 0)
+
+  describe "regressions: tree-sitter records, legacy JSON, incremental builds" $ do
+    it "leaves the tree-sitter outcome of a mixed corpus unchanged" $ do
+      ts <- tsFixture
+      hs <- fixtureMerged
+      extractionPendingCalls ts `shouldNotBe` []
+      -- The TS fixture keeps one module edge: `Missing` is re-exported.
+      let (tsAlone, tsStats) = resolvePendingCalls ts
+          (mixed, mixedStats) = resolvePendingCalls (mergeExtractions ts hs)
+          tsFiles = Set.fromList (map (toText . nodeSourceFile) (Map.elems (extractionNodes ts)))
+          tsCalls ex = Set.fromList
+            [ (edgeId e, edgeTarget e, edgeConfidence e)
+            | e <- Map.elems (extractionEdges ex), edgeRelation e == Calls
+            , Just n <- [Map.lookup (edgeSource e) (extractionNodes ex)]
+            , toText (nodeSourceFile n) `Set.member` tsFiles ]
+      tsCalls mixed `shouldBe` tsCalls tsAlone
+      Set.size (tsCalls tsAlone) `shouldBe` 2
+      (crsResolved mixedStats, crsKept mixedStats) `shouldBe` (crsResolved tsStats, crsKept tsStats)
+      (crsResolved tsStats, crsKept tsStats) `shouldBe` (1, 1)
+      crsInferred mixedStats `shouldBe` 2
+
+    it "decodes a record written before the candidate list (no `candidates` key)" $ do
+      Aeson.decode "{\"caller\":\"c\",\"target\":\"mod_M\",\"callee\":\"f\"}"
+        `shouldBe` Just (PendingCall "c" "mod_M" "f" [])
+      Aeson.encode (PendingCall "c" "mod_M" "f" [])
+        `shouldBe` "{\"callee\":\"f\",\"caller\":\"c\",\"target\":\"mod_M\"}"
+
+    it "gives the same calls through incrementalCorpus + resolveCorpus, whichever file changed" $ do
+      full <- fullGraph
+      mapM_ (\changed -> do
+                new <- extractHaskellStub (fixtureDir </> changed)
+                let file = T.pack (fixtureDir </> changed)
+                    removed = Set.fromList
+                      [ nodeId n | n <- Map.elems (gNodes full), toText (nodeSourceFile n) == file ]
+                    (resolved, _, _) = resolveCorpus [] (incrementalCorpus removed (Just full) new)
+                    g = buildGraphFromExtractions True [resolved]
+                (changed, graphCalls g) `shouldBe` (changed, graphCalls full))
+            fixtureFiles
+      Set.size (graphCalls full) `shouldBe` 3
 
   describe "call edges leave nodes unchanged" $
     it "gives the same node set and keeps every earlier edge" $ do
@@ -265,3 +313,22 @@ spec = describe "haskell-call-edges" $ do
         `shouldSatisfy` all (T.isInfixOf "->call:" . unEdgeId) . Set.toList
   where
     unEdgeId (EdgeId t) = t
+    fullGraph = do
+      ex <- fixtureMerged
+      let (resolved, _, _) = resolveCorpus [] ex
+      pure (buildGraphFromExtractions True [resolved])
+    graphCalls g = Set.fromList
+      [ (edgeSource e, edgeTarget e) | e <- Map.elems (gEdges g), edgeRelation e == Calls ]
+
+-- | Two TypeScript files with one call resolved to its definition and one
+-- kept on the module (a re-exported name), as in CallGraphSpec.
+tsFixture :: IO Extraction
+tsFixture = do
+  a <- tsExtract "src/a.ts" "export function verdict(x: number) { return x; }\nexport { Missing } from './c.ts';\n"
+  b <- tsExtract "src/b.ts" "import { verdict, Missing } from './a.ts';\nexport function wrap(x: number) { return verdict(x) + Missing(x); }\n"
+  pure (mergeExtractions a b)
+  where
+    tsExtract path src = do
+      lang <- maybe (fail "no typescript grammar") pure (getGrammarPtr "typescript")
+      ts <- maybe (fail ("parse failed: " ++ path)) pure =<< parseWithGrammar lang (TE.encodeUtf8 src)
+      pure (tsNodesToExtraction (mkSourceFile path "") GranularityFunction defaultTruncationBudget ts)

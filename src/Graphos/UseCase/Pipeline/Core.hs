@@ -652,8 +652,8 @@ runPipelineStages appEnv config = do
       lpLogInfo lp $ T.pack $ "  Cross-file call resolution: "
         ++ show (crsResolved callResolution) ++ " call(s) retargeted to their definition, "
         ++ show (crsKept callResolution) ++ " kept on the imported module; "
-        ++ show (crsInferred callResolution) ++ " name-matched call(s) resolved, "
-        ++ show (crsDropped callResolution) ++ " without a single definition"
+        ++ show (crsInferred callResolution) ++ " name-matched call edge(s) added, "
+        ++ show (crsDropped callResolution) ++ " name-matched record(s) without a single definition"
       extractEnd <- getCurrentTime
       collapsedNodes <- if dcMode effectiveDetection == Collapse
             then collapseDetectedFiles appEnv configWithStreaming (detectionClassification detection)

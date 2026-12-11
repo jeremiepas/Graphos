@@ -117,7 +117,8 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
     ++ " import target(s) resolved; cross-file call resolution: "
     ++ show (crsResolved callResolution) ++ " call(s) retargeted to their definition, "
     ++ show (crsKept callResolution) ++ " kept on the imported module; "
-    ++ show (crsInferred callResolution) ++ " name-matched call(s) resolved"
+    ++ show (crsInferred callResolution) ++ " name-matched call edge(s) added, "
+    ++ show (crsDropped callResolution) ++ " name-matched record(s) without a single definition"
 
   -- Wire-incremental-update 5.2: when embeddings are enabled, generate
   -- embeddings for the merged graph through the content-addressed cache.

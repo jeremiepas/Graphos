@@ -47,7 +47,7 @@ import Graphos.Domain.Types
 data CallResolutionStats = CallResolutionStats
   { crsResolved :: !Int  -- ^ pending calls retargeted to a definition
   , crsKept     :: !Int  -- ^ pending calls left on the extractor's target
-  , crsInferred :: !Int  -- ^ candidate-module records that gave an edge
+  , crsInferred :: !Int  -- ^ distinct edges given by candidate-module records
   , crsDropped  :: !Int  -- ^ candidate-module records with no single definition
   } deriving (Eq, Show)
 
@@ -107,10 +107,10 @@ resolvePendingCalls ext
             [ (edgeId e, e)
             | (caller, d) <- inferredHits
             , let e = callEdge caller d (Confidence inferredCallConfidence) inferredCallConfidence ]
-          inferredN = length inferredHits
+          inferredN = Map.size inferredEdges
       in ( ext { extractionEdges = Map.union edges' inferredEdges, extractionPendingCalls = [] }
          , CallResolutionStats resolvedN (length pending - resolvedN)
-                               inferredN (length inferred - inferredN) )
+                               inferredN (length inferred - length inferredHits) )
 
 -- | Confidence of an edge resolved from a candidate-module record: the
 -- name-matched Haskell calls (haskell-call-edges D5).

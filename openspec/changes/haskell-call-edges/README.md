@@ -66,7 +66,8 @@ before it.
 
 `cabal build all` (with `flags: +dev`, so `-Werror`): no warning. `cabal test
 graphos-test`: `2418 examples, 0 failures, 5 pending` (375 s).
-`--match haskell-call-edges` selects 29 examples, 0 failures.
+`--match haskell-call-edges` selected 29 examples, 0 failures. After the
+review additions (regression group below): 32 examples, 0 failures.
 
 ## 4.2 Rebuild of this repository
 
@@ -130,3 +131,37 @@ calls `haskellStubNodesIO` and `haskellStubEdges`; its other names are
 `Graphos.Domain.Types`, not declared there) and `makeStubNode` (imported from
 `Graphos.Domain.Graph`, which re-exports it): re-exports are not followed, so
 no edge, as the spec requires for a module that does not declare the name.
+
+## Known limitation: one node per name and directory
+
+Declaration node ids are `<directory hash>_<name>` (design M3, unchanged
+here), so two files of one directory that declare the same top-level name
+share one node, whose range and file are those of one of them. This
+repository has 91 such (directory, name) pairs; every `*Spec.hs` of a
+directory declares `spec`, so all of them are one `spec` node. A same-file
+edge from or to such a name lands on that shared node, which can carry the
+other file's range: `graphos source` then shows a body that does not hold
+the call (9 of the 50 sampled edges in 4.3).
+
+Cross-file resolution is not affected: the build pass looks definitions up
+by (file, name), so a call resolves only to a declaration whose node carries
+the candidate module's file, and is dropped, not misdirected, when the
+shared node carries the other file.
+
+## Review additions
+
+`describe "regressions: tree-sitter records, legacy JSON, incremental builds"`
+in `HaskellCallsSpec.hs`:
+
+- a mixed corpus (two TypeScript files with one resolved record and one kept
+  on its module edge, plus the Haskell fixture): the TypeScript `calls`
+  edges and the `crsResolved` / `crsKept` counts equal those of the
+  TypeScript files alone;
+- a `PendingCall` JSON without `candidates` decodes to an empty list, and an
+  empty list is not written;
+- `incrementalCorpus` + `resolveCorpus` give the `calls` edges of the full
+  build, whichever fixture file changed.
+
+`crsInferred` now counts distinct edges added (`get` and `S.get` that hit
+one definition count once), and the incremental log line also prints
+`crsDropped`.
