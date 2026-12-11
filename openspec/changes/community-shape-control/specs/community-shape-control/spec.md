@@ -90,7 +90,11 @@ Given the same graph, input partition and parameters, the post-pass SHALL produc
 
 ### Requirement: Seeded large-graph re-cluster
 
-For graphs with at least 100,000 nodes, the Step 5 Leiden re-cluster SHALL start from the shaped Step 4 partition instead of singletons. Smaller graphs SHALL re-cluster from singletons as before. The incremental update SHALL keep reusing the on-disk partition for the communities the churn does not touch.
+For graphs with at least 100,000 nodes, the Step 5 Leiden re-cluster SHALL start from the shaped Step 4 partition instead of singletons, unless seeding is disabled by `clustering.seeded_recluster: false` or `--no-seeded-recluster`. Smaller graphs SHALL re-cluster from singletons as before. A node the seed partition does not cover SHALL start in a community of its own. The incremental update SHALL keep reusing the on-disk partition for the communities the churn does not touch.
+
+#### Scenario: seeding can be disabled
+- **WHEN** a build of a 130,000-node graph passes `--no-seeded-recluster`
+- **THEN** the Step 5 Leiden re-cluster starts from singletons
 
 #### Scenario: incremental run without changes
 - **WHEN** an incremental update has no churned node and the on-disk partition is already shaped
@@ -107,7 +111,7 @@ The system SHALL record the pre-pass community count, the number of split commun
 
 ### Requirement: Configuration and CLI
 
-The cap keeps its configuration (`clustering.max_community_fraction`, `clustering.cap_enabled`, `--max-community-fraction`, `--no-community-cap`). The system SHALL expose `clustering.count_target` (integer ≥ 1; absent = auto `K(N)`) and `clustering.merge_to_target` (default `true`) in `graphos.yaml`, and `--community-count-target N` and `--no-community-merge` on the build command; a CLI value SHALL win over the file. The defaults SHALL shape a graph of 100,000 nodes or more with no flag.
+The cap keeps its configuration (`clustering.max_community_fraction`, `clustering.cap_enabled`, `--max-community-fraction`, `--no-community-cap`). The system SHALL expose `clustering.count_target` (integer ≥ 1; absent = auto `K(N)`) and `clustering.merge_to_target` (default `true`) and `clustering.seeded_recluster` (default `true`) in `graphos.yaml`, and `--community-count-target N`, `--no-community-merge` and `--no-seeded-recluster` on the build command; a CLI value SHALL win over the file. The defaults SHALL shape a graph of 100,000 nodes or more with no flag.
 
 #### Scenario: CLI overrides the file
 - **WHEN** `graphos.yaml` sets `clustering.count_target: 50` and the build passes `--community-count-target 80`

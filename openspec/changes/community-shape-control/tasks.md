@@ -16,7 +16,7 @@
 ## 4. Cluster stage integration
 
 - [x] 4.1 Add `shapePartition` in `UseCase.Cluster` (file partitions unchanged) and run it on the Step 5 partition before export, and on large graphs on the Step 4 partition before inference; verify with tests on a synthetic 120k-node graph (no community above the cap, count at `K`) and on file partitions. — `Pipeline.Core.clusterGraph`; ShapeSpec "stage wiring".
-- [x] 4.2 Add `detectCommunitiesSeeded` (Leiden from a seed partition via `buildLeidenStateSeeded`) and seed the Step 5 Leiden re-cluster from the shaped Step 4 partition for graphs of 100k+ nodes only; verify with a test that seeding from a partition Leiden cannot improve returns that partition, and that below 100k the Step 5 path is unchanged. — `stepFiveClustering`; ShapeSpec "seeded Leiden"; the existing `ClusterSpec` Step 5 tests (all below 100k) pass unchanged. Also fixes `buildLeidenStateSeeded` giving an uncovered node an index that could collide with a seed community, and hoists its reverse index out of the per-node loop.
+- [x] 4.2 Add `detectCommunitiesSeeded` (Leiden from a seed partition via `buildLeidenStateSeeded`) and seed the Step 5 Leiden re-cluster from the shaped Step 4 partition for graphs of 100k+ nodes only; verify with a test that seeding from a partition Leiden cannot improve returns that partition, and that below 100k the Step 5 path is unchanged. — `stepFiveClustering`; ShapeSpec "seeded Leiden"; the existing `ClusterSpec` Step 5 tests (all below 100k) pass unchanged. Also fixes `buildLeidenStateSeeded` giving an uncovered node an index that could collide with a seed community, and hoists its reverse index out of the per-node loop; the collision is pinned by "keeps an uncovered node out of the seed community its index would have collided with", which fails on the old code.
 - [x] 4.3 Drop the unused `lsNeighbors` field from `LeidenState`; verify the Leiden determinism and invariance suites still pass. — full suite green.
 
 ## 5. Incremental and merge paths
@@ -27,7 +27,7 @@
 ## 6. Configuration and CLI
 
 - [x] 6.1 Add `clustering.count_target` and `clustering.merge_to_target` to `ClusteringConfig` (YAML, validation, project/global merge); verify with `ConfigSpec`/clustering config tests. — ConfigSpec "decodes clustering.count_target …", "rejects a count target below 1 …".
-- [x] 6.2 Add `--community-count-target N` and `--no-community-merge`; verify with `ParserSpec` that they parse and appear in `--help`, and that the CLI value wins over the file value. — ParserSpec; Main resolves `cfgCountTargetOverride <|> ccCountTarget` and `ccMergeToTarget && not --no-community-merge`.
+- [x] 6.2 Add `--community-count-target N`, `--no-community-merge` and `--no-seeded-recluster` (with `clustering.seeded_recluster`); verify with `ParserSpec` that they parse and appear in `--help`, and that the CLI value wins over the file value. — ParserSpec; Main resolves `cfgCountTargetOverride <|> ccCountTarget` and `ccMergeToTarget && not --no-community-merge`.
 
 ## 7. Observability
 
@@ -35,4 +35,4 @@
 
 ## 8. Verification
 
-- [x] 8.1 Run `devenv shell -- cabal build all` (-Werror clean), `devenv shell -- cabal test graphos-test` (full suite green) and `openspec validate community-shape-control --strict`. — build clean; 2172 examples, 0 failures, 5 pending; valid. End-to-end: a synthetic 120,200-node corpus runs with the pinned 0.4/15/12 parameters, the Step 4 and seeded Step 5 passes, in 34 s and 1.0 GB max RSS; the repository root (24,612 nodes) uses the 10k–100k band and the Step 5 cap splits its three oversized communities.
+- [x] 8.1 Run `devenv shell -- cabal build all` (-Werror clean), `devenv shell -- cabal test graphos-test` (full suite green) and `openspec validate community-shape-control --strict`. — build clean; 2248 examples, 0 failures, 5 pending (after merging origin/main); valid. End-to-end: a synthetic 120,200-node corpus runs with the pinned 0.4/15/12 parameters, the Step 4 and seeded Step 5 passes, in 34 s and 1.0 GB max RSS; the repository root (24,612 nodes) uses the 10k–100k band and the Step 5 cap splits its three oversized communities.

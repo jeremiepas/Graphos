@@ -64,7 +64,7 @@ Current code this design builds on:
 
 **Decision:** For graphs in the 100k+ band, the Step 5 Leiden re-cluster starts from the shaped Step 4 partition (`buildLeidenStateSeeded`, new `detectCommunitiesSeeded`). Below 100k nodes Step 5 runs from singletons as before. The incremental update keeps its bounded delta over the on-disk partition (`boundedDeltaCommunityUpdate`), and the post-pass runs on its result; with no churn the carried partition is reproduced.
 
-**Rationale:** Warm-starting skips most local-moving work on large graphs. Restricting it to the large band keeps small-graph Step 5 output unchanged.
+**Rationale:** Warm-starting skips most local-moving work on large graphs. Restricting it to the large band keeps small-graph Step 5 output unchanged. `clustering.seeded_recluster: false` / `--no-seeded-recluster` turns it off.
 
 ### D6 — Where the pass runs
 
@@ -78,7 +78,7 @@ Current code this design builds on:
 
 ### D7 — Configuration and CLI
 
-**Decision:** The cap keeps its keys (`clustering.max_community_fraction`, `clustering.cap_enabled`, `--max-community-fraction`, `--no-community-cap`). New: `clustering.count_target` (integer ≥ 1; absent = auto `K(N)`), `clustering.merge_to_target` (default `true`), `--community-count-target N` and `--no-community-merge`. CLI wins over the file.
+**Decision:** The cap keeps its keys (`clustering.max_community_fraction`, `clustering.cap_enabled`, `--max-community-fraction`, `--no-community-cap`). New: `clustering.count_target` (integer ≥ 1; absent = auto `K(N)`), `clustering.merge_to_target` (default `true`), `clustering.seeded_recluster` (default `true`), `--community-count-target N`, `--no-community-merge` and `--no-seeded-recluster`. CLI wins over the file.
 
 **Rationale:** The existing cap keys already are the shape fraction; renaming them would break existing `graphos.yaml` files.
 
@@ -102,7 +102,7 @@ Current code this design builds on:
 ## Migration Plan
 
 1. Merge; existing `graphos.yaml` files remain valid (new keys are optional).
-2. Rollback: `--no-community-merge` and `--no-community-cap` disable the two halves; explicit resolution flags restore the old Leiden parameters.
+2. Rollback: explicit resolution flags restore the old Leiden parameters. Below 100k nodes that restores the old behaviour exactly, except for the rescored cohesion of split communities. From 100k nodes, `--no-community-merge` and `--no-seeded-recluster` remove the merge and the seeding. The cap then still applies to Step 4 as well as Step 5. `--no-community-cap` removes it from both, so the old behaviour (cap on Step 5 only) cannot be reproduced exactly in the large band.
 
 ## Open Questions
 

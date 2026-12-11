@@ -46,10 +46,27 @@ A partition is a `List (List Nat)`; `flat` lists its nodes block after block.
 | `bestNeighbour` tie-break | `pick` / `better` |
 
 The chooser is a parameter: `Sound cap choose` only requires that it returns a
-decomposition `p ~ a :: b :: r` whose two blocks fit the cap together. The
-theorems therefore hold for the Haskell chooser (smallest queued community,
-neighbour with most shared edges, lowest id on ties) and for any other sound
-one. The recursive-Leiden half of the Haskell split is not modelled: its
+decomposition `p ~ a :: b :: r` whose two blocks fit the cap together. It is a
+pure function of the current partition.
+
+What carries over to Haskell, and what does not:
+
+- **Soundness, cap and count bounds carry over.** `mergeLoop_perm`,
+  `mergeLoop_cap` and `mergeLoop_length_le/ge` only use `Sound`. Every
+  Haskell merge (smallest queued community into a neighbour whose merged size
+  fits) is a sound choice.
+- **The best-effort disjunct does not carry over by itself.**
+  `mergeLoop_disjunct` / `shape_best_effort` say "count ≤ K, or the chooser
+  returns `none` on the final partition", for a chooser that inspects the
+  whole partition on every call. The Haskell loop is not such a chooser: it
+  keeps a queue and permanently drops a community found to have no feasible
+  neighbour (`mergeToTarget`, the `Nothing -> go st { msQueue = q' }`
+  branch). "No feasible merge is left when the queue empties" then rests on
+  the informal argument in the `mergeToTarget` comment (a dropped community's
+  neighbours only grow, so it stays infeasible; a community that receives a
+  merge is queued again) and on the QuickCheck property
+  `keeps every invariant on random graphs and partitions` (its `best-effort`
+  and `idempotence` checks). It is not machine-checked here. The recursive-Leiden half of the Haskell split is not modelled: its
 pieces are a partition by construction and are split again until they fit, and
 the chunk fallback modelled here is what makes the cap a hard post-condition.
 
@@ -61,7 +78,7 @@ the chunk fallback modelled here is what makes the cap a hard post-condition.
 | Shape invariants — partition soundness | `flat_perm`, `mergeLoop_perm`, `shape_perm` |
 | Shape invariants — cap | `mergeLoop_cap`, `shape_cap` |
 | Shape invariants — `min(C, K) ≤ count ≤ C` | `merge_length`, `mergeLoop_length_le`, `mergeLoop_length_ge`, `shape_count` |
-| Shape invariants — best effort (`count ≤ K` or no feasible pair), termination with fuel `C` | `mergeLoop_disjunct`, `shape_best_effort` |
+| Shape invariants — best effort (`count ≤ K` or no feasible pair), termination with fuel `C` — for a whole-partition chooser only; see above for the Haskell queue | `mergeLoop_disjunct`, `shape_best_effort` |
 | Count target and feasibility | `feasible_zero`, `feasible_ge`, `feasible_room` (`n ≤ K' · cap`) |
 | Determinism — tie-break by lower id | `pick_none`, `pick_spec`, `dominates_unique`, `pick_perm` |
 
