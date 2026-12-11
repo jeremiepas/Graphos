@@ -347,7 +347,9 @@ main = do
           effFraction  = fromMaybe (ccMaxCommunityFraction baseCc) (cfgMaxCommunityFractionOverride config)
           effCc        = applyClusteringOverrides (cfgClusteringOverrides config)
                            baseCc { ccMaxCommunityFraction = effFraction
-                                  , ccCommunityCapEnabled  = effEnabled }
+                                  , ccCommunityCapEnabled  = effEnabled
+                                  , ccCountTarget   = cfgCountTargetOverride config <|> ccCountTarget baseCc
+                                  , ccMergeToTarget = ccMergeToTarget baseCc && not (cfgCommunityMergeDisabled config) }
           config' = config { cfgOutputDir    = outputDir
                            , cfgGraphosConfig = graphosCfg { gcVision = (gcVision graphosCfg) { vcEnabled = cfgVision config || vcEnabled (gcVision graphosCfg) }
                                                            , gcClustering = effCc }
@@ -851,9 +853,9 @@ main = do
                         { cfgOutputDir = outputDir
                         , cfgNoViz = noViz
                         , cfgEdgeDensity = density
-                        , cfgResolution = resolution
-                        , cfgMinCommSize = minCommSize
-                        , cfgMaxLeidenIterations = maxLeidenIterations
+                        , cfgResolution = Just resolution
+                        , cfgMinCommSize = Just minCommSize
+                        , cfgMaxLeidenIterations = Just maxLeidenIterations
                         , cfgGraphosConfig = graphosCfg
                         }
                   detection = Detection

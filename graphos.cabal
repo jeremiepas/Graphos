@@ -105,6 +105,7 @@ library
                     Graphos.Domain.Community.Partition
                     Graphos.Domain.Community.Agglomerative
                     Graphos.Domain.Community.Landscape
+                    Graphos.Domain.Community.Shape
                     Graphos.Domain.Random
                    Graphos.Domain.Analysis
                     Graphos.Domain.Extraction
@@ -432,6 +433,7 @@ test-suite graphos-test
     Graphos.Domain.Community.PartitionSpec
     Graphos.Domain.Community.AgglomerativeSpec
     Graphos.Domain.Community.MQSpec
+    Graphos.Domain.Community.ShapeSpec
     Graphos.Domain.Community.BunchSpec
     Graphos.Domain.Community.LandscapeSpec
     Graphos.Domain.RandomSpec

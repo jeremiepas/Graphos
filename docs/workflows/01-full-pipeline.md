@@ -234,9 +234,11 @@ With `--no-cluster`, the pipeline runs stages 1–3, skips 4–5, and goes direc
 | `--directed` | undirected | Build stage: preserve edge direction |
 | `--no-viz` | viz on | Export stage: skip HTML generation |
 | `--no-cluster` | cluster on | Skip stages 4–5 |
-| `--resolution N` | 1.0 | Cluster stage: Leiden gamma |
-| `--min-comm-size N` | 3 | Cluster stage: minimum community size |
-| `--max-leiden-iterations N` | 50 | Cluster stage: max iterations |
+| `--resolution N` | auto by size (1.0 below 1k nodes … 0.4 from 100k) | Cluster stage: Leiden gamma |
+| `--min-comm-size N` | auto by size (3 … 15) | Cluster stage: minimum community size |
+| `--max-leiden-iterations N` | auto by size (50 … 12) | Cluster stage: max iterations |
+| `--community-count-target N` | N/1000 from 100k nodes | Cluster stage: community-count target of the shape post-pass |
+| `--no-community-merge` | merge on | Cluster stage: skip the merge-to-target half of the shape post-pass |
 | `--community-graph` | off | Export stage: community-level graph |
 | `--edge-density N` | 0.0 | Infer stage: edge inference density |
 | `--obsidian` | off | Export stage: Obsidian vault |

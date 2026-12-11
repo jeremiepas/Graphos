@@ -35,9 +35,13 @@ and exports to `graphos-out/`.
 | `--granularity LEVEL` | `function` | `fine`, `function`, or `file` |
 | `--threads, -j N` | CPU count | Parallel extraction threads |
 | `--edge-density MODE` | `normal` | `sparse`, `normal`, `dense`, `maximum` |
-| `--resolution FLOAT` | `1.0` | Leiden resolution (higher = more, smaller communities) |
-| `--min-comm-size N` | `3` | Merge communities smaller than this |
-| `--max-leiden-iterations N` | `50` | Leiden iteration cap |
+| `--resolution FLOAT` | auto: `1.0` / `0.8` / `0.5` / `0.4` | Leiden resolution (higher = more, smaller communities); auto by graph size (< 1k, < 10k, < 100k, ≥ 100k nodes) |
+| `--min-comm-size N` | auto: `3` / `5` / `10` / `15` | Merge communities smaller than this |
+| `--max-leiden-iterations N` | auto: `50` / `30` / `20` / `12` | Leiden iteration cap |
+| `--max-community-fraction FRAC` | `0.05` | Split any community above this fraction of the nodes (`clustering.max_community_fraction`) |
+| `--no-community-cap` | cap on | Keep oversized communities unsplit |
+| `--community-count-target N` | `N/1000` from 100k nodes, none below | Merge the smallest communities until this many remain, never above the cap (`clustering.count_target`) |
+| `--no-community-merge` | merge on | Skip the merge-to-target half of the community-shape post-pass (`clustering.merge_to_target: false`) |
 | `--cluster-algorithm NAME` | `leiden` | `leiden` or `bunch` |
 | `--ignore GLOB` | — | Extra ignore pattern (repeatable) |
 | `--no-command-extractors` | command extractors on | Disable external `mode: command` extractors declared in `graphos.yaml` |

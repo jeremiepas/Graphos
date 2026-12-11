@@ -203,6 +203,25 @@ spec = do
         `shouldBe` Just defaultBunchFileConfig
           { bfMaxIterations = 7, bfMaxFiles = 9, bfAnnealing = Just defaultAnnealing }
 
+    it "decodes clustering.count_target and clustering.merge_to_target (community-shape-control 6.1)" $ do
+      ccCountTarget defaultClusteringConfig `shouldBe` Nothing
+      ccMergeToTarget defaultClusteringConfig `shouldBe` True
+      decode "{\"count_target\":200,\"merge_to_target\":false}"
+        `shouldBe` Just defaultClusteringConfig { ccCountTarget = Just 200, ccMergeToTarget = False }
+      decode "{\"countTarget\":7}"
+        `shouldBe` Just defaultClusteringConfig { ccCountTarget = Just 7 }
+
+    it "rejects a count target below 1 and lets a project value win over the global one" $ do
+      validClusteringConfig defaultClusteringConfig { ccCountTarget = Just 0 }
+        `shouldSatisfy` either (const True) (const False)
+      validClusteringConfig defaultClusteringConfig { ccCountTarget = Just 1 }
+        `shouldSatisfy` either (const False) (const True)
+      let global  = defaultClusteringConfig { ccCountTarget = Just 50 }
+          project = defaultClusteringConfig { ccCountTarget = Just 80, ccMergeToTarget = False }
+      ccCountTarget (mergeClusteringConfig project global) `shouldBe` Just 80
+      ccMergeToTarget (mergeClusteringConfig project global) `shouldBe` False
+      ccCountTarget (mergeClusteringConfig defaultClusteringConfig global) `shouldBe` Just 50
+
     it "rejects an unknown algorithm" $
       (eitherDecode "{\"algorithm\":\"louvain\"}" :: Either String ClusteringConfig)
         `shouldSatisfy` either (const True) (const False)

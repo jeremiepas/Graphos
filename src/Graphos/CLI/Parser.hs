@@ -129,9 +129,9 @@ pipelineOpts = PipelineConfig
   <*> switch (long "verbose" <> short 'v' <> help "Verbose output: show DEBUG level logs")
   <*> switch (long "debug" <> help "Debug output: show TRACE level logs + internal details")
   <*> option auto (long "edge-density" <> value Normal <> help "Edge density: sparse|normal|dense|maximum (default: normal)")
-  <*> option auto (long "resolution" <> value 1.0 <> help "Community resolution: higher = fewer larger communities (default: 1.0, try 0.3-0.5 for 100k+ nodes)")
-   <*> option auto (long "min-comm-size" <> value 3 <> help "Minimum community size; smaller get merged (default: 3, try 10-20 for 100k+ nodes)")
-   <*> option auto (long "max-leiden-iterations" <> value 50 <> help "Max Leiden iterations (default: 50, try 10-20 for 100k+ nodes)")
+  <*> optional (option auto (long "resolution" <> metavar "GAMMA" <> help "Leiden resolution gamma (default: auto by graph size: 1.0 below 1k nodes, 0.8 below 10k, 0.5 below 100k, 0.4 from 100k)"))
+   <*> optional (option auto (long "min-comm-size" <> metavar "N" <> help "Minimum community size; smaller get merged (default: auto by graph size: 3, 5, 10, 15)"))
+   <*> optional (option auto (long "max-leiden-iterations" <> metavar "N" <> help "Max Leiden iterations (default: auto by graph size: 50, 30, 20, 12)"))
     <*> option auto (long "threads" <> short 'j' <> value (fromIntegral numCapabilities) <> help "Number of parallel extraction threads (default: numCapabilities)")
    <*> switch (long "community-graph" <> help "Export community-level graph JSON for LLM navigation")
     <*> pure defaultGraphosConfig
@@ -171,6 +171,8 @@ pipelineOpts = PipelineConfig
       <*> pure True                          -- cfgCommunityCapEnabled: placeholder; Main resolves from config+CLI
       <*> optional (option fractionReader (long "max-community-fraction" <> metavar "FRAC" <> help "Post-Leiden community-size cap as a fraction of total nodes (0,1]; supersedes the config file"))
       <*> switch (long "no-community-cap" <> help "Disable the post-Leiden community-size cap (keep raw Leiden communities)")
+      <*> optional (option (boundedIntReader "--community-count-target" 1 maxBound) (long "community-count-target" <> metavar "N" <> help "Community-count target of the shape post-pass (default: N/1000 from 100k nodes, none below); supersedes clustering.count_target"))
+      <*> switch (long "no-community-merge" <> help "Disable the merge-to-target half of the community-shape post-pass")
       <*> clusteringOverridesOpts
       <*> flag True False (long "no-command-extractors"
              <> help "Disable external command extractors declared with `mode: command` in graphos.yaml (default: enabled)")
