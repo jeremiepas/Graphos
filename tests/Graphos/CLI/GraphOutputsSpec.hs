@@ -18,6 +18,8 @@ import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 
 import Graphos.CLI.GraphOutputs
+import Graphos.CLI.Cypher (runCypher)
+import Graphos.UseCase.Query.Render (CypherFormat(..), CommonQueryOpts(..), defaultCommonQueryOpts)
 import Graphos.CLI.Parser (SubgraphArgs(..), DiffArgs(..))
 import Graphos.ConsumableFixtures
 import Graphos.Domain.Graph (gNodes)
@@ -41,8 +43,10 @@ baseArgs graph out = SubgraphArgs
   { sgGraph = graph, sgConfig = Nothing, sgOut = out, sgBoundaryHops = 1, sgNoDerive = False
   , sgPaths = [], sgSeedsFile = Nothing, sgHops = 1, sgGraphML = False, sgCanvas = Nothing }
 
-noStdin :: IO (Maybe Text)
-noStdin = pure Nothing
+-- | A stdin reader that must not be consulted: stdin is read only for
+-- @--seeds -@, so an open, silent pipe can never block a run.
+noStdin :: IO Text
+noStdin = ioError (userError "stdin was read without --seeds -")
 
 writeGraphs :: FilePath -> IO (FilePath, FilePath)
 writeGraphs dir = do
@@ -81,9 +85,9 @@ spec = do
         TIO.writeFile (dir </> "seeds.txt") "# plan files\nsrc/domain/design/plan*\n"
         let viaPath  = (baseArgs g (dir </> "a.json")) { sgPaths = ["src/domain/design/plan*"] }
             viaFile  = (baseArgs g (dir </> "b.json")) { sgSeedsFile = Just (dir </> "seeds.txt") }
-            viaStdin = baseArgs g (dir </> "c.json")
+            viaStdin = (baseArgs g (dir </> "c.json")) { sgSeedsFile = Just "-" }
         mapM_ (\(rd, a) -> captured dir (\ho he -> runSubgraph ho he rd a))
-          [ (noStdin, viaPath), (noStdin, viaFile), (pure (Just "src/domain/design/plan*\n"), viaStdin) ]
+          [ (noStdin, viaPath), (noStdin, viaFile), (pure "src/domain/design/plan*\n", viaStdin) ]
         a <- BS.readFile (dir </> "a.json")
         b <- BS.readFile (dir </> "b.json")
         c <- BS.readFile (dir </> "c.json")
@@ -100,13 +104,36 @@ spec = do
         gml <- TIO.readFile (dir </> "s.graphml")
         T.count "<node " gml `shouldBe` 6
 
-    it "a seedless invocation fails naming all four seed forms, stdout empty" $
+    it "a seedless invocation fails naming all four seed forms without reading stdin, stdout empty" $
       withSystemTempDirectory "sub" $ \dir -> do
         (_, g) <- writeGraphs dir
-        (code, so, se) <- captured dir $ \ho he -> runSubgraph ho he (pure (Just "")) (baseArgs g (dir </> "x.json"))
+        (code, so, se) <- captured dir $ \ho he -> runSubgraph ho he noStdin (baseArgs g (dir </> "x.json"))
         code `shouldBe` ExitFailure 1
         so `shouldBe` ""
-        mapM_ (\f -> se `shouldSatisfy` T.isInfixOf f) ["--path", "--seeds", "stdin", "--config"]
+        mapM_ (\f -> se `shouldSatisfy` T.isInfixOf f) ["--path", "--seeds FILE", "--seeds -", "--config"]
+
+    it "--seeds - with empty stdin is seedless" $
+      withSystemTempDirectory "sub" $ \dir -> do
+        (_, g) <- writeGraphs dir
+        (code, _, se) <- captured dir $ \ho he ->
+          runSubgraph ho he (pure "# only a comment\n") (baseArgs g (dir </> "x.json")) { sgSeedsFile = Just "-" }
+        code `shouldBe` ExitFailure 1
+        se `shouldSatisfy` T.isInfixOf "no seeds given"
+
+    it "refuses outputs that would overwrite each other, before loading anything" $
+      withSystemTempDirectory "sub" $ \dir -> do
+        let base = (baseArgs (dir </> "missing-graph.json") (dir </> "s.json")) { sgPaths = ["src/*"] }
+            clashes =
+              [ base { sgCanvas = Just (dir </> "s.json") }
+              , base { sgCanvas = Just (dir </> "./s.json") }
+              , base { sgGraphML = True, sgCanvas = Just (dir </> "s.graphml") }
+              , base { sgOut = dir </> "s.graphml", sgGraphML = True } ]
+        mapM_ (\a -> do
+                 (code, so, se) <- captured dir $ \ho he -> runSubgraph ho he noStdin a
+                 code `shouldBe` ExitFailure 1
+                 so `shouldBe` ""
+                 se `shouldSatisfy` T.isInfixOf "would both write") clashes
+        doesFileExist (dir </> "s.json") `shouldReturn` False
 
     it "patterns matching nothing fail with guidance instead of writing an empty file" $
       withSystemTempDirectory "sub" $ \dir -> do
@@ -162,3 +189,47 @@ spec = do
         code `shouldBe` ExitFailure 1
         so `shouldBe` ""
         se `shouldSatisfy` T.isInfixOf "cannot load OLD"
+
+  describe "graphos cypher (runner)" $ do
+    let opts g = defaultCommonQueryOpts { cqoGraphPath = g }
+    it "a parse error under --json: exit 1, error on stderr, stdout empty" $
+      withSystemTempDirectory "cy" $ \dir -> do
+        (_, n) <- writeGraphs dir
+        (code, so, se) <- captured dir $ \ho he -> runCypher ho he "MATCH (n RETURN" False Nothing (opts n) { cqoJson = True }
+        code `shouldBe` ExitFailure 1
+        so `shouldBe` ""
+        se `shouldSatisfy` T.isInfixOf "Cypher error"
+    it "an unloadable graph: exit 1, stdout empty (every format)" $
+      withSystemTempDirectory "cy" $ \dir ->
+        mapM_ (\f -> do
+          (code, so, _) <- captured dir $ \ho he -> runCypher ho he "MATCH (n) RETURN n" False f (opts (dir </> "nope.json"))
+          (code, so) `shouldBe` (ExitFailure 1, "")) [Nothing, Just CypherJSON, Just CypherCSV, Just CypherTSV]
+    it "a write statement without --write: exit 1, stdout empty" $
+      withSystemTempDirectory "cy" $ \dir -> do
+        (_, n) <- writeGraphs dir
+        (code, so, se) <- captured dir $ \ho he -> runCypher ho he "CREATE (n:Function {id: 'x'})" False (Just CypherCSV) (opts n)
+        (code, so) `shouldBe` (ExitFailure 1, "")
+        se `shouldSatisfy` T.isInfixOf "--write"
+    it "conflicting --json and --format: exit 1 before loading" $
+      withSystemTempDirectory "cy" $ \dir -> do
+        (code, so, se) <- captured dir $ \ho he -> runCypher ho he "MATCH (n) RETURN n" False (Just CypherTSV) (opts (dir </> "nope.json")) { cqoJson = True }
+        (code, so) `shouldBe` (ExitFailure 1, "")
+        se `shouldSatisfy` T.isInfixOf "conflicts"
+    it "--json success is one JSON document on stdout" $
+      withSystemTempDirectory "cy" $ \dir -> do
+        (_, n) <- writeGraphs dir
+        (code, so, _) <- captured dir $ \ho he -> runCypher ho he "MATCH (n) RETURN n.label" False Nothing (opts n) { cqoJson = True }
+        code `shouldBe` ExitSuccess
+        (eitherDecodeStrict (TE.encodeUtf8 so) :: Either String Value) `shouldSatisfy` either (const False) (const True)
+    it "--format tsv success: header + one line per node, no summary" $
+      withSystemTempDirectory "cy" $ \dir -> do
+        (_, n) <- writeGraphs dir
+        (code, so, _) <- captured dir $ \ho he -> runCypher ho he "MATCH (n) RETURN n.id" False (Just CypherTSV) (opts n)
+        code `shouldBe` ExitSuccess
+        length (T.lines so) `shouldBe` 1 + 11
+        so `shouldNotSatisfy` T.isInfixOf "OK (no changes)"
+    it "default (no format) keeps the text table" $
+      withSystemTempDirectory "cy" $ \dir -> do
+        (_, n) <- writeGraphs dir
+        (_, so, _) <- captured dir $ \ho he -> runCypher ho he "MATCH (n) RETURN n.id" False Nothing (opts n)
+        so `shouldSatisfy` T.isPrefixOf "OK (no changes)"

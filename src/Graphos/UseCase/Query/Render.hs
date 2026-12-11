@@ -16,6 +16,8 @@ module Graphos.UseCase.Query.Render
   , renderCypherResultText
   , renderCypherResultJSON
   , renderCypherResultCSV
+  , renderCypherResultTSV
+  , tsvField
   , csvField
     -- * Cypher output format (consumable-graph-outputs)
   , CypherFormat(..)
@@ -274,23 +276,42 @@ csvField t
   | T.any (`elem` (",\"\r\n" :: String)) t = "\"" <> T.replace "\"" "\"\"" t <> "\""
   | otherwise = t
 
--- | Output format of @graphos cypher@: TSV (the historical text table, the
--- default), one JSON document, or RFC 4180 CSV.
-data CypherFormat = CypherTSV | CypherJSON | CypherCSV
+-- | Render a CypherResult as tab-separated values: a header line of the
+-- column names, then one line per row, LF line breaks, no summary line and
+-- no budget truncation. Values are written like CSV cells (strings raw,
+-- @null@ empty, everything else compact JSON) with backslash, tab, LF and
+-- CR escaped as @\\@, @\t@, @\n@, @\r@, so every record is one line.
+renderCypherResultTSV :: CypherResult -> Text
+renderCypherResultTSV cr =
+  T.concat [ T.intercalate "\t" r <> "\n" | r <- map tsvField (crColumns cr) : map (map (tsvField . cellText)) (crRows cr) ]
+  where
+    cellText v = case v of
+      String t -> t
+      Null     -> ""
+      _        -> encodeText v
+
+-- | Escape one TSV field (backslash first, then tab, LF, CR).
+tsvField :: Text -> Text
+tsvField = T.replace "\r" "\\r" . T.replace "\n" "\\n" . T.replace "\t" "\\t" . T.replace "\\" "\\\\"
+
+-- | Output format of @graphos cypher@: the human text table (the default,
+-- unchanged), one JSON document, RFC 4180 CSV, or plain tab-separated values.
+data CypherFormat = CypherText | CypherJSON | CypherCSV | CypherTSV
   deriving (Eq, Show, Enum, Bounded)
 
 parseCypherFormat :: String -> Either String CypherFormat
 parseCypherFormat s = case s of
-  "tsv"  -> Right CypherTSV
+  "text" -> Right CypherText
   "json" -> Right CypherJSON
   "csv"  -> Right CypherCSV
-  other  -> Left ("Unknown --format " ++ show other ++ ": expected json, csv or tsv")
+  "tsv"  -> Right CypherTSV
+  other  -> Left ("Unknown --format " ++ show other ++ ": expected text, json, csv or tsv")
 
 -- | Combine @--json@ and @--format@: @--json@ is @--format json@; both given
--- with different values is an error; neither means TSV.
+-- with different values is an error; neither means the text table.
 resolveCypherFormat :: Bool -> Maybe CypherFormat -> Either Text CypherFormat
 resolveCypherFormat json mFmt = case (json, mFmt) of
-  (False, Nothing)         -> Right CypherTSV
+  (False, Nothing)         -> Right CypherText
   (False, Just f)          -> Right f
   (True,  Nothing)         -> Right CypherJSON
   (True,  Just CypherJSON) -> Right CypherJSON

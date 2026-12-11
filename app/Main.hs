@@ -22,6 +22,7 @@ import Text.Read (readMaybe)
 import System.FilePath ((</>), isAbsolute)
 import Graphos.CLI.Research (runResearch, ResearchRun(..))
 import Graphos.CLI.GraphOutputs (runSubgraph, runDiff, stdinSeeds)
+import Graphos.CLI.Cypher (runCypher)
 
 import Graphos.CLI.Parser
 import Graphos.UseCase.ClusterEval
@@ -56,11 +57,6 @@ import Graphos.Infrastructure.SpecParse (parseSpecCorpus)
 import qualified Graphos.UseCase.SpecAdjudicate as SpecAdjudicate
 import Graphos.Domain.Config (defaultLabelingConfig)
 import Graphos.UseCase.Query (queryGraphWithIndexScoredScoped, symbolLookup, neighborhoodExpansion, resolveNodeArg, NodeResolution(..), QueryResponse(..), findSuggestions, CallDirection(..), CallRow(..), CallQueryResult(..), callQuery)
-import Graphos.Domain.Query.Cypher.Parser (parseStatement)
-import Graphos.Domain.Query.Cypher.AST (CypherStatement(..))
-import Graphos.Domain.Query.Cypher.Eval (evaluateStatement)
-import qualified Graphos.Domain.Query.Cypher.Eval as MutEval (mrGraph)
-import Graphos.Domain.Query.Cypher.Eval (MutationResult(mrResult), CypherResult(crTruncated))
 import Graphos.UseCase.Merge (mergeGraphsAndAnalyze, MergeResult(..))
 import qualified Graphos.UseCase.Merge as Merge (mrGraph)
 import Graphos.Domain.Graph (gNodes, gEdges, neighbors, degree)
@@ -74,8 +70,7 @@ import Graphos.UseCase.Query.Explorer
   , filterSymbolResult, filterNeighborsResult
   , renderAroundJSON, renderAroundText, renderClusterJSON, renderClusterText )
 import Graphos.UseCase.Source (readNodeSource, renderSourceText, renderSourceJSON, sourceSucceeded, sourceWarnings)
-import Graphos.UseCase.Query.Render (CommonQueryOpts(..), renderQueryResponseText, renderQueryResponseJSON, renderSymbolResultText, renderSymbolResultJSON, renderNeighborsResultText, renderNeighborsResultJSON, renderPathResultJSON, renderExplainResultJSON, renderAmbiguousText, renderAmbiguousJSON, renderNotFoundText, renderNotFoundJSON, renderCallResultText, renderCallResultJSON, renderMutationResultText, renderMutationResultJSON, renderCypherResultCSV, CypherFormat(..), resolveCypherFormat)
-import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
+import Graphos.UseCase.Query.Render (CommonQueryOpts(..), renderQueryResponseText, renderQueryResponseJSON, renderSymbolResultText, renderSymbolResultJSON, renderNeighborsResultText, renderNeighborsResultJSON, renderPathResultJSON, renderExplainResultJSON, renderAmbiguousText, renderAmbiguousJSON, renderNotFoundText, renderNotFoundJSON, renderCallResultText, renderCallResultJSON)
 import Graphos.Domain.Community (detectCommunities, scoreAllCohesion, Resolution(..), MergeStrategy(..), resolutionEcho)
 import Graphos.Infrastructure.LSP.Capabilities (LanguageServerInfo(..), discoverLanguageServers)
 import Graphos.Infrastructure.Logging (LogLevel(..), defaultLogEnv, LogEnv(..), logInfo, logDebug, logError)
@@ -498,52 +493,7 @@ main = do
             else putStrLn $ T.unpack $ renderQueryResponseText budget refinedResp
 
     CypherCmd queryText allowWrite mFormat copts ->
-      -- Structured output (consumable-graph-outputs, cypher-query): the
-      -- rendered result is the only stdout content in every format; errors
-      -- and notes go to stderr and errors exit non-zero.
-      case resolveCypherFormat (cqoJson copts) mFormat of
-        Left err -> cypherFail err
-        Right fmt -> do
-          let graphPath = cqoGraphPath copts
-              budget    = cqoBudget copts
-          loadResult <- loadGraphOpt (cqoStrictGraph copts) graphPath
-          case loadResult of
-            Left err -> do
-              hPutStrLn stderr $ "Error: " ++ T.unpack err
-              exitWith (ExitFailure 1)
-            Right loaded -> do
-              let g = lrGraph loaded
-                  idx = lrIndex loaded
-              case parseStatement queryText of
-                Left err -> cypherFail err
-                Right st -> case st of
-                  MutStatement _ | not allowWrite ->
-                    cypherFail "Write statements require --write (or cypher_mutate MCP / POST /api/cypher/mutate); this surface is read-only"
-                  _ -> case evaluateStatement budget st g idx of
-                    Left err -> cypherFail err
-                    Right mr -> do
-                      case fmt of
-                        CypherJSON -> putStrLn $ T.unpack $ renderMutationResultJSON mr
-                        CypherTSV  -> putStrLn $ T.unpack $ renderMutationResultText budget mr
-                        CypherCSV  -> do
-                          TIO.putStr (renderCypherResultCSV (mrResult mr))
-                          when (crTruncated (mrResult mr)) $
-                            hPutStrLn stderr ("[graphos] cypher: more matches than --budget " ++ show budget ++ "; the result is truncated")
-                      when allowWrite $ case st of
-                        MutStatement _ -> do
-                          res <- persistMutatedGraph graphPath loaded (MutEval.mrGraph mr)
-                          case res of
-                            Left err -> do
-                              hPutStrLn stderr $ "Persist error: " ++ T.unpack err
-                              exitWith (ExitFailure 1)
-                            Right backup -> do
-                              hPutStrLn stderr $ "Persisted to " ++ graphPath ++ " (backup: " ++ backup ++ ")"
-                              hPutStrLn stderr "Note: the next extraction run overwrites graph.json and discards mutations."
-                        _ -> pure ()
-      where
-        cypherFail msg = do
-          hPutStrLn stderr $ "Cypher error: " ++ T.unpack msg
-          exitWith (ExitFailure 1)
+      runCypher stdout stderr queryText allowWrite mFormat copts >>= exitWith
 
     PathCmd from to popts fopts -> withExplorerFilter fopts $ \ef -> do
       noOpFilterNote "path" ef

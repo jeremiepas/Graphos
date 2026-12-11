@@ -285,6 +285,7 @@ library
                      Graphos.CLI.Parser
                      Graphos.CLI.Research
                      Graphos.CLI.GraphOutputs
+                     Graphos.CLI.Cypher
                      -- Domain - research-view term palette (exposed for tests)
                      Graphos.Domain.HexColor
 
@@ -546,6 +547,7 @@ test-suite graphos-test
     Graphos.UseCase.SubgraphSeedSpec
     Graphos.UseCase.Query.CypherFormatSpec
     Graphos.Infrastructure.Export.CanvasSpec
+    Graphos.Infrastructure.Export.GraphMLSpec
     Graphos.CLI.SubcommandHelpSpec
     Graphos.CLI.GraphOutputsSpec
     Graphos.UseCase.ResearchSpec

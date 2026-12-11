@@ -386,8 +386,8 @@ cypherOpts = CypherCmd
   <$> argument str (metavar "QUERY")
   <*> writeFlag
   <*> optional (option (eitherReader parseCypherFormat)
-        ( long "format" <> metavar "json|csv|tsv"
-       <> help "Output format: json (one document: columns, rows, truncated), csv (RFC 4180) or tsv (default: tsv). --json is --format json" ))
+        ( long "format" <> metavar "text|json|csv|tsv"
+       <> help "Output format: text (the human table: summary line, two-space columns, JSON-quoted values, --budget truncation; default), json (one document: columns, rows, truncated, summary), csv (RFC 4180) or tsv (header + tab-separated plain values, \\ \\t \\n \\r escaped). --json is --format json" ))
   <*> commonQueryOptsP
   where
     writeFlag = switch
@@ -537,7 +537,7 @@ ingestOpts = IngestCmd
   <*> switch (long "label" <> help "Use LLM to label communities (requires graphos.yaml labeling config)")
 
 -- | Arguments of @graphos subgraph@: seed mode (@--path@ / @--seeds@ /
--- stdin, @--hops@) or the original @--config@ subsystem mode.
+-- @--seeds -@ for stdin, @--hops@) or the original @--config@ subsystem mode.
 data SubgraphArgs = SubgraphArgs
   { sgGraph        :: FilePath
   , sgConfig       :: Maybe FilePath   -- ^ subsystem mode
@@ -560,7 +560,7 @@ subgraphOpts = fmap SubgraphCmd $ SubgraphArgs
   <*> switch (long "no-derive" <> help "Subsystem mode: disable deriving imports edges from Import nodes")
   <*> ((++) <$> many (argument str (metavar "PATTERN..." <> help "Seed patterns, same as --path"))
            <*> many (strOption (long "path" <> metavar "PATTERN" <> help "Seed: glob over node source_file (* within a segment, ** across segments, case-insensitive; relative patterns match at any depth, a leading / anchors at the root; a plain directory selects everything under it). Repeatable")))
-  <*> optional (strOption (long "seeds" <> metavar "FILE" <> help "Seed: file of patterns, one per line, # comments ignored"))
+  <*> optional (strOption (long "seeds" <> metavar "FILE" <> help "Seed: file of patterns, one per line, # comments ignored; - reads them from stdin"))
   <*> option auto (long "hops" <> metavar "N" <> value 1 <> help "Seed mode: expand the seeds by N undirected hops over every edge (default: 1; 0 = seeds only)")
   <*> switch (long "graphml" <> help "Also write the sub-graph as GraphML next to --out (.graphml)")
   <*> optional (strOption (long "canvas" <> metavar "FILE" <> help "Also write an Obsidian .canvas: one node per file, colored by category"))
@@ -686,7 +686,7 @@ commandOpts = subparser
       "graphos merge a/graph.json b/graph.json -o merged-out"
   <> cmd "ingest" ingestOpts "Ingest a single file into the knowledge graph (optionally with embeddings)"
       "graphos ingest docs/notes.md --no-embed"
-  <> cmd "subgraph" subgraphOpts "Extract a sub-graph from a graph.json: seeds (--path, --seeds FILE or patterns on stdin) expanded by --hops, or --config subsystems"
+  <> cmd "subgraph" subgraphOpts "Extract a sub-graph from a graph.json: seeds (--path, --seeds FILE, or --seeds - for stdin) expanded by --hops, or --config subsystems"
       "graphos subgraph --path \"src/domain/design/*\" --hops 1 -o plan-sub.json --canvas plan.canvas"
   <> cmd "diff" diffOpts "Compare two graph.json files: added, removed and changed symbols per file (markdown, --json or --canvas)"
       "graphos diff main/graph.json branch/graph.json --scope \"src/domain/**\" --json"
@@ -768,7 +768,7 @@ renderCommandReference = unlines $
     , "  --max-nodes N / --max-label-chars N / --path GLOB"
     , ""
   , "graphos cypher QUERY [--write]  openCypher/GQL query; --write permits/persists mutations"
-  , "  --graph FILE / --budget N / --json / --format json|csv|tsv"
+  , "  --graph FILE / --budget N / --json / --format text|json|csv|tsv"
   , ""
   , "graphos path FROM TO             Shortest path between two nodes (exact resolution)"
   , "  --graph FILE / --budget N / --json"
@@ -789,7 +789,7 @@ renderCommandReference = unlines $
   , "graphos ingest FILE             Ingest single file"
   , "  --embed / --no-embed / --output, -o DIR"
   , ""
-  , "graphos subgraph [PATTERN]      Sub-graph: --path GLOB / --seeds FILE / stdin, --hops N, -o FILE"
+  , "graphos subgraph [PATTERN]      Sub-graph: --path GLOB / --seeds FILE|- , --hops N, -o FILE"
   , "  --graphml / --canvas FILE / --config CONFIG / --boundary-hops N / --no-derive"
   , "graphos diff OLD NEW            Per-file symbol diff: --scope GLOB / --json / --canvas FILE"
   , ""

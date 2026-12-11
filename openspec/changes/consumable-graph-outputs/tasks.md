@@ -18,6 +18,7 @@
 - [x] Dispatch `--json` to the existing `renderCypherResultJSON` in the cypher success path; add `--format json|csv|tsv` (`--json` ≡ `--format json`, default tsv); reject conflicting flags
   - `--json` was in fact already dispatched (to `renderMutationResultJSON`, a superset: `columns`/`rows`/`truncated` + `summary`); that shape is kept unchanged. `resolveCypherFormat` in `UseCase/Query/Render.hs`; errors, truncation warning and `--write` notes moved to stderr with non-zero exit on error
 - [x] CSV renderer in `UseCase/Query/Render.hs` with RFC 4180 quoting
+  - Review follow-up: `--format tsv` is real tab-separated values (`renderCypherResultTSV`, escaped `\\ \t \n \r`, no summary/truncation); the historical human table is the default, named `--format text`. The cypher command runs through `Graphos.CLI.Cypher.runCypher` so its stderr/exit discipline is tested
 - [x] Hspec: format dispatch table; csv quoting cases; error path leaves stdout empty under `--json`
   - `tests/Graphos/UseCase/Query/CypherFormatSpec.hs`; the stdout-empty error path is checked against the built binary in the scenario walk (the cypher branch lives in `app/Main.hs`)
 - [x] Check: the four scenarios of the `cypher-query` delta
@@ -28,7 +29,7 @@
 
 These four were ticked on main without code behind them (`subgraphOpts` had no `--path`/`--seeds`/`--hops`); they are now implemented and verified: `parseSeedLines`/`matchSeedPattern`/`seedNodeIds`/`expandHops`/`extractSeeded` in `UseCase/Subgraph.hs`, tests in `SubgraphSeedSpec`/`GraphOutputsSpec`. Positional patterns are accepted too (the feedback's second guess).
 
-- [x] `subgraphOpts`: repeatable `--path`, `--seeds FILE`, stdin fallback (non-TTY, no other seed source), `--hops N` (default 1); `--config` mode untouched; seedless error naming all four forms
+- [x] `subgraphOpts`: repeatable `--path`, `--seeds FILE`, stdin via `--seeds -` (review: an implicit non-TTY stdin fallback could block forever on an open silent pipe), `--hops N` (default 1); `--config` mode untouched; seedless error naming all four forms
 - [x] Seed resolution (glob over `source_file`, comment lines in seed files) + undirected hop expansion in the subgraph use-case
 - [x] Hspec: path/file/stdin parity on a fixture; hop-1 expansion set; seedless error
 - [x] Check criteria first: the feedback's three originally-failing invocations now work or fail with guidance
@@ -65,6 +66,7 @@ These four were ticked on main without code behind them (`subgraphOpts` had no `
 
 ### 5.2 Entry points
 - [x] `subgraph --canvas OUT` (category colors) and `diff --canvas OUT` (status colors)
+  - `subgraph` refuses to run when `-o`, the `--graphml` file and `--canvas` resolve to the same path
 - [ ] Check: canvas opens in Obsidian rendering file nodes + dependency edges (manual scenario)
   - Not done: needs a human with Obsidian. The output follows JSON Canvas 1.0 (`text` nodes with id/x/y/width/height/color, edges with fromNode/toNode/toEnd) and parses as JSON in the tests
 

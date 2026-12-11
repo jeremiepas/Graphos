@@ -40,10 +40,10 @@ become unnecessary.**
   changed-symbol detection; per-file rollup of added/removed/changed symbols; `--scope`
   glob; markdown report to stdout, `--json` for structured output, optional `--canvas`.
 - **`cypher` honors `--json`** (wiring the existing renderer into the success path) and
-  gains `--format json|csv|tsv`; single document on stdout, errors on stderr.
+  gains `--format text|json|csv|tsv`; single document on stdout, errors on stderr.
 - **Every subcommand gets `--help`**: `<**> helper` on all `info` registrations, with usage
   examples in each `progDesc`/footer.
-- **BREAKING**: none. `subgraph --config` mode, default TSV cypher output, and all existing
+- **BREAKING**: none. `subgraph --config` mode, default text-table cypher output, and all existing
   flags keep working.
 
 ## Capabilities
@@ -62,7 +62,7 @@ become unnecessary.**
 ### Modified Capabilities
 
 - `cypher-query`: adds a structured-output requirement — `--json` honored on the success
-  path, `--format json|csv|tsv`, stdout/stderr discipline per `query-cli-contract`.
+  path, `--format text|json|csv|tsv`, stdout/stderr discipline per `query-cli-contract`.
 
 ## Impact
 

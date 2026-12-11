@@ -17,6 +17,7 @@ module Graphos.CLI.GraphOutputs
   , seedlessError
   , subgraphSummaryLine
   , stdinSeeds
+  , subgraphOutputs
     -- * diff
   , runDiff
   ) where
@@ -31,10 +32,10 @@ import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
 import Data.Maybe (isJust)
 import Numeric (showFFloat)
-import System.Directory (createDirectoryIfMissing)
+import System.Directory (createDirectoryIfMissing, makeAbsolute)
 import System.Exit (ExitCode(..))
-import System.FilePath (takeDirectory, replaceExtension)
-import System.IO (Handle, hIsTerminalDevice, stdin)
+import System.FilePath (takeDirectory, replaceExtension, normalise)
+import System.IO (Handle, stdin)
 
 import Graphos.CLI.Parser (SubgraphArgs(..), DiffArgs(..))
 import Graphos.Domain.Graph.Core (Graph(..))
@@ -59,36 +60,48 @@ seedlessError = T.unlines
   [ "subgraph: no seeds given. Use one of:"
   , "  --path PATTERN    glob over node source_file (repeatable, or as arguments), e.g. --path \"src/domain/*\""
   , "  --seeds FILE      one pattern per line, # comments ignored"
-  , "  stdin             patterns piped in, e.g. echo src/app.ts | graphos subgraph"
+  , "  --seeds -         the same, read from stdin, e.g. echo src/app.ts | graphos subgraph --seeds -"
   , "  --config CONFIG   JSON config of named subsystems (subsystem mode)"
   ]
 
--- | Seed patterns from stdin, when stdin is not a terminal.
-stdinSeeds :: IO (Maybe Text)
-stdinSeeds = do
-  tty <- hIsTerminalDevice stdin
-  if tty then pure Nothing else Just <$> TIO.hGetContents stdin
+-- | Seed text from stdin (read only for @--seeds -@, so an open but silent
+-- pipe never blocks an invocation that did not ask for stdin).
+stdinSeeds :: IO Text
+stdinSeeds = TIO.hGetContents stdin
 
--- | Collect seed patterns: @--path@ values plus the @--seeds@ file; stdin
--- (through the given reader) only when neither was given. @Right []@ means
--- seedless.
-resolveSeedPatterns :: IO (Maybe Text) -> SubgraphArgs -> IO (Either Text [Text])
+-- | Collect seed patterns: positional / @--path@ values plus the @--seeds@
+-- source (@-@ = stdin, through the given reader). @Right []@ means seedless.
+resolveSeedPatterns :: IO Text -> SubgraphArgs -> IO (Either Text [Text])
 resolveSeedPatterns readStdin sa = do
   fromFile <- case sgSeedsFile sa of
-    Nothing -> pure (Right [])
-    Just f  -> do
+    Nothing  -> pure (Right [])
+    Just "-" -> Right . parseSeedLines <$> readStdin
+    Just f   -> do
       r <- try (TIO.readFile f) :: IO (Either IOException Text)
       pure $ case r of
         Left e   -> Left ("subgraph: cannot read --seeds " <> T.pack f <> ": " <> T.pack (show e)
-                       <> "\n--seeds takes a FILE of patterns; pass inline patterns with --path PATTERN (repeatable) or as arguments")
+                       <> "\n--seeds takes a FILE of patterns (or - for stdin); pass inline patterns with --path PATTERN (repeatable) or as arguments")
         Right tx -> Right (parseSeedLines tx)
-  case fromFile of
-    Left e -> pure (Left e)
-    Right filePats -> do
-      let explicit = filter (not . T.null) (map T.strip (sgPaths sa)) ++ filePats
-      if isJust (sgSeedsFile sa) || not (null (sgPaths sa))
-        then pure (Right explicit)
-        else Right . maybe [] parseSeedLines <$> readStdin
+  pure $ fmap (filter (not . T.null) (map T.strip (sgPaths sa)) ++) fromFile
+
+-- | The files a subgraph run writes, by flag: @-o@, @--graphml@ (OUT with a
+-- @.graphml@ extension) and @--canvas@.
+subgraphOutputs :: SubgraphArgs -> [(Text, FilePath)]
+subgraphOutputs sa =
+     [ ("-o/--out", sgOut sa) ]
+  ++ [ ("--graphml", replaceExtension (sgOut sa) ".graphml") | sgGraphML sa ]
+  ++ [ ("--canvas", c) | Just c <- [sgCanvas sa] ]
+
+-- | An error when two outputs resolve to the same file (one would silently
+-- overwrite the other).
+outputCollision :: SubgraphArgs -> IO (Maybe Text)
+outputCollision sa = do
+  resolved <- mapM (\(flag, p) -> (,) flag <$> makeAbsolute (normalise p)) (subgraphOutputs sa)
+  pure $ case [ (f1, f2, p) | ((f1, p), i) <- zip resolved [0 :: Int ..]
+                            , ((f2, q), j) <- zip resolved [0 ..], i < j, p == q ] of
+    [] -> Nothing
+    ((f1, f2, p) : _) -> Just ("subgraph: " <> f1 <> " and " <> f2 <> " would both write " <> T.pack p
+                               <> "; give them different paths")
 
 -- | The summary line printed last on stdout.
 subgraphSummaryLine :: Int -> Int -> FilePath -> Int -> Text
@@ -99,23 +112,28 @@ subgraphSummaryLine nodes edges out sourceNodes =
     pct :: Double
     pct = if sourceNodes == 0 then 0 else 100 * fromIntegral nodes / fromIntegral sourceNodes
 
--- | Run @graphos subgraph@. @readStdin@ yields piped seed text (Nothing on a
--- terminal).
-runSubgraph :: Handle -> Handle -> IO (Maybe Text) -> SubgraphArgs -> IO ExitCode
-runSubgraph out err readStdin sa
-  | sgHops sa < 0 = failWith "subgraph: --hops must be >= 0"
-  | otherwise = case sgConfig sa of
-      Just cfgPath
-        | not (null (sgPaths sa)) || isJust (sgSeedsFile sa) ->
-            failWith "subgraph: --config (subsystem mode) cannot be combined with --path/--seeds"
-        | otherwise -> configMode cfgPath
-      Nothing -> do
-        pats <- resolveSeedPatterns readStdin sa
-        case pats of
-          Left e   -> failWith e
-          Right [] -> failWith seedlessError
-          Right ps -> seedMode ps
+-- | Run @graphos subgraph@. @readStdin@ is consulted only for @--seeds -@.
+runSubgraph :: Handle -> Handle -> IO Text -> SubgraphArgs -> IO ExitCode
+runSubgraph out err readStdin sa = do
+  clash <- outputCollision sa
+  case clash of
+    Just msg -> failWith msg
+    Nothing  -> dispatch
   where
+    dispatch
+      | sgHops sa < 0 = failWith "subgraph: --hops must be >= 0"
+      | otherwise = case sgConfig sa of
+          Just cfgPath
+            | not (null (sgPaths sa)) || isJust (sgSeedsFile sa) ->
+                failWith "subgraph: --config (subsystem mode) cannot be combined with --path/--seeds"
+            | otherwise -> configMode cfgPath
+          Nothing -> do
+            pats <- resolveSeedPatterns readStdin sa
+            case pats of
+              Left e   -> failWith e
+              Right [] -> failWith seedlessError
+              Right ps -> seedMode ps
+
     failWith msg = TIO.hPutStrLn err (T.stripEnd msg) >> pure (ExitFailure 1)
 
     load = do
