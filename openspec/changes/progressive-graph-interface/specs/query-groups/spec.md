@@ -47,7 +47,12 @@ per-community match counts. The server SHALL also resolve an ordered group set w
 first-match-wins precedence over the whole graph, returning per group its raw match count,
 its effective (post-precedence) count and effective per-community counts, and the winning
 group of each node id the client submits (bounded per `graph-slice-api` conventions, unknown
-ids listed). The viewer SHALL color resident members from this membership,
+ids listed). Resolution SHALL be bounded before any work is done: the body SHALL be declared
+`application/json` (415 otherwise) and SHALL NOT exceed 1 MiB (413, without buffering the
+rest); `node_ids` SHALL be cut to the page cap before decoding (reported as truncated); at
+most 16 groups SHALL be accepted (400 otherwise); and groups SHALL be evaluated in order only
+while the matches evaluated so far stay under a match budget, later groups being reported
+as not evaluated with an explicit budget truncation flag. The viewer SHALL color resident members from this membership,
 SHALL show per-community group presence on the overview dots (so unloaded matches are
 discoverable), and SHALL treat membership as stale on graph-hash change.
 
@@ -72,6 +77,14 @@ discoverable), and SHALL treat membership as stale on graph-hash change.
   all 41 also match "auth"
 - **THEN** "tests" reports 41 matches and 0 effective members, and swapping the order makes
   it report 41 effective members while "auth" loses those 41
+
+#### Scenario: Resolve work is bounded
+
+- **WHEN** a client resolves broad groups whose matches exceed the match budget, or posts an
+  oversized body
+- **THEN** evaluation stops at the budget with `truncated.match_budget` and the remaining
+  groups marked `evaluated: false`, respectively the server answers 413 without reading the
+  rest of the body
 
 #### Scenario: Bounded membership pages
 

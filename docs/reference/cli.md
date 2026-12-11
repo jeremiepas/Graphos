@@ -19,8 +19,8 @@ and exports to `graphos-out/`.
 | `--directed` | off | Preserve edge direction |
 | `--deep` | off | Deep extraction mode |
 | `--no-viz` | off | Skip `graph.html` |
-| `--html-mode MODE` | `auto` | `graph.html` data mode: `auto` embeds the payload below `--html-embed-threshold`, `embedded` always embeds, `remote` never embeds (data from `graphos serve`'s slice API) |
-| `--html-embed-threshold BYTES` | `33554432` | Estimated payload (200 B/node + 24 B/edge) above which `auto` emits a remote-mode document |
+| `--html-mode MODE` | `embedded` | `graph.html` data mode: `embedded` always embeds the payload; opt-in `auto` embeds below `--html-embed-threshold` and otherwise writes a remote document, `remote` never embeds (data from `graphos serve`'s slice API; needs a viewer with remote-mode support) |
+| `--html-embed-threshold BYTES` | `33554432` | Estimated payload (200 B/node + 24 B/edge) above which `--html-mode auto` emits a remote-mode document |
 | `--update` | off | Incremental update from the last checkpoint |
 | `--cluster-only` | off | Re-run clustering from a checkpoint without re-extracting |
 | `--no-cluster` | off | Skip clustering entirely |
@@ -206,11 +206,13 @@ totals and explicit `truncated` flags:
 | `GET /api/slice/community?id=C&size=N&cursor=K` | one page of community `C`, hubs first (default 500, cap 2,000), internal edges, bridge counts per target community, `next_cursor` |
 | `GET /api/slice/neighborhood?id=NODE&depth=D&limit=N` | BFS around `NODE` (depth default 1, cap 3; nodes default 200, cap 2,000), per-direction truncation flags; 404 names an unknown id |
 | `GET /api/groups/evaluate?q=QUERY&scope=GLOB&size=N&cursor=K` | members of a query over the whole graph (default 1,000, cap 5,000), total and per-community counts |
-| `POST /api/groups/resolve` | body `{"groups":[{"name","query","color"}...],"node_ids":[...]}`: first-match-wins counts per group and the winning group of each submitted id |
+| `POST /api/groups/resolve` | JSON body (`Content-Type: application/json`, at most 1 MiB) `{"groups":[{"name","query","color"}...],"node_ids":[...]}`: first-match-wins counts per group and the winning group of each submitted id; at most 16 groups and 5,000 ids, evaluation stops at a 500,000-match budget (`truncated.match_budget`) |
 | `GET /api/groups`, `GET /api/groups/export` | the group set saved in `query-groups.json` beside `graph.json` (export as a download) |
 | `PUT /api/groups` | save (import) a group set; token-gated like `/api/cypher/mutate` |
 
 A cursor issued before the graph was replaced (e.g. by a mutation) is answered with 409.
+A community page that reaches the 20,000-edge cap ends at that member and its
+`next_cursor` resumes there, so walking the cursors still yields every internal edge.
 
 ### `init`
 

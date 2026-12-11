@@ -81,6 +81,18 @@ not the foreign nodes).
 - **THEN** every internal edge of the community appears on exactly one page (the page of
   its later-ranked endpoint) and their number equals the stated internal-edge total
 
+#### Scenario: Edge cap ends the page without losing edges
+
+- **WHEN** a community page reaches the per-response edge cap
+- **THEN** the page ends at that member (or, for a member whose own edges exceed the cap,
+  inside its edge list), `truncated.edges` is set, and `next_cursor` resumes exactly there so
+  the walk still serves every internal edge once
+
+#### Scenario: Out-of-range numbers are capped, not wrapped
+
+- **WHEN** a client sends a size, depth or limit larger than the machine integer range
+- **THEN** the value is clamped to the hard cap and reported as capped
+
 #### Scenario: Stale cursor after a graph replacement
 
 - **WHEN** a client follows a cursor issued before the in-memory graph was replaced

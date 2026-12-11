@@ -1,8 +1,10 @@
 # html-lod-viewer (delta)
 
 The unconditional inline-payload rule cannot hold at 4.4 GB of graph data. It becomes
-size-conditional: below the threshold, today's document unchanged; above it, a remote-mode
-document whose data is fetched from `graph-slice-api`. Since `split-graphos-studio` (#282)
+selectable: the default stays today's embedded document, and the export can opt into a
+size-conditional choice (`auto`: embedded below the threshold, remote above it) or force a
+remote-mode document whose data is fetched from `graph-slice-api`. Embedded stays the default
+until the viewer served by `graphos serve` can boot without an inline payload. Since `split-graphos-studio` (#282)
 the viewer JavaScript, stylesheet and vendored renderer are no longer inlined by the Haskell
 exporter: they belong to the `graphos-studio` bundle and the document references them by
 relative URL, resolved by `graphos serve --frontend-dir`. This delta states that reality for
@@ -13,12 +15,13 @@ physics, drill-down semantics, latency targets) are unchanged.
 
 ### Requirement: Self-contained HTML with inline data
 
-The emitted `graph.html` SHALL embed all graph data (nodes, edges, community aggregates)
-inline as JSON when the estimated payload is at most a configurable threshold, and SHALL
-embed no graph payload above it; a CLI flag (`--html-mode auto|embedded|remote`, with
-`--html-embed-threshold` setting the threshold) SHALL force either mode. The payload estimate
-SHALL be computed from the node and edge counts before anything is written, so an
-above-threshold export never builds the payload. A remote-mode document SHALL mark itself
+The emitted `graph.html` SHALL by default embed all graph data (nodes, edges, community
+aggregates) inline as JSON, whatever the graph size (`--html-mode embedded`). With
+`--html-mode auto` it SHALL embed the data when the estimated payload is at most a
+configurable threshold (`--html-embed-threshold`) and embed no graph payload above it; with
+`--html-mode remote` it SHALL never embed it. The payload estimate SHALL be computed from the
+node and edge counts before anything is written, so an above-threshold export never builds
+the payload. A remote-mode document SHALL mark itself
 (`graphos-data-mode` = `remote`, `graphos-slice-api` = `api/slice/overview`), SHALL carry an
 explicit in-page message naming `graphos serve` as its requirement, and SHALL load data
 exclusively from the slice endpoints. In both modes the document SHALL reference the viewer
@@ -27,9 +30,15 @@ JavaScript, stylesheet and vendored renderer by relative URL only (served by
 external origin, and the streaming-to-handle write approach SHALL be preserved to avoid
 building the full HTML in memory.
 
+#### Scenario: Default export embeds the payload
+
+- **WHEN** the pipeline exports a graph of any size without `--html-mode`
+- **THEN** the emitted `graph.html` embeds the payload inline, as before this change
+
 #### Scenario: Below-threshold document embeds the payload
 
-- **WHEN** the pipeline exports a graph whose estimated payload is at most the threshold
+- **WHEN** the pipeline exports with `--html-mode auto` a graph whose estimated payload is at
+  most the threshold
 - **THEN** the emitted `graph.html` is identical to the document emitted before this change:
   the interned payload is inline and no graph data needs to be fetched
 
@@ -54,7 +63,8 @@ building the full HTML in memory.
 
 #### Scenario: Above-threshold export omits the payload
 
-- **WHEN** the pipeline exports a graph whose estimated payload exceeds the threshold
+- **WHEN** the pipeline exports with `--html-mode auto` a graph whose estimated payload exceeds
+  the threshold
 - **THEN** the emitted document contains no embedded graph data (`_payloadData` is `null`),
   keeps its relative viewer asset references, and names `api/slice/overview` as its data
   entry point

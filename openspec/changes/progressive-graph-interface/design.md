@@ -121,7 +121,20 @@ version-1 document as export/import. Tuning stays browser-only.
 - **Group membership** is the scored query's candidate set (any term matches, optional
   path-glob scope), not the BFS-expanded `/api/query` answer — a traversal neighbourhood
   would make counts depend on budget and seeds, which is wrong for "colour this cohort".
-- **Export threshold.** Decided from `estimatePayloadBytes = 200 B × nodes + 24 B × edges`
+- **Default mode stays embedded.** The viewer served from `graphos-studio` reads
+  `_payloadData` at top level and has no remote client yet, so `--html-mode` defaults to
+  `embedded` (and the legacy `exportHTML` is embedded); `auto` and `remote` are opt-in until
+  that client ships.
+- **Resolve bounds.** `POST /api/groups/resolve` requires `application/json` (no simple
+  cross-site form post), reads at most 1 MiB (413 beyond, checked on Content-Length and on
+  the running total), cuts `node_ids` to 5,001 entries at the JSON-value level before
+  decoding, accepts at most 16 groups, and stops evaluating at 500,000 cumulative matches.
+  `PUT /api/groups` shares the 1 MiB cap. Numeric query parameters are parsed as `Integer`
+  and saturated, so oversized values report `capped` instead of wrapping.
+- **Edge cap on community pages** ends the page at the member where the cap is reached; a
+  member whose own earlier-ranked edges exceed the cap is split with a three-field cursor
+  (`hash:offset:edge-skip`), so the walk never drops an internal edge.
+- **Export threshold** (for `--html-mode auto`). Decided from `estimatePayloadBytes = 200 B × nodes + 24 B × edges`
   (the html-lod-viewer budget figures), before writing, so a remote-mode export never builds
   the payload. Default `--html-embed-threshold` = 32 MiB of estimate. Measured payload vs
   estimate: Graphos repository graph (23,253 nodes / 82,854 edges) 6.29 MB vs 6.64 MB;
