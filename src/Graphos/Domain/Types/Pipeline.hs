@@ -40,6 +40,7 @@ import GHC.Generics (Generic)
 
 import Graphos.Domain.Config (GraphosConfig, defaultGraphosConfig, Granularity, OtelConfig(..), defaultOtelConfig, IngestConfig, defaultIngestConfig)
 import Graphos.Domain.Config.Detection (DetectionMode(..))
+import Graphos.Domain.HtmlMode (HtmlExportMode(..), defaultHtmlEmbedThreshold)
 import Graphos.Domain.Config.Clustering (ClusteringOverrides, noClusteringOverrides)
 import Graphos.Infrastructure.FileSystem.Ignore (AnnotatedPattern)
 
@@ -69,7 +70,7 @@ data PipelineConfig = PipelineConfig
   , cfgVerbose      :: Bool  -- ^ --verbose: show DEBUG level logs
   , cfgDebug        :: Bool  -- ^ --debug: show TRACE level logs + internal details
   , cfgEdgeDensity  :: EdgeDensity  -- ^ how many inferred edges to add
-  , cfgResolution   :: Maybe Double -- ^ --resolution: Leiden gamma; 'Nothing' = auto-tuned by graph size (community-detection)
+  , cfgResolution   :: Maybe Double -- ^ --resolution: Leiden gamma, higher = more, smaller communities; 'Nothing' = auto-tuned by graph size (community-detection)
   , cfgMinCommSize  :: Maybe Int    -- ^ --min-comm-size: minimum community size; 'Nothing' = auto-tuned by graph size
   , cfgMaxLeidenIterations :: Maybe Int -- ^ --max-leiden-iterations: 'Nothing' = auto-tuned by graph size
   , cfgThreads      :: Int          -- ^ number of parallel extraction threads (default: numCapabilities)
@@ -118,6 +119,8 @@ data PipelineConfig = PipelineConfig
 , cfgClusteringOverrides    :: ClusteringOverrides     -- ^ CLI --cluster-algorithm / --seed / --bunch-* overrides; Main applies them to gcClustering
 , cfgAllowCommandExtractors :: Bool                    -- ^ allow external command extractors (custom-extractors 3.4).
                                                        --   CLI default: True; library default ('defaultConfig'): False.
+, cfgHtmlMode               :: HtmlExportMode          -- ^ --html-mode auto|embedded|remote (progressive-graph-interface §3)
+, cfgHtmlEmbedThreshold     :: Int                     -- ^ --html-embed-threshold: estimated payload bytes above which auto mode emits a remote document
      } deriving (Eq, Show)
 
 -- | Edge density level for inference
@@ -218,6 +221,8 @@ defaultConfig = PipelineConfig
 , cfgCommunityMergeDisabled = False
 , cfgClusteringOverrides = noClusteringOverrides
 , cfgAllowCommandExtractors = False
+, cfgHtmlMode = HtmlModeEmbedded
+, cfgHtmlEmbedThreshold = defaultHtmlEmbedThreshold
     }
 
 -- | Neo4j streaming push configuration — pushed node-by-node during extraction.

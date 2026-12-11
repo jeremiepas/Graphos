@@ -19,6 +19,8 @@ and exports to `graphos-out/`.
 | `--directed` | off | Preserve edge direction |
 | `--deep` | off | Deep extraction mode |
 | `--no-viz` | off | Skip `graph.html` |
+| `--html-mode MODE` | `embedded` | `graph.html` data mode: `embedded` always embeds the payload; opt-in `auto` embeds below `--html-embed-threshold` and otherwise writes a remote document, `remote` never embeds (data from `graphos serve`'s slice API; needs a viewer with remote-mode support) |
+| `--html-embed-threshold BYTES` | `33554432` | Estimated payload (200 B/node + 24 B/edge) above which `--html-mode auto` emits a remote-mode document |
 | `--update` | off | Incremental update from the last checkpoint |
 | `--cluster-only` | off | Re-run clustering from a checkpoint without re-extracting |
 | `--no-cluster` | off | Skip clustering entirely |
@@ -35,17 +37,23 @@ and exports to `graphos-out/`.
 | `--granularity LEVEL` | `function` | `fine`, `function`, or `file` |
 | `--threads, -j N` | CPU count | Parallel extraction threads |
 | `--edge-density MODE` | `normal` | `sparse`, `normal`, `dense`, `maximum` |
-| `--resolution FLOAT` | auto: `1.0` / `0.8` / `0.5` / `0.4` | Leiden resolution (higher = more, smaller communities); auto by graph size (< 1k, < 10k, < 100k, ≥ 100k nodes) |
+| `--resolution FLOAT` | auto: `1.0` / `0.8` / `0.5` / `0.4` | Leiden resolution (higher = more, smaller communities; lower = fewer, larger); auto by graph size (< 1k, < 10k, < 100k, ≥ 100k nodes). No value splits a densely-connected subgraph: the size cap does |
 | `--min-comm-size N` | auto: `3` / `5` / `10` / `15` | Merge communities smaller than this |
 | `--max-leiden-iterations N` | auto: `50` / `30` / `20` / `12` | Leiden iteration cap |
-| `--max-community-fraction FRAC` | `0.05` | Split any community above this fraction of the nodes (`clustering.max_community_fraction`) |
-| `--no-community-cap` | cap on | Keep oversized communities unsplit |
+| `--max-community-fraction FRAC` | `0.05` (config file) | Post-Leiden community-size cap as a fraction of all nodes (`clustering.max_community_fraction`) |
+| `--no-community-cap` | cap on | Keep raw Leiden communities (disable the size cap) |
 | `--community-count-target N` | `N/1000` from 100k nodes, none below | Merge the smallest communities until this many remain, never above the cap (`clustering.count_target`) |
 | `--no-community-merge` | merge on | Skip the merge-to-target half of the community-shape post-pass (`clustering.merge_to_target: false`) |
 | `--cluster-algorithm NAME` | `leiden` | `leiden` or `bunch` |
 | `--ignore GLOB` | — | Extra ignore pattern (repeatable) |
 | `--no-command-extractors` | command extractors on | Disable external `mode: command` extractors declared in `graphos.yaml` |
 | `--verbose, -v`, `--debug` | off | DEBUG / TRACE logging |
+
+`--resolution` is used as given (no automatic tuning by graph size) and is
+logged at INFO before clustering. Lowering it makes the biggest community larger,
+not smaller; raising it can break up a loosely connected giant community, but
+no value splits a densely-connected subgraph. Use the community-size cap
+(`--max-community-fraction`) to break up an oversized community.
 
 ## Subcommands
 
@@ -196,6 +204,25 @@ extractors work without a language server.
 the viewer assets; auto-detected from `graphos-studio/public` or
 `../graphos-studio/public` when omitted), `--graph FILE`, `--port N`,
 `--api-only`, `--no-api`.
+
+Besides the query family (`/api/query`, `/api/path`, `/api/explain`, `/api/symbols`,
+`/api/neighbors`, `POST /api/cypher/mutate`), the API serves bounded slices for large
+graphs and query groups. Every slice response is hard-capped and carries `graph_hash`,
+totals and explicit `truncated` flags:
+
+| Route | Returns |
+|-------|---------|
+| `GET /api/slice/overview` | community aggregates + node/edge/community totals; no node or edge objects |
+| `GET /api/slice/community?id=C&size=N&cursor=K` | one page of community `C`, hubs first (default 500, cap 2,000), internal edges, bridge counts per target community, `next_cursor` |
+| `GET /api/slice/neighborhood?id=NODE&depth=D&limit=N` | BFS around `NODE` (depth default 1, cap 3; nodes default 200, cap 2,000), per-direction truncation flags; 404 names an unknown id |
+| `GET /api/groups/evaluate?q=QUERY&scope=GLOB&size=N&cursor=K` | members of a query over the whole graph (default 1,000, cap 5,000), total and per-community counts |
+| `POST /api/groups/resolve` | JSON body (`Content-Type: application/json`, at most 1 MiB) `{"groups":[{"name","query","color"}...],"node_ids":[...]}`: first-match-wins counts per group and the winning group of each submitted id; at most 16 groups and 5,000 ids, evaluation stops at a 500,000-match budget (`truncated.match_budget`) |
+| `GET /api/groups`, `GET /api/groups/export` | the group set saved in `query-groups.json` beside `graph.json` (export as a download) |
+| `PUT /api/groups` | save (import) a group set; token-gated like `/api/cypher/mutate` |
+
+A cursor issued before the graph was replaced (e.g. by a mutation) is answered with 409.
+A community page that reaches the 20,000-edge cap ends at that member and its
+`next_cursor` resumes there, so walking the cursors still yields every internal edge.
 
 ### `init`
 

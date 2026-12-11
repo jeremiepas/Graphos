@@ -35,7 +35,7 @@ import Graphos.Domain.Graph (buildGraph, gNodes, gEdges, Graph, gDirected, gComp
 import Graphos.Domain.Graph.Core (mergeExtractions)
 import Graphos.Infrastructure.Extract.ImportResolution (loadPathsConfigs, ResolutionStats(..))
 import Graphos.UseCase.CallResolution (CallResolutionStats(..))
-import Graphos.Domain.Community (Resolution(..), buildReverseIndex, scoreAllCohesion, computeCompositions)
+import Graphos.Domain.Community (Resolution(..), buildReverseIndex, scoreAllCohesion, computeCompositions, resolutionEcho)
 import Graphos.Domain.Community.Shape (resolveResolution, shapeCommunities, ShapeReport(..))
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
@@ -161,7 +161,8 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
             shapeCfg = (shapeSettingsFromConfig (gcClustering (cfgGraphosConfig configWithStreaming)))
                          { ssCapEnabled  = cfgCommunityCapEnabled configWithStreaming
                          , ssCapFraction = cfgMaxCommunityFraction configWithStreaming }
-            seCfg = (gcSemanticEdges (cfgGraphosConfig configWithStreaming)) { seEnabled = not (cfgNoSemanticEdges configWithStreaming) }
+        lpLogInfo lp $ T.pack $ resolutionEcho (resGamma res)
+        let seCfg = (gcSemanticEdges (cfgGraphosConfig configWithStreaming)) { seEnabled = not (cfgNoSemanticEdges configWithStreaming) }
             force = cfgForceSemanticEdges configWithStreaming
             density = cfgEdgeDensity configWithStreaming
             oldG = maybe graphWithEmbs id retained
@@ -332,7 +333,8 @@ runSingleFilePipeline appEnv config filePath = catch (do
               (seedNode: _) -> do
                 let res = resolveResolution (Map.size (gNodes graph)) (cfgResolution config)
                             (cfgMinCommSize config) (cfgMaxLeidenIterations config)
-                    (commMap, _cohesion) = clusterSingle graph (nodeId seedNode) 3 res
+                lpLogInfo lp $ T.pack $ resolutionEcho (resGamma res)
+                let (commMap, _cohesion) = clusterSingle graph (nodeId seedNode) 3 res
                     seCfg = (gcSemanticEdges (cfgGraphosConfig config)) { seEnabled = not (cfgNoSemanticEdges config) }
                     force = cfgForceSemanticEdges config
                     mode = semanticMode seCfg force graph

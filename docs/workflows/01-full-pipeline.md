@@ -135,14 +135,27 @@ entries, so changing any of them invalidates cached extractions.
 
 **Output**: `(CommunityMap, CohesionMap)`
 
-**Tuning by graph size**:
+**Resolution (`--resolution`, Leiden gamma, default 1.0)**: higher gamma gives
+more, smaller communities; lower gamma gives fewer, larger ones. There is no
+automatic tuning by graph size: the value you pass (or the default) is used as
+is, and the run logs it at INFO before clustering. Lowering gamma on a large
+graph does not shrink its biggest community — it grows it. Measured with
+`--cluster-only --no-community-cap` on a 23,253-node graph:
 
-| Graph Size | gamma | minSize | maxIterations |
-|-----------|-------|---------|---------------|
-| < 1k nodes | 1.0 | 3 | 50 |
-| 1k–10k | 0.8 | 5 | 30 |
-| 10k–100k | 0.5 | 10 | 20 |
-| 100k+ | 0.3–0.5 | 10–20 | 10–20 |
+| gamma | communities | largest community |
+|-------|-------------|-------------------|
+| 0.25 | 128 | 13,469 |
+| 0.5 | 197 | 12,404 |
+| 1.0 | 401 | 8,992 |
+| 2.0 | 1,054 | 2,019 |
+| 4.0 | 1,278 | 355 |
+
+**Caveat — dense subgraphs**: raising gamma can break up a loosely connected
+giant community, but no resolution value splits a densely-connected subgraph;
+Leiden keeps a dense blob together at any gamma. The remedy is the
+post-Leiden community-size cap (`--max-community-fraction FRAC`, default 0.05
+of all nodes; `--no-community-cap` disables it), which splits any community
+above the cap.
 
 ---
 
@@ -234,7 +247,9 @@ With `--no-cluster`, the pipeline runs stages 1–3, skips 4–5, and goes direc
 | `--directed` | undirected | Build stage: preserve edge direction |
 | `--no-viz` | viz on | Export stage: skip HTML generation |
 | `--no-cluster` | cluster on | Skip stages 4–5 |
-| `--resolution N` | auto by size (1.0 below 1k nodes … 0.4 from 100k) | Cluster stage: Leiden gamma |
+| `--resolution N` | auto by size (1.0 below 1k nodes … 0.4 from 100k) | Cluster stage: Leiden gamma (higher = more, smaller communities; lower = fewer, larger) |
+| `--max-community-fraction FRAC` | 0.05 | Cluster stage: post-Leiden community-size cap (splits dense blobs resolution cannot) |
+| `--no-community-cap` | cap on | Cluster stage: keep raw Leiden communities |
 | `--min-comm-size N` | auto by size (3 … 15) | Cluster stage: minimum community size |
 | `--max-leiden-iterations N` | auto by size (50 … 12) | Cluster stage: max iterations |
 | `--community-count-target N` | N/1000 from 100k nodes | Cluster stage: community-count target of the shape post-pass |

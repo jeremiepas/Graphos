@@ -57,7 +57,7 @@ import Graphos.Domain.Config.Memory
 import Graphos.Infrastructure.System.Memory (readMemInfo)
 import Graphos.Domain.Embedding (prepare)
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, gCompositions, gEmbeddings, gEmbeddingsPath, addEdges)
-import Graphos.Domain.Community (computeCompositions, Resolution(..), scoreAllCohesion, undirectedView)
+import Graphos.Domain.Community (computeCompositions, Resolution(..), scoreAllCohesion, undirectedView, resolutionEcho)
 import Graphos.Domain.Community.Shape (ShapeReport(..), noShapeReport, resolveResolution)
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.LLMPort (LLMPort(..))
@@ -854,7 +854,9 @@ clusterGraph appEnv graph config _embeddingsPath = do
             | shapeLargeGraph graph = shapePartition quality4 shapeCfg graph rawComm4
             | otherwise             = (rawComm4, noShapeReport rawComm4)
           step4 = (commMap, cohesion4, quality4)
-      lpLogInfo lp $ T.pack $ "  Leiden resolution: gamma = " ++ show (resGamma res)
+      -- One INFO line: the effective (auto-tuned or flagged) gamma with its
+      -- direction (resolution-guidance), then the other tuned parameters.
+      lpLogInfo lp $ T.pack $ resolutionEcho (resGamma res)
                            ++ ", min size = " ++ show (resMinSize res)
                            ++ ", max iterations = " ++ show (resMaxIterations res)
                            ++ " (" ++ show nNodes ++ " nodes)"

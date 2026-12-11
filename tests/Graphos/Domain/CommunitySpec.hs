@@ -18,7 +18,7 @@ import Data.Aeson.Key (Key)
 import qualified Data.Aeson.KeyMap as KeyMap
 import Graphos.Domain.Types
 import Graphos.Domain.Graph (buildGraph, gCompositions, Graph(..), degree)
-import Graphos.Domain.Community (detectCommunities, detectCommunitiesWithResolution, cohesionScore, cohesionWeighted, weightedModularity, bestCommunityWeighted, CommunityStatsWeighted(..), computeCommunityStatsWeighted, buildReverseIndex, communityOf, countMoves, modularity, localMovesFrom, CommunityComposition(..), computeCompositions, Resolution(..), defaultResolution, capCommunitySizes, oversizedCommunities, undirectedView, supportPairs)
+import Graphos.Domain.Community (detectCommunities, detectCommunitiesWithResolution, cohesionScore, cohesionWeighted, weightedModularity, bestCommunityWeighted, CommunityStatsWeighted(..), computeCommunityStatsWeighted, buildReverseIndex, communityOf, countMoves, modularity, localMovesFrom, CommunityComposition(..), computeCompositions, Resolution(..), defaultResolution, resolutionEcho, capCommunitySizes, oversizedCommunities, undirectedView, supportPairs)
 -- | A random record graph for modularity-undirected-view: 2–8 nodes, any
 -- subset of ordered pairs (both orientations of a pair may be stored), a
 -- random 'gDirected' flag, and a random partition of the nodes.
@@ -247,6 +247,35 @@ spec = do
           largest cm = maximum (map length (Map.elems cm))
       sort (map sort (Map.elems directed)) `shouldBe` sort (map sort (Map.elems undirected))
       largest directed `shouldSatisfy` (<= 12)
+
+    it "higher resolution gives more, smaller communities (resolution-guidance: direction of gamma)" $ do
+      -- Four hubs in a ring, each with ten leaves. The gain in
+      -- 'bestCommunityFor' is sigma_in/m - gamma*sigma_tot*k_i/(2m^2): a leaf
+      -- joins its hub's community only while gamma*sigma_tot is small enough,
+      -- so raising gamma leaves more nodes on their own (finer partition).
+      -- Measured: 4 communities of 11 for gamma <= 4, 44 singletons at 16.
+      -- The coarse side (lower gamma, larger communities) is pinned by the
+      -- real-graph sweep in openspec change fix-resolution-semantics-docs.
+      let hub h = T.pack ("h" ++ show (h :: Int))
+          leaf h l = T.pack ("h" ++ show h ++ "_l" ++ show (l :: Int))
+          hubs = [0 .. 3]
+          nodes = [ testNode (hub h) | h <- hubs ] ++ [ testNode (leaf h l) | h <- hubs, l <- [1 .. 10] ]
+          edges = [ testEdge (hub h) (leaf h l) | h <- hubs, l <- [1 .. 10] ]
+               ++ [ testEdge (hub h) (hub ((h + 1) `mod` 4)) | h <- hubs ]
+          g = buildGraph False (extractionFromLists nodes edges)
+          run gamma = detectCommunitiesWithResolution g defaultResolution { resGamma = gamma, resMinSize = 1 }
+          count gamma = Map.size (run gamma)
+          largest gamma = maximum (map length (Map.elems (run gamma)))
+          gammas = [0.05, 0.5, 1.0, 2.0, 4.0, 16.0]
+          counts = zip gammas (map count gammas)
+      counts `shouldSatisfy` (\cs -> map snd cs == sort (map snd cs))
+      count 0.05 `shouldSatisfy` (< count 16.0)
+      largest 0.05 `shouldSatisfy` (> largest 16.0)
+
+    it "resolutionEcho states the effective gamma and its direction" $ do
+      resolutionEcho 1.0 `shouldSatisfy` ("gamma): 1.0 (default" `T.isInfixOf`) . T.pack
+      resolutionEcho 2.0 `shouldSatisfy` ("2.0 (above default 1.0: expect more, smaller communities" `T.isInfixOf`) . T.pack
+      resolutionEcho 0.4 `shouldSatisfy` ("0.4 (below default 1.0: expect fewer, larger communities" `T.isInfixOf`) . T.pack
 
     it "respects max iterations setting" $ do
       -- With 1 iteration, the algorithm should still produce a valid community map
