@@ -368,6 +368,17 @@ spec = do
         `shouldBe` [Right HtmlModeAuto, Right HtmlModeEmbedded, Right HtmlModeRemote]
       parseHtmlExportMode "inline" `shouldSatisfy` either (const True) (const False)
 
+    it "keeps embedded as the default: exportHTML and the pipeline config never go remote" $ do
+      cfgHtmlMode defaultConfig `shouldBe` HtmlModeEmbedded
+      -- a threshold every graph exceeds changes nothing for the embedded mode
+      (docMode, raw) <- exportWith HtmlModeEmbedded 0
+      docMode `shouldBe` HtmlEmbedded
+      fmap (T.isPrefixOf "{" . T.strip) (extractPayload raw) `shouldBe` Just True
+      legacy <- withSystemTempDirectory "graphos-html-default" $ \dir -> do
+        exportHTML g analysis Nothing [] (dir ++ "/graph.html")
+        TIO.readFile (dir ++ "/graph.html")
+      legacy `shouldBe` raw
+
     it "below the threshold embeds the payload exactly as exportHTML does" $ do
       (docMode, raw) <- exportWith HtmlModeAuto defaultHtmlEmbedThreshold
       docMode `shouldBe` HtmlEmbedded

@@ -217,7 +217,7 @@ defaultConfig = PipelineConfig
 , cfgCommunityCapDisabled = False
 , cfgClusteringOverrides = noClusteringOverrides
 , cfgAllowCommandExtractors = False
-, cfgHtmlMode = HtmlModeAuto
+, cfgHtmlMode = HtmlModeEmbedded
 , cfgHtmlEmbedThreshold = defaultHtmlEmbedThreshold
     }
 

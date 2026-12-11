@@ -8,9 +8,13 @@
 --     boots from the slice API of @graphos serve@ (@/api/slice/overview@) and
 --     fetches community and neighbourhood slices on demand.
 --
--- The choice is made before anything is written, from a payload-size estimate
--- computed in O(1) from the node and edge counts, so an above-threshold graph
--- never has its payload built at all. The CLI can force either mode.
+-- The default is 'HtmlModeEmbedded' (today's document): the viewer that
+-- @graphos serve@ currently ships reads the inline payload at top level and
+-- has no remote-mode client yet. 'HtmlModeAuto' (choose by size) and
+-- 'HtmlModeRemote' are opt-in through @--html-mode@. In auto mode the choice
+-- is made before anything is written, from a payload-size estimate computed
+-- in O(1) from the node and edge counts, so an above-threshold graph never has
+-- its payload built at all.
 module Graphos.Domain.HtmlMode
   ( HtmlExportMode(..)
   , HtmlDocMode(..)
@@ -24,8 +28,8 @@ module Graphos.Domain.HtmlMode
 
 -- | Requested export mode (@--html-mode@).
 data HtmlExportMode
-  = HtmlModeAuto      -- ^ choose by estimated payload size (default)
-  | HtmlModeEmbedded  -- ^ always embed the payload
+  = HtmlModeAuto      -- ^ choose by estimated payload size (opt-in)
+  | HtmlModeEmbedded  -- ^ always embed the payload (default)
   | HtmlModeRemote    -- ^ never embed; data comes from the slice API
   deriving (Eq, Show)
 

@@ -77,7 +77,7 @@ convertAggregate ca = VisCommunityAggregate
 -- the local serve origin (no CDN).
 exportHTML :: Graph -> Analysis -> Maybe (Map.Map CommunityId Text) -> [VisCommunityAggregate] -> FilePath -> IO ()
 exportHTML g analysis mLabels aggregates htmlPath =
-  () <$ exportHTMLWith HtmlModeAuto defaultHtmlEmbedThreshold g analysis mLabels aggregates htmlPath
+  () <$ exportHTMLWith HtmlModeEmbedded defaultHtmlEmbedThreshold g analysis mLabels aggregates htmlPath
 
 -- | Export with an explicit mode request and embed threshold (estimated
 -- payload bytes, see 'estimatePayloadBytes'). The mode is decided from the

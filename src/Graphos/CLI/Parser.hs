@@ -175,10 +175,10 @@ pipelineOpts = PipelineConfig
       <*> clusteringOverridesOpts
       <*> flag True False (long "no-command-extractors"
              <> help "Disable external command extractors declared with `mode: command` in graphos.yaml (default: enabled)")
-      <*> option (eitherReader parseHtmlExportMode) (long "html-mode" <> metavar "MODE" <> value HtmlModeAuto
-             <> help "graph.html data mode: auto|embedded|remote (default: auto — embed the payload below --html-embed-threshold, otherwise emit a remote document served by `graphos serve`)")
+      <*> option (eitherReader parseHtmlExportMode) (long "html-mode" <> metavar "MODE" <> value HtmlModeEmbedded
+             <> help "graph.html data mode: embedded|auto|remote (default: embedded; auto embeds below --html-embed-threshold and otherwise emits a remote document, remote never embeds — both need a viewer with remote-mode support served by `graphos serve`)")
       <*> option auto (long "html-embed-threshold" <> metavar "BYTES" <> value defaultHtmlEmbedThreshold
-             <> help "Estimated payload bytes (200 B/node + 24 B/edge) above which --html-mode auto emits a remote document (default: 33554432)")
+             <> help "Estimated payload bytes (200 B/node + 24 B/edge) above which --html-mode auto emits a remote document (default: 33554432; ignored by the default embedded mode)")
 
 -- | Build flags selecting and tuning the clustering algorithm
 -- (bunch-search-based-modularization D7). Every value is optional: an
