@@ -13,6 +13,7 @@ module Graphos.UseCase.Extract.Core
   , callEdgesVersion
   , fileCacheFingerprint
   , importAwareFingerprint
+  , importContextDigest
   , pythonImportsVersion
   , isStubExtraction
   , StubCoverage(..)
@@ -47,6 +48,10 @@ import Data.Text (Text)
 import Data.Map (Map)
 import Data.Text.Short (fromText, toText)
 import Data.Maybe (fromMaybe)
+import qualified Crypto.Hash.SHA256 as SHA256
+import qualified Data.ByteString as BS
+import qualified Data.Text.Encoding as TE
+import Text.Printf (printf)
 import System.Directory (canonicalizePath, doesFileExist)
 import System.FilePath (takeExtension, takeFileName, (</>))
 import Data.Char (toLower)
@@ -129,7 +134,7 @@ extractAll appEnv config detection mProvenance = do
   importCtx <- epImportContext ep config codeFiles
   logImportContext lp importCtx
   saveImportContext (cfgOutputDir config) importCtx
-  let cacheFp = importAwareFingerprint importCtx fingerprint
+  let cacheFp = importAwareFingerprint (importContextDigest importCtx) fingerprint
   let consultCache :: [FilePath] -> IO (Maybe ([(FilePath, Extraction)], [FilePath]))
       consultCache files
         | not cacheEnabled = pure Nothing
@@ -944,13 +949,24 @@ pythonImportsVersion = "1"
 -- resolve differently under other roots, so a change of roots (a new
 -- @pyproject.toml@, a @resolve@ entry, a new top-level package) re-extracts the Python files, and only
 -- them (python-import-resolution D7). Other files keep their key unchanged.
-importAwareFingerprint :: ImportContext -> Text -> FilePath -> Text
-importAwareFingerprint ctx configFp fp
+--
+-- The context enters as its digest ('importContextDigest'), computed once per
+-- build, so building a key costs the same whatever the size of the corpus.
+importAwareFingerprint :: Text -> Text -> FilePath -> Text
+importAwareFingerprint ctxDigest configFp fp
   | takeExtension fp `elem` [".py", ".pyw"] =
       fileCacheFingerprint configFp fp
         <> ";pythonImports=" <> T.pack pythonImportsVersion
-        <> ";pythonRoots=" <> T.pack (show (icPythonRootsConfigured ctx, icPythonRoots ctx, icPythonNames ctx))
+        <> ";pythonContext=" <> ctxDigest
   | otherwise = fileCacheFingerprint configFp fp
+
+-- | SHA-256 (hex) of what the Python resolution depends on: whether the
+-- roots are configured, the roots in order, and the top-level names of every
+-- root and script directory, in key order.
+importContextDigest :: ImportContext -> Text
+importContextDigest ctx =
+  T.pack $ concatMap (printf "%02x") $ BS.unpack $ SHA256.hash $ TE.encodeUtf8 $ T.pack $
+    show (icPythonRootsConfigured ctx, icPythonRoots ctx, Map.toAscList (icPythonNames ctx))
 
 -- | Name the Python source roots of the build, so a wrong one is visible in
 -- the build output (python-import-resolution, design Risks).
@@ -1019,7 +1035,7 @@ extractChangedFiles appEnv config changedFiles = do
   let importCtx
         | icPythonRootsConfigured changedCtx = changedCtx
         | otherwise = fromMaybe changedCtx savedCtx
-  let cacheFp = importAwareFingerprint importCtx fingerprint
+  let cacheFp = importAwareFingerprint (importContextDigest importCtx) fingerprint
   let (tsFiles, lspFiles, commandFiles, stubFiles) = partitionByExtractor config changedFiles
 
   tsExtractions <- mapM (\fp -> do

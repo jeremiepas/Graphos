@@ -38,7 +38,8 @@ import Graphos.Infrastructure.Observability.SDK (initObservability, Observabilit
 import Graphos.Infrastructure.Wiring (getGrammarPtr, productionAppEnvWithConfig)
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Extract.Core
-  ( extractAll, extractChangedFiles, extractionConfigFingerprint, fileCacheFingerprint, importAwareFingerprint )
+  ( extractAll, extractChangedFiles, extractionConfigFingerprint, fileCacheFingerprint
+  , importAwareFingerprint, importContextDigest )
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..))
 
 -- ───────────────────────────────────────────────
@@ -398,6 +399,29 @@ spec = describe "Python imports (python-import-resolution)" $ do
           [ "external:logging", "external:utils"
           , t (tmp </> "a/app/__init__.py"), t (tmp </> "b/shared/tool.py") ]
 
+    it "an own-project package shadows a standard-library name (Django app `calendar`)" $
+      withSystemTempDirectory "graphos-pyimports" $ \tmp -> do
+        writeTree tmp
+          [ ("proj/manage.py", "import os\n")
+          , ("proj/calendar/__init__.py", "")
+          , ("proj/calendar/models.py", "class Event: ...\n")
+          , ("proj/events/__init__.py", "")
+          , ("proj/events/views.py", "from calendar.models import Event\nimport calendar\nimport json\n")
+          , ("other/pyproject.toml", "[project]\nname = \"other\"\n")
+          , ("other/json/__init__.py", "")
+          , ("other/job.py", "import json\n") ]
+        let files = map (tmp </>) [ "proj/manage.py", "proj/calendar/__init__.py", "proj/calendar/models.py"
+                                  , "proj/events/__init__.py", "proj/events/views.py", "other/json/__init__.py", "other/job.py" ]
+        ctx <- discoverPythonContext [tmp] files
+        icPythonRoots ctx `shouldContain` [tmp </> "proj"]
+        ex <- extractPy ctx (tmp </> "proj/events/views.py")
+        -- another project's package named like the standard library (other/json)
+        -- does not shadow it for proj; it does for other's own files
+        targetFiles ex `shouldBe` sort
+          [ "external:json", t (tmp </> "proj/calendar/__init__.py"), t (tmp </> "proj/calendar/models.py") ]
+        job <- extractPy ctx (tmp </> "other/job.py")
+        targetFiles job `shouldBe` [t (tmp </> "other/json/__init__.py")]
+
     it "a data directory named like a module offers no name" $
       withSystemTempDirectory "graphos-pyimports" $ \tmp -> do
         writeTree tmp
@@ -479,7 +503,12 @@ spec = describe "Python imports (python-import-resolution)" $ do
 
     it "only a Python file's cache key carries the resolver and the roots" $ do
       ctx <- fixtureContext
-      importAwareFingerprint ctx "cfg" "a/x.ts" `shouldBe` fileCacheFingerprint "cfg" "a/x.ts"
-      importAwareFingerprint ctx "cfg" "a/x.py" `shouldNotBe` fileCacheFingerprint "cfg" "a/x.py"
-      importAwareFingerprint ctx "cfg" "a/x.py"
-        `shouldNotBe` importAwareFingerprint (ctx { icPythonRoots = ["other"] }) "cfg" "a/x.py"
+      let d = importContextDigest ctx
+      importAwareFingerprint d "cfg" "a/x.ts" `shouldBe` fileCacheFingerprint "cfg" "a/x.ts"
+      importAwareFingerprint d "cfg" "a/x.py" `shouldNotBe` fileCacheFingerprint "cfg" "a/x.py"
+      importAwareFingerprint d "cfg" "a/x.py"
+        `shouldNotBe` importAwareFingerprint (importContextDigest ctx { icPythonRoots = ["other"] }) "cfg" "a/x.py"
+      -- the context enters as one fixed-size digest
+      T.length (importAwareFingerprint d "cfg" "a/x.py" ) - T.length (fileCacheFingerprint "cfg" "a/x.py")
+        `shouldBe` T.length (";pythonImports=1;pythonContext=" <> d)
+      T.length d `shouldBe` 64

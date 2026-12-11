@@ -94,7 +94,9 @@ Python file (`json/` holding data) offers nothing. The importing file's own
 project offers its modules and packages; another project offers only its
 packages, so `b/utils.py` never answers `import utils` from `a/`. A
 standard-library name (`logging`, `json`, `html`, …) is always
-`external:<name>`, unless the directory of the importing script holds it.
+`external:<name>`, unless the directory of the importing script holds it or
+the importing file's own project has a package of that name (a Django app
+called `calendar`).
 
 Two limits, shared with Go, Rust and Ruby: the target file is found on disk,
 so a module below an ignored directory can still be a target; and a cached

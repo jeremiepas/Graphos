@@ -701,7 +701,8 @@ relativeTo dir p = drop (length dir + (if "/" `isSuffixOf` dir then 0 else 1)) p
 -- D6: counted, nothing created).
 --
 -- * A top-level name of the standard library is @external:<name>@, unless
---   the file's script directory holds it.
+--   the file's script directory holds it or a root of the file's own project
+--   holds a package of that name; another project never shadows it.
 -- * Absolute @import a.b.c@ / @from a.b.c import *@: the file of the longest
 --   prefix of @a.b.c@ some root holds (@__init__.py@ of a package first, as
 --   the import system does), the roots tried in order. A root of the file's
@@ -729,8 +730,14 @@ resolvePythonSites ctx file sites = do
       scriptHolds first = case [ r | r <- roots, prDir r == takeDirectory file, prOwn r ] of
         (r : _) -> offers first r
         []      -> False
+      -- A standard-library name is the standard library unless the file's
+      -- own project shadows it: its script directory, or a package of an
+      -- own root (Django's `proj/calendar/` next to `proj/manage.py`).
+      ownPackage first r = prOwn r && Set.member first (rnPackages (prNames r))
       rootsHolding first
-        | Set.member first pythonStdlib && not (scriptHolds first) = []
+        | Set.member first pythonStdlib =
+            if scriptHolds first then [ prDir r | r <- roots, offers first r ]
+            else [ prDir r | r <- roots, ownPackage first r ]
         | otherwise = [ prDir r | r <- roots, offers first r ]
   mapM (\s -> (,) s . nub . filter (/= TargetFiles [file])
                 <$> resolvePythonSite rootsHolding (map prDir roots) file s) sites

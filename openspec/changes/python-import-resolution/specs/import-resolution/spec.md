@@ -183,7 +183,14 @@ file `<name>.py` or a package directory `<name>/`; a directory with no Python fi
 root of the importing file's own project (an ancestor of the file, a configured root, or the
 directory of a script) offers its module files and its packages; any other root offers its
 packages only. A first name of the Python standard library SHALL resolve to `external:<name>`
-whatever a root holds, unless the directory of the importing script holds it.
+unless the directory of the importing script holds it or a root of the importing file's own project
+holds a package of that name; a root of another project never shadows it.
+
+#### Scenario: An own-project package named like the standard library
+
+- **WHEN** `proj/manage.py`, `proj/calendar/__init__.py`, `proj/calendar/models.py` and
+  `proj/events/__init__.py` exist, and `proj/events/views.py` contains `from calendar.models import Event`
+- **THEN** the edge goes to `proj/calendar/models.py`, not to `external:calendar`
 
 #### Scenario: A sibling project's module
 
