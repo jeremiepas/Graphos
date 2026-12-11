@@ -263,6 +263,17 @@ spec = describe "Community.Shape (community-shape-control)" $ do
       sort (concat (Map.elems out)) `shouldBe` sort ns
       Set.fromList (map sort (Map.elems out)) `shouldBe` Set.fromList [take 4 ns, drop 4 ns]
 
+    it "keeps an uncovered node out of the seed community its index would have collided with" $ do
+      -- Node indices follow ascending ids: a0 = 0, b1 = 1, ... The seed has two
+      -- communities, compressed to indices 0 and 1. The isolated, uncovered a0
+      -- used to start at its own index 0, i.e. inside {b1, b2}, and having no
+      -- neighbour it never moved out. It must start (and stay) alone.
+      let g    = mkGraph ["a0", "b1", "b2", "c1", "c2"] [("b1", "b2"), ("c1", "c2")]
+          seed = Map.fromList [ (0, ["b1", "b2"]), (1, ["c1", "c2"]) ]
+          out  = detectCommunitiesSeeded g defaultResolution { resMinSize = 1 } seed
+      Set.fromList (map sort (Map.elems out))
+        `shouldBe` Set.fromList [["a0"], ["b1", "b2"], ["c1", "c2"]]
+
   describe "incremental reuse (community-shape-control 5.2)" $ do
     it "reproduces the shaped on-disk partition when nothing changed" $ do
       let g  = pathGraph 40
