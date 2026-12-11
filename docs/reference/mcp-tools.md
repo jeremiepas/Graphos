@@ -67,7 +67,8 @@ Query the knowledge graph using BFS or DFS traversal.
 |------|------|----------|---------|-------------|
 | question | string | **yes** | — | The search question |
 | mode | string | no | "bfs" | Traversal mode: "bfs" or "dfs" |
-| budget | integer | no | 2000 | Token budget for results |
+| budget | integer | no | 2000 | Byte budget for serialized nodes |
+| max_nodes | integer | no | cap | Cap on returned nodes; 0 or absent means `mcp.maxRequestNodes`, larger values are clamped to it |
 
 **Returns**:
 ```json
@@ -93,7 +94,7 @@ Run a read-only openCypher/GQL query (`MATCH`/`WHERE`/`RETURN`) against the grap
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | query | string | **yes** | — | The Cypher query |
-| budget | integer | no | 2000 | Row budget |
+| budget | integer | no | 2000 | Row budget (clamped to `mcp.maxRequestNodes`) |
 
 **Returns**: `columns`, `rows`, and a `truncated` flag.
 
@@ -107,7 +108,7 @@ Run an openCypher statement that may mutate the graph (`CREATE`/`MERGE`/`SET`/`R
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | query | string | **yes** | — | The Cypher statement |
-| budget | integer | no | 2000 | Row budget |
+| budget | integer | no | 2000 | Row budget (clamped to `mcp.maxRequestNodes`) |
 | persist | boolean | no | false | Write the mutated graph back to `graph.json` |
 
 **Returns**: a mutation summary plus any `RETURN` rows.
@@ -417,7 +418,7 @@ Search past conversation exchanges matching a query. Checks both the in-memory c
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | query | string | **yes** | — | Search terms |
-| limit | integer | no | 10 | Max results |
+| limit | integer | no | 10 | Max results (clamped to `mcp.maxRequestNodes`) |
 
 **Returns**:
 ```json
@@ -524,13 +525,34 @@ mcp:
   requestTimeout: 30     # seconds per read-only tool call; 0 disables it
 ```
 
-Both values are ceilings: the `maxRequestNodes` and `requestTimeoutMs` tool arguments may lower them for one call, never raise them. A capped result carries `truncated: true` and an `omitted` count. A call that runs past its timeout returns a well-formed result instead of an error:
+Both values are ceilings: the `maxRequestNodes` and `requestTimeoutMs` tool arguments may lower them for one call, never raise them. A capped result carries `truncated: true` and an `omitted` count.
+
+What bounds each tool:
+
+| Tool | Node cap (`maxRequestNodes`) | Timeout |
+|------|------------------------------|---------|
+| `get_neighbors` | neighbours returned | yes |
+| `get_community` | member ids listed (20 unless `maxRequestNodes` is passed) | yes |
+| `select_context` | candidate nodes expanded | yes |
+| `query_graph` | nodes returned (`max_nodes` clamped); `budget` is a byte budget and is not clamped | yes |
+| `cypher_query` | rows (`budget` clamped) | yes |
+| `cypher_mutate` | rows (`budget` clamped) | evaluation only; applying the result is never interrupted |
+| `god_nodes` | `top_n` clamped | yes |
+| `conversation_history` | `limit` clamped (disk matches; in-memory matches are not capped) | yes |
+| `get_node`, `graph_stats` | not needed (constant-size output) | yes |
+| `shortest_path` | none: the output is one path | yes |
+| `bridge_nodes` | 50 listed, from the precomputed analysis | yes |
+| `add_conversation` | none | no |
+
+`get_community` and `bridge_nodes` read the node → community index and the bridge set built once when the server starts; `select_context` reads bridges from the same precomputed analysis. After a `cypher_mutate`, those stay as computed at startup until the server restarts.
+
+A call that runs past its timeout returns a well-formed result instead of an error:
 
 ```json
 {"truncated": true, "timed_out": true, "timeout_ms": 30000, "omitted": null, "partial": { /* what was gathered, or null */ }}
 ```
 
-For `select_context`, `partial` holds the selected node ids when selection finished before the deadline. `cypher_mutate` and `add_conversation` are not interrupted (a half-written `graph.json` or memory file would be worse than a slow call).
+For `select_context`, `partial` holds the selected node ids when selection finished before the deadline. A timed-out `cypher_mutate` also carries `"applied": false`: its evaluation is interrupted before anything changes. `add_conversation` is never interrupted (a half-written memory file would be worse than a slow call).
 
 ---
 
