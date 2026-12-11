@@ -67,7 +67,12 @@ import Graphos.Domain.Graph (Graph, gNodes, gEdges, gAdjFwd, gAdjBack, neighbors
 import Graphos.Domain.Graph.Query (shortestPath)
 import Graphos.Domain.Graph.Analysis (articulationPoints, toCachedFGL)
 import Graphos.Domain.Graph.Index (communityOfNode, pathGlobFilter)
-import Graphos.UseCase.Query.Refine (RefineConfig(..), refineResponse, EdgeMode(..))
+import Graphos.UseCase.Query.Refine (RefineConfig(..), refineResponse, EdgeMode(..), ExplorerFilter, isExplorerFilterActive, applyExplorerFilter, mixedOnlyWarning)
+import Graphos.UseCase.Query.Explorer
+  ( ExplorerContext(..), explorerContext, ExplorerOpts, explorerOptsFromCli
+  , ExplorerError(..), explorerErrorText, aroundNode, clusterDetail
+  , filterSymbolResult, filterNeighborsResult
+  , renderAroundJSON, renderAroundText, renderClusterJSON, renderClusterText )
 import Graphos.UseCase.Source (readNodeSource, renderSourceText, renderSourceJSON, sourceSucceeded, sourceWarnings)
 import Graphos.UseCase.Query.Render (CommonQueryOpts(..), renderQueryResponseText, renderQueryResponseJSON, renderSymbolResultText, renderSymbolResultJSON, renderNeighborsResultText, renderNeighborsResultJSON, renderPathResultJSON, renderExplainResultJSON, renderAmbiguousText, renderAmbiguousJSON, renderNotFoundText, renderNotFoundJSON, renderCallResultText, renderCallResultJSON, renderMutationResultText, renderMutationResultJSON)
 import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
@@ -462,7 +467,7 @@ main = do
                      Just cypher -> logInfo env $ T.pack $ "  Neo4j: " ++ cypher
                      Nothing     -> pure ()
 
-    QueryCmd question mode qopts -> do
+    QueryCmd question mode qopts fopts -> withExplorerFilter fopts $ \ef -> do
       -- In JSON mode raise the threshold so INFO/DEBUG never reach stdout
       -- (defaultLogEnv routes non-error levels to stdout), keeping the JSON a
       -- single clean document; errors still go to stderr.
@@ -474,9 +479,12 @@ main = do
       case loadResult of
         Left err -> (if cqoJson qopts then hPutStrLn stderr else putStrLn) $ "Error: " ++ T.unpack err
         Right loaded -> do
+           let ctx = explorerContext loaded
+           warnMixedOnly ef ctx
            let g = lrGraph loaded
                idx = lrIndex loaded
-               scoredResp0 = queryGraphWithIndexScoredScoped g idx (toCachedFGL g) question mode budget (cqoPath qopts)
+               scoredResp0 = applyExplorerFilter ef (gNodes g) idx (ecCompositions ctx)
+                           $ queryGraphWithIndexScoredScoped g idx (toCachedFGL g) question mode budget (cqoPath qopts)
                scoredResp = case cqoMaxNodes qopts of
                  Just n | n > 0 -> scoredResp0 { qrespNodes = take n (qrespNodes scoredResp0) }
                  _ -> scoredResp0
@@ -523,7 +531,8 @@ main = do
                           putStrLn "Note: the next extraction run overwrites graph.json and discards mutations."
                     _ -> pure ()
 
-    PathCmd from to popts -> do
+    PathCmd from to popts fopts -> withExplorerFilter fopts $ \ef -> do
+      noOpFilterNote "path" ef
       env <- defaultLogEnv (if cqoJson popts then LogError else LogInfo)
       let graphPath = cqoGraphPath popts
       logInfo env $ "Path: " <> from <> " -> " <> to
@@ -574,7 +583,8 @@ main = do
                         go ns
                   go path
 
-    ExplainCmd node eopts -> do
+    ExplainCmd node eopts fopts -> withExplorerFilter fopts $ \ef -> do
+      noOpFilterNote "explain" ef
       let graphPath = cqoGraphPath eopts
       (if cqoJson eopts then hPutStrLn stderr else putStrLn) $ "[graphos] Explain: " ++ T.unpack node
       loadResult <- loadGraphOpt (cqoStrictGraph eopts) graphPath
@@ -624,28 +634,32 @@ main = do
                         putStrLn $ "  --" ++ relLabel ++ "--> " ++ T.unpack (toText (nodeLabel nb)) ++ confLabel
                       Nothing -> pure ()
 
-    SymbolsCmd name symOpts -> do
+    SymbolsCmd name symOpts fopts -> withExplorerFilter fopts $ \ef -> do
       loadResult <- loadGraphOpt (cqoStrictGraph symOpts) (cqoGraphPath symOpts)
       case loadResult of
         Left err -> putStrLn $ "Error: " ++ T.unpack err
         Right loaded -> do
+          let ctx = explorerContext loaded
+          warnMixedOnly ef ctx
           let g = lrGraph loaded
               idx = lrIndex loaded
-              result = symbolLookup name g idx
+              result = filterSymbolResult ctx ef (symbolLookup name g idx)
           if cqoJson symOpts
             then putStrLn $ T.unpack $ renderSymbolResultJSON result
             else putStrLn $ T.unpack $ renderSymbolResultText (cqoBudget symOpts) result
 
-    NeighborsCmd nodeArg depth nbrOpts -> do
+    NeighborsCmd nodeArg depth nbrOpts fopts -> withExplorerFilter fopts $ \ef -> do
       loadResult <- loadGraphOpt (cqoStrictGraph nbrOpts) (cqoGraphPath nbrOpts)
       case loadResult of
         Left err -> (if cqoJson nbrOpts then hPutStrLn stderr else putStrLn) $ "Error: " ++ T.unpack err
         Right loaded -> do
+          let ctx = explorerContext loaded
+          warnMixedOnly ef ctx
           let g = lrGraph loaded
               idx = lrIndex loaded
           case resolveNodeArg nodeArg g idx of
             ResolvedSingle nid -> do
-              let result = neighborhoodExpansion nid depth g idx
+              let result = filterNeighborsResult ctx ef (neighborhoodExpansion nid depth g idx)
               if cqoJson nbrOpts
                 then putStrLn $ T.unpack $ renderNeighborsResultJSON result
                 else putStrLn $ T.unpack $ renderNeighborsResultText (cqoBudget nbrOpts) result
@@ -658,6 +672,14 @@ main = do
                 then putStrLn $ T.unpack $ renderNotFoundJSON nodeArg
                 else putStrLn $ T.unpack $ renderNotFoundText nodeArg
               exitWith (ExitFailure 1)
+
+    AroundCmd nodeArg depth aopts fopts -> withExplorerFilter fopts $ \ef ->
+      runExplorerQuery aopts ef depth
+        (\ctx eo -> aroundNode ctx eo nodeArg) renderAroundJSON renderAroundText
+
+    ClusterCmd cid copts fopts -> withExplorerFilter fopts $ \ef ->
+      runExplorerQuery copts ef 1
+        (\ctx eo -> clusterDetail ctx eo cid) renderClusterJSON renderClusterText
 
     CallersCmd nodeArg depth callOpts -> runCallQuery Callers nodeArg depth callOpts
 
@@ -1201,6 +1223,46 @@ main = do
 -- ───────────────────────────────────────────────
 -- Helpers
 -- ───────────────────────────────────────────────
+
+-- | @--mixed-only@ on a graph without compositions: say so on stderr (stdout
+-- stays a single JSON document) and filter nothing.
+warnMixedOnly :: ExplorerFilter -> ExplorerContext -> IO ()
+warnMixedOnly ef ctx =
+  mapM_ (\w -> hPutStrLn stderr ("Warning: " ++ T.unpack w)) (mixedOnlyWarning ef (ecCompositions ctx))
+
+-- | Filter flags are accepted by @path@ / @explain@ (uniform acceptance) but
+-- do not apply: a path or a single node is not a result set to narrow.
+noOpFilterNote :: String -> ExplorerFilter -> IO ()
+noOpFilterNote cmd ef = when (isExplorerFilterActive ef) $
+  hPutStrLn stderr $ "Note: --filetype/--kind/--mixed-only do not apply to `" ++ cmd ++ "`; ignored"
+
+-- | @graphos around@ / @graphos cluster@ (explorer-queries): load, run the
+-- orchestration, print one document (JSON) or a summary (text). An unknown
+-- node or community, or an ambiguous node, exits 1 with the reason on stderr
+-- and nothing on stdout.
+runExplorerQuery
+  :: CommonQueryOpts -> ExplorerFilter -> Int
+  -> (ExplorerContext -> ExplorerOpts -> Either ExplorerError a)
+  -> (a -> T.Text) -> (Int -> a -> T.Text) -> IO ()
+runExplorerQuery opts ef depth run renderJson renderText = do
+  loadResult <- loadGraphOpt (cqoStrictGraph opts) (cqoGraphPath opts)
+  case loadResult of
+    Left err -> do
+      hPutStrLn stderr $ "Error: " ++ T.unpack err
+      exitWith (ExitFailure 1)
+    Right loaded -> do
+      let ctx = explorerContext loaded
+      warnMixedOnly ef ctx
+      let eo = explorerOptsFromCli opts ef depth
+      case run ctx eo of
+        Left err -> do
+          hPutStrLn stderr $ "Error: " ++ T.unpack (explorerErrorText err)
+          case err of
+            NodeAmbiguous cands | not (cqoJson opts) -> hPutStr stderr (T.unpack (renderAmbiguousText cands))
+            _ -> pure ()
+          exitWith (ExitFailure 1)
+        Right r -> putStrLn $ T.unpack $
+          if cqoJson opts then renderJson r else renderText (cqoBudget opts) r
 
 -- | @graphos callers@ / @graphos callees@ (function-call-graph): resolve the
 -- argument like every node-argument command, then follow `calls` edges. A

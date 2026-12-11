@@ -90,6 +90,49 @@ node id or identifier). Flags: `--graph FILE`, `--budget N`, `--json`,
 name. Flags: `--depth N`, `--graph FILE`, `--budget N`, `--json`,
 `--label-width N`, `--edges MODE`.
 
+### `around`
+
+`graphos around NODE` — a node's structural neighbourhood in one document: the
+node, its in-edges and out-edges with the node at the far end of each, its
+community (id, label, composition, size) and the community's bridges
+(articulation points of the subgraph induced by its members). NODE resolves like
+`neighbors`; an unknown or ambiguous node exits non-zero with the reason on
+stderr. `--depth N` (1-10, default 1) follows edges N hops backwards for the
+in-edges and forwards for the out-edges; each edge carries its `distance`.
+`--max-nodes N` caps each list (default 500; `truncated` says when a list was
+cut), `--edges semantic` (the default) drops noise `contains` edges and does not
+traverse them. Also `--graph FILE`, `--budget N`, `--json`, `--label-width N`
+and the explorer filters below, which keep only the edges whose far node
+matches. With `--json` the document has `node`, `in_edges`, `out_edges`,
+`community` (`null` when the node has none; its `composition` is `null` on a
+graph without compositions), `bridges`, `bridges_skipped`, `depth`, `truncated`.
+The same document is served at `GET /api/around?node=NODE&depth=N` by
+`graphos serve`.
+
+### `cluster`
+
+`graphos cluster ID` — one community in detail: label, composition, members
+grouped by kind (kind-less members under `unknown`), bridges, and the
+`references` edges between a code member and a doc-like member
+(`cross_type_edges`). An unknown community exits non-zero. `--max-nodes N`
+caps each list (default 500; `omitted` counts what was cut). At most 200 000
+members and adjacency entries are examined per call (`omitted.unscanned_members`,
+`omitted.edge_scan_truncated`). The explorer filters narrow the members, and
+the cross-type edges and bridges are taken over the kept members only;
+`--mixed-only` is accepted and ignored. Served at
+`GET /api/cluster?id=ID`.
+
+### Explorer filters
+
+`query`, `symbols`, `neighbors`, `around` and `cluster` accept post-filters that
+narrow the returned nodes without changing the search: `--filetype
+code|doc|paper|image|video|audio|office`, `--kind KIND` (exact node kind),
+`--mixed-only` (drop nodes whose community has `mixed_ratio` 0; ignored with a
+warning on a graph without compositions), `--code-only` (`--filetype code`) and
+`--doc-only` (`--filetype doc`). Edges touching a dropped node are dropped too.
+`path` and `explain` accept the flags and ignore them. Contradictory flags
+(`--code-only --filetype paper`) exit 2.
+
 ### `callers`
 
 `graphos callers NODE` — list the nodes that call NODE, following `calls` edges

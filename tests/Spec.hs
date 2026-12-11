@@ -57,6 +57,7 @@ import qualified Graphos.UseCase.QuerySpec
 import qualified Graphos.UseCase.ClusterSpec
 import qualified Graphos.UseCase.ClusterEvalSpec
 import qualified Graphos.UseCase.Query.RefineSpec
+import qualified Graphos.UseCase.Query.ExplorerSpec
 import qualified Graphos.UseCase.Query.RenderSpec
 import qualified Graphos.UseCase.SelectContextSpec
 import qualified Graphos.UseCase.SelectContextNoiseSpec
@@ -196,6 +197,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.ClusterSpec.spec
   Graphos.UseCase.ClusterEvalSpec.spec
   Graphos.UseCase.Query.RefineSpec.spec
+  Graphos.UseCase.Query.ExplorerSpec.spec
   Graphos.UseCase.Query.RenderSpec.spec
   Graphos.UseCase.SelectContextSpec.spec
   Graphos.UseCase.SelectContextNoiseSpec.spec

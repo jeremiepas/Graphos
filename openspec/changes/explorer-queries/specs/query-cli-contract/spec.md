@@ -2,7 +2,7 @@
 
 Delta — new filter flags and subcommands join the uniform contract.
 
-## MODIFIED Requirements
+## ADDED Requirements
 
 ### Requirement: Explorer filter flags uniformly accepted
 
