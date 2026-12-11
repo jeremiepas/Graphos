@@ -223,8 +223,61 @@ change-impact obligations and per-node discharge status.
 
 ### `view`
 
-`graphos view changes|artifacts|diff|dashboard` — OpenSpec change status
-dashboard, artifact view, spec diff, and aggregate dashboard.
+`graphos view changes|artifacts|diff|dashboard` — read-only views of an
+OpenSpec workspace (`openspec/changes/` and `openspec/specs/`), read from disk
+on every call. Every subcommand takes `--root ROOT` (default
+`openspec/changes`); a missing root or change exits 1.
+
+- `graphos view changes [--status S]... [--archived] [--json]` — one row per
+  change: name, status (`in-progress`, `complete`, `archived`, `no-tasks`),
+  completed/total tasks and `lastModified`, most recent first (ties by name).
+  `--status` is repeatable; `--archived` (or `--status archived`) adds the
+  changes under `archive/`. `--json` prints the `changes` array of
+  `openspec list --json`.
+- `graphos view artifacts CHANGE [--depth summary|full|sections]` — the
+  proposal, specs, design and tasks of one change, each `done`, `pending` or
+  `not-applicable`. `CHANGE` is a directory or a name looked up under `ROOT`,
+  then `ROOT/archive/` (with or without its `YYYY-MM-DD-` prefix). `summary`
+  prints status and title, `full` (default) the whole files, `sections` the
+  content grouped by `##` section.
+- `graphos view diff DELTA MAIN` or `graphos view diff --change CHANGE
+  [--specs-root openspec/specs]` — added, modified (line diff) and removed
+  requirements with their ids (`R3`: position in the main spec), then a
+  `Validation` section listing structural mismatches. `--strict` exits 1 when
+  there is one.
+- `graphos view dashboard [--stale-days N]` — counts by status, delta specs,
+  tasks and artifact completeness, a per-change table (tasks, artifacts,
+  `lastModified`) and the risks (default staleness: 30 days).
+
+#### OpenSpec conventions read by `view`
+
+These conventions let `view` report a change's state without a separate
+state file; follow them when writing a change.
+
+- **Tasks.** Progress is the count of `- [x]` (or `- [X]`) over all `- [ ]` /
+  `- [x]` checkboxes in `tasks.md`; nothing else counts. No checkbox means
+  `no-tasks`, all checked means `complete`. Archiving (moving the change
+  under `archive/`, `openspec archive`) is the only way to reach `archived`.
+- **Capability linking.** List each capability under a heading containing
+  `Capabilities` in `proposal.md` (sub-headings such as `### New
+  Capabilities` included), as the first backticked name of a list item
+  (``- `cap-name`: ...``) or a table row (``| 1 | `cap-name` | ... |``).
+  Each named capability expects `specs/<cap-name>/spec.md`; until it exists
+  the spec is `pending`.
+- **Artifact status.** A non-blank file is `done`. `proposal.md` and
+  `tasks.md` are required; `design.md` is optional (`not-applicable` when
+  absent).
+- **Delta specs.** Put requirements under `## ADDED Requirements`,
+  `## MODIFIED Requirements`, `## REMOVED Requirements` or
+  `## RENAMED Requirements` (`- FROM: ...` / `- TO: ...` pairs), each as
+  `### Requirement: <name>` with at least one `#### Scenario:` (REMOVED
+  excepted). A MODIFIED requirement repeats the whole requirement under the
+  main spec's name. A delta without these sections is diffed as a full
+  replacement and every main requirement it lacks is reported as dropped.
+- **Risks.** The dashboard flags a change that has tasks but no proposal,
+  design or spec; artifacts but no task; a pending artifact; no file
+  modified for `--stale-days` days; or under 10% of its tasks done while in
+  progress.
 
 ### `clustereval`
 

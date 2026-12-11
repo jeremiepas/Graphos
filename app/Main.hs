@@ -14,6 +14,7 @@ import qualified Data.ByteString.Lazy as BL
 import System.IO (stdout, BufferMode(..), hSetBuffering, hPutStr, hPutStrLn, hFlush)
 import qualified Data.Text.IO as TIO
 import System.IO (stderr)
+import Data.Time (getCurrentTime)
 import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import System.Process (createProcess, proc, waitForProcess)
 import qualified System.Process as Process
@@ -35,10 +36,12 @@ import Graphos.Domain.Community.Partition (mjScore)
 import Graphos.UseCase.Cluster (joinCommunitiesToNodes)
 import Graphos.Domain.Community.Bunch (BunchConfig(..), defaultBunchConfig)
 import Graphos.Infrastructure.FileSystem.AtomicWrite (writeFileAtomic)
-import OpenSpecView.ChangeList (readAllChangeInfos, ChangeInfo(..))
-import OpenSpecView.ArtifactView (displayChangeArtifacts)
-import OpenSpecView.SpecDiff (diffPaths, renderSpecDiff)
-import OpenSpecView.StateDashboard (showDashboard)
+import Graphos.UseCase.OpenSpecView.Changes
+  (ChangeStatus(..), listChanges, filterByStatus, renderChangeRows, changeRowsJSON)
+import Graphos.UseCase.OpenSpecView.Artifacts (readArtifactView, renderArtifactView, resolveChangeDir)
+import Graphos.UseCase.OpenSpecView.SpecDiff
+  (SpecDiffReport(..), diffSpecFiles, diffChangeSpecs, renderSpecDiffReports)
+import Graphos.UseCase.OpenSpecView.Dashboard (readDashboard, renderDashboard)
 import Graphos.UseCase.IntentCheck (runIntentCheck, renderIntentReport, reportVerdict, violatedSpecs, runProbes, irRows, ProbeSummary(..))
 import Graphos.UseCase.Impact (runImpact, renderImpactReport, reportAdmissible, runImpactGate)
 import Graphos.Domain.Impact (Discharge(..), stableSignature)
@@ -1181,22 +1184,40 @@ main = do
             then BL.putStr (encode (sweepJSON r)) >> putStrLn ""
             else TIO.putStr (sweepMarkdown r)
     ViewCmd sub -> do
+      let viewFail msg = hPutStrLn stderr ("view: " ++ msg) >> exitWith (ExitFailure 1)
       case sub of
-        ViewChanges root -> do
-          infos <- readAllChangeInfos root
-          putStrLn (renderChangesList infos)
-        ViewArtifacts dir -> displayChangeArtifacts dir
-        ViewDiff delta basePath -> do
-          result <- diffPaths delta basePath
+        ViewChanges root statuses withArchive asJson -> do
+          listed <- listChanges (withArchive || Archived `elem` statuses) root
+          case listed of
+            Left err -> viewFail err
+            Right rows -> do
+              let kept = filterByStatus statuses rows
+              if asJson
+                then BL.putStr (encode (changeRowsJSON kept)) >> putStrLn ""
+                else putStr (renderChangeRows kept)
+        ViewArtifacts root change depth -> do
+          resolved <- resolveChangeDir root change
+          case resolved of
+            Left err -> viewFail err
+            Right dir -> readArtifactView dir >>= putStr . renderArtifactView depth
+        ViewDiff target strict -> do
+          result <- case target of
+            DiffFiles delta mainPath -> fmap (: []) <$> diffSpecFiles delta mainPath
+            DiffChange root change specsRoot -> do
+              resolved <- resolveChangeDir root change
+              case resolved of
+                Left err -> pure (Left err)
+                Right dir -> diffChangeSpecs specsRoot dir
           case result of
-            Left err -> do
-              hPutStrLn stderr ("diff: " ++ err)
-              exitWith (ExitFailure 1)
-            Right changes -> putStrLn (renderSpecDiff specName changes)
-              where specName = reverse (takeWhile (/= '/') (reverse delta))
-        ViewDashboard root -> do
-          out <- showDashboard root
-          putStrLn out
+            Left err -> viewFail err
+            Right reports -> do
+              putStr (renderSpecDiffReports reports)
+              when (strict && any (not . null . sdIssues) reports) $
+                exitWith (ExitFailure 1)
+        ViewDashboard root staleDays -> do
+          now <- getCurrentTime
+          dash <- readDashboard now staleDays root
+          either viewFail (putStr . renderDashboard) dash
 
   where
     opts = info (commandOpts <**> helper)
@@ -1320,28 +1341,6 @@ toLabeledGraph gr = LG.LabeledGraph
   , LG.gAdjFwd  = gAdjFwd gr
   , LG.gAdjBack = gAdjBack gr
   }
-
-
--- ───────────────────────────────────────────────
--- openspec view changes — compact change listing
--- ───────────────────────────────────────────────
-
-renderChangesList :: [ChangeInfo] -> String
-renderChangesList infos =
-  unlines $
-    [ "OpenSpec Changes"
-    , "----------------"
-    , ""
-    ]
-    ++ map renderRow infos
-    ++ [""]
-  where
-    rpad :: Int -> String -> String
-    rpad n s = let l = length s in if l >= n then s else replicate (n - l) ' ' ++ s
-    renderRow ci =
-      changeName ci ++ "  "
-      ++ rpad 12 (changeStatus ci) ++ "  "
-      ++ rpad 6 (show (changeCompleted ci) ++ "/" ++ show (changeTotal ci))
 
 
 -- ───────────────────────────────────────────────

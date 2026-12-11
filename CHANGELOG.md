@@ -3,6 +3,27 @@
 ## Unreleased
 
 ### Added
+- **`graphos view` covers the whole OpenSpec workspace state.** `view changes`
+  now prints `lastModified`, filters with a repeatable `--status`
+  (`in-progress`, `complete`, `archived`, `no-tasks`), lists archived changes
+  with `--archived`, and prints the `openspec list --json` shape with `--json`
+  (its `changes` array equals `openspec list --json`'s on this repository).
+  `view artifacts` takes a change name as well as a directory, marks each
+  artifact `done`, `pending` or `not-applicable` (a spec is expected for every
+  capability the proposal names) and prints at `--depth summary|full|sections`.
+  `view diff` reads delta specs as OpenSpec applies them (ADDED / MODIFIED /
+  REMOVED / RENAMED; unmentioned requirements are unchanged, where it used to
+  report every one of them as removed), shows requirement ids and a line diff
+  for modified requirements, diffs a whole change with `--change`, and ends
+  with a validation section (`--strict` exits 1 on a mismatch). `view
+  dashboard` adds the archived count, spec count, artifact completeness,
+  `lastModified` per change and risks for tasks without artifacts, artifacts
+  without tasks, pending artifacts and stale changes (`--stale-days`, default
+  30). The logic lives in `Graphos.UseCase.OpenSpecView.*` on top of the
+  `openspec-view` package's task reader; `lastModified` is computed here
+  because that package pads milliseconds on the wrong side (32 ms printed as
+  `.320`). Conventions are documented in `docs/reference/cli.md` (openspec
+  change `openspec-view`).
 - **`graphos callers <node>` and `graphos callees <node>`.** Both resolve the
   node like `neighbors` and follow `calls` edges in one direction, up to
   `--depth` hops (default 1); each row carries the distance, the node's kind,
