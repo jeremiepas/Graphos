@@ -79,6 +79,12 @@ import qualified Graphos.Domain.Graph.ConflictSpec
 import qualified Graphos.Domain.Graph.MergeIdempotencySpec
 import qualified Graphos.Domain.Graph.UQICohesionSpec
 import qualified Graphos.Domain.Graph.UQIFreshRedetectionSpec
+import qualified Graphos.Domain.Community.UQICommunitySpec
+import qualified Graphos.Domain.Graph.MutationSpec
+import qualified Graphos.Domain.Graph.UQIOrderSpec
+import qualified Graphos.Domain.Graph.UQIProjectionSpec
+import qualified Graphos.Domain.Graph.UQISupportSpec
+import qualified Graphos.UseCase.LabelSpec
 import qualified Graphos.Domain.Graph.BoundedDeltaCommunitySpec
 import qualified Graphos.Domain.Query.Cypher.MappingSpec
 import qualified Graphos.Domain.Query.Cypher.ParserSpec
@@ -204,6 +210,12 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.Graph.MergeIdempotencySpec.spec
   Graphos.Domain.Graph.UQICohesionSpec.spec
   Graphos.Domain.Graph.UQIFreshRedetectionSpec.spec
+  Graphos.Domain.Community.UQICommunitySpec.spec
+  Graphos.Domain.Graph.MutationSpec.spec
+  Graphos.Domain.Graph.UQIOrderSpec.spec
+  Graphos.Domain.Graph.UQIProjectionSpec.spec
+  Graphos.Domain.Graph.UQISupportSpec.spec
+  Graphos.UseCase.LabelSpec.spec
   Graphos.Domain.Graph.BoundedDeltaCommunitySpec.spec
   Graphos.Domain.Query.Cypher.MappingSpec.spec
   Graphos.Domain.Query.Cypher.ParserSpec.spec
