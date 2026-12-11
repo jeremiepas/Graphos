@@ -3,6 +3,19 @@
 ## Unreleased
 
 ### Added
+- **Haskell `calls` edges.** The Haskell extractor reads each top-level
+  function's body through its line range (type signature, comments, string
+  and character literals left out) and emits a `calls` edge (confidence 0.8)
+  to each function of the same file it names. A name declared in another file
+  becomes an edge when the caller's imports bring it in from exactly one
+  module of the corpus that declares it: qualified uses (`S.get`) are looked
+  up only in the module imported as `S`, import and `hiding` lists are
+  honoured, and an ambiguous or external name gives no edge. `graphos
+  callers` / `callees` now work on Haskell graphs. On this repository the
+  graph goes from 0 to 5,810 Haskell `calls` edges (3,159 same file, 2,651
+  cross file) with the same 25,378 nodes; 49 of a 50-edge sample are right.
+  Cached Haskell extractions are rebuilt (`haskellDecls=3` in the
+  fingerprint) (openspec change `haskell-call-edges`, #297).
 - **`graphos callers <node>` and `graphos callees <node>`.** Both resolve the
   node like `neighbors` and follow `calls` edges in one direction, up to
   `--depth` hops (default 1); each row carries the distance, the node's kind,

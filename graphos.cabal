@@ -460,6 +460,7 @@ test-suite graphos-test
      Graphos.UseCase.InferDocumentSpec
      Graphos.UseCase.DocLinkParitySpec
      Graphos.UseCase.Extract.HaskellSpec
+    Graphos.UseCase.Extract.HaskellCallsSpec
      Graphos.UseCase.SourceSpec
      Graphos.Infrastructure.FileSystem.SourceReaderSpec
     Graphos.UseCase.Extract.ImageSpec

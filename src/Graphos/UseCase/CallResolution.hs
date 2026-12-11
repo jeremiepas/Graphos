@@ -18,14 +18,21 @@
 --     module is removed only when every pending call recorded on it
 --     resolves, so a call that cannot be resolved still reaches the module.
 --
+-- A record that names candidate modules ('pcCandidates', haskell-call-edges
+-- D3/D4) has no edge yet: the edge to the definition is added only when
+-- exactly one candidate module's file declares the name, once; otherwise
+-- the record is dropped and no edge is emitted.
+--
 -- Resolution is by name only, never by type. The records are consumed: the
 -- result carries no pending call, so nothing of them reaches @graph.json@.
 module Graphos.UseCase.CallResolution
   ( CallResolutionStats(..)
   , resolvePendingCalls
   , definitionKinds
+  , inferredCallConfidence
   ) where
 
+import Data.List (partition)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -40,6 +47,8 @@ import Graphos.Domain.Types
 data CallResolutionStats = CallResolutionStats
   { crsResolved :: !Int  -- ^ pending calls retargeted to a definition
   , crsKept     :: !Int  -- ^ pending calls left on the extractor's target
+  , crsInferred :: !Int  -- ^ candidate-module records that gave an edge
+  , crsDropped  :: !Int  -- ^ candidate-module records with no single definition
   } deriving (Eq, Show)
 
 -- | Node kinds a call can end on. A name also declared as, say, a parameter
@@ -52,7 +61,7 @@ definitionKinds =
 -- | Retarget the @calls@ edges of the pending calls (see module header).
 resolvePendingCalls :: Extraction -> (Extraction, CallResolutionStats)
 resolvePendingCalls ext
-  | null (extractionPendingCalls ext) = (ext, CallResolutionStats 0 0)
+  | null (extractionPendingCalls ext) = (ext, CallResolutionStats 0 0 0 0)
   | otherwise =
       let nodes = extractionNodes ext
           edges = extractionEdges ext
@@ -62,7 +71,8 @@ resolvePendingCalls ext
             | n <- Map.elems nodes
             , Just k <- [nodeKind n], toText k `elem` definitionKinds
             , nodeLineStart n /= Nothing ]
-          pending = Set.toList (Set.fromList (extractionPendingCalls ext))
+          (inferred, pending) = partition (not . null . pcCandidates)
+            (Set.toList (Set.fromList (extractionPendingCalls ext)))
           resolveOne pc = do
             e <- Map.lookup (callEdgeId (pcCaller pc) (pcImportTarget pc)) edges
             m <- Map.lookup (edgeTarget e) nodes
@@ -83,8 +93,29 @@ resolvePendingCalls ext
           replaced = Map.filter (all (\(_, r) -> r /= Nothing)) byEdge
           edges' = Map.union newEdges (Map.withoutKeys edges (Map.keysSet replaced))
           resolvedN = length [ () | (_, Just _) <- concat (Map.elems byEdge) ]
-      in ( ext { extractionEdges = edges', extractionPendingCalls = [] }
-         , CallResolutionStats resolvedN (length pending - resolvedN) )
+          -- Candidate-module records: the declaring candidates must be
+          -- exactly one, declaring the name once.
+          inferOne pc =
+            case [ ds | m <- pcCandidates pc
+                      , Just mn <- [Map.lookup m nodes]
+                      , let ds = Map.findWithDefault [] (fileOf mn, pcCallee pc) defIndex
+                      , not (null ds) ] of
+              [[d]] | d /= pcCaller pc -> Just d
+              _                        -> Nothing
+          inferredHits = [ (pcCaller pc, d) | pc <- inferred, Just d <- [inferOne pc] ]
+          inferredEdges = Map.fromList
+            [ (edgeId e, e)
+            | (caller, d) <- inferredHits
+            , let e = callEdge caller d (Confidence inferredCallConfidence) inferredCallConfidence ]
+          inferredN = length inferredHits
+      in ( ext { extractionEdges = Map.union edges' inferredEdges, extractionPendingCalls = [] }
+         , CallResolutionStats resolvedN (length pending - resolvedN)
+                               inferredN (length inferred - inferredN) )
+
+-- | Confidence of an edge resolved from a candidate-module record: the
+-- name-matched Haskell calls (haskell-call-edges D5).
+inferredCallConfidence :: Double
+inferredCallConfidence = 0.8
 
 -- | The id the converter gives a @calls@ edge (@mkCallEdge@).
 callEdgeId :: NodeId -> NodeId -> EdgeId
