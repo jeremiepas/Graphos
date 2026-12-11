@@ -15,6 +15,7 @@ import Data.Map.Strict (Map)
 import Data.Text (Text)
 import Graphos.Domain.Types (Analysis, CommunityAggregate, CommunityId, PipelineConfig, Detection, ExtractionError, NodeId, CommunityMap, CohesionMap, Node, Edge, GodNode, IncrementalWriter)
 import Graphos.Domain.Graph (Graph)
+import Graphos.Domain.Community.Composition (CompositionMap)
 
 -- | A checkpoint snapshot loaded from disk for a resumed / cluster-only run.
 -- Carries the reconstructed graph plus minimal provenance (the input path the
@@ -63,7 +64,7 @@ data ExportPort = ExportPort
   , epWriteGodNodes           :: IncrementalWriter -> [GodNode] -> IO ()
   , epWriteAnalysisTail       :: IncrementalWriter -> Maybe (Map CommunityId Text) -> IO ()
   , epWriteCommunityAggregates :: IncrementalWriter -> [CommunityAggregate] -> IO ()
-  , epWriteCompositions       :: IncrementalWriter -> Maybe Value -> IO ()
+  , epWriteCompositions       :: IncrementalWriter -> Maybe CompositionMap -> IO ()
   , epWriteEmbeddingsPath     :: IncrementalWriter -> Maybe Text -> IO ()
   , epFlushWriter             :: IncrementalWriter -> IO ()
   , epCloseWriter             :: IncrementalWriter -> IO ()

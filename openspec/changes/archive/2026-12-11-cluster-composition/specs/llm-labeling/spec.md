@@ -2,7 +2,7 @@
 
 Delta — composition-aware labeling prompt.
 
-## MODIFIED Requirements
+## ADDED Requirements
 
 ### Requirement: Composition-aware labeling prompt
 
@@ -12,6 +12,10 @@ preamble SHALL frame the task as mixed code-and-knowledge analysis and SHALL ins
 to name the concept that unifies the community rather than the most frequent word. When
 compositions are absent (legacy graph without `compositions`), `labelPrompt` SHALL fall back
 to today's flat list format (no tags, no split, no composition line) — graceful degradation.
+Doc-like nodes (`DocFile`, `PaperFile`, `OfficeFile`) are tagged `(doc)`; media nodes
+(`ImageFile`, `VideoFile`, `AudioFile`), which are neither code nor doc, SHALL be listed on a
+separate `"Top other nodes:"` line tagged `(other)`, omitted when empty. A community with no
+entry in a non-empty composition map SHALL be rendered in the flat format.
 
 #### Scenario: Mixed cluster prompt
 - **WHEN** `labelPrompt` is called for a community with 12 `CodeFile` + 4 `DocFile` members

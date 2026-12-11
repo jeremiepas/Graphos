@@ -183,7 +183,7 @@ spec = do
         writeCohesion iw fixtureCohesion
         writeGodNodes iw fixtureGodNodes
         writeCommunityAggregates iw [aggFixture]
-        writeCompositions iw (Just (Object KM.empty))
+        writeCompositions iw (Just Map.empty)
         writeEmbeddingsPath iw (Just "embeddings.json")
         writeAnalysisTail iw (Just fixtureLabels)
         closeWriter iw

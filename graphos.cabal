@@ -99,6 +99,7 @@ library
                      Graphos.Domain.Query.Cypher.Parser
                      Graphos.Domain.Query.Cypher.Eval
                     Graphos.Domain.Community
+                    Graphos.Domain.Community.Composition
                     Graphos.Domain.Community.MQ
                     Graphos.Domain.Community.Bunch
                     Graphos.Domain.Community.Partition

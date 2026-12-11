@@ -31,11 +31,11 @@ import System.FilePath ((</>))
 import Graphos.Domain.Types hiding (PushMode(..))
 import Graphos.Domain.Types.Pipeline (Neo4jStreamingConfig(..), Neo4jPushMode(..))
 import Graphos.Domain.Config (SemanticEdgesConfig(..))
-import Graphos.Domain.Graph (buildGraph, gNodes, gEdges, Graph, gDirected, gEmbeddings, gEmbeddingsPath, gAdjFwd, gAdjBack, subgraph)
+import Graphos.Domain.Graph (buildGraph, gNodes, gEdges, Graph, gDirected, gCompositions, gEmbeddings, gEmbeddingsPath, gAdjFwd, gAdjBack, subgraph)
 import Graphos.Domain.Graph.Core (mergeExtractions)
 import Graphos.Infrastructure.Extract.ImportResolution (loadPathsConfigs, ResolutionStats(..))
 import Graphos.UseCase.CallResolution (CallResolutionStats(..))
-import Graphos.Domain.Community (Resolution(..), MergeStrategy(..), buildReverseIndex, scoreAllCohesion)
+import Graphos.Domain.Community (Resolution(..), MergeStrategy(..), buildReverseIndex, scoreAllCohesion, computeCompositions)
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
 import Graphos.UseCase.Port.ObservabilityPort (ObservabilityPort(..))
@@ -150,7 +150,7 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
          Nothing -> "graphos_dev")
     lpLogInfo lp $ T.pack $ "  [neo4j-stream] Edge repair: " ++ show stmts ++ " statements in " ++ show batches ++ " batches"
 
-  (enrichedGraph, finalCommMap) <-
+  (enrichedGraph0, finalCommMap) <-
     if cfgNoCluster configWithStreaming
       then pure (graph, Map.empty)
       else do
@@ -177,6 +177,8 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
           _ <- evaluate (Map.size (gNodes enriched) + Map.size boundedCommMap)
           pure (enriched, boundedCommMap)
 
+  -- Per-community composition (cluster-composition), persisted with graph.json.
+  let enrichedGraph = withCompositions enrichedGraph0 finalCommMap
   createDirectoryIfMissing True (cfgOutputDir configWithStreaming)
   -- Cohesion on the enriched graph, computed once and read by the report
   -- (bounded-report-export; previously the report recomputed per community).
@@ -308,7 +310,7 @@ runSingleFilePipeline appEnv config filePath = catch (do
       lpLogInfo lp $ T.pack $ "  Graph: " ++ show (Map.size (gNodes graph)) ++ " nodes, "
                                 ++ show (Map.size (gEdges graph)) ++ " edges"
 
-      (enrichedGraph, finalCommMap) <-
+      (enrichedGraph0, finalCommMap) <-
         if cfgNoCluster config
           then pure (graph, Map.empty)
           else do
@@ -343,6 +345,10 @@ runSingleFilePipeline appEnv config filePath = catch (do
       let mergedIndex = mergeIndices existingIndex (firIndex fir)
       saveIndex indexPath mergedIndex
       lpLogInfo lp $ T.pack $ "  Index: " ++ show (Map.size (iiNodes mergedIndex)) ++ " entries → " ++ indexPath
+
+      -- Per-community composition (cluster-composition): feeds the
+      -- composition-aware labeling prompt and the exported graph.json.
+      let enrichedGraph = withCompositions enrichedGraph0 finalCommMap
 
       llmLabels <- if cfgLabel config
         then do
@@ -379,6 +385,13 @@ runSingleFilePipeline appEnv config filePath = catch (do
         , sfrEmbeddingCount = embWithVectors
         }
   ) (pipelineErrorHandler "Single-file pipeline error")
+-- | Attach per-community compositions to a clustered graph; an unclustered
+-- graph (empty community map) keeps 'Nothing'.
+withCompositions :: Graph -> CommunityMap -> Graph
+withCompositions g commMap
+  | Map.null commMap = g
+  | otherwise        = g { gCompositions = Just (computeCompositions g commMap) }
+
 -- ---------------------------------------------------------------------------
 -- Incremental community reconciliation (bounded delta)
 -- ---------------------------------------------------------------------------

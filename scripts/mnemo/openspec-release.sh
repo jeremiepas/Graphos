@@ -115,6 +115,13 @@ worktree() {
     fi
   fi
 
+  # cabal.project.local is ignored by git, so a fresh worktree lacks it, and
+  # without its `tests: True` the solver drops the test suites: `check` then
+  # fails on Cabal-7043 whatever the change does. Carry the checkout's copy.
+  if [[ -f "${ROOT}/cabal.project.local" && ! -e "${tree}/cabal.project.local" ]]; then
+    cp "${ROOT}/cabal.project.local" "${tree}/cabal.project.local"
+  fi
+
   # The first run bootstraps what origin/main does not hold yet: the OpenSpec
   # workspace, the agent skills, the mnemo workflow and its script. Later runs
   # find them on main.
