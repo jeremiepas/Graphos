@@ -7,6 +7,10 @@ module Graphos.Domain.Extraction
     -- * External command extraction outcomes
   , CommandOutcome(..)
 
+    -- * Corpus context of the per-file import resolvers
+  , ImportContext(..)
+  , emptyImportContext
+
     -- * Validation
   , validateExtraction
 
@@ -44,6 +48,25 @@ data CommandOutcome
   | CommandSkipped Text
   | CommandFailed ExtractionError
   deriving (Eq, Show)
+
+-- | What a per-file import resolver needs to know about the whole corpus,
+-- computed once per build before the files are extracted
+-- (python-import-resolution D2).
+--
+-- 'icPythonRoots' are the Python source roots, in the path form of the
+-- extracted files. When 'icPythonRootsConfigured' is set they come from a
+-- @resolve: { ".py": { kind: package, roots } }@ entry and are tried in the
+-- order written; otherwise they were discovered from the corpus and each
+-- importing file tries them nearest first.
+data ImportContext = ImportContext
+  { icPythonRoots           :: ![FilePath]
+  , icPythonRootsConfigured :: !Bool
+  } deriving (Eq, Show)
+
+-- | No corpus knowledge: the Python resolver then discovers the roots of the
+-- importing file alone.
+emptyImportContext :: ImportContext
+emptyImportContext = ImportContext [] False
 
 validateExtraction :: Extraction -> Either [Text] Extraction
 validateExtraction ext =

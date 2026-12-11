@@ -1,5 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
--- | @imports@ edges for Go, Rust, Ruby, Java and Kotlin (tree-sitter mode).
+-- | @imports@ edges for Go, Rust, Ruby, Java, Kotlin and Python (tree-sitter
+-- mode).
 --
 -- TypeScript import edges are derived purely from the specifier text
 -- ('Graphos.Infrastructure.Extract.TreeSitter.Resolver'). The languages here
@@ -15,12 +16,18 @@
 --      @import_spec@s, Rust @use_declaration@s (anywhere, including function
 --      bodies and inline modules), Ruby @require@ / @require_relative@ calls
 --      with a literal string argument, Java/Kotlin @import_declaration@s
---      (plain, @static@ and wildcard).
+--      (plain, @static@ and wildcard), Python @import@ and @from … import@
+--      statements (anywhere, including function bodies and
+--      @if TYPE_CHECKING:@ blocks).
 --   2. 'resolveImportSites' (IO) maps each site to its imported units and
 --      'importEdgesFor' turns them into edges of the TypeScript shape:
 --      @<file module node> -imports-> <placeholder>@, where the placeholder's
 --      @source_file@ is the imported repo file (internal) or
 --      @external:<spec>@ (external).
+--
+-- Python resolves against source roots discovered once per build
+-- ('discoverPythonRoots', python-import-resolution D2) and handed to the
+-- per-file step in an 'ImportContext'; see 'resolvePythonSites'.
 --
 -- Go imports a /package/ (a directory). An internal package import becomes
 -- one edge per non-test @.go@ file of the package directory, each with
@@ -36,6 +43,10 @@ module Graphos.Infrastructure.Extract.TreeSitter.Imports
   , ImportTarget(..)
   , ResolvedImport(..)
   , resolveImportSites
+  , resolvePythonSites
+  , discoverPythonRoots
+  , pythonRootsFor
+  , pythonImportCounts
     -- * Edges (pure)
   , importEdgesFor
   , withImportEdges
@@ -48,34 +59,38 @@ module Graphos.Infrastructure.Extract.TreeSitter.Imports
   ) where
 
 import Control.Exception (SomeException, try)
-import Control.Monad (filterM)
-import Data.Aeson (Value, object, (.=))
+import Control.Monad (filterM, guard)
+import Data.Aeson (Value(..), object, (.=))
+import qualified Data.Aeson.KeyMap as KM
 import Data.Char (isAlphaNum, isSpace, isAlpha)
-import Data.List (isSuffixOf, nub, sort)
+import Data.List (isPrefixOf, isSuffixOf, nub, partition, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes, fromMaybe, listToMaybe, mapMaybe)
+import Data.Ord (Down(..))
+import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
-import Data.Text.Short (fromText)
+import Data.Text.Short (fromText, toText)
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
-import System.FilePath (takeBaseName, takeDirectory, takeExtension, takeFileName, (</>), (<.>))
+import System.FilePath (dropTrailingPathSeparator, splitDirectories, takeBaseName, takeDirectory, takeExtension, takeFileName, (</>), (<.>))
 
 import Graphos.Domain.Types
   ( Node(..), Edge(..), Extraction(..), NodeId, FileType(..), Relation(..)
-  , Confidence(..), EdgeId(..), bitNodeKind
+  , Confidence(..), EdgeId(..), bitNodeKind, bitNodeExtra, setFieldPresent
   )
+import Graphos.Domain.Extraction (ImportContext(..))
 import Graphos.Domain.Config (Granularity(..))
-import Graphos.Infrastructure.Extract.TreeSitter.Core (TSNodeInfo(..))
+import Graphos.Infrastructure.Extract.TreeSitter.Core (TSNodeInfo(..), childByField)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId, tsNodesToExtraction)
-import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile, defaultTruncationBudget)
+import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile, defaultTruncationBudget, truncateText)
 import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveDots)
 
 -- ───────────────────────────────────────────────
 -- Import sites
 -- ───────────────────────────────────────────────
 
-data ImportLang = LangGo | LangRust | LangRuby | LangJava | LangKotlin
+data ImportLang = LangGo | LangRust | LangRuby | LangJava | LangKotlin | LangPython
   deriving (Eq, Show)
 
 -- | Languages handled here, by tree-sitter grammar name. Kotlin is parsed by
@@ -88,6 +103,7 @@ importLangForGrammar "rust"   = Just LangRust
 importLangForGrammar "ruby"   = Just LangRuby
 importLangForGrammar "java"   = Just LangJava
 importLangForGrammar "kotlin" = Just LangKotlin
+importLangForGrammar "python" = Just LangPython
 importLangForGrammar _        = Nothing
 
 -- | True for the JVM languages resolved by 'resolveJvm'.
@@ -107,18 +123,29 @@ jvmRootSuffixes l =
           LangKotlin -> ["kotlin", "java"]
           _          -> ["java"]
 
--- | One import statement (Go: one @import_spec@).
+-- | One import statement (Go: one @import_spec@; Python: one module of an
+-- @import@ statement, or one @from … import@ statement).
 data ImportSite = ImportSite
   { siteLang       :: !ImportLang
-  , siteVia        :: !Text          -- ^ @import@, @use@, @require@, @require_relative@
-  , siteSpec       :: !Text          -- ^ Go path / Rust use-tree text / Ruby string, unquoted
+  , siteVia        :: !Text          -- ^ @import@, @use@, @require@, @require_relative@, @from@
+  , siteSpec       :: !Text          -- ^ Go path / Rust use-tree text / Ruby string, unquoted;
+                                     --   Python dotted module (empty for @from . import x@)
   , siteAlias      :: !(Maybe Text)  -- ^ Go import name (@m@, @_@, @.@)
   , siteLine       :: !Int           -- ^ 1-based
   , siteInlineMods :: ![Text]        -- ^ Rust: enclosing inline @mod x { }@, outermost first
+  , siteLevel      :: !Int           -- ^ Python: number of leading dots (0 = absolute)
+  , siteNames      :: ![Text]        -- ^ Python @from m import a, b as c@: @a@, @b@ (aliases dropped)
+  , siteStar       :: !Bool          -- ^ Python @from m import *@
+  , siteDeferred   :: !Bool          -- ^ Python: in a function body or under @if TYPE_CHECKING:@
   } deriving (Eq, Show)
+
+-- | A site with no Python-only field set.
+plainSite :: ImportLang -> Text -> Text -> Maybe Text -> Int -> [Text] -> ImportSite
+plainSite lang via spec alias line mods = ImportSite lang via spec alias line mods 0 [] False False
 
 -- | Read the import sites of one file's AST.
 collectImportSites :: ImportLang -> [TSNodeInfo] -> [ImportSite]
+collectImportSites LangPython = concatMap (pythonSites False)
 collectImportSites lang = concatMap (go [])
   where
     go mods n = case (lang, tsnType n) of
@@ -143,12 +170,12 @@ collectImportSites lang = concatMap (go [])
           alias = listToMaybe [tsnText c | c <- named, tsnType c `elem` ["package_identifier", "blank_identifier", "dot"]]
       in case pathNode of
            Just p | let spec = unquote (tsnText p), validSpec spec ->
-             Just (ImportSite LangGo "import" spec alias (line n) [])
+             Just (plainSite LangGo "import" spec alias (line n) [])
            _ -> Nothing
 
     rustSite mods n =
       case [c | c <- tsnChildren n, tsnIsNamed c, tsnType c `notElem` ["visibility_modifier", "attribute_item"]] of
-        (arg : _) -> Just (ImportSite LangRust "use" (normalizeSpace (tsnText arg)) Nothing (line n) mods)
+        (arg : _) -> Just (plainSite LangRust "use" (normalizeSpace (tsnText arg)) Nothing (line n) mods)
         [] -> Nothing
 
     inlineModName n
@@ -164,7 +191,7 @@ collectImportSites lang = concatMap (go [])
               (s : _) | tsnType s == "string"
                       , not (any ((== "interpolation") . tsnType) (tsnChildren s))
                       , let spec = unquote (tsnText s), validSpec spec ->
-                  Just (ImportSite LangRuby (tsnText fn) spec Nothing (line n) [])
+                  Just (plainSite LangRuby (tsnText fn) spec Nothing (line n) [])
               _ -> Nothing
       _ -> Nothing
 
@@ -182,7 +209,7 @@ collectImportSites lang = concatMap (go [])
           spec = T.strip (T.dropWhileEnd (\c -> c == ';' || isSpace c) rest)
       in if T.null spec || not (validSpec (T.filter (/= '*') spec))
            then Nothing
-           else Just (ImportSite lang (if isStatic then "import static" else "import")
+           else Just (plainSite lang (if isStatic then "import static" else "import")
                                  spec Nothing (line n) [])
 
 -- | Strip one pair of surrounding quotes / backticks.
@@ -204,6 +231,68 @@ normalizeSpace = T.unwords . T.words
 stripRaw :: Text -> Text
 stripRaw t = fromMaybe t (T.stripPrefix "r#" t)
 
+-- Python sites ────────────────────────────────────
+
+-- | The import sites of a Python AST (python-import-resolution, "Python
+-- import sites"): one site per module of an @import a, b.c as d@ statement,
+-- one site per @from … import …@ statement, wherever the statement stands.
+-- @deferred@ is set inside a function body and under @if TYPE_CHECKING:@.
+-- @from __future__ import x@ is its own node type (@future_import_statement@)
+-- and is not an import of a module. A docstring is a @string@ node, so text
+-- that only mentions an import yields nothing.
+pythonSites :: Bool -> TSNodeInfo -> [ImportSite]
+pythonSites deferred n = case tsnType n of
+  "import_statement" ->
+    [ pySite "import" 0 m [] False
+    | c <- tsnChildren n, tsnFieldName c == Just "name", Just m <- [importedName c] ]
+  "import_from_statement" -> maybe [] pure fromSite
+  "function_definition" -> concatMap (pythonSites True) (tsnChildren n)
+  "if_statement"
+    | Just cond <- childByField "condition" n, isTypeChecking cond ->
+        [ s | c <- tsnChildren n
+            , s <- pythonSites (deferred || tsnFieldName c == Just "consequence") c ]
+  _ -> concatMap (pythonSites deferred) (tsnChildren n)
+  where
+    pySite via level m names star =
+      ImportSite LangPython via m Nothing (tsnStartRow n + 1) [] level names star deferred
+
+    fromSite = do
+      modNode <- childByField "module_name" n
+      (level, m) <- case tsnType modNode of
+        "dotted_name" -> (,) 0 <$> dotted modNode
+        "relative_import" ->
+          let lvl = sum [ T.count "." (tsnText c) | c <- tsnChildren modNode, tsnType c == "import_prefix" ]
+          in case [ c | c <- tsnChildren modNode, tsnType c == "dotted_name" ] of
+               (d : _) -> (,) lvl <$> dotted d
+               []      -> Just (lvl, "")
+        _ -> Nothing
+      guard (level > 0 || not (T.null m))
+      let names = [ nm | c <- tsnChildren n, tsnFieldName c == Just "name", Just nm <- [importedName c] ]
+          star = any ((== "wildcard_import") . tsnType) (tsnChildren n)
+      pure (pySite "from" level m names star)
+
+    -- `a.b` or `a.b as c` → `a.b`
+    importedName c = case tsnType c of
+      "dotted_name"    -> dotted c
+      "aliased_import" -> childByField "name" c >>= dotted
+      _                -> Nothing
+
+    dotted c =
+      let t = T.filter (not . isSpace) (tsnText c)
+      in if validDotted t then Just t else Nothing
+
+    isTypeChecking c =
+      let t = T.filter (not . isSpace) (tsnText c)
+      in t == "TYPE_CHECKING" || ".TYPE_CHECKING" `T.isSuffixOf` t
+
+-- | A dotted Python name: identifiers separated by single dots.
+validDotted :: Text -> Bool
+validDotted t = not (T.null t) && all isIdent (T.splitOn "." t)
+  where
+    isIdent w = case T.uncons w of
+      Just (c, _) -> (isAlpha c || c == '_') && T.all (\x -> isAlphaNum x || x == '_') w
+      Nothing     -> False
+
 -- ───────────────────────────────────────────────
 -- Resolution
 -- ───────────────────────────────────────────────
@@ -212,7 +301,7 @@ stripRaw t = fromMaybe t (T.stripPrefix "r#" t)
 data ImportTarget
   = TargetFiles ![FilePath]  -- ^ repo file(s); several for a Go package
   | TargetExternal !Text     -- ^ package / crate / gem / stdlib
-  deriving (Eq, Show)
+  deriving (Eq, Ord, Show)
 
 data ResolvedImport = ResolvedImport
   { riSite   :: !ImportSite
@@ -411,6 +500,201 @@ resolveRuby mRoot file site
     withRb = let p = T.unpack spec in if takeExtension p == ".rb" then p else p <.> "rb"
     internal p = ResolvedImport site spec (TargetFiles [p])
     inRoot d = maybe True (\r -> d == r || under r d) mRoot
+
+-- Python ──────────────────────────────────────────
+
+-- | Files that make a directory a Python project root.
+pythonProjectFiles :: [FilePath]
+pythonProjectFiles = ["pyproject.toml", "setup.py", "setup.cfg"]
+
+isPythonFile :: FilePath -> Bool
+isPythonFile f = takeExtension f `elem` [".py", ".pyw"]
+
+hasProjectFile :: FilePath -> IO Bool
+hasProjectFile d = or <$> mapM (doesFileExist . (d </>)) pythonProjectFiles
+
+-- | Discover the Python source roots of a corpus, once per build
+-- (python-import-resolution D2, "Python source roots"):
+--
+--   1. every directory between @corpusRoot@ and a Python file of @files@
+--      that holds a @pyproject.toml@, a @setup.py@ or a @setup.cfg@, and its
+--      @src@ child when that exists;
+--   2. for every Python file, the parent of the topmost directory of its
+--      unbroken chain of directories holding an @__init__.py@ (read from
+--      @files@), unless that parent is a namespace package of a root of the
+--      first kind: a directory reached from it through identifier-named
+--      directories only, such as @libs/langgraph/langgraph@ under
+--      @libs/langgraph@. Its modules already resolve from that root under
+--      their full dotted name, and as a root of its own it would answer an
+--      absolute @import types@ with @langgraph/types.py@.
+--
+-- The result is in the path form of @files@, sorted and without duplicates.
+discoverPythonRoots :: FilePath -> [FilePath] -> IO [FilePath]
+discoverPythonRoots corpusRoot files = do
+  let pyFiles = filter isPythonFile files
+      bound = dropTrailingPathSeparator corpusRoot
+      within d = d == bound || isUnder bound d
+      dirs = Set.toList (Set.fromList
+               [ d | f <- pyFiles, d <- ancestors (takeDirectory f), within d ])
+      initDirs = Set.fromList [ takeDirectory f | f <- pyFiles, takeFileName f == "__init__.py" ]
+  rootsFrom dirs (`Set.member` initDirs) (map takeDirectory pyFiles)
+
+-- | The roots of one file when no corpus context was given: its ancestors
+-- stand for the corpus, and @__init__.py@ files are looked up on disk.
+fileLocalPythonRoots :: FilePath -> IO [FilePath]
+fileLocalPythonRoots file = do
+  let dirs = ancestors (takeDirectory file)
+  initDirs <- Set.fromList <$> filterM (\d -> doesFileExist (d </> "__init__.py")) dirs
+  rootsFrom dirs (`Set.member` initDirs) [takeDirectory file]
+
+-- | Roots from candidate directories (project files are looked up on disk),
+-- the set of package directories and the directories of the Python files.
+rootsFrom :: [FilePath] -> (FilePath -> Bool) -> [FilePath] -> IO [FilePath]
+rootsFrom dirs isInitDir fileDirs = do
+  projectDirs <- filterM hasProjectFile dirs
+  srcDirs <- filterM doesDirectoryExist [ d </> "src" | d <- projectDirs ]
+  let chainRoots = [ r | d <- Set.toList (Set.fromList fileDirs)
+                       , Just r <- [chainRootOf d]
+                       , not (any (`namespaceOf` r) projectDirs) ]
+  pure (Set.toList (Set.fromList (projectDirs ++ srcDirs ++ chainRoots)))
+  where
+    chainRootOf d
+      | isInitDir d = Just (takeDirectory (climb d))
+      | otherwise   = Nothing
+    climb d = let p = takeDirectory d
+              in if p /= d && isInitDir p then climb p else d
+    namespaceOf p r = isUnder p r && reaches p r
+
+-- | The ordered roots one importing file tries: the configured roots in the
+-- order written; otherwise the discovered roots nearest first (ancestors of
+-- the file, deeper first, then the rest in ascending path order). An empty,
+-- unconfigured context falls back to the roots of the file alone.
+--
+-- A file whose directory is no package (no @__init__.py@, and not reached
+-- from a root through identifier-named directories, which would make it a
+-- namespace package) is a script: its own directory comes first, for that
+-- file only, as it is the first entry of @sys.path@ when the script runs. So
+-- @import helper@ next to @helper.py@ resolves in a directory of loose
+-- scripts with no project file.
+pythonRootsFor :: ImportContext -> FilePath -> IO [FilePath]
+pythonRootsFor ctx file
+  | icPythonRootsConfigured ctx = pure (icPythonRoots ctx)
+  | otherwise = do
+      discovered <- if null (icPythonRoots ctx) then fileLocalPythonRoots file
+                                                 else pure (icPythonRoots ctx)
+      hasInit <- doesFileExist (dir </> "__init__.py")
+      let isPackageDir = hasInit || any (`reaches` dir) discovered
+      pure (nub ([ dir | not isPackageDir ] ++ nearestFirst discovered))
+  where
+    dir = takeDirectory file
+    nearestFirst rs =
+      let (anc, rest) = partition (`isUnder` file) rs
+      in sortOn (Down . length) anc ++ sort rest
+
+-- | The directory @d@ is the root @r@, or a package path below it: every
+-- directory between them is named like a Python identifier.
+reaches :: FilePath -> FilePath -> Bool
+reaches r d = d == r || (isUnder r d && all (validDotted . T.pack) (splitDirectories (relativeTo r d)))
+
+-- | @p@ lies strictly below the directory @dir@ (same path form).
+isUnder :: FilePath -> FilePath -> Bool
+isUnder dir p = withSlash dir `isPrefixOf` p && length p > length (withSlash dir)
+  where withSlash d = if "/" `isSuffixOf` d then d else d ++ "/"
+
+-- | @p@ relative to its ancestor @dir@ (see 'isUnder').
+relativeTo :: FilePath -> FilePath -> FilePath
+relativeTo dir p = drop (length dir + (if "/" `isSuffixOf` dir then 0 else 1)) p
+
+-- | Resolve the import sites of one Python file. Each site comes back with
+-- its targets: repository files (never the importing file itself), one
+-- external module, or none when it is unresolved (python-import-resolution
+-- D6: counted, nothing created).
+--
+-- * Absolute @import a.b.c@ / @from a.b.c import *@: the file of the longest
+--   prefix of @a.b.c@ some root holds (@__init__.py@ of a package first, as
+--   the import system does), every root tried in order.
+-- * Absolute @from a.b import c@: per name, the submodule @a.b.c@ when one
+--   exists (D3), else the file of @a.b@ as above.
+-- * Relative (@from ..m import n@): one dot is the directory of the file,
+--   each further dot one directory up; that directory must lie below a root,
+--   then @m@ and the names resolve below it as for an absolute import.
+-- * Nothing found: @external:<first name>@ when no root holds the first name
+--   (no file and no directory of that name); unresolved otherwise.
+--
+-- Each root's top-level entries are listed once per file, so a name no root
+-- holds (the standard library, third-party packages: most imports) is
+-- classified without probing the file system root by root.
+resolvePythonSites :: ImportContext -> FilePath -> [ImportSite] -> IO [(ImportSite, [ImportTarget])]
+resolvePythonSites _ _ [] = pure []
+resolvePythonSites ctx file sites = do
+  roots <- pythonRootsFor ctx file
+  tops <- mapM (\r -> (,) r <$> topLevelNames r) roots
+  let rootsHolding first = [ r | (r, names) <- tops, Set.member first names ]
+  mapM (\s -> (,) s . nub . filter (/= TargetFiles [file]) <$> resolvePythonSite rootsHolding roots file s) sites
+
+-- | Names a root offers at its top: its entries, with @.py@ dropped from
+-- module files. Unreadable roots offer nothing.
+topLevelNames :: FilePath -> IO (Set.Set Text)
+topLevelNames r = do
+  entries <- try (listDirectory r) :: IO (Either SomeException [FilePath])
+  pure $ Set.fromList
+    [ T.pack (if takeExtension e == ".py" then takeBaseName e else e) | e <- either (const []) id entries ]
+
+resolvePythonSite :: (Text -> [FilePath]) -> [FilePath] -> FilePath -> ImportSite -> IO [ImportTarget]
+resolvePythonSite rootsHolding roots file site
+  | siteLevel site == 0 = absolute
+  | otherwise           = relative
+  where
+    segs = if T.null (siteSpec site) then [] else T.splitOn "." (siteSpec site)
+    names = if siteStar site then [] else siteNames site
+    files = map (\f -> TargetFiles [f]) . catMaybes
+
+    absolute = case segs of
+      [] -> pure []
+      (first : _) -> do
+        let candidates = rootsHolding first
+        found <- if null names
+          then pure <$> longestPrefixFile candidates segs
+          else do
+            modFile <- longestPrefixFile candidates segs
+            mapM (\n -> maybe modFile Just <$> moduleFile candidates (segs ++ [n])) names
+        case catMaybes found of
+          [] -> do
+            held <- anyM (\r -> doesDirectoryExist (r </> T.unpack first)) candidates
+            pure [ TargetExternal first | not held ]
+          _ -> pure (files found)
+
+    relative = do
+      let baseDir = iterate takeDirectory (takeDirectory file) !! (siteLevel site - 1)
+      if not (any (`isUnder` baseDir) roots) then pure [] else do
+        modFile <- moduleFileUnder baseDir segs
+        if null names then pure (files [modFile]) else
+          files <$> mapM (\n -> maybe modFile Just <$> moduleFileUnder baseDir (segs ++ [n])) names
+
+-- | The file of a dotted module below @base@: the package's @__init__.py@,
+-- else the module file. With no segment, the package @base@ itself.
+moduleFileUnder :: FilePath -> [Text] -> IO (Maybe FilePath)
+moduleFileUnder base [] = firstExisting [base </> "__init__.py"]
+moduleFileUnder base segs =
+  let p = foldl (</>) base (map T.unpack segs)
+  in firstExisting [p </> "__init__.py", p <.> "py"]
+
+-- | The file of a dotted module under the first root that holds it.
+moduleFile :: [FilePath] -> [Text] -> IO (Maybe FilePath)
+moduleFile roots segs = firstJustM [ moduleFileUnder r segs | r <- roots ]
+
+-- | The file of the longest prefix of a dotted module some root holds.
+longestPrefixFile :: [FilePath] -> [Text] -> IO (Maybe FilePath)
+longestPrefixFile roots segs =
+  firstJustM [ moduleFile roots (take k segs) | k <- [length segs, length segs - 1 .. 1] ]
+
+firstJustM :: [IO (Maybe a)] -> IO (Maybe a)
+firstJustM [] = pure Nothing
+firstJustM (m : ms) = m >>= maybe (firstJustM ms) (pure . Just)
+
+anyM :: (a -> IO Bool) -> [a] -> IO Bool
+anyM _ [] = pure False
+anyM p (x : xs) = p x >>= \b -> if b then pure True else anyM p xs
 
 -- Rust ────────────────────────────────────────────
 
@@ -787,23 +1071,142 @@ importEdgesFor src rs = unzip (concatMap edgesOf rs)
     langName LangRuby = "ruby"
     langName LangJava = "java"
     langName LangKotlin = "kotlin"
+    langName LangPython = "python"
 
--- | Append the import edges of a Go/Rust/Ruby/Java/Kotlin file to its
--- extraction.
--- Other grammars, and files without a module node, are returned unchanged.
-withImportEdges :: String -> FilePath -> [TSNodeInfo] -> Extraction -> IO Extraction
-withImportEdges grammar file roots ex = case (importLangForGrammar grammar, fileModuleNode file roots) of
+-- | Python edges (python-import-resolution D4): one @imports@ edge per
+-- importing file and target, whatever the number of sites that reach it. Its
+-- metadata says how many sites (@sites@) and whether every one of them is
+-- deferred (@deferred@: in a function body or under @if TYPE_CHECKING:@). A
+-- repository target is keyed by the module-node id the extraction of that
+-- file emits, so the placeholder merges into the real node; an external one
+-- is @external:<first name>@, shared with the other languages' shape.
+pythonEdgesFor :: NodeId -> [(ImportSite, [ImportTarget])] -> ([Edge], [Node])
+pythonEdgesFor src outcomes = unzip
+  [ edgeOf t agg | (t, agg) <- Map.toList byTarget ]
+  where
+    -- (first site, number of sites, every site deferred)
+    byTarget = Map.fromListWith (\(_, n, d) (s0, m, e) -> (s0, n + m, d && e))
+      [ (t, (s, 1 :: Int, siteDeferred s)) | (s, ts) <- outcomes, t <- ts ]
+    edgeOf t (s0, nSites, allDeferred) =
+      let (tid, label, sf, kind) = case t of
+            TargetFiles (f : _) -> (pythonModuleId f, T.pack (takeFileName f), T.pack f, "Module")
+            TargetFiles []      -> ("", "", "", "Module")
+            TargetExternal name ->
+              (makeNodeId (mkSourceFile "external" "") "External" name, name, "external:" <> name, "External")
+      in ( Edge
+             { edgeId = EdgeId (src <> "->" <> tid <> ":imports")
+             , edgeSource = src
+             , edgeTarget = tid
+             , edgeRelation = Imports
+             , edgeConfidence = Confidence 1.0
+             , edgeWeight = 1.0
+             , edgeExtra = Just $ object
+                 [ "lang" .= ("python" :: Text)
+                 , "via" .= siteVia s0
+                 , "specifier" .= (T.replicate (siteLevel s0) "." <> siteSpec s0)
+                 , "sites" .= nSites
+                 , "deferred" .= allDeferred
+                 ]
+             }
+         , Node
+             { nodeId = tid
+             , nodeLabel = fromText label
+             , nodeFileType = CodeFile
+             , nodeSourceFile = fromText sf
+             , nodeSource = Nothing
+             , nodeLineStart = Nothing
+             , nodeLineEnd = Nothing
+             , nodeSignature = Nothing
+             , nodeCommunityId = Nothing
+             , nodeKind = Just (fromText kind)
+             , nodeDegree = Nothing
+             , nodeIsBridge = Nothing
+             , nodeExtra = Nothing
+             , nodePresentBits = bitNodeKind
+             }
+         )
+
+-- | Id of the module node the tree-sitter extraction of @f@ emits (the file
+-- name is its identifier, see @Convert.nodeIdentifier@).
+pythonModuleId :: FilePath -> NodeId
+pythonModuleId f =
+  makeNodeId (mkSourceFile f "") "Module" (truncateText defaultTruncationBudget (T.pack (takeFileName f)))
+
+-- | Python import counts of one file: (sites resolved to a repository file,
+-- to an external module, unresolved).
+pythonSiteCounts :: [(ImportSite, [ImportTarget])] -> (Int, Int, Int)
+pythonSiteCounts outcomes =
+  ( length [ () | (_, ts) <- outcomes, any isFile ts ]
+  , length [ () | (_, ts) <- outcomes, not (null ts), not (any isFile ts) ]
+  , length [ () | (_, []) <- outcomes ] )
+  where isFile (TargetFiles _) = True
+        isFile _ = False
+
+-- | Sum of the per-file Python import counts an extraction carries on its
+-- module nodes (@python_imports@ in the node metadata): (repository file,
+-- external, unresolved).
+pythonImportCounts :: Extraction -> (Int, Int, Int)
+pythonImportCounts ex = foldl add (0, 0, 0) (Map.elems (extractionNodes ex))
+  where
+    add (a, b, c) n = case nodeExtra n of
+      Just (Object o) | Just (Object v) <- KM.lookup "python_imports" o ->
+        (a + num "repository" v, b + num "external" v, c + num "unresolved" v)
+      _ -> (a, b, c)
+    num k v = case KM.lookup k v of
+      Just (Number x) -> round x
+      _ -> 0
+
+-- | Append the import edges of a Go/Rust/Ruby/Java/Kotlin/Python file to its
+-- extraction. Other grammars, and files without a module node, are returned
+-- unchanged. The context is read by the Python resolver only.
+withImportEdges :: ImportContext -> String -> FilePath -> [TSNodeInfo] -> Extraction -> IO Extraction
+withImportEdges ctx grammar file roots ex = case (importLangForGrammar grammar, fileModuleNode file roots) of
+  (Just LangPython, Just modNode) -> do
+    outcomes <- resolvePythonSites ctx file (collectImportSites LangPython roots)
+    pure (withPythonEdges modNode outcomes ex)
   (Just lang, Just modNode) -> do
     let sites = collectImportSites lang roots
     resolved <- resolveImportSites file sites
     let (es, ns0) = importEdgesFor (nodeId modNode) resolved
-        -- the module node is already there unless the root failed to parse
-        ns = [modNode | not (null es)] ++ ns0
-        -- placeholders never replace a real node that happens to share an id
-        nodes' = foldl (\m n -> Map.insertWith (\_ old -> old) (nodeId n) n m) (extractionNodes ex) ns
-        edges' = foldl (\m e -> Map.insert (edgeId e) e m) (extractionEdges ex) es
-    pure ex { extractionNodes = nodes', extractionEdges = edges' }
+    pure (addImportParts modNode es ns0 ex)
   _ -> pure ex
+
+-- | Add edges and their target placeholders; the module node is added back
+-- when the root failed to parse, and placeholders never replace a real node
+-- that happens to share an id.
+addImportParts :: Node -> [Edge] -> [Node] -> Extraction -> Extraction
+addImportParts modNode es ns0 ex =
+  let ns = [modNode | not (null es)] ++ ns0
+      nodes' = foldl (\m n -> Map.insertWith (\_ old -> old) (nodeId n) n m) (extractionNodes ex) ns
+      edges' = foldl (\m e -> Map.insert (edgeId e) e m) (extractionEdges ex) es
+  in ex { extractionNodes = nodes', extractionEdges = edges' }
+
+-- | The Python edges of one file, its @Import@ nodes kept only for statements
+-- that resolved (an unresolved statement leaves no node, D6, so no @Import@
+-- node is left without an edge), and the file's counts on its module node.
+withPythonEdges :: Node -> [(ImportSite, [ImportTarget])] -> Extraction -> Extraction
+withPythonEdges _ [] ex = ex
+withPythonEdges modNode outcomes ex =
+  let (es, ns0) = pythonEdgesFor (nodeId modNode) outcomes
+      resolvedLines = Set.fromList [ siteLine s | (s, _ : _) <- outcomes ]
+      deadLines = Set.fromList [ siteLine s | (s, []) <- outcomes ] `Set.difference` resolvedLines
+      dead = Set.fromList
+        [ nodeId n | n <- Map.elems (extractionNodes ex)
+                   , fmap toText (nodeKind n) == Just "Import"
+                   , Just l <- [nodeLineStart n], l `Set.member` deadLines ]
+      kept = ex { extractionNodes = Map.withoutKeys (extractionNodes ex) dead
+                , extractionEdges = Map.filter (\e -> not (Set.member (edgeSource e) dead
+                                                         || Set.member (edgeTarget e) dead))
+                                               (extractionEdges ex) }
+      (nRepo, nExt, nUnres) = pythonSiteCounts outcomes
+      counts = object [ "repository" .= nRepo, "external" .= nExt, "unresolved" .= nUnres ]
+      withCounts n = n
+        { nodeExtra = Just $ case nodeExtra n of
+            Just (Object o) -> Object (KM.insert "python_imports" counts o)
+            _               -> object [ "python_imports" .= counts ]
+        , nodePresentBits = setFieldPresent (nodePresentBits n) bitNodeExtra }
+      added = addImportParts modNode es ns0 kept
+  in added { extractionNodes = Map.adjust withCounts (nodeId modNode) (extractionNodes added) }
 
 
 fileModuleNode :: FilePath -> [TSNodeInfo] -> Maybe Node

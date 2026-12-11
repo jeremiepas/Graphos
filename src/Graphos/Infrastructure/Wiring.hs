@@ -32,6 +32,9 @@ import Graphos.Domain.Types (Extraction(..), extractionFromLists)
 import Graphos.Domain.Graph (makeStubNode)
 import Graphos.Domain.Types.Pipeline (PipelineConfig(..), Neo4jStreamingConfig(..))
 import Graphos.Domain.Config (GraphosConfig(..), Granularity, defaultGraphosConfig)
+import Graphos.Domain.Config (ResolveConfig(..), ResolveKind(..))
+import Graphos.Domain.Extraction (ImportContext(..), emptyImportContext)
+import System.FilePath (dropTrailingPathSeparator, isAbsolute, normalise, takeExtension, (</>))
 
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
@@ -48,7 +51,7 @@ import qualified Graphos.Infrastructure.LSP.Client as LSP
 import qualified Graphos.Infrastructure.LSP.Protocol as LSPProtocol
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
-import Graphos.Infrastructure.Extract.TreeSitter.Imports (withImportEdges)
+import Graphos.Infrastructure.Extract.TreeSitter.Imports (withImportEdges, discoverPythonRoots)
 import qualified Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar as RG
 import qualified Graphos.Infrastructure.Extract.Command as Cmd
 import qualified Graphos.Infrastructure.Export.Neo4j as Neo4j
@@ -218,8 +221,9 @@ productionExtractionPort logEnv graphosCfg = ExtractionPort
                 ) fileMap
             Left err -> pure $ Left err
         Nothing -> pure $ Left "wiring: extractWorkspaceSymbols type mismatch"
-  , epParseWithGrammar = \gran grammar mGrammarPath mQueries filePath content ->
-      parseWithConfiguredGrammar gran grammar mGrammarPath mQueries filePath content
+  , epParseWithGrammar = \ctx gran grammar mGrammarPath mQueries filePath content ->
+      parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath content
+  , epImportContext = importContextFor
   , epExtractDocFile = \filePath -> extractDocFile logEnv filePath
   , epExtractOfficeFile = \config fp -> extractOfficeFile config logEnv fp
   , epExtractPdfFile = \config fp -> Pdf.extractPdfFile logEnv config fp
@@ -339,15 +343,36 @@ convertEntity e = Entity
   , entityType  = Vision.entityType e
   }
 
+-- | The import context of a build (python-import-resolution D2): the Python
+-- source roots of a @resolve: { ".py": { kind: package, roots } }@ entry,
+-- read against the input path so they have the path form of the extracted
+-- files, or else the roots discovered from the Python files of the corpus.
+-- A corpus with no Python file gets the empty context and no file-system
+-- access.
+importContextFor :: PipelineConfig -> [FilePath] -> IO ImportContext
+importContextFor config files =
+  case Map.lookup ".py" (gcResolve (cfgGraphosConfig config)) of
+    Just rc | rcKind rc == ResolvePackage, roots@(_ : _) <- filter (not . null) (rcRoots rc) ->
+      pure (ImportContext (map againstInput roots) True)
+    _ | any isPython files ->
+          (\rs -> ImportContext rs False) <$> discoverPythonRoots input files
+      | otherwise -> pure emptyImportContext
+  where
+    input = dropTrailingPathSeparator (cfgInputPath config)
+    isPython f = takeExtension f `elem` [".py", ".pyw"]
+    againstInput r
+      | isAbsolute r = dropTrailingPathSeparator (normalise r)
+      | otherwise    = dropTrailingPathSeparator (input </> normalise r)
+
 -- | Parse one file with either a compiled-in grammar or a user-supplied
 -- runtime grammar, applying optional .scm queries and reusing the normal
 -- conversion + import-edge pipeline on success (custom-extractors 4.1–4.4).
 -- Any loader/ABI/query failure is reported and yields 'Nothing', which the
 -- caller turns into a stub extraction rather than aborting the build.
 parseWithConfiguredGrammar
-  :: Granularity -> String -> Maybe FilePath -> Maybe FilePath
+  :: ImportContext -> Granularity -> String -> Maybe FilePath -> Maybe FilePath
   -> FilePath -> ByteString -> IO (Maybe Extraction)
-parseWithConfiguredGrammar gran grammar mGrammarPath mQueries filePath content =
+parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath content =
   case mGrammarPath of
     Just path -> do
       loaded <- RG.loadRuntimeGrammar path
@@ -391,7 +416,7 @@ parseWithConfiguredGrammar gran grammar mGrammarPath mQueries filePath content =
               mapM_ (\q -> void (RG.runRuntimeQuery lang content q))
                     (RG.runtimeQueryList queries)
             Nothing -> pure ()
-          extraction <- withImportEdges grammar filePath nodes
+          extraction <- withImportEdges ctx grammar filePath nodes
             (tsNodesToExtraction (mkSourceFile filePath "") gran defaultTruncationBudget nodes)
           pure (Just extraction)
 

@@ -13,7 +13,7 @@ and the LSP notes in the [README](../../README.md)).
 | Full symbols + `calls`, imports unresolved | `.ts` `.tsx` `.js` `.jsx` | Symbol nodes and call edges; import edges exist but target a specifier-derived placeholder, not a repo-verified file |
 | Full symbols + resolved `imports`, no `calls` | `.rb` `.java` `.kt` `.kts` | Repo-resolved import edges (Kotlin resolves against `src/main/kotlin`, then Java interop); the call-matching mechanism only recognizes the `call_expression`/`new_expression` node names that Go/Rust/TS/JS grammars use — Ruby's/Java's/Kotlin's call nodes are named differently, so no call edges |
 | Full symbols + placeholder `imports`, no `calls` | `.php` `.pl` `.pm` `.psgi` `.cs` | Class/method/field nodes plus import edges read off the unquoted specifier (`use Foo\Bar;`, `using System.Text;`) — the target is a specifier-derived placeholder, not a repo-verified file |
-| Full symbols, no `calls`, no resolved imports | `.py` `.pyw` | Class/method/field nodes only — same `call_expression` naming gap, and no dedicated import resolver |
+| Full symbols + resolved `imports` + same-file `calls` | `.py` `.pyw` | Class/function/method nodes; `import` and `from … import` (anywhere in the file, `if TYPE_CHECKING:` and function bodies included) resolve to the repository file of the module under the [Python source roots](#python-source-roots), one `external:<name>` node per standard-library or third-party top-level module; a call to a name imported from another file is not yet linked to its definition |
 | Full symbols, Haskell's own import resolver, no `calls` | `.hs` `.lhs` | Module-qualified imports resolved via Haskell-specific logic, not the generic tree-sitter import path |
 | Structure/data only | `.json` `.yaml` `.yml` `.sql` `.md` `.rst` `.adoc` | File- or document-level nodes, no symbols, no edges beyond containment |
 | C/C++ family | `.cpp` `.hpp` `.cc` `.cxx` `.hh` `.hxx` | Full symbols via the `cpp` grammar; `#include` becomes an `Import` node but isn't resolved to a verified file |
@@ -44,6 +44,7 @@ extractors:
 
 resolve:
   ".java": { kind: package, roots: ["src/main/java"] }
+  ".py": { kind: package, roots: ["libs/core", "libs/extras"] }   # replaces root discovery
 ```
 
 A command extractor prints graph.json-shaped `nodes` and `edges`; Graphos
@@ -52,6 +53,40 @@ failure, and stub-extracts that file without aborting the run. Runtime grammar
 and command paths are fingerprinted, so a replaced `.so`, an edited query, or a
 changed command invalidates the cache. Command extractors honour
 ignore/sensitive filtering and the `allow_command_extractors` gate.
+
+## Python source roots
+
+A Python import resolves under a *source root*, a directory under which
+top-level packages live. With no `resolve` entry for `.py`, the roots are
+discovered from the corpus, once per build:
+
+- every directory holding a `pyproject.toml`, a `setup.py` or a `setup.cfg`,
+  and its `src` child (the `src` layout);
+- the parent of the top of every chain of `__init__.py` directories, unless it
+  is a namespace package inside such a project directory;
+- for a file in a directory that is no package (a script), that directory,
+  for that file only.
+
+Every root is tried for every module, nearest first, so a namespace package
+spread over several distributions (`libs/*/langgraph/…`) resolves without
+configuration. `from a.b import c` points at the submodule `a/b/c.py` when it
+exists and at the package `a/b/__init__.py` otherwise; re-exports are not
+followed. Relative imports resolve from the package of the importing file. An
+import whose top-level name no root holds becomes `external:<name>`; one whose
+name a root holds but whose module no root has (`import mypkg.missing` with no
+`mypkg/__init__.py`, a relative import above the top) is counted as unresolved
+and creates nothing. The build prints the roots and the counts:
+
+```text
+[resolve] python source roots (discovered): libs/checkpoint, libs/langgraph, …
+[resolve] python imports: 819 to repository files, 1259 to external modules, 0 unresolved
+```
+
+Each `imports` edge carries `sites` (how many import statements reach that
+target) and `deferred` (true when every one of them is in a function body or
+under `if TYPE_CHECKING:`). `resolve: { ".py": { kind: package, roots } }`
+replaces discovery with the roots listed, relative to the input directory, in
+that order. A change of roots re-extracts the Python files on the next build.
 
 ## Non-code
 

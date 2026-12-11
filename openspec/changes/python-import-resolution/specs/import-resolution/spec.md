@@ -40,9 +40,13 @@ under which top-level packages live. When `resolve` holds an entry for `.py` of 
 list SHALL be discovered from the files of the corpus, in this order: every directory that holds a
 `pyproject.toml`, a `setup.py` or a `setup.cfg`, and its `src` child directory when that exists;
 then, for every Python file, the parent of the topmost directory of its unbroken chain of
-directories that hold an `__init__.py`. For one importing file, discovered roots SHALL be tried
-nearest first: a root that is an ancestor of the file before the others, deeper ancestors first,
-the rest in ascending path order. The first root that holds the module SHALL win.
+directories that hold an `__init__.py`, unless that parent is a namespace package of a root of the
+first kind (a directory reached from that root through directories named like Python identifiers
+only). For one importing file, discovered roots SHALL be tried nearest first: a root that is an
+ancestor of the file before the others, deeper ancestors first, the rest in ascending path order.
+When the directory of the importing file is no package (it holds no `__init__.py` and no root
+reaches it as a namespace package), that directory SHALL be tried first, for that file only, as
+the first entry of `sys.path` of a script. The first root that holds the module SHALL win.
 
 #### Scenario: A project file marks a root
 
@@ -61,6 +65,19 @@ the rest in ascending path order. The first root that holds the module SHALL win
 - **WHEN** `tools/pkg/__init__.py` and `tools/pkg/sub/mod.py` exist, `tools/pkg/sub/__init__.py`
   exists, and no project file exists
 - **THEN** `tools` is a source root
+
+#### Scenario: A namespace package inside a project root adds no root
+
+- **WHEN** `libs/langgraph/pyproject.toml` and `libs/langgraph/langgraph/pregel/__init__.py` exist,
+  `libs/langgraph/langgraph` holds no `__init__.py`, and `libs/langgraph/langgraph/types.py` exists
+- **THEN** `libs/langgraph/langgraph` is not a source root, and `import types` in
+  `libs/langgraph/langgraph/pregel/_algo.py` resolves to `external:types`
+
+#### Scenario: A directory of scripts
+
+- **WHEN** `one.py` and `two.py` are the only files of a directory with no project file and no
+  `__init__.py`, and `two.py` contains `from one import b`
+- **THEN** the graph holds an `imports` edge from `two.py` to `one.py`
 
 #### Scenario: Configured roots replace discovery
 

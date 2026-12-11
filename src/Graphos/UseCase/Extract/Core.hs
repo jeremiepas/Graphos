@@ -12,6 +12,8 @@ module Graphos.UseCase.Extract.Core
   , extractionConfigFingerprint
   , callEdgesVersion
   , fileCacheFingerprint
+  , importAwareFingerprint
+  , pythonImportsVersion
   , isStubExtraction
   , StubCoverage(..)
   , stubCoverage
@@ -53,7 +55,7 @@ import System.Posix.Files (getFileStatus, fileSize, modificationTime)
 import Graphos.Domain.Config (PdfExtractionMode(..), ResolveConfig(..))
 import Graphos.Domain.Types (PipelineConfig(..), Extraction(..), ExtractionError(..), emptyExtraction, extractionFromLists, Detection(..), FileCategory(..), FileClass(..), isSourceClass, ExtractorMode(..), ExtractorConfig(..), ecMode, GraphosConfig(..), gcExtractors, gcGranularity, gcVision, gcPdfExtraction, gcResolve, Granularity(..), VisionConfig(..)  , NodeId, Node(..), Edge(..), EdgeId(..), FileType(..)  , bitNodeKind, bitNodeExtra, bitNodeSource, relationToText, setFieldPresent)
 import Graphos.Domain.Graph (mergeExtractions)
-import Graphos.Domain.Extraction (CommandOutcome(..))
+import Graphos.Domain.Extraction (CommandOutcome(..), ImportContext(..), emptyImportContext)
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..), AnnotatedPattern)
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..), CommandGate(..))
@@ -64,6 +66,7 @@ import Graphos.Infrastructure.Extract.Resolve
   ( resolveExtraction, resolveOverrideWarnings, resolveTotal
   , ResolveStats(..), absAgainst )
 import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile)
+import Graphos.Infrastructure.Extract.TreeSitter.Imports (pythonImportCounts)
 import Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar
   ( QueryKind(..), queryKindFile, resolveRuntimePath )
 import Graphos.UseCase.Extract.Haskell (haskellDeclsVersion)
@@ -119,12 +122,18 @@ extractAll appEnv config detection mProvenance = do
   -- transient failure cannot pin a stub into the cache.
   let cacheEnabled = not (cfgFresh config)
   fingerprint <- extractionConfigFingerprint config
+  -- Corpus context of the per-file import resolvers (python-import-resolution
+  -- D2), computed once from every code file, cached or not. A Python file's
+  -- cache key names the roots its edges were resolved against.
+  importCtx <- epImportContext ep config codeFiles
+  logImportContext lp importCtx
+  let cacheFp = importAwareFingerprint importCtx fingerprint
   let consultCache :: [FilePath] -> IO (Maybe ([(FilePath, Extraction)], [FilePath]))
       consultCache files
         | not cacheEnabled = pure Nothing
         | otherwise = do
             results <- forM files $ \fp -> do
-              mExt <- fspLoadCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp (cfgOutputDir config)
+              mExt <- fspLoadCachedExtraction fsp (cacheFp fp) fp (cfgOutputDir config)
               pure (fp, mExt)
             let hits = [(fp, ext) | (fp, Just ext) <- results]
                 misses = [fp | (fp, Nothing) <- results]
@@ -242,11 +251,11 @@ extractAll appEnv config detection mProvenance = do
     extractTS :: FilePath -> IO ()
     extractTS fp = do
       ext <- isolateFileExtraction lp fp (T.pack (grammarForFile config fp)) $
-               extractViaTreeSitterFFI appEnv (granularityForFile config fp) (grammarSelectionForFile config fp) fp
+               extractViaTreeSitterFFI appEnv importCtx (granularityForFile config fp) (grammarSelectionForFile config fp) fp
       -- A failed extraction is never written to the cache: a transient error
       -- must not pin a stub for the content (parity with the command path).
       when (null (extractionErrors ext)) $
-        fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
+        fspSaveCachedExtraction fsp (cacheFp fp) fp ext (cfgOutputDir config)
       produce ext
 
     -- One command-mode extension at a time (a batch invocation spans only the
@@ -265,7 +274,7 @@ extractAll appEnv config detection mProvenance = do
 
     handleCommandOutcome :: FilePath -> CommandOutcome -> IO ()
     handleCommandOutcome fp (CommandProduced ext) = do
-      fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
+      fspSaveCachedExtraction fsp (cacheFp fp) fp ext (cfgOutputDir config)
       produce ext
     handleCommandOutcome fp (CommandFailed err) = do
       lpLogWarn lp $ T.pack $ "  [command] " ++ fp ++ ": " ++ T.unpack (eeMessage err)
@@ -341,7 +350,7 @@ extractAll appEnv config detection mProvenance = do
         mapM_ (\fp -> do
           logDebug $ T.pack $ "  [stub] " ++ fp
           let ext = extractionFromLists [makeStubNode fp] []
-          fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
+          fspSaveCachedExtraction fsp (cacheFp fp) fp ext (cfgOutputDir config)
           produce ext
           logProgress
           ) stubFiles
@@ -485,6 +494,7 @@ extractAll appEnv config detection mProvenance = do
       ++ ", module-path " ++ show (rsModulePath resolveStats)
       ++ ", path-prefix " ++ show (rsPathPrefix resolveStats) ++ "; "
       ++ show (rsDropped resolveStats) ++ " placeholder node(s) dropped)"
+  logPythonImportCounts lp resolved
 
   -- Cache hit/miss report (wire-incremental-update 4.3): how much of the code
   -- stage was served from the persistent extraction cache.
@@ -920,6 +930,45 @@ extractionConfigFingerprint config = do
 fileCacheFingerprint :: Text -> FilePath -> Text
 fileCacheFingerprint configFp fp = configFp <> ";file=" <> T.pack fp
 
+-- | Version of the Python import resolution of the tree-sitter path, part of
+-- the cache key of every Python file ('importAwareFingerprint'). @1@: Python
+-- @imports@ edges (python-import-resolution); an extraction cached before
+-- them holds none, so it is never reused.
+pythonImportsVersion :: String
+pythonImportsVersion = "1"
+
+-- | 'fileCacheFingerprint' plus, for a Python file, the resolver version and
+-- the source roots its @imports@ edges were resolved against: the same bytes
+-- resolve differently under other roots, so a change of roots (a new
+-- @pyproject.toml@, a @resolve@ entry) re-extracts the Python files, and only
+-- them (python-import-resolution D7). Other files keep their key unchanged.
+importAwareFingerprint :: ImportContext -> Text -> FilePath -> Text
+importAwareFingerprint ctx configFp fp
+  | takeExtension fp `elem` [".py", ".pyw"] =
+      fileCacheFingerprint configFp fp
+        <> ";pythonImports=" <> T.pack pythonImportsVersion
+        <> ";pythonRoots=" <> T.pack (show (icPythonRootsConfigured ctx, icPythonRoots ctx))
+  | otherwise = fileCacheFingerprint configFp fp
+
+-- | Name the Python source roots of the build, so a wrong one is visible in
+-- the build output (python-import-resolution, design Risks).
+logImportContext :: LoggingPort -> ImportContext -> IO ()
+logImportContext lp ctx = unless (null (icPythonRoots ctx)) $
+  lpLogInfo lp $ T.pack $ "  [resolve] python source roots ("
+    ++ (if icPythonRootsConfigured ctx then "configured" else "discovered") ++ "): "
+    ++ intercalate ", " (icPythonRoots ctx)
+
+-- | The Python import counts of an extraction, with the other resolution
+-- statistics: sites resolved to a repository file, to an external module,
+-- and unresolved (python-import-resolution, "The counts add up").
+logPythonImportCounts :: LoggingPort -> Extraction -> IO ()
+logPythonImportCounts lp ext =
+  let (repo, external, unresolved) = pythonImportCounts ext
+  in unless (repo + external + unresolved == 0) $
+       lpLogInfo lp $ T.pack $ "  [resolve] python imports: " ++ show repo
+         ++ " to repository files, " ++ show external ++ " to external modules, "
+         ++ show unresolved ++ " unresolved"
+
 -- | Size+mtime stamp of a runtime input file (grammar library, @.scm@ query,
 -- resolve source-of-truth index). A missing file fingerprints as @missing@, so
 -- creating or deleting it always changes the extraction fingerprint.
@@ -960,13 +1009,19 @@ extractChangedFiles appEnv config changedFiles = do
 
   absRoot <- canonicalizePath (cfgInputPath config)
   fingerprint <- extractionConfigFingerprint config
+  -- The changed files are not the corpus, so no Python root is discovered
+  -- from them: configured roots apply, otherwise each Python file falls back
+  -- to the roots of its own ancestors. Their cache keys say so, so a later
+  -- full build never reuses these entries.
+  importCtx <- epImportContext ep config []
+  let cacheFp = importAwareFingerprint importCtx fingerprint
   let (tsFiles, lspFiles, commandFiles, stubFiles) = partitionByExtractor config changedFiles
 
   tsExtractions <- mapM (\fp -> do
     ext <- isolateFileExtraction lp fp (T.pack (grammarForFile config fp)) $
-             extractViaTreeSitterFFI appEnv (granularityForFile config fp) (grammarSelectionForFile config fp) fp
+             extractViaTreeSitterFFI appEnv importCtx (granularityForFile config fp) (grammarSelectionForFile config fp) fp
     when (null (extractionErrors ext)) $
-      fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
+      fspSaveCachedExtraction fsp (cacheFp fp) fp ext (cfgOutputDir config)
     pure ext) tsFiles
   mapM_ (\ext -> epPushExtractionStreaming ep config ext) tsExtractions
 
@@ -984,7 +1039,7 @@ extractChangedFiles appEnv config changedFiles = do
     outcomes <- epExtractCommandFiles ep commandGate ec fps
     forM fps $ \fp -> case Map.lookup fp outcomes of
       Just (CommandProduced ext) -> do
-        fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
+        fspSaveCachedExtraction fsp (cacheFp fp) fp ext (cfgOutputDir config)
         pure ext
       Just (CommandFailed err) -> do
         lpLogWarn lp $ T.pack $ "  [command] " ++ fp ++ ": " ++ T.unpack (eeMessage err)
@@ -1001,7 +1056,7 @@ extractChangedFiles appEnv config changedFiles = do
   stubExtractions <- mapM (\fp -> do
     logDebug $ T.pack $ "  [stub] " ++ fp
     let ext = extractionFromLists [makeStubNode fp] []
-    fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
+    fspSaveCachedExtraction fsp (cacheFp fp) fp ext (cfgOutputDir config)
     pure ext
     ) stubFiles
   mapM_ (\ext -> epPushExtractionStreaming ep config ext) stubExtractions
@@ -1024,6 +1079,7 @@ extractChangedFiles appEnv config changedFiles = do
       ++ ", module-path " ++ show (rsModulePath resolveStats)
       ++ ", path-prefix " ++ show (rsPathPrefix resolveStats) ++ "; "
       ++ show (rsDropped resolveStats) ++ " placeholder node(s) dropped)"
+  logPythonImportCounts lp resolved
   logInfo $ T.pack $ "  [watch] Extracted " ++ show (Map.size (extractionNodes resolved)) ++ " nodes, " ++ show (Map.size (extractionEdges resolved)) ++ " edges from " ++ show (length changedFiles) ++ " changed files"
   mapM_ (lpLogWarn lp) (extractionErrorSummaryLines (extractionErrors resolved))
   pure resolved
@@ -1056,7 +1112,7 @@ countExtractedNodes
 countExtractedNodes appEnv config fp = do
    let (tsFiles, _, commandFiles, stubFiles) = partitionByExtractor config [fp]
    ext <- if not (null tsFiles)
-         then extractViaTreeSitterFFI appEnv (granularityForFile config fp) (grammarSelectionForFile config fp) fp
+         then extractViaTreeSitterFFI appEnv emptyImportContext (granularityForFile config fp) (grammarSelectionForFile config fp) fp
        else if not (null commandFiles)
          -- A collapsed command-mode file is represented by its stub node:
          -- counting does not spawn the external extractor a second time.
