@@ -105,7 +105,8 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     -- Fingerprints written before declaration ranges carry no such entry, so
     -- every one of them differs from this fingerprint.
     fp `shouldSatisfy` T.isInfixOf (T.pack ("haskellDecls=" ++ haskellDeclsVersion))
-    haskellDeclsVersion `shouldBe` "2"
+    -- 3: Haskell call edges and pending call records (haskell-call-edges 2.3).
+    haskellDeclsVersion `shouldBe` "3"
 
   it "carries the call-edge version, so caches from before body call edges miss (function-call-graph 2.3)" $ do
     fp <- fingerprintOf (pipeline defaultGraphosConfig)

@@ -49,6 +49,7 @@ import qualified Graphos.UseCase.InferSpec
 import qualified Graphos.UseCase.InferDocumentSpec
 import qualified Graphos.UseCase.DocLinkParitySpec
 import qualified Graphos.UseCase.Extract.HaskellSpec
+import qualified Graphos.UseCase.Extract.HaskellCallsSpec
 import qualified Graphos.UseCase.SourceSpec
 import qualified Graphos.Infrastructure.FileSystem.SourceReaderSpec
 import qualified Graphos.UseCase.Extract.ImageSpec
@@ -189,6 +190,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.InferDocumentSpec.spec
   Graphos.UseCase.DocLinkParitySpec.spec
   Graphos.UseCase.Extract.HaskellSpec.spec
+  Graphos.UseCase.Extract.HaskellCallsSpec.spec
   Graphos.UseCase.SourceSpec.spec
   Graphos.Infrastructure.FileSystem.SourceReaderSpec.spec
   Graphos.UseCase.Extract.ImageSpec.spec
