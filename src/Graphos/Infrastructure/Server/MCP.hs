@@ -37,7 +37,7 @@ module Graphos.Infrastructure.Server.MCP
   ) where
 
 import Control.Concurrent.STM (atomically, newTVarIO, readTVarIO, writeTVar)
-import Control.DeepSeq (force)
+import Control.DeepSeq (NFData, force)
 import Control.Exception (AsyncException(..), IOException, SomeAsyncException, SomeException, catch, displayException, fromException, throwIO, try)
 import qualified Control.Exception as E
 import qualified Data.ByteString as BS
@@ -52,7 +52,7 @@ import qualified Data.ByteString.Lazy as BSL
 import qualified Data.ByteString.Lazy.Char8 as BSLC
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, catMaybes, listToMaybe)
+import Data.Maybe (fromMaybe, catMaybes)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -64,7 +64,7 @@ import Data.Time (getCurrentTime, formatTime, defaultTimeLocale)
  
 import Graphos.Domain.Config (defaultOutputDirName, MCPConfig(..), defaultMCPConfig)
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, gNodes, gEdges, godNodes, articulationPoints, degree)
+import Graphos.Domain.Graph (Graph, gNodes, gEdges, gHash, godNodes, degree)
 import Graphos.Domain.Graph.Bounded (Capped(..), cappedTruncated, boundedNeighbors, boundedCommunityMembers)
 import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.Context (QueryComplexity(..), ConversationNode(..), budgetForComplexity, SelectedContext(..)
@@ -72,14 +72,14 @@ import Graphos.Domain.Context (QueryComplexity(..), ConversationNode(..), budget
 import Graphos.UseCase.Query (queryGraphWithIndexScoredScoped, pathQueryWithIndexCached, QueryResponse(..))
 import Graphos.UseCase.Query.Budget (BudgetCtl(..), defaultBudgetCtl, boundedNodes, boundedEdges, nodeJsonBytes, capLabel)
 import Graphos.UseCase.Load (loadGraphFromFile, lrGraph, lrCommunities, lrCohesion, lrIndex, lrCachedFGL, LoadResult(..))
-import Graphos.UseCase.SelectContext (selectContextBounded, classifyComplexity)
+import Graphos.UseCase.SelectContext (selectContextBounded, classifyComplexity, analysisBridges)
 import Graphos.UseCase.FormatContext (formatContextForLLMBudgeted, countContextTokens
                                       , EdgeMode(..), filterAndRankEdges
                                       , formatExpansionHintsBudgeted)
 import Graphos.UseCase.Conversation (queryConversationsFromCommunity, summarizeConversation)
 import Graphos.Domain.Graph.Index (GraphIndex, buildIndex)
 import Graphos.Domain.Graph.Analysis (toCachedFGL)
-import Graphos.Domain.Graph.Analysis (CachedFGL, articulationPointsWithCached)
+import Graphos.Domain.Graph.Analysis (CachedFGL)
 import Graphos.Domain.Query.Cypher.Parser (parseStatement)
 import Graphos.Domain.Query.Cypher.AST (CypherStatement(..), CypherQuery(..), ReturnClause(..))
 import Graphos.Domain.Query.Cypher.Eval (evaluate, evaluateStatement, CypherResult(..), MutationResult(..), MutationSummary(..))
@@ -135,13 +135,13 @@ startFromFile limits out memDir path = do
       let enrichedCommMap = enrichWithChatHistory (lrCommunities loaded) diskConvs
           analysis = analyze g enrichedCommMap cohesion
       ref <- newIORef (McpState loaded g (Just path))
-      serve (ServerEnv ref memDir idx cfg enrichedCommMap analysis limits stdin out)
+      serve =<< newServerEnv ref memDir g idx cfg enrichedCommMap analysis limits stdin out
 
 -- | Start an MCP stdio server with a pre-loaded graph, community data, and analysis
 startMCPServer :: Graph -> GraphIndex -> CachedFGL -> CommunityMap -> Analysis -> IO ()
 startMCPServer g idx cfg commMap analysis = do
   ref <- newIORef (McpState (emptyLoadResult g idx cfg) g Nothing)
-  serve (ServerEnv ref defaultMCPMemoryDir idx cfg commMap analysis defaultMcpLimits stdin stdout)
+  serve =<< newServerEnv ref defaultMCPMemoryDir g idx cfg commMap analysis defaultMcpLimits stdin stdout
 
 -- | An empty LoadResult wrapping the given warm graph state, for callers
 -- that did not load from a file (persistence unavailable).
@@ -225,7 +225,27 @@ data ServerEnv = ServerEnv
   , seLimits   :: McpLimits
   , seIn       :: Handle
   , seOut      :: Handle
+  , seGraphHash :: Text                          -- ^ Hash of the graph 'seIdx'/'seCfg' were built from
+  , seNodeComm :: Map.Map NodeId CommunityId    -- ^ Node → community (lowest id wins), built once
+  , seBridges  :: Set.Set NodeId                -- ^ Bridge nodes (generated ones left out), built once
   }
+
+-- | Build the loop environment, computing the per-graph indexes once — the
+-- node → community map and the bridge set — so no tool call pays an
+-- O(graph) pass for them (mcp-request-resilience). They are forced here,
+-- before the first request, never inside a request deadline.
+newServerEnv :: IORef McpState -> FilePath -> Graph -> GraphIndex -> CachedFGL -> CommunityMap
+             -> Analysis -> McpLimits -> Handle -> Handle -> IO ServerEnv
+newServerEnv ref memDir g idx cfg commMap analysis limits inH outH = do
+  -- lowest community id wins when a node is listed twice
+  nodeComm <- E.evaluate (force (Map.fromListWith min
+                [ (nid, cid) | (cid, nids) <- Map.toList commMap, nid <- nids ]))
+  bridges <- E.evaluate (force (Set.fromList (analysisBridges g analysis)))
+  pure ServerEnv
+    { seState = ref, seMemDir = memDir, seIdx = idx, seCfg = cfg
+    , seCommMap = commMap, seAnalysis = analysis, seLimits = limits
+    , seIn = inH, seOut = outH, seGraphHash = gHash g
+    , seNodeComm = nodeComm, seBridges = bridges }
 
 -- | Run the request loop over arbitrary handles until end of input (tests
 -- drive it with files). The conversation memory lives in @memDir@.
@@ -235,7 +255,7 @@ runMCPSession limits memDir g commMap inH outH = do
   let idx = buildIndex g Map.empty
       cfg = toCachedFGL g
       analysis = analyze g commMap Map.empty
-  serve (ServerEnv ref memDir idx cfg commMap analysis limits inH outH)
+  serve =<< newServerEnv ref memDir g idx cfg commMap analysis limits inH outH
 
 -- | Read one message per line until end of input. Every message gets exactly
 -- one JSON-RPC response (none for notifications); a malformed, oversized or
@@ -383,7 +403,7 @@ data ToolOutcome a
 -- last one is harvested (an STM snapshot, so a half-written value is never
 -- seen). Synchronous exceptions, stack and heap overflow become 'ToolFailed';
 -- other asynchronous exceptions propagate.
-runToolBounded :: Maybe Int -> ((Value -> IO ()) -> IO (Either Text Value)) -> IO (ToolOutcome (Either Text Value))
+runToolBounded :: NFData a => Maybe Int -> ((Value -> IO ()) -> IO a) -> IO (ToolOutcome a)
 runToolBounded mMicros act = do
   partialVar <- newTVarIO Nothing
   let publish v = do
@@ -418,39 +438,51 @@ handleToolCall env reqId params = do
     (Just (String toolName), mArgs)
       | Just args <- argsOf mArgs -> do
           let cap = requestNodeCap limits args
-              -- Mutating tools are not interrupted half-way: a timeout could
-              -- leave graph.json or the memory directory partially written.
-              deadline = if toolName `elem` ["cypher_mutate", "add_conversation"]
+              -- add_conversation is never interrupted: a timeout could leave
+              -- the memory directory partially written. cypher_mutate runs
+              -- its pure evaluation under the deadline and applies the result
+              -- (writeIORef, optional persist) outside it.
+              deadline = if toolName == "add_conversation"
                            then Nothing
                            else requestTimeout limits args
-          outcome <- runToolBounded deadline $ \publish -> case toolName of
-            "query_graph"        -> handleQueryGraph g idx args
-            "cypher_query"       -> handleCypherQuery g idx args
-            "cypher_mutate"      -> handleCypherMutate (seState env) idx args
-            "get_node"           -> handleGetNode g args
-            "get_neighbors"      -> handleGetNeighbors cap g args
-            "get_community"      -> handleGetCommunity cap g commMap args
-            "god_nodes"          -> handleGodNodes cap g args
-            "graph_stats"        -> handleGraphStats g args
-            "shortest_path"      -> handleShortestPath g idx cfg args
-            "bridge_nodes"       -> handleBridgeNodes g cfg
-            "select_context"     -> handleSelectContextWith cap publish g commMap (seAnalysis env) args
-            "add_conversation"   -> handleAddConversation (seMemDir env) g commMap args
-            "conversation_history" -> handleConversationHistory (seMemDir env) g commMap args
-            _ -> pure (Left ("Unknown tool: " <> toolName))
+              -- The warm FGL matches the live graph until a mutation.
+              cfgLive = if gHash g == seGraphHash env then cfg else toCachedFGL g
+          outcome <- case toolName of
+            "cypher_mutate" -> do
+              planned <- runToolBounded deadline $ \_ -> pure (planCypherMutate cap g idx args)
+              case planned of
+                ToolDone (Right plan) ->
+                  runToolBounded Nothing $ \_ -> Right <$> commitCypherMutate (seState env) st (boolArg args "persist") plan
+                ToolDone (Left err) -> pure (ToolDone (Left err))
+                ToolFailed msg      -> pure (ToolFailed msg)
+                ToolTimedOut p      -> pure (ToolTimedOut p)
+            _ -> runToolBounded deadline $ \publish -> case toolName of
+              "query_graph"        -> handleQueryGraphWith cap g idx cfgLive args
+              "cypher_query"       -> handleCypherQueryWith cap g idx args
+              "get_node"           -> handleGetNode g args
+              "get_neighbors"      -> handleGetNeighbors cap g args
+              "get_community"      -> handleGetCommunity cap (seNodeComm env) (seBridges env) commMap args
+              "god_nodes"          -> handleGodNodes cap g args
+              "graph_stats"        -> handleGraphStats g args
+              "shortest_path"      -> handleShortestPath g idx cfgLive args
+              "bridge_nodes"       -> handleBridgeNodes (seAnalysis env)
+              "select_context"     -> handleSelectContextWith cap publish g commMap (seAnalysis env) args
+              "add_conversation"   -> handleAddConversation (seMemDir env) g commMap args
+              "conversation_history" -> handleConversationHistory cap (seMemDir env) g commMap args
+              _ -> pure (Left ("Unknown tool: " <> toolName))
           case outcome of
             ToolDone (Right content) -> sendToolResult env reqId content
             ToolDone (Left err)      -> sendError env (-32602) err (Just reqId)
             ToolFailed msg           -> sendError env (-32603)
                                           ("Internal error in " <> toolName <> ": " <> T.take 500 msg)
                                           (Just reqId)
-            ToolTimedOut harvested   -> sendToolResult env reqId $ object
+            ToolTimedOut harvested   -> sendToolResult env reqId $ object $
               [ "truncated" .= True
               , "timed_out" .= True
               , "timeout_ms" .= fmap (`div` 1000) deadline
               , "omitted"   .= Null
               , "partial"   .= harvested
-              ]
+              ] ++ [ "applied" .= False | toolName == "cypher_mutate" ]
       | otherwise -> sendError env (-32602) "Invalid params: arguments must be an object" (Just reqId)
     _ -> sendError env (-32602) "Invalid params: missing tool name" (Just reqId)
   where
@@ -464,7 +496,13 @@ handleToolCall env reqId params = do
 -- ───────────────────────────────────────────────
 
 handleQueryGraph :: Graph -> GraphIndex -> KM.KeyMap Value -> IO (Either Text Value)
-handleQueryGraph g idx args = do
+handleQueryGraph g idx = handleQueryGraphWith (mlMaxRequestNodes defaultMcpLimits) g idx (toCachedFGL g)
+
+-- | 'handleQueryGraph' returning at most @cap@ nodes (an explicit
+-- @max_nodes@ may lower it; @0@ or absent means the cap) and reusing a warm
+-- FGL instead of converting the graph per call.
+handleQueryGraphWith :: Int -> Graph -> GraphIndex -> CachedFGL -> KM.KeyMap Value -> IO (Either Text Value)
+handleQueryGraphWith cap g idx cfg args = do
   let question = textArg args "question"
       mode = fromMaybe "bfs" (textArgMaybe args "mode")
       budget = fromMaybe 2000 (intArgMaybe args "budget")
@@ -473,7 +511,7 @@ handleQueryGraph g idx args = do
     then pure (Left "Missing required argument: question")
     else do
       let ctl = defaultBudgetCtl { bcByteBudget = budget }
-          resp = queryGraphWithIndexScoredScoped g idx (toCachedFGL g) question mode budget mScope
+          resp = queryGraphWithIndexScoredScoped g idx cfg question mode budget mScope
           allNodes = qrespNodes resp
           allEdges = qrespEdges resp
           -- Apply an optional label-width cap, then a node-count cap, then the
@@ -483,8 +521,8 @@ handleQueryGraph g idx args = do
                        Just w -> map (capLabel (ctl { bcMaxLabelChars = w })) allNodes
                        Nothing -> allNodes
           capped = case intArgMaybe args "max_nodes" of
-                     Just n -> take n labelled
-                     Nothing -> labelled
+                     Just n | n > 0 -> take (min n cap) labelled
+                     _              -> take cap labelled
           (nodesOut, omittedNodes) = boundedNodes ctl capped
           -- Edges share the byte budget with nodes: bound them to whatever
           -- remains after the node list so the whole response stays within
@@ -510,9 +548,13 @@ handleQueryGraph g idx args = do
 -- truncated flag. Mutation statements are rejected: this tool is read-only;
 -- use 'cypher_mutate'.
 handleCypherQuery :: Graph -> GraphIndex -> KM.KeyMap Value -> IO (Either Text Value)
-handleCypherQuery g idx args = do
+handleCypherQuery = handleCypherQueryWith (mlMaxRequestNodes defaultMcpLimits)
+
+-- | 'handleCypherQuery' with the row budget clamped to @cap@.
+handleCypherQueryWith :: Int -> Graph -> GraphIndex -> KM.KeyMap Value -> IO (Either Text Value)
+handleCypherQueryWith cap g idx args = do
   let query = textArg args "query"
-      budget = fromMaybe 2000 (intArgMaybe args "budget")
+      budget = rowBudget cap args
   if T.null query
     then pure (Left "Missing required argument: query")
     else case parseStatement query of
@@ -534,31 +576,44 @@ handleCypherQuery g idx args = do
 handleCypherMutate :: IORef McpState -> GraphIndex -> KM.KeyMap Value -> IO (Either Text Value)
 handleCypherMutate stRef idx args = do
   st <- readIORef stRef
-  let g = mcpGraph st
-      query = textArg args "query"
-      budget = fromMaybe 2000 (intArgMaybe args "budget")
-      persist = boolArg args "persist"
-  if T.null query
-    then pure (Left "Missing required argument: query")
-    else case parseStatement query of
-      Left err -> pure (Left ("Cypher parse error: " <> err))
-      Right st' -> case evaluateStatement budget st' g idx of
-        Left err -> pure (Left ("Cypher error: " <> err))
-        Right mr -> do
-          backupMsg <- case (persist, mcpGraphPath st) of
-            (True, Just path) -> do
-              res <- persistMutatedGraph path (mcpLoadResult st) (mrGraph mr)
-              case res of
-                Left err  -> pure (Just (T.unpack err))
-                Right bak -> pure (Just bak)
-            _ -> pure Nothing
-          writeIORef stRef st { mcpGraph = mrGraph mr }
-          pure (Right (object
-            ([ "summary"   .= mutationSummaryJSON (mrSummary mr)
-             , "columns"   .= crColumns (mrResult mr)
-             , "rows"      .= crRows (mrResult mr)
-             , "truncated" .= crTruncated (mrResult mr)
-             ] ++ maybe [] (\b -> ["backup" .= b]) backupMsg)))
+  case planCypherMutate (mlMaxRequestNodes defaultMcpLimits) (mcpGraph st) idx args of
+    Left err   -> pure (Left err)
+    Right plan -> Right <$> commitCypherMutate stRef st (boolArg args "persist") plan
+
+-- | The pure half of @cypher_mutate@: parse and evaluate the statement
+-- against the live graph (row budget clamped to @cap@), returning the mutated
+-- graph and the response fields. Safe to interrupt: nothing is applied yet.
+planCypherMutate :: Int -> Graph -> GraphIndex -> KM.KeyMap Value -> Either Text (Graph, KM.KeyMap Value)
+planCypherMutate cap g idx args =
+  let query = textArg args "query"
+  in if T.null query
+       then Left "Missing required argument: query"
+       else case parseStatement query of
+         Left err -> Left ("Cypher parse error: " <> err)
+         Right st' -> case evaluateStatement (rowBudget cap args) st' g idx of
+           Left err -> Left ("Cypher error: " <> err)
+           Right mr -> Right
+             ( mrGraph mr
+             , KM.fromList
+                 [ ("summary",   mutationSummaryJSON (mrSummary mr))
+                 , ("columns",   toJSON (crColumns (mrResult mr)))
+                 , ("rows",      toJSON (crRows (mrResult mr)))
+                 , ("truncated", toJSON (crTruncated (mrResult mr)))
+                 ] )
+
+-- | The effectful half of @cypher_mutate@: optionally persist the mutated
+-- graph, then make it the live graph. Never run under a deadline.
+commitCypherMutate :: IORef McpState -> McpState -> Bool -> (Graph, KM.KeyMap Value) -> IO Value
+commitCypherMutate stRef st persist (g', fields) = do
+  backupMsg <- case (persist, mcpGraphPath st) of
+    (True, Just path) -> do
+      res <- persistMutatedGraph path (mcpLoadResult st) g'
+      case res of
+        Left err  -> pure (Just (T.unpack err))
+        Right bak -> pure (Just bak)
+    _ -> pure Nothing
+  writeIORef stRef st { mcpGraph = g' }
+  pure (Object (maybe fields (\b -> KM.insert "backup" (toJSON b) fields) backupMsg))
 
 -- | Extract the MATCH-less query from a read statement (total function
 -- for statements that parsed as read).
@@ -613,15 +668,17 @@ handleGetNeighbors cap g args = do
 -- | Community of a node. @member_ids@ lists at most @min cap 20@ members by
 -- default; a @maxRequestNodes@ argument asks for up to that many (still
 -- bounded by the server ceiling).
-handleGetCommunity :: Int -> Graph -> CommunityMap -> KM.KeyMap Value -> IO (Either Text Value)
-handleGetCommunity cap g commMap args = do
+-- The node → community map and the bridge set are built once per session
+-- ('newServerEnv'), so the call costs O(log n + members listed).
+handleGetCommunity :: Int -> Map.Map NodeId CommunityId -> Set.Set NodeId -> CommunityMap -> KM.KeyMap Value -> IO (Either Text Value)
+handleGetCommunity cap nodeComm bridges commMap args = do
   let nid = textArg args "node_id"
       memberCap = case intArgMaybe args "maxRequestNodes" of
                     Just _  -> cap
                     Nothing -> min defaultCommunityPreview cap
   if T.null nid
     then pure (Left "Missing required argument: node_id")
-    else case findCommunityForNode nid commMap of
+    else case Map.lookup nid nodeComm of
            Nothing -> pure (Left ("Node not found in any community: " <> nid))
            Just cid -> case Map.lookup cid commMap of
              Just members -> do
@@ -632,17 +689,13 @@ handleGetCommunity cap g commMap args = do
                  , "member_ids" .= cappedItems capped
                  , "truncated" .= cappedTruncated capped
                  , "omitted" .= cappedOmitted capped
-                 , "is_bridge" .= (nid `elem` articulationPoints g)
+                 , "is_bridge" .= Set.member nid bridges
                  ]))
              Nothing -> pure (Left ("Community not found: " <> T.pack (show cid)))
 
 -- | Members listed by @get_community@ when the caller sets no cap.
 defaultCommunityPreview :: Int
 defaultCommunityPreview = 20
-
-findCommunityForNode :: NodeId -> CommunityMap -> Maybe CommunityId
-findCommunityForNode nid commMap =
-  listToMaybe [cid | (cid, members) <- Map.toList commMap, nid `elem` members]
 
 handleGodNodes :: Int -> Graph -> KM.KeyMap Value -> IO (Either Text Value)
 handleGodNodes cap g args = do
@@ -673,9 +726,10 @@ handleShortestPath g idx cfg args = do
            Nothing  -> pure (Right (object ["found" .= False]))
            Just path -> pure (Right (object ["found" .= True, "path" .= path, "hops" .= (length path - 1)]))
 
-handleBridgeNodes :: Graph -> CachedFGL -> IO (Either Text Value)
-handleBridgeNodes _ cfg = do
-  let bridgesWithCached = articulationPointsWithCached cfg
+-- | Bridge nodes from the session's precomputed analysis (no per-call pass).
+handleBridgeNodes :: Analysis -> IO (Either Text Value)
+handleBridgeNodes analysis = do
+  let bridgesWithCached = analysisArticulation analysis
   pure (Right (object
     [ "bridge_count" .= length bridgesWithCached
     , "bridge_nodes" .= take 50 bridgesWithCached
@@ -784,10 +838,10 @@ handleAddConversation memDir _g commMap args = do
 -- | Search conversation history for past exchanges matching a query.
 -- Returns a list of past Q&A summaries relevant to the search terms.
 -- Checks both the in-memory graph (chat community) and disk storage.
-handleConversationHistory :: FilePath -> Graph -> CommunityMap -> KM.KeyMap Value -> IO (Either Text Value)
-handleConversationHistory memDir g commMap args = do
+handleConversationHistory :: Int -> FilePath -> Graph -> CommunityMap -> KM.KeyMap Value -> IO (Either Text Value)
+handleConversationHistory cap memDir g commMap args = do
   let query = textArg args "query"
-      limit = fromMaybe 10 (intArgMaybe args "limit")
+      limit = max 0 (min cap (fromMaybe 10 (intArgMaybe args "limit")))
   if T.null query
     then pure (Left "Missing required argument: query")
     else do
@@ -860,9 +914,9 @@ toolsListResponse reqId = object
 
 allTools :: [(Text, Text, [(Text, Text, Bool)])]
 allTools =
-  [ ("query_graph", "Query the knowledge graph using BFS or DFS traversal. Returns verdict, best_score, hash, ranked nodes/edges, and omitted counts. Set edges=semantic (default) to drop AMBIGUOUS/trivia edges; edges=all preserves everything. Set max_nodes to cap returned nodes; set budget (bytes) to cap serialized node size; set max_label_chars to truncate labels. Set path to a source-file glob (e.g. 'src/cli/**') to restrict candidate matches to that scope before traversal, so the budget is spent only on in-scope nodes.", [("question", "The search question", True), ("mode", "bfs or dfs", False), ("budget", "Byte budget for serialized nodes (default: 2000)", False), ("edges", "semantic or all", False), ("max_nodes", "Cap on returned nodes (0 = unlimited)", False), ("max_label_chars", "Max label length before truncation (0 = default 120)", False), ("path", "Optional source-file glob restricting candidate matches (e.g. 'src/cli/**')", False)])
-  , ("cypher_query", "Run a read-only openCypher/GQL query (MATCH/WHERE/RETURN) against the graph. Returns columns, rows, and a truncated flag. Labels map to node kind, relationship types to edge relation, properties to node/edge fields. Write clauses are rejected; use cypher_mutate.", [("query", "The Cypher query", True), ("budget", "Row budget (default: 2000)", False)])
-  , ("cypher_mutate", "Run an openCypher statement that may mutate the graph (CREATE/MERGE/SET/REMOVE/DELETE, optionally with MATCH). Mutations apply in memory; set persist=true to write graph.json back (a timestamped backup is kept; the next extraction run discards mutations). Returns a mutation summary and any RETURN rows.", [("query", "The Cypher statement", True), ("budget", "Row budget (default: 2000)", False), ("persist", "Write the mutated graph back to graph.json (default: false)", False)])
+  [ ("query_graph", "Query the knowledge graph using BFS or DFS traversal. Returns verdict, best_score, hash, ranked nodes/edges, and omitted counts. Set edges=semantic (default) to drop AMBIGUOUS/trivia edges; edges=all preserves everything. Set max_nodes to cap returned nodes; set budget (bytes) to cap serialized node size; set max_label_chars to truncate labels. Set path to a source-file glob (e.g. 'src/cli/**') to restrict candidate matches to that scope before traversal, so the budget is spent only on in-scope nodes.", [("question", "The search question", True), ("mode", "bfs or dfs", False), ("budget", "Byte budget for serialized nodes (default: 2000)", False), ("edges", "semantic or all", False), ("max_nodes", "Cap on returned nodes (0 = the server cap, maxRequestNodes; larger values are clamped to it)", False), ("max_label_chars", "Max label length before truncation (0 = default 120)", False), ("path", "Optional source-file glob restricting candidate matches (e.g. 'src/cli/**')", False)])
+  , ("cypher_query", "Run a read-only openCypher/GQL query (MATCH/WHERE/RETURN) against the graph. Returns columns, rows, and a truncated flag. Labels map to node kind, relationship types to edge relation, properties to node/edge fields. Write clauses are rejected; use cypher_mutate.", [("query", "The Cypher query", True), ("budget", "Row budget (default: 2000, clamped to maxRequestNodes)", False)])
+  , ("cypher_mutate", "Run an openCypher statement that may mutate the graph (CREATE/MERGE/SET/REMOVE/DELETE, optionally with MATCH). Mutations apply in memory; set persist=true to write graph.json back (a timestamped backup is kept; the next extraction run discards mutations). Returns a mutation summary and any RETURN rows. Evaluation runs under the request timeout (requestTimeoutMs); a timed-out call applies nothing and reports applied=false.", [("query", "The Cypher statement", True), ("budget", "Row budget (default: 2000, clamped to maxRequestNodes)", False), ("persist", "Write the mutated graph back to graph.json (default: false)", False)])
   , ("get_node", "Get details of a specific node", [("node_id", "Node ID to look up", True)])
   , ("get_neighbors", "Get the neighbors of a node (ascending id order). Returns {node_id, neighbors, returned, truncated, omitted}. Bounded per call: maxRequestNodes (default 5000, graphos.yaml mcp.maxRequestNodes) caps nodes, requestTimeoutMs (default 30000, mcp.requestTimeout) caps wall-clock time; both may only be lowered. A capped result sets truncated=true with an omitted count; a timed-out call returns {truncated: true, timed_out: true, partial} instead of an error.", [("node_id", "Node ID", True), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
   , ("get_community", "Get community membership for a node. Returns {community_id, members (full count), member_ids, truncated, omitted, is_bridge}; member_ids lists 20 members unless maxRequestNodes asks for more (up to the server ceiling). Bounded per call: maxRequestNodes (default 5000, graphos.yaml mcp.maxRequestNodes) caps nodes, requestTimeoutMs (default 30000, mcp.requestTimeout) caps wall-clock time; both may only be lowered. A capped result sets truncated=true with an omitted count; a timed-out call returns {truncated: true, timed_out: true, partial} instead of an error.", [("node_id", "Node ID", True), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
@@ -872,7 +926,7 @@ allTools =
   , ("bridge_nodes", "Find articulation points (bridge nodes) whose removal disconnects the graph", [])
   , ("select_context", "Select relevant context from the graph for an LLM query. Returns compact markdown with key nodes, edges, communities, and bridge nodes, capped to the requested budget. Set include_history=true to include past conversation history. Set verbose=true for per-node metadata. Set edges=semantic (default) to drop AMBIGUOUS/trivia edges; edges=all preserves everything. Set max_hint_community_size to hide mega-communities (default 50). Candidate expansion is capped: truncated=true and expansion_omitted report a cut. Bounded per call: maxRequestNodes (default 5000, graphos.yaml mcp.maxRequestNodes) caps nodes, requestTimeoutMs (default 30000, mcp.requestTimeout) caps wall-clock time; both may only be lowered. A capped result sets truncated=true with an omitted count; a timed-out call returns {truncated: true, timed_out: true, partial} instead of an error.", [("question", "The query to select context for", True), ("budget", "Token budget (default: 3000)", False), ("include_history", "Include chat history in context (default: false)", False), ("verbose", "Include per-node metadata (default: false)", False), ("edges", "semantic or all", False), ("max_hint_community_size", "Max community size to suggest (default: 50)", False), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
   , ("add_conversation", "Store a conversation exchange in the graph for persistent cross-session memory. Saves to the output directory's memory/ folder (graphos-out/memory/ by default).", [("question", "The user's question", True), ("answer_summary", "Short summary of the answer", False), ("source_nodes", "List of code node IDs referenced", False)])
-  , ("conversation_history", "Search past conversation exchanges matching a query", [("query", "Search terms", True), ("limit", "Max results (default: 10)", False)])
+  , ("conversation_history", "Search past conversation exchanges matching a query", [("query", "Search terms", True), ("limit", "Max results (default: 10, clamped to maxRequestNodes)", False)])
   ]
 
 toolDef :: (Text, Text, [(Text, Text, Bool)]) -> Value
@@ -909,6 +963,11 @@ intArgMaybe args key = case KM.lookup (Key.fromText key) args of
   Just v@(Number _) -> parseMaybe parseJSON v
   Just (String s) | T.length s <= 20 -> readMaybe (T.unpack (T.strip s))
   _ -> Nothing
+
+-- | The Cypher row budget: the @budget@ argument (default 2000) clamped to
+-- the request node cap.
+rowBudget :: Int -> KM.KeyMap Value -> Int
+rowBudget cap args = max 0 (min cap (fromMaybe 2000 (intArgMaybe args "budget")))
 
 -- | Extract a boolean argument (default false).
 boolArg :: KM.KeyMap Value -> Text -> Bool

@@ -5,6 +5,8 @@
 module Graphos.Infrastructure.Server.MCPResilienceSpec (spec) where
 
 import Control.Concurrent (threadDelay)
+import Control.Monad (when)
+import Data.Time (diffUTCTime, getCurrentTime)
 import Data.Aeson (Value(..), decodeStrict, encode, object, (.=))
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
@@ -51,25 +53,49 @@ hubGraph = buildGraph False $ extractionFromLists
 megaCommunities :: CommunityMap
 megaCommunities = Map.fromList [(1, map nid [0 .. 39999])]
 
+-- | The hub's real community only.
+smallCommunities :: CommunityMap
+smallCommunities = Map.fromList [(1, map nid [0 .. 200])]
+
+-- | A path of 40,000 generated ("Collapsed") nodes in one community.
+generatedPath :: Graph
+generatedPath = buildGraph False $ extractionFromLists
+  [ (mkNode i) { nodeKind = Just (fromText "Collapsed") } | i <- [0 .. 39999] ]
+  [ Edge (EdgeId (T.pack ("p" ++ show k))) (nid k) (nid (k + 1)) Calls 1.0 (Confidence 1.0) Nothing
+  | k <- [0 .. 39998] ]
+
+generatedComms :: CommunityMap
+generatedComms = Map.fromList [(1, map nid [0 .. 39999])]
+
 testLimits :: McpLimits
 testLimits = defaultMcpLimits
 
 -- | Feed raw bytes to a session and return its output lines.
 runRaw :: McpLimits -> BS.ByteString -> IO [BS.ByteString]
-runRaw limits input = withSystemTempDirectory "mcp-resilience" $ \dir -> do
+runRaw limits = runRawOn limits hubGraph megaCommunities False
+
+-- | 'runRaw' on a given graph; with @brokenMemory@ the memory directory path
+-- is an existing regular file, so writing a conversation throws.
+runRawOn :: McpLimits -> Graph -> CommunityMap -> Bool -> BS.ByteString -> IO [BS.ByteString]
+runRawOn limits g comms brokenMemory input = withSystemTempDirectory "mcp-resilience" $ \dir -> do
   let inP = dir </> "in"
       outP = dir </> "out"
+      memP = dir </> "memory"
   BS.writeFile inP input
+  when brokenMemory $ BS.writeFile memP "not a directory"
   withBinaryFile inP ReadMode $ \inH ->
     withBinaryFile outP WriteMode $ \outH ->
-      runMCPSession limits (dir </> "memory") hubGraph megaCommunities inH outH
+      runMCPSession limits memP g comms inH outH
   out <- BS.readFile outP
   pure (filter (not . BS.null) (C8.split '\n' out))
 
 -- | Feed lines; every output line must be a JSON object.
 runLines :: McpLimits -> [BS.ByteString] -> IO [KM.KeyMap Value]
-runLines limits ls = do
-  out <- runRaw limits (BS.concat [l <> "\n" | l <- ls])
+runLines limits = runLinesOn limits hubGraph megaCommunities False
+
+runLinesOn :: McpLimits -> Graph -> CommunityMap -> Bool -> [BS.ByteString] -> IO [KM.KeyMap Value]
+runLinesOn limits g comms brokenMemory ls = do
+  out <- runRawOn limits g comms brokenMemory (BS.concat [l <> "\n" | l <- ls])
   mapM asObject out
 
 asObject :: BS.ByteString -> IO (KM.KeyMap Value)
@@ -187,11 +213,33 @@ spec = describe "MCP request resilience" $ do
       field "omitted" p `shouldBe` Just (Number 35000)
       fmap (\case Array a -> length a; _ -> -1) (field "member_ids" p) `shouldBe` Just 5000
 
-    it "bounds select_context and flags no truncation on a small expansion" $ do
+    it "caps select_context on a 40,000-member community" $ do
       [r] <- runLines testLimits [call 24 "select_context" [("question", String "HubCore")]]
       p <- toolPayload r
       field "timed_out" p `shouldBe` Nothing
-      field "truncated" p `shouldSatisfy` (`elem` [Just (Bool False), Just (Bool True)])
+      field "truncated" p `shouldBe` Just (Bool True)
+      -- 40,000 distinct candidates, 5,000 expanded
+      field "expansion_omitted" p `shouldBe` Just (Number 35000)
+
+    it "flags no truncation on a small select_context expansion" $ do
+      [r] <- runLinesOn testLimits hubGraph smallCommunities False
+               [call 25 "select_context" [("question", String "HubCore")]]
+      p <- toolPayload r
+      field "truncated" p `shouldBe` Just (Bool False)
+      field "expansion_omitted" p `shouldBe` Just (Number 0)
+
+    it "answers get_community on a large graph of generated nodes within the deadline" $ do
+      -- 40,000 generated path nodes: every interior one is an articulation
+      -- point, so a per-call bridge pass filtered against the generated
+      -- nodes was quadratic. The bridge set and node index are built once.
+      let limits = testLimits { mlTimeoutMicros = Just 2000000 }
+      [r] <- runLinesOn limits generatedPath generatedComms False
+               [call 26 "get_community" [("node_id", String "n20000")]]
+      p <- toolPayload r
+      field "timed_out" p `shouldBe` Nothing
+      field "members" p `shouldBe` Just (Number 40000)
+      fmap (\case Array a -> length a; _ -> -1) (field "member_ids" p) `shouldBe` Just 20
+      field "is_bridge" p `shouldBe` Just (Bool False)
 
   describe "timeouts" $ do
     it "returns a truncated, well-formed result instead of an error when a request times out" $ do
@@ -207,23 +255,64 @@ spec = describe "MCP request resilience" $ do
       p <- toolPayload r
       field "timed_out" p `shouldBe` Just (Bool True)
 
+    it "interrupts CPU-bound pure work" $ do
+      started <- getCurrentTime
+      outcome <- runToolBounded (Just 100000) $ \_ ->
+        -- never terminates; it allocates, so the timeout can interrupt it
+        pure (Map.size (foldl' (\m i -> Map.insert i i m) Map.empty [(1 :: Integer) ..]))
+      elapsed <- (`diffUTCTime` started) <$> getCurrentTime
+      case outcome of
+        ToolTimedOut _ -> elapsed `shouldSatisfy` (< 5)
+        _ -> expectationFailure "expected a timeout"
+
+    it "does not interrupt add_conversation under a 0 deadline" $ do
+      let limits = testLimits { mlTimeoutMicros = Just 0 }
+      [r] <- runLines limits [call 32 "add_conversation" [("question", String "why")]]
+      p <- toolPayload r
+      field "status" p `shouldBe` Just (String "saved")
+
+    it "never half-applies cypher_mutate: a 0 deadline leaves the graph untouched" $ do
+      [r, lookup'] <- runLines testLimits
+        [ call 33 "cypher_mutate" [ ("query", String "MERGE (m:Module {id: 'm9'})")
+                                  , ("requestTimeoutMs", Number 0) ]
+        , call 34 "get_node" [("node_id", String "m9")] ]
+      p <- toolPayload r
+      field "timed_out" p `shouldBe` Just (Bool True)
+      field "applied" p `shouldBe` Just (Bool False)
+      errorCode lookup' `shouldBe` Just (Number (-32602))
+
+    it "applies cypher_mutate within the deadline" $ do
+      [r, lookup'] <- runLines testLimits
+        [ call 35 "cypher_mutate" [("query", String "MERGE (m:Module {id: 'm9'})")]
+        , call 36 "get_node" [("node_id", String "m9")] ]
+      p <- toolPayload r
+      field "summary" p `shouldSatisfy` maybe False (const True)
+      errorCode lookup' `shouldBe` Nothing
+
+    it "answers a throwing tool with -32603 through the loop and keeps serving" $ do
+      [e, ok] <- runLinesOn testLimits hubGraph megaCommunities True
+        [call 37 "add_conversation" [("question", String "why")], ping 38]
+      errorCode e `shouldBe` Just (Number (-32603))
+      field "id" e `shouldBe` Just (Number 37)
+      field "id" ok `shouldBe` Just (Number 38)
+
     it "harvests the last partial result on timeout" $ do
       outcome <- runToolBounded (Just 50000) $ \publish -> do
         publish (object ["stage" .= ("selection" :: T.Text)])
         threadDelay 10000000
-        pure (Right Null)
+        pure (Right Null :: Either T.Text Value)
       case outcome of
         ToolTimedOut (Just (Object o)) -> field "stage" o `shouldBe` Just (String "selection")
         _ -> expectationFailure "expected a harvested partial result"
 
     it "turns an exception into a failure, not a crash" $ do
-      outcome <- runToolBounded Nothing $ \_ -> pure (Right (String (error "boom")))
+      outcome <- runToolBounded Nothing $ \_ -> pure (Right (String (error "boom")) :: Either T.Text Value)
       case outcome of
         ToolFailed msg -> T.unpack msg `shouldContain` "boom"
         _ -> expectationFailure "expected ToolFailed"
 
     it "leaves a fast request untouched" $ do
-      outcome <- runToolBounded (Just 5000000) $ \_ -> pure (Right (Number 1))
+      outcome <- runToolBounded (Just 5000000) $ \_ -> pure (Right (Number 1) :: Either T.Text Value)
       case outcome of
         ToolDone (Right (Number 1)) -> pure ()
         _ -> expectationFailure "expected ToolDone"

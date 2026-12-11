@@ -20,6 +20,7 @@ module Graphos.UseCase.SelectContext
   , selectArchitectural
   , getNodeData
   , filterChatCommunity
+  , analysisBridges
   ) where
 
 import Data.Containers.ListUtils (nubOrd)
@@ -38,7 +39,7 @@ import Graphos.Domain.Types
   )
 import Graphos.Domain.Graph
   ( Graph, gNodes, gEdges, neighbors, degree, shortestPath
-  , articulationPoints
+  , isGeneratedOrVendoredNode
   )
 import Graphos.Domain.Graph.Bounded (Capped(..), capList, boundedExpand)
 import Graphos.Domain.Context
@@ -126,6 +127,15 @@ classifyComplexity query g =
 computeBudget :: QueryComplexity -> Int -> ContextBudget
 computeBudget = budgetForComplexity
 
+-- | The bridge (articulation) nodes, in ascending id order, read from the
+-- precomputed 'analysisArticulation' instead of a per-call Tarjan pass over
+-- the whole graph (mcp-request-resilience). Generated/vendored nodes are
+-- left out, as 'Graphos.Domain.Graph.articulationPoints' does.
+analysisBridges :: Graph -> Analysis -> [NodeId]
+analysisBridges g analysis =
+  [ b | b <- Set.toAscList (Set.fromList (analysisArticulation analysis))
+      , maybe True (not . isGeneratedOrVendoredNode) (Map.lookup b (gNodes g)) ]
+
 -- | Edges whose both endpoints are in the selected set, in key order.
 edgesWithin :: Graph -> Set.Set NodeId -> [Edge]
 edgesWithin g selectedSet =
@@ -161,7 +171,7 @@ communityAware cap g commMap analysis query budget =
               memberSet = Set.fromList commMembers
               -- Bridges inside the relevant communities (a bridge in one of
               -- commIds is by definition one of their members)
-              relevantBridges = filter (`Set.member` memberSet) (articulationPoints g)
+              relevantBridges = filter (`Set.member` memberSet) (analysisBridges g analysis)
               -- Candidate pool under the expansion cap: the best match first,
               -- then the community members in stored order (no unconditional
               -- god-node force-inclusion)
@@ -227,7 +237,7 @@ relevanceWeighted cap g commMap analysis query budget =
       relCommIds = nubOrd [cid | nid <- nodesInBudget
                                , Just cid <- [Map.lookup nid nodeCommMap]]
       relCommSet = Set.fromList relCommIds
-      bridgeSet = Set.fromList (articulationPoints g)
+      bridgeSet = Set.fromList (analysisBridges g analysis)
   in ( SelectedContext
         { scNodes           = [(nid, n) | nid <- nodesInBudget
                                           , Just n <- [Map.lookup nid (gNodes g)]]
@@ -284,7 +294,7 @@ pathBased cap g commMap analysis query budget =
                   relCommIds = nubOrd [cid | nid <- nodesInBudget
                                            , Just cid <- [Map.lookup nid nodeCommMap']]
                   relCommSet = Set.fromList relCommIds
-                  bridgeSet = Set.fromList (articulationPoints g)
+                  bridgeSet = Set.fromList (analysisBridges g analysis)
               in ( SelectedContext
                     { scNodes           = [(nid, n) | nid <- nodesInBudget
                                                      , Just n <- [Map.lookup nid (gNodes g)]]
@@ -314,7 +324,7 @@ architectural :: Int -> Graph -> CommunityMap -> Analysis -> ContextBudget -> (S
 architectural cap g commMap analysis budget =
   let -- Key architectural nodes: god nodes + articulation points
       godIds = map gnId (take 10 (analysisGodNodes analysis))
-      bridges = take 10 (articulationPoints g)
+      bridges = take 10 (analysisBridges g analysis)
       -- One representative node per community (highest degree)
       commReps = concatMap (take 1 . sortOn (\nid -> Down $ degree g nid))
                   [members | (_, members) <- Map.toList commMap]
