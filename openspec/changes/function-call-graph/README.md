@@ -159,5 +159,5 @@ sub-tree, which a sub-tree LSP build drops), 38 (1.8 %) match only a member call
 `x.name()` — a same-named method of another type, a wrong target — and 31 (1.5 %) have
 no call text in the caller.
 
-The full-repository LSP comparison (all 7,147 files in one session) is appended when
-that build finishes.
+The full-repository LSP comparison (all 7,147 files in one tsserver session, about
+3 h) was still running when this change merged; its result is posted on #297.
