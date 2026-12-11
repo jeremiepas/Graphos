@@ -104,3 +104,56 @@ bundles (`dist-slides/assets/*.js`) whose imports are aliases of re-exports
 (`import { x as c }` of a name the target file only re-exports); re-export
 chains are out of scope (design Non-Goals), and the pass keeps the module target
 as the spec requires.
+
+## 5.4 solario-core against an LSP reference
+
+Corpus: solario-core at `9f45bb2f5` (186,352 nodes; 7,147 `.ts`/`.tsx` files), the
+project's own `graphos.yaml` and `.graphosignore`, at `function` granularity:
+`graphos . -o <out> --directed --no-cluster --no-viz --fresh --no-semantic-edges
+--no-observability --granularity function`.
+
+| | `main` (0.3.2) | this change, nested calls excluded | this change (D5) |
+|---|---|---|---|
+| Nodes | 186,352 | 186,352 (identical id set) | 186,352 (identical id set) |
+| `imports` edges | 38,831 | 38,831 | 38,831 |
+| `calls` edges | 15 | 37,686 | 62,986 |
+| … ending on a function or method node | — | 76.5 % | 79.6 % |
+| … ending on a module node | — | 1.9 % | 1.6 % |
+| … ending on an `External` node (outside the corpus) | — | 7.0 % | 6.6 % |
+| Build time | 87 s | 116 s | 127 s |
+
+(The build times were taken while an LSP build of the same tree ran on the machine.)
+
+**Reference.** LSP builds (`mode: lsp`, `call_hierarchy: on`,
+`call_hierarchy_max_symbols: 0`, `initialization_options: { maxTsServerMemory: 16384 }`)
+of `src/api` (27 files) and `src/infrastructure` (277 files). Their `calls` edges are
+mapped onto the tree-sitter node ids by file, name and nearest line (the two modes name
+nodes differently). A sub-tree LSP build only keeps edges whose two ends are inside the
+sub-tree, so the comparison counts LSP edges whose callee is in the sub-tree, and the
+tree-sitter edges absent from the LSP build are checked against the caller's source
+text instead. Script: `compare_calls.py` (kept outside the repository with the
+solario-core outputs).
+
+| Sub-tree | LSP edges | Recall, nested calls excluded | Recall, D5 | Misses left (D5) |
+|---|---|---|---|---|
+| `src/api` | 98 | 0.63 (62) | 1.00 (98) | 0 |
+| `src/infrastructure` | 1,862 | 0.68 (1,272) | 0.92 (1,703) | 159 |
+
+D5 recovers 36 of the 36 misses on `src/api` and 431 of the 590 on
+`src/infrastructure`: calls inside another call's arguments or receiver
+(`Schema.parse({ x: toPublicDispatchBlock(b) })`, `addedLines(d).map(…)`).
+
+The 159 misses left on `src/infrastructure`: 114 have an Interface, Class or Property
+node at one end — tsserver names the caller after an object literal or a typed
+constant, and the name mapping lands on the type of the same name, so most are
+mapping noise, not missed calls; 28 are function or method to function or method;
+1 is a member call (`this.m()`); 5 go through a re-export.
+
+Tree-sitter edges absent from the LSP build of `src/infrastructure` (D5): 2,082, of
+which 2,013 (96.7 %) have the call written in the caller's source (callers outside the
+sub-tree, which a sub-tree LSP build drops), 38 (1.8 %) match only a member call
+`x.name()` — a same-named method of another type, a wrong target — and 31 (1.5 %) have
+no call text in the caller.
+
+The full-repository LSP comparison (all 7,147 files in one session) is appended when
+that build finishes.

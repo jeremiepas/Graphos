@@ -863,8 +863,11 @@ collectCallsCtx sf gran roots = CallsCtx
            _ -> []
 
 -- | (enclosing definition id, callee target id, imported name) for every
--- resolvable top-level call. Calls nested inside a call's arguments are
--- excluded; unresolvable callees (globals) are dropped. For a callee bound by
+-- resolvable call, including calls nested in another call's arguments
+-- (@parse({ x: f(y) })@) or receiver (@f(x).map(g)@). A call node whose direct
+-- parent is itself a call node is skipped: that shape is a grammar wrapper
+-- around one call (Ruby @method_call@ over @call@), not a second call.
+-- Unresolvable callees (globals) are dropped. For a callee bound by
 -- an import, the third component is its name in the imported file (the
 -- original name of a renamed import): the data of a 'PendingCall'
 -- (function-call-graph D2).
@@ -880,7 +883,8 @@ callEdgeTriples sf gran roots = concatMap (walk Nothing False False) roots
   where
     ctx = collectCallsCtx sf gran roots
 
-    walk enc inside opaque n =
+    -- @wrapped@: the direct parent is a call node (see the comment above).
+    walk enc wrapped opaque n =
       let tType   = tsnType n
           isCall  = tType `elem` callTypes
           emitted = not opaque && tsnIsNamed n && tType `elem` typesFor gran && not (isTransparent n)
@@ -888,13 +892,13 @@ callEdgeTriples sf gran roots = concatMap (walk Nothing False False) roots
                       then maybe enc Just (definitionBaseId sf gran n)
                       else enc
           here    = [ (src, tgt, orig)
-                    | isCall, not inside
+                    | isCall, not wrapped
                     , Just src <- [enc]
                     , Just callee <- [calleeNameOf n]
                     , Just (tgt, orig) <- [resolveCallee callee] ]
           gate    = descendInto gran emitted n
           kids    = if gate || gran == GranularityFunction
-                      then concatMap (walk enc' (inside || isCall) (opaque || not gate)) (tsnChildren n)
+                      then concatMap (walk enc' isCall (opaque || not gate)) (tsnChildren n)
                       else []
       in here ++ kids
 

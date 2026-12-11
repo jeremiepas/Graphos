@@ -13,6 +13,12 @@
   extractor now collects calls inside function and method bodies, which stay
   opaque for nodes: no node is added. On the `test-corpus/ts-calls` fixture
   the graph goes from 0 to 3 `calls` edges with the same 8 nodes.
+- **A call nested in another call emits its own `calls` edge.** `parse({ x: f(y) })`,
+  `f(x).map(g)` and `send(toView(x))` now give an edge to `f` and `toView`; before,
+  only the outermost call did. Only a call node directly under a call node (a grammar
+  wrapper such as Ruby `method_call` over `call`) is skipped. On solario-core the
+  graph goes from 37,686 to 63,019 `calls` edges with the same nodes. Cached
+  extractions are rebuilt (`callEdges=2` in the fingerprint).
 - **`mode: lsp` keeps its server alive and emits `calls` edges.** `initialize`
   now sends the real Graphos process id (the constant `42` made
   `typescript-language-server` exit after 3 s) and declares the `references`

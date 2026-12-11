@@ -11,6 +11,8 @@
 - [x] 2.2 Add one Java and one Python case to the converter specs. Check: each emits its same-file call edge at `function` granularity. Done.
 - [x] 2.3 Change the extraction fingerprint so cached extractions from before the change are not reused. Check: a spec shows the fingerprint differs from the previous constant. Done: `callEdges=1` (`callEdgesVersion`).
 
+- [x] 2.4 Emit calls nested in another call's arguments or receiver; skip only a call node whose direct parent is a call node (design D5). Bump `callEdgesVersion` to `2`. Check: the three `extraction` scenarios of the change's `specs/extraction/spec.md` pass in `ConvertSpec` (nested argument, chained receiver, wrapper counted once); the Ruby `method_call` spec still passes; `CacheSoundnessSpec` expects `2`. Done: `wrapped` replaces `inside` in `callEdgeTriples`; 2064 examples, 0 failures, 4 pending.
+
 ## 3. Cross-file callee resolution
 
 - [x] 3.1 Read how the Build use case merges import targets, then fix the shape of the pending call record and where the pass runs; write it in `README.md`. Check: the note names the functions touched. Done: `README.md` §3.1.

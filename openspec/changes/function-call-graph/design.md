@@ -47,7 +47,8 @@ change there is kept to the one walk.
 - LSP call hierarchy: change `lsp-project-session`.
 - Type-based resolution: receiver types, overloads, dynamic dispatch, re-export chains
   longer than one hop.
-- Changing the per-file edge shape defined by the `extraction` capability.
+- Changing the per-file edge shape defined by the `extraction` capability (the
+  nested-call rule of that requirement changes, D5; the edge shape does not).
 - A relation filter on `neighbors`. The two commands cover the need without widening
   an existing contract.
 
@@ -106,6 +107,30 @@ as "nothing calls it". The check is one pass over the relation index.
 |---|---|
 | Always return an empty list | Indistinguishable from a true negative; this is what made the gap invisible. |
 | Warn on stderr only | Lost with `--json`, which agents use. |
+
+### D5 — Emit calls nested in another call; skip only a call node directly under a call node
+
+The `extraction` requirement from AVI-1447 emits only the top-level call of an
+enclosing function, and its proposal gives no reason. In TypeScript the excluded shape
+is everywhere: `Schema.parse({ x: f(y) })`, `f(x).map(g)`, `await g(h(x))`,
+`reply.send(toView(x))`. On solario-core at `9f45bb2f5` the rule hid 25,333 of 63,019
+edges (37,686 with it). Against the `calls` edges of LSP builds of `src/api` and
+`src/infrastructure`, recall goes from 0.63 to 1.00 and from 0.68 to 0.92 without it.
+Of the tree-sitter edges absent from the LSP build of `src/infrastructure`, 97 % have
+the call written in the caller's source; the LSP build lacks them because a sub-tree
+build drops callers outside the sub-tree (`README.md` §5.4).
+
+The walk now marks a node `wrapped` when its direct parent is a call node, instead of
+`inside` when any ancestor is. A Ruby `method_call` whose `method` field is a `call`
+node stays one edge.
+
+| Alternative | Why rejected |
+|---|---|
+| Keep the rule | Loses a third of real calls on TypeScript; `callers` would answer "nothing calls it" for functions only called inside arguments. |
+| Drop the check entirely | A grammar that wraps one call in two call nodes (Ruby) would emit the edge twice (same id, one edge, but a second source of pending records). |
+| Make it a flag | No caller has asked for the old behavior; one more knob for a rule with no recorded purpose. |
+
+`callEdgesVersion` becomes `2` so extractions cached under the old rule are not reused.
 
 ### Verification strategy
 

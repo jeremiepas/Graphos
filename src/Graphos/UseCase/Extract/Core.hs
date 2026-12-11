@@ -816,9 +816,10 @@ stubCoverageWarning sc
 -- fingerprint. @1@: @calls@ edges are collected inside the bodies that are
 -- opaque at @function@ granularity, and a call to an imported name carries a
 -- pending call record (function-call-graph), so a cached extraction from
--- before that change is never reused.
+-- before that change is never reused. @2@: calls nested in another call's
+-- arguments or receiver are emitted too (function-call-graph D5).
 callEdgesVersion :: String
-callEdgesVersion = "1"
+callEdgesVersion = "2"
 
 extractionConfigFingerprint :: PipelineConfig -> IO Text
 extractionConfigFingerprint config = do
