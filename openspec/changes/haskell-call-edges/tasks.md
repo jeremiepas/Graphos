@@ -23,4 +23,4 @@
 - [x] 4.2 Rebuild the graph of this repository. Record Haskell `calls` edges (same file, cross file), the node set and the edges of 1.2. Check: node sets equal; every edge of 1.2 still present.
 - [x] 4.3 Label the 50-edge sample of 1.3 and record the precision. Check: precision ≥ 90 %, or the binder exclusion of design Risks is implemented and the sample re-run.
 - [x] 4.4 Run `graphos callers extractViaTreeSitterFFI` and `graphos callees extractHaskellStub` on that graph. Check: the output lists Haskell functions, each verified by reading its body with `graphos source`.
-- [ ] 4.5 Add the `CHANGELOG.md` entry and comment on #297 with the measured outcome. Check: entry present under Unreleased; the issue links the pull request.
+- [x] 4.5 Add the `CHANGELOG.md` entry and comment on #297 with the measured outcome. Check: entry present under Unreleased; the issue links the pull request.
