@@ -2,7 +2,9 @@
 -- | HTTP API for the query family.
 --
 -- Routes: /api/query, /api/path, /api/explain, /api/symbols, /api/neighbors,
--- /api/cypher/mutate (POST; explicit write surface, opencypher-write-mutations).
+-- /api/cypher/mutate (POST; explicit write surface, opencypher-write-mutations),
+-- and the bounded slice + query-group routes of
+-- "Graphos.Infrastructure.Server.SliceAPI" (/api/slice/*, /api/groups*).
 -- All responses: Content-Type application/json; charset=utf-8 + CORS header.
 -- OPTIONS -> 200; unknown /api/* -> 404; reads are GET, the mutation route is POST.
 module Graphos.Infrastructure.Server.QueryAPI
@@ -27,6 +29,8 @@ import Network.HTTP.Types
   , hAuthorization
   , methodGet
   , methodOptions
+  , methodPost
+  , methodPut
   )
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
@@ -51,6 +55,16 @@ import Graphos.UseCase.Query
   , explainNodeWithIndex
   , symbolLookup
   , neighborhoodExpansion
+  )
+import Graphos.UseCase.Query.Slice (defaultSliceLimits)
+import Graphos.Infrastructure.Server.SliceAPI
+  ( handleSliceOverview
+  , handleSliceCommunity
+  , handleSliceNeighborhood
+  , handleGroupEvaluate
+  , handleGroupResolve
+  , handleGroupsGet
+  , handleGroupsPut
   )
 import Graphos.UseCase.Query.Refine (defaultRefineConfig, refineResponse)
 import Graphos.UseCase.Query.Render
@@ -96,6 +110,20 @@ apiAppRef shared req respond = do
     then respond $ corsResponse status200 ""
     else case path of
       ["api", "cypher", "mutate"] -> handleCypherMutate shared req respond
+      -- Query groups: resolve is a read with a body (POST); saving a group
+      -- set is the one write here (PUT, token-gated like mutations).
+      ["api", "groups", "resolve"] | method == methodPost -> do
+        lr <- readShared shared
+        body <- fullBody req
+        respond (handleGroupResolve defaultSliceLimits lr body)
+      ["api", "groups"] | method == methodPut -> do
+        tokResult <- mutationAuthTokenOK req
+        case tokResult of
+          Left (st, msg) -> respond $ jsonResponseWithStatus st (encodeText (object ["error" .= msg]))
+          Right () -> do
+            lr <- readShared shared
+            body <- fullBody req
+            handleGroupsPut defaultSliceLimits (sharedGraphPath shared) lr body >>= respond
       _ | method /= methodGet -> respond $ corsResponse status405 "Method not allowed"
         | otherwise -> do
             lr <- readShared shared
@@ -105,6 +133,13 @@ apiAppRef shared req respond = do
               ["api", "explain"]  -> handleExplain lr req respond
               ["api", "symbols"]  -> handleSymbols lr req respond
               ["api", "neighbors"] -> handleNeighbors lr req respond
+              ["api", "slice", "overview"]     -> respond (handleSliceOverview lr)
+              ["api", "slice", "community"]    -> respond (handleSliceCommunity defaultSliceLimits lr req)
+              ["api", "slice", "neighborhood"] -> respond (handleSliceNeighborhood defaultSliceLimits lr req)
+              ["api", "groups", "evaluate"]    -> respond (handleGroupEvaluate defaultSliceLimits lr req)
+              ["api", "groups", "resolve"]     -> respond $ corsResponse status405 "Method not allowed (POST)"
+              ["api", "groups"]                -> handleGroupsGet (sharedGraphPath shared) False >>= respond
+              ["api", "groups", "export"]      -> handleGroupsGet (sharedGraphPath shared) True >>= respond
               _ -> respond $ corsResponse status404 "Not found"
 
 -- | GET /api/query?q=<question>&mode=bfs|dfs&budget=<n>
