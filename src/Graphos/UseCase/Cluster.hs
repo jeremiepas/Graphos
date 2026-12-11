@@ -35,6 +35,7 @@ module Graphos.UseCase.Cluster
   , bunchPartitionQuality
   , restrictToRelations
   , isBunchPartition
+  , autoHierarchyNote
   , stepFiveClustering
   , BunchRunInfo(..)
   , defaultBunchFilesPerRun
@@ -379,6 +380,19 @@ runClustering algo res g = case algo of
 -- | Whether the build asked for anything beyond today's single level.
 hierarchyAsked :: BunchSettings -> Bool
 hierarchyAsked bs = hcLevels (bsHierarchy bs) /= BunchLevelsN 1 || bsClusterLevel bs /= 1
+
+-- | Under @--cluster-algorithm auto@ the sweep may select Leiden or an
+-- agglomerative configuration; the Bunch level options then do nothing, and
+-- this is the line that says so ('Nothing' when Bunch won or no level option
+-- was given).
+autoHierarchyNote :: ClusterAlgorithm -> ClusterAlgorithm -> Maybe Text
+autoHierarchyNote (AutoAlgorithm au) selected
+  | BunchAlgorithm _ <- selected = Nothing
+  | hierarchyAsked (auBunch au) = Just (T.pack
+      ("Bunch hierarchy: level options not applied (--bunch-levels "
+       ++ renderBunchLevels (hcLevels (bsHierarchy (auBunch au))) ++ ", --cluster-level "
+       ++ show (bsClusterLevel (auBunch au)) ++ "): the configuration sweep did not select Bunch"))
+autoHierarchyNote _ _ = Nothing
 
 -- | The level options when Bunch was skipped for Leiden: nothing is built,
 -- and the log says so.

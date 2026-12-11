@@ -32,8 +32,11 @@ import Graphos.Domain.Community.Bunch
 import Graphos.Domain.Community.BunchHierarchy
 import Graphos.Domain.Config.Clustering (BunchLevels(..))
 import Graphos.UseCase.Cluster
-  ( ClusterAlgorithm(..), BunchSettings(..), defaultBunchSettings, runClustering )
-import Graphos.UseCase.Load (LoadResult(..), loadGraphFromFile)
+  ( ClusterAlgorithm(..), BunchSettings(..), AutoSettings(..), defaultBunchSettings
+  , defaultAgglomerativeSettings, runClustering, autoHierarchyNote )
+import Graphos.UseCase.Load (LoadResult(..), loadGraphFromFile, loadGraphFromFileStrict)
+import Graphos.Infrastructure.Export.JSON (exportGraph, emptyAnalysis)
+import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
 import Graphos.UseCase.Query (queryGraphWithIndex)
 import qualified Graphos.Infrastructure.Export.IncrementalJSON as Inc
 
@@ -121,6 +124,22 @@ fixtureSpec = describe "fixtures of the measured corpora (task 1.1)" $
 
 clusterGraphSpec :: Spec
 clusterGraphSpec = describe "clusterGraph" $ do
+  it "canonicalPartition: ascending lists ordered by smallest member, a partition of the files (property)" $
+    property $ forAll genMDGAndAssignment $ \(_, a) ->
+      let part = canonicalPartition a
+          heads = [ x | (x : _) <- part ]
+      in all (\cl -> and (zipWith (<) cl (drop 1 cl))) part
+         && and (zipWith (<) heads (drop 1 heads))
+         && concat part `sameSet` [0 .. VU.length a - 1]
+         && all (\cl -> length (nub [ a VU.! i | i <- cl ]) == 1) part
+         && length part == length (nub (VU.toList a))
+
+  it "canonicalPartition is linear: 200,000 files in 5 clusters" $ do
+    let a = VU.generate 200000 (`mod` 5)
+        part = canonicalPartition a
+    map length part `shouldBe` replicate 5 40000
+    map (take 2) part `shouldBe` [ [c, c + 5] | c <- [0 .. 4] ]
+
   it "weights are counts of crossing file pairs (spec: weight 3)" $ do
     -- a, b in cluster 0; c, d in cluster 1; pairs {a,c} {a,d} {b,c} {a,b}
     let m = mdgFromPairs ["a.py", "b.py", "c.py", "d.py"]
@@ -429,6 +448,14 @@ clusterStageSpec = describe "runClustering with the level options (task 3.3, 3.4
     any ("3 of 3 levels kept" `T.isInfixOf`) (hrLog run) `shouldBe` True
     any ("the requested number of levels was reached" `T.isInfixOf`) (hrLog run) `shouldBe` True
 
+  it "auto: the level options are reported as not applied when the sweep selects another algorithm" $ do
+    let au = AutoSettings { auBunch = withLevels (BunchLevelsN 3) 1, auAgglomerative = defaultAgglomerativeSettings }
+        auDefault = au { auBunch = defaultBunchSettings }
+    fmap (T.isInfixOf "level options not applied") (autoHierarchyNote (AutoAlgorithm au) Leiden) `shouldBe` Just True
+    autoHierarchyNote (AutoAlgorithm au) (BunchAlgorithm (auBunch au)) `shouldBe` Nothing
+    autoHierarchyNote (AutoAlgorithm auDefault) Leiden `shouldBe` Nothing
+    autoHierarchyNote (BunchAlgorithm (auBunch au)) Leiden `shouldBe` Nothing
+
   it "Leiden fallback: no hierarchy, and the level options are reported as not applied" $ do
     (m, _) <- loadFixture fx
     let g = fixtureGraph False m
@@ -516,6 +543,46 @@ graphJsonSpec = describe "community_hierarchy in graph.json (task 4.1)" $ do
       writeSmallGraph path (Just sampleHierarchy)
       body' <- readFile path
       "community_hierarchy" `isInfix` body' `shouldBe` True
+
+  it "drops a malformed section outside strict mode and rejects it in strict mode" $
+    withSystemTempDirectory "graphos-hierarchy" $ \dir -> do
+      let path = dir </> "graph.json"
+      writeSmallGraph path (Just sampleHierarchy)
+      body <- T.pack <$> readFile path
+      let broken = T.replace "\"community_level\":1" "\"community_level\":\"one\"" body
+      broken `shouldNotBe` body
+      writeFile (dir </> "broken.json") (T.unpack broken)
+      tolerant <- loadGraphFromFile (dir </> "broken.json")
+      fmap lrCommunityHierarchy tolerant `shouldBe` Right Nothing
+      strict <- loadGraphFromFileStrict (dir </> "broken.json")
+      case strict of
+        Left e -> e `shouldSatisfy` T.isInfixOf "community_hierarchy"
+        Right _ -> expectationFailure "strict load accepted a malformed community_hierarchy"
+
+  it "persisting a mutated graph keeps the section" $
+    withSystemTempDirectory "graphos-hierarchy" $ \dir -> do
+      let path = dir </> "graph.json"
+      writeSmallGraph path (Just sampleHierarchy)
+      Right lr <- loadGraphFromFile path
+      persisted <- persistMutatedGraph path lr (lrGraph lr)
+      fmap (const ()) persisted `shouldBe` Right ()
+      Right lr' <- loadGraphFromFile path
+      lrCommunityHierarchy lr' `shouldBe` Just sampleHierarchy
+
+  it "the one-shot exporter writes the section of the analysis, and nothing without it" $
+    withSystemTempDirectory "graphos-hierarchy" $ \dir -> do
+      let g = buildGraph False (extractionFromLists [ nodeIn "a.py" "alpha", nodeIn "b.py" "beta" ]
+                                                    [ edge Imports "alpha" "beta" ])
+          q h = ClusterQuality { cqAlgorithm = "bunch", cqMQ = 1, cqModularity = 0, cqIntraFraction = 1
+                               , cqClusters = 1, cqSkip = Nothing, cqBunchRuns = Nothing
+                               , cqScoredRelations = Nothing, cqHierarchy = h }
+          withQ h = emptyAnalysis { analysisPartitionQuality = Just (q h) }
+      exportGraph g (withQ (Just (HierarchyRun (Just sampleHierarchy) [] []))) (dir </> "with.json")
+      exportGraph g (withQ (Just (HierarchyRun Nothing [] ["one level"]))) (dir </> "one.json")
+      Right lrW <- loadGraphFromFile (dir </> "with.json")
+      Right lrO <- loadGraphFromFile (dir </> "one.json")
+      lrCommunityHierarchy lrW `shouldBe` Just sampleHierarchy
+      lrCommunityHierarchy lrO `shouldBe` Nothing
   where
     isInfix needle hay = any (needle `isPrefixOf`) (tailsOf hay)
     tailsOf [] = [[]]
@@ -540,6 +607,9 @@ writeSmallGraph path mh = do
 -- ───────────────────────────────────────────────
 -- Generators and helpers
 -- ───────────────────────────────────────────────
+
+sameSet :: [Int] -> [Int] -> Bool
+sameSet xs ys = Map.fromListWith (+) [ (x, 1 :: Int) | x <- xs ] == Map.fromListWith (+) [ (y, 1) | y <- ys ]
 
 fileNames :: Int -> [ShortText]
 fileNames n = [ TS.pack ("f" ++ pad i ++ ".py") | i <- [0 .. n - 1] ]

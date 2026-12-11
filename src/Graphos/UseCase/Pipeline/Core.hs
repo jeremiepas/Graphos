@@ -87,6 +87,7 @@ import Graphos.UseCase.CallResolution (resolvePendingCalls, CallResolutionStats(
 import Graphos.UseCase.Cluster
   ( joinCommunitiesToNodes, computeCommunityAggregates, runClustering, partitionQuality
   , clusterAlgorithmFromConfig, capPartition, isBunchPartition, stepFiveClustering
+  , autoHierarchyNote
   , ClusterAlgorithm(..), AutoSettings(..)
   )
 import Graphos.UseCase.ClusterEval
@@ -848,6 +849,8 @@ clusterGraph appEnv graph config _embeddingsPath = do
       opIncCounter op "graphos_pipeline_steps_total" 1
       opSetGauge op "graphos_communities" (fromIntegral $ Map.size commMap)
       opDebugTraceSpan op "cluster" (StartTime clusterStart) (EndTime clusterEnd) (Map.fromList [("communities", T.pack $ show $ Map.size commMap)])
+      -- bunch-hierarchy: level options dropped when auto selects another algorithm
+      forM_ (autoHierarchyNote rawAlgo algo) $ \note -> lpLogInfo lp ("  " <> note)
 
       let seCfg = (gcSemanticEdges (cfgGraphosConfig config)) { seEnabled = not (cfgNoSemanticEdges config) }
           force = cfgForceSemanticEdges config

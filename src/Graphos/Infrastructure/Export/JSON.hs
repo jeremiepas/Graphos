@@ -7,6 +7,7 @@
 module Graphos.Infrastructure.Export.JSON
   ( exportGraph
   , exportGraphWithLabels
+  , emptyAnalysis
   , exportSubgraphJSON
   , saveCheckpoint
   , loadCheckpointInputSource
