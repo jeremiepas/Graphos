@@ -543,12 +543,18 @@ runPipelineStages appEnv config = do
       "[cache] evicted " ++ show evicted ++ " cache entries (cap "
         ++ show (cacheCap `div` (1024 * 1024)) ++ " MB)"
 
-  when (not isFresh) (do
-    mCheckpoint <- fspLoadCheckpoint fsp (cfgOutputDir configWithStreaming)
-    case mCheckpoint of
-      Just chk -> lpLogInfo lp $ T.pack $ "Resuming from checkpoint: step " ++ show (chkCurrentStep chk)
-                                    ++ ", " ++ show (length (chkFilesExtracted chk)) ++ " files already extracted"
-      Nothing -> lpLogInfo lp "No checkpoint found, starting fresh pipeline")
+  -- checkpoint-controls "Checkpoint decision logging": say at INFO whether
+  -- this run resumes (naming the checkpoint) or performs a full extraction.
+  if isFresh
+    then lpLogInfo lp "Full extraction (--fresh: any existing checkpoint is ignored)"
+    else do
+      mCheckpoint <- fspLoadCheckpoint fsp (cfgOutputDir configWithStreaming)
+      case mCheckpoint of
+        Just chk -> lpLogInfo lp $ T.pack $ "Resuming from checkpoint "
+                                      ++ (cfgOutputDir configWithStreaming ++ "/graph.checkpoint.json")
+                                      ++ ": step " ++ show (chkCurrentStep chk)
+                                      ++ ", " ++ show (length (chkFilesExtracted chk)) ++ " files already extracted"
+        Nothing -> lpLogInfo lp "Full extraction (no checkpoint found)"
 
   lpLogInfo lp "Step 1: Detecting files..."
   detectStart <- getCurrentTime
