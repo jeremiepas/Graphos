@@ -20,9 +20,7 @@ import qualified System.Process as Process
 import System.Environment (getArgs, getExecutablePath, withArgs, lookupEnv, getEnvironment)
 import Text.Read (readMaybe)
 import System.FilePath ((</>), isAbsolute)
-import qualified Data.Time.Clock as TCC (getCurrentTime)
-import qualified Data.Time.Format as TTF (formatTime, defaultTimeLocale)
-import Graphos.Infrastructure.Export.HTML (renderResearchHtml)
+import Graphos.CLI.Research (runResearch, ResearchRun(..))
 
 import Graphos.CLI.Parser
 import Graphos.UseCase.ClusterEval
@@ -63,8 +61,6 @@ import Graphos.Domain.Query.Cypher.Parser (parseStatement)
 import Graphos.Domain.Query.Cypher.AST (CypherStatement(..))
 import Graphos.Domain.Query.Cypher.Eval (evaluateStatement)
 import qualified Graphos.Domain.Query.Cypher.Eval as MutEval (mrGraph)
-import Graphos.UseCase.Query.Research (buildResearchViewIO)
-import Graphos.Domain.Community (computeCompositions)
 import Graphos.UseCase.Merge (mergeGraphsAndAnalyze, MergeResult(..))
 import qualified Graphos.UseCase.Merge as Merge (mrGraph)
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, gAdjFwd, gAdjBack, neighbors, degree)
@@ -98,7 +94,7 @@ import Graphos.Domain.Config.Clustering (ClusteringConfig(..), validClusteringCo
 import Graphos.Infrastructure.Config (loadConfig, loadConfigSilent, generateDefaultConfig, writeConfigYaml, configDocComments)
 import Graphos.Infrastructure.System.Memory (readMemInfo)
 import Graphos.Infrastructure.Server.Static (startServeServer)
-import Graphos.Infrastructure.Server.MCP (startMCPServerFromFileOn)
+import Graphos.Infrastructure.Server.MCP (startMCPServerFromFileWith)
 import Graphos.Infrastructure.FileSystem.Watcher (watchDirectory, watchSources, defaultGraphosWatchConfig, resolveWatchPaths)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -393,7 +389,7 @@ main = do
       case cfgMCP config' of
          Just graphPath -> do
            hPutStrLn stderr $ "[graphos] Starting MCP server with " ++ graphPath
-           startMCPServerFromFileOn (fromMaybe stdout mcpOut) graphPath
+           startMCPServerFromFileWith (gcMcp graphosCfg) (fromMaybe stdout mcpOut) graphPath
          Nothing ->
            -- Watch mode: run initial pipeline, then watch for changes
            if cfgWatch config'
@@ -721,50 +717,27 @@ main = do
                     else hPutStr stderr (T.unpack (renderSourceText result))
                 if sourceSucceeded result then pure () else exitWith (ExitFailure 1)
 
-    ResearchCmd termsArg seedsArg graphPath _doHtml doJson termsFileArg labelArg _researchMode commonOpts -> do
+    ResearchCmd rargs commonOpts -> do
+      -- research-view: stdout carries only the ResearchView JSON (with
+      -- --json); progress and errors go to stderr.
       hSetBuffering stdout NoBuffering
       graphosCfg <- loadConfigSilent
-      loadResult <- loadGraphOpt (cqoStrictGraph commonOpts) graphPath
+      loadResult <- loadGraphOpt (cqoStrictGraph commonOpts) (cqoGraphPath commonOpts)
       case loadResult of
-        Left err -> hPutStrLn stderr $ "Error: " ++ T.unpack err
+        Left err -> do
+          hPutStrLn stderr $ "Error: " ++ T.unpack err
+          exitWith (ExitFailure 1)
         Right loaded -> do
-          let g = lrGraph loaded
-              idx = lrIndex loaded
-              commMap = lrCommunities loaded
-              comps = computeCompositions g commMap
-              edgeMode = Just (cqoEdges commonOpts)
-          termsFileTerms <- case termsFileArg of
-            Nothing -> pure []
-            Just path -> do
-              exists <- doesFileExist path
-              if exists
-                then do
-                  content <- TIO.readFile path
-                  pure $ filter (not . T.null) (T.lines content)
-                else do
-                  hPutStrLn stderr $ "Error: terms file not found: " ++ path
-                  exitWith (ExitFailure 1)
-          let terms = termsArg <> termsFileTerms
-              dedupedTerms = go mempty terms
-               where
-                  go _ [] = []
-                  go seen (t:rest)
-                    | Map.member t seen = go seen rest
-                    | otherwise = t : go (Map.insert t () seen) rest
-          rv <- buildResearchViewIO g idx commMap comps dedupedTerms seedsArg edgeMode
-          ts <- TTF.formatTime TTF.defaultTimeLocale "%Y%m%dT%H%M%S" <$> TCC.getCurrentTime
-          -- Effective output directory (multi-source-graphs 2.2): research
-          -- HTML lands next to the graph it was built from (config `output:`
-          -- honored; CLI research has no -o, so the config value always wins).
-          let outDir = effectiveOutputDir graphosCfg
-              lbl = maybe ts id labelArg
-              base = "research-" ++ lbl
-              htmlPath = outDir </> (base ++ ".html")
-          createDirectoryIfMissing True outDir
-          writeFile htmlPath (T.unpack (renderResearchHtml rv))
-          hPutStrLn stderr $ "Wrote research HTML to " ++ htmlPath
-          when doJson $ do
-            BL.putStr (encode rv)
+          -- Effective output directory (multi-source-graphs 2.2): the config
+          -- `output:` value, else graphos-out/; --output overrides the path.
+          outcome <- runResearch (effectiveOutputDir graphosCfg) rargs commonOpts loaded
+          case outcome of
+            Left err -> do
+              hPutStrLn stderr $ "Error: " ++ T.unpack err
+              exitWith (ExitFailure 1)
+            Right run -> do
+              forM_ (rrHtmlPath run) $ \p -> hPutStrLn stderr $ "Wrote research HTML to " ++ p
+              forM_ (rrJson run) $ \js -> BL.putStr js >> putStrLn ""
 
     PushCmd graphPath uri user password pushMode topN -> do
       putStrLn $ "[graphos] Push: loading " ++ graphPath

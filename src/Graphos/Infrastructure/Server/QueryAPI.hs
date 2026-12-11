@@ -3,6 +3,7 @@
 --
 -- Routes: /api/query, /api/path, /api/explain, /api/symbols, /api/neighbors,
 -- /api/around, /api/cluster (explorer-queries),
+-- /api/research (research-view; see "Graphos.Infrastructure.Server.ResearchAPI"),
 -- /api/cypher/mutate (POST; explicit write surface, opencypher-write-mutations),
 -- and the bounded slice + query-group routes of
 -- "Graphos.Infrastructure.Server.SliceAPI" (/api/slice/*, /api/groups*).
@@ -51,6 +52,7 @@ import Graphos.Domain.Query.Cypher.AST (CypherStatement(..))
 import Graphos.Domain.Query.Cypher.Eval (evaluateStatement, MutationResult(..), CypherResult(..))
 import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
 import Graphos.UseCase.Load (LoadResult(..))
+import Graphos.Infrastructure.Server.ResearchAPI (handleResearch)
 import Graphos.UseCase.Query
   ( queryGraphWithIndexScored
   , pathQueryWithIndex
@@ -141,6 +143,7 @@ apiAppRef shared req respond = do
               ["api", "neighbors"] -> handleNeighbors lr req respond
               ["api", "around"]   -> handleAround lr req respond
               ["api", "cluster"]  -> handleCluster lr req respond
+              ["api", "research"]              -> handleResearch lr req respond
               ["api", "slice", "overview"]     -> respond (handleSliceOverview lr)
               ["api", "slice", "community"]    -> respond (handleSliceCommunity defaultSliceLimits lr req)
               ["api", "slice", "neighborhood"] -> respond (handleSliceNeighborhood defaultSliceLimits lr req)

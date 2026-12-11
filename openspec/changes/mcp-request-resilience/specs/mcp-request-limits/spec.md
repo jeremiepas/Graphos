@@ -46,3 +46,28 @@ tool parameters.
 #### Scenario: caller overrides cap
 - **WHEN** a caller passes a smaller `maxRequestNodes` parameter
 - **THEN** the request honors the smaller value
+
+### Requirement: Malformed request isolation
+
+The system SHALL answer a malformed, oversized or failing request with a
+JSON-RPC error, keep serving the requests that follow, and write nothing but
+JSON-RPC messages to its output channel.
+
+#### Scenario: malformed line
+- **WHEN** a client sends a line that is not valid JSON or not valid UTF-8
+- **THEN** the server replies with a `-32700` error
+- **AND** answers the next request
+
+#### Scenario: oversized message
+- **WHEN** a client sends a message larger than the message size limit
+- **THEN** the server replies with a `-32600` error without holding the whole message in memory
+- **AND** answers the next request
+
+#### Scenario: tool failure
+- **WHEN** a tool call throws an exception
+- **THEN** the server replies with a `-32603` error carrying the request id
+- **AND** answers the next request
+
+#### Scenario: notification
+- **WHEN** a client sends a message without an `id`
+- **THEN** the server sends no response

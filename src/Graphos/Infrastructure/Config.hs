@@ -67,6 +67,7 @@ import Graphos.Domain.Config ( PdfExtractionMode(..)
                                , ResolveConfig(..)
                                , configSectionErrors
                                , CacheConfig(..)
+                               , MCPConfig(..)
                                , validateEmbeddingConfig
    , defaultGraphosConfig
    , mergeGraphosConfig
@@ -103,6 +104,7 @@ data ConfigFile = ConfigFile
    , cfResolve           :: Maybe (Map String ResolveConfig)
    , cfOutput            :: Maybe FilePath
    , cfCache             :: Maybe CacheConfig
+   , cfMcp               :: Maybe MCPConfig
    } deriving (Eq, Show)
 
 instance FromJSON ConfigFile where
@@ -128,6 +130,7 @@ instance FromJSON ConfigFile where
      <*> v .:? "resolve"
      <*> v .:? "output"
      <*> v .:? "cache"
+     <*> v .:? "mcp"
 
 -- ───────────────────────────────────────────────
 -- Loading
@@ -319,6 +322,9 @@ mergeConfig cfgFile defaults = GraphosConfig
   , gcCache = case cfCache cfgFile of
       Just c  -> c
       Nothing -> gcCache defaults
+  , gcMcp = case cfMcp cfgFile of
+      Just m  -> m
+      Nothing -> gcMcp defaults
   }
 
 -- ───────────────────────────────────────────────

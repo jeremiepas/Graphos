@@ -76,6 +76,7 @@ library
                     Graphos.Domain.Graph
                     Graphos.Domain.Graph.Core
                     Graphos.Domain.Graph.Query
+                    Graphos.Domain.Graph.Bounded
                     Graphos.Domain.Graph.Analysis
                     Graphos.Domain.Graph.Diff
                     Graphos.Domain.SpecCheck
@@ -237,6 +238,7 @@ library
                       Graphos.Infrastructure.Server.MCP
                       Graphos.Infrastructure.Server.Static
                       Graphos.Infrastructure.Server.QueryAPI
+                      Graphos.Infrastructure.Server.ResearchAPI
                       Graphos.Infrastructure.Server.SliceAPI
                      -- Infrastructure - Tracking
                       Graphos.Infrastructure.Tracking.Cost
@@ -266,6 +268,7 @@ library
                        Graphos.Domain.Config.Cache
                        Graphos.Domain.Config.Ingest
                        Graphos.Domain.Config.Memory
+                       Graphos.Domain.Config.MCP
                        Graphos.Domain.Config.Observability
                        Graphos.Domain.Config.Output
                        Graphos.Domain.Config.Resolve
@@ -278,6 +281,9 @@ library
                      Graphos.Domain.Scaffold
                      -- CLI
                      Graphos.CLI.Parser
+                     Graphos.CLI.Research
+                     -- Domain - research-view term palette (exposed for tests)
+                     Graphos.Domain.HexColor
 
   if flag(lean-critique)
     exposed-modules: Graphos.Infrastructure.Critique.Lean
@@ -288,7 +294,6 @@ library
     -- keeping them out of the .cabal file avoids non-portable relative paths.
 
   other-modules:
-                    Graphos.Domain.HexColor
                     Paths_graphos
 
   -- Vendored tree-sitter grammars (no Hackage package; ABI 11, see vendor/README.md).
@@ -475,6 +480,7 @@ test-suite graphos-test
     Graphos.UseCase.ReportSpec
     Graphos.UseCase.StartupValidationSpec
     Graphos.Domain.Graph.ScoreSpec
+    Graphos.Domain.Graph.BoundedSpec
     Graphos.Domain.Graph.IndexSpec
      Graphos.Domain.Graph.CollisionSpec
      Graphos.Domain.Graph.NaturTransformationSpec
@@ -512,6 +518,7 @@ test-suite graphos-test
     Graphos.Infrastructure.LLM.EmbeddingCacheSpec
     Graphos.Infrastructure.Observability.SDKSpec
     Graphos.Infrastructure.Server.MCPQuerySpec
+    Graphos.Infrastructure.Server.MCPResilienceSpec
     Graphos.Infrastructure.Server.QueryAPISpec
     Graphos.Infrastructure.Server.SliceAPISpec
     Graphos.UseCase.Query.SliceSpec
@@ -532,6 +539,9 @@ test-suite graphos-test
     Graphos.Infrastructure.Export.ResearchHTMLSpec
     Graphos.UseCase.SubgraphSpec
     Graphos.UseCase.ResearchSpec
+    Graphos.CLI.ResearchSpec
+    Graphos.Infrastructure.Server.ResearchAPISpec
+    Graphos.Domain.Query.ResearchSpec
     Graphos.UseCase.DetectSpec
     Graphos.UseCase.DetectClassificationSpec
     Graphos.Fidelity.ImportEdgesSpec

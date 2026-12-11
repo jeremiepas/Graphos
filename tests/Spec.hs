@@ -69,6 +69,7 @@ import qualified Graphos.UseCase.LoadSpec
 import qualified Graphos.UseCase.ReportSpec
 import qualified Graphos.UseCase.StartupValidationSpec
 import qualified Graphos.Domain.Graph.ScoreSpec
+import qualified Graphos.Domain.Graph.BoundedSpec
 import qualified Graphos.Domain.Graph.IndexSpec
 import qualified Graphos.Domain.Graph.CollisionSpec
 import qualified Graphos.Domain.Graph.NaturTransformationSpec
@@ -105,6 +106,7 @@ import qualified Graphos.Infrastructure.LLM.EmbeddingSpec
 import qualified Graphos.Infrastructure.LLM.EmbeddingCacheSpec
 import qualified Graphos.Infrastructure.Observability.SDKSpec
 import qualified Graphos.Infrastructure.Server.MCPQuerySpec
+import qualified Graphos.Infrastructure.Server.MCPResilienceSpec
 import qualified Graphos.Infrastructure.Server.QueryAPISpec
 import qualified Graphos.Infrastructure.Server.SliceAPISpec
 import qualified Graphos.UseCase.Query.SliceSpec
@@ -126,6 +128,9 @@ import qualified Graphos.Infrastructure.Export.PersistMutationSpec
 import qualified Graphos.Infrastructure.Export.ResearchHTMLSpec
 import qualified Graphos.UseCase.SubgraphSpec
 import qualified Graphos.UseCase.ResearchSpec
+import qualified Graphos.CLI.ResearchSpec
+import qualified Graphos.Infrastructure.Server.ResearchAPISpec
+import qualified Graphos.Domain.Query.ResearchSpec
 import qualified Graphos.UseCase.DetectSpec
 import qualified Graphos.UseCase.DetectClassificationSpec
 import qualified Graphos.Fidelity.ImportEdgesSpec
@@ -204,6 +209,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.ReportSpec.spec
   Graphos.UseCase.StartupValidationSpec.spec
   Graphos.Domain.Graph.ScoreSpec.spec
+  Graphos.Domain.Graph.BoundedSpec.spec
   Graphos.Domain.Graph.IndexSpec.spec
   Graphos.Domain.Graph.CollisionSpec.spec
   Graphos.Domain.Graph.NaturTransformationSpec.spec
@@ -240,6 +246,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.LLM.EmbeddingCacheSpec.spec
   Graphos.Infrastructure.Observability.SDKSpec.spec
   Graphos.Infrastructure.Server.MCPQuerySpec.spec
+  Graphos.Infrastructure.Server.MCPResilienceSpec.spec
   Graphos.Infrastructure.Server.QueryAPISpec.spec
   Graphos.Infrastructure.Server.SliceAPISpec.spec
   Graphos.UseCase.Query.SliceSpec.spec
@@ -261,6 +268,9 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.Export.ResearchHTMLSpec.spec
   Graphos.UseCase.SubgraphSpec.spec
   Graphos.UseCase.ResearchSpec.spec
+  Graphos.CLI.ResearchSpec.spec
+  Graphos.Infrastructure.Server.ResearchAPISpec.spec
+  Graphos.Domain.Query.ResearchSpec.spec
   Graphos.UseCase.DetectSpec.spec
   Graphos.UseCase.DetectClassificationSpec.spec
   Graphos.Fidelity.ImportEdgesSpec.spec
