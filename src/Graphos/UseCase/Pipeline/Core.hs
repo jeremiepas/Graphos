@@ -57,7 +57,7 @@ import Graphos.Domain.Config.Memory
 import Graphos.Infrastructure.System.Memory (readMemInfo)
 import Graphos.Domain.Embedding (prepare)
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, gCompositions, gEmbeddings, gEmbeddingsPath, addEdges)
-import Graphos.Domain.Community (computeCompositions, Resolution(..), MergeStrategy(..), oversizedCommunities)
+import Graphos.Domain.Community (computeCompositions, Resolution(..), MergeStrategy(..), oversizedCommunities, resolutionEcho)
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.LLMPort (LLMPort(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
@@ -543,12 +543,18 @@ runPipelineStages appEnv config = do
       "[cache] evicted " ++ show evicted ++ " cache entries (cap "
         ++ show (cacheCap `div` (1024 * 1024)) ++ " MB)"
 
-  when (not isFresh) (do
-    mCheckpoint <- fspLoadCheckpoint fsp (cfgOutputDir configWithStreaming)
-    case mCheckpoint of
-      Just chk -> lpLogInfo lp $ T.pack $ "Resuming from checkpoint: step " ++ show (chkCurrentStep chk)
-                                    ++ ", " ++ show (length (chkFilesExtracted chk)) ++ " files already extracted"
-      Nothing -> lpLogInfo lp "No checkpoint found, starting fresh pipeline")
+  -- checkpoint-controls "Checkpoint decision logging": say at INFO whether
+  -- this run resumes (naming the checkpoint) or performs a full extraction.
+  if isFresh
+    then lpLogInfo lp "Full extraction (--fresh: any existing checkpoint is ignored)"
+    else do
+      mCheckpoint <- fspLoadCheckpoint fsp (cfgOutputDir configWithStreaming)
+      case mCheckpoint of
+        Just chk -> lpLogInfo lp $ T.pack $ "Resuming from checkpoint "
+                                      ++ (cfgOutputDir configWithStreaming ++ "/graph.checkpoint.json")
+                                      ++ ": step " ++ show (chkCurrentStep chk)
+                                      ++ ", " ++ show (length (chkFilesExtracted chk)) ++ " files already extracted"
+        Nothing -> lpLogInfo lp "Full extraction (no checkpoint found)"
 
   lpLogInfo lp "Step 1: Detecting files..."
   detectStart <- getCurrentTime
@@ -823,6 +829,7 @@ clusterGraph appEnv graph config _embeddingsPath = do
         }
     else do
       lpLogInfo lp "Step 4: Detecting communities..."
+      lpLogInfo lp $ T.pack $ resolutionEcho (cfgResolution config)
       clusterStart <- getCurrentTime
       let res = Resolution { resGamma = cfgResolution config
                            , resMinSize = cfgMinCommSize config

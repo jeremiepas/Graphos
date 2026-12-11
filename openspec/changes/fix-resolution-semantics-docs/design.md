@@ -60,3 +60,26 @@ requirement is unimplemented and unrelated to observed behavior.
 - Rollback: revert doc/log changes.
 - Verify with a measured `--cluster-only` sweep (e.g. 0.5 / 1.0 / 2.0) recording
   largest-community size, and confirm the help text matches the trend.
+
+## Conflict with the accepted `community-detection` spec (task 2.4)
+
+`openspec/specs/community-detection/spec.md`, requirement "Domain.Community —
+Resolution data type and defaults", prescribes auto-tuning gamma by graph size
+(`<1k → 1.0`, `1k–10k → 0.8`, `10k–100k → 0.5`, `100k+ → 0.3–0.5`) with the
+scenario "Auto-tune resolution for 50k-node graph". The code has no auto-tune:
+`detectCommunities` uses `defaultResolution` (gamma 1.0) and the pipeline uses
+`cfgResolution` (`--resolution`, default 1.0) as given. The measured sweep
+(tasks.md 1.2) shows that lowering gamma makes the largest community larger, so
+the spec's 100k+ row is a "fewer, larger communities" setting: it is consistent
+with the corrected direction, but contradicts the old help text's advice to use
+it for oversized communities, and it cannot by itself split a dense blob.
+
+This change does not edit that requirement. The follow-up is the existing open
+change `community-shape-control` (`openspec/changes/community-shape-control/`),
+whose proposal already lists `community-detection` as a modified capability:
+it wires the auto-tune table with pinned 100k+ values and pairs it with the
+post-Leiden size cap. That change must carry the documented direction (lower
+gamma = fewer, larger) and keep the size cap as the remedy for dense blobs. The
+user-facing docs that repeated the unimplemented table
+(`docs/workflows/01-full-pipeline.md`, "Tuning by graph size") are corrected
+here to describe the shipped behaviour.

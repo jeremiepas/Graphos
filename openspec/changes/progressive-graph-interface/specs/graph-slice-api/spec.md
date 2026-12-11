@@ -6,6 +6,11 @@ navigation session — approaching the full payload. All endpoints are read-only
 the shared in-memory graph + `GraphIndex`, and share `query-http-port`'s routing, CORS and
 405 behavior.
 
+Routes: `GET /api/slice/overview`, `GET /api/slice/community?id=&size=&cursor=`,
+`GET /api/slice/neighborhood?id=&depth=&limit=`. Errors are JSON objects with an `error`
+field: 404 for an unknown community or node (naming the ids), 400 for a missing or
+non-numeric parameter, 409 for a cursor issued against a previous graph hash.
+
 ## ADDED Requirements
 
 ### Requirement: Overview aggregates endpoint
@@ -69,6 +74,30 @@ not the foreign nodes).
 - **WHEN** a client requests a page size above the server hard cap
 - **THEN** the response uses the hard cap, and the response body states the effective page
   size
+
+#### Scenario: Each internal edge is served once
+
+- **WHEN** a client walks every page of a community
+- **THEN** every internal edge of the community appears on exactly one page (the page of
+  its later-ranked endpoint) and their number equals the stated internal-edge total
+
+#### Scenario: Edge cap ends the page without losing edges
+
+- **WHEN** a community page reaches the per-response edge cap
+- **THEN** the page ends at that member (or, for a member whose own edges exceed the cap,
+  inside its edge list), `truncated.edges` is set, and `next_cursor` resumes exactly there so
+  the walk still serves every internal edge once
+
+#### Scenario: Out-of-range numbers are capped, not wrapped
+
+- **WHEN** a client sends a size, depth or limit larger than the machine integer range
+- **THEN** the value is clamped to the hard cap and reported as capped
+
+#### Scenario: Stale cursor after a graph replacement
+
+- **WHEN** a client follows a cursor issued before the in-memory graph was replaced
+- **THEN** the server answers 409 with an error asking the client to restart paging,
+  rather than paging a different member ordering
 
 ### Requirement: Neighborhood slice endpoint
 

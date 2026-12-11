@@ -11,6 +11,7 @@ import Graphos.CLI.Parser
 import Graphos.Domain.Types (PipelineConfig(..), FileType(..))
 import Graphos.UseCase.Query.Refine (ExplorerFilterOpts(..))
 import System.Exit (ExitCode(..))
+import Graphos.Domain.HtmlMode (HtmlExportMode(..), defaultHtmlEmbedThreshold)
 import Graphos.Domain.Config.Clustering
   ( ClusteringOverrides(..), ClusteringAlgorithmName(..), LinkageName(..), DistanceName(..)
   , noClusteringOverrides )
@@ -222,6 +223,19 @@ spec = do
     it "parses combined flags" $ do
       parseServe ["--dir", "static", "--graph", "g.json", "--port", "9090", "--api-only"] `shouldBe`
         Right (Serve "static" Nothing "g.json" 9090 True False "127.0.0.1")
+
+  describe "pipelineOpts --html-mode (progressive-graph-interface §3)" $ do
+    it "defaults to embedded with the 32 MiB threshold" $
+      fmap (\cfg -> (cfgHtmlMode cfg, cfgHtmlEmbedThreshold cfg)) (parsePipeline [])
+        `shouldBe` Right (HtmlModeEmbedded, defaultHtmlEmbedThreshold)
+
+    it "accepts auto and remote as opt-in modes and a threshold override" $ do
+      fmap cfgHtmlMode (parsePipeline ["--html-mode", "auto"]) `shouldBe` Right HtmlModeAuto
+      fmap cfgHtmlMode (parsePipeline ["--html-mode", "remote"]) `shouldBe` Right HtmlModeRemote
+      fmap cfgHtmlEmbedThreshold (parsePipeline ["--html-embed-threshold", "1000"]) `shouldBe` Right 1000
+
+    it "rejects an unknown mode" $
+      parsePipeline ["--html-mode", "inline"] `shouldSatisfy` (not . isRight)
 
   describe "pipelineOpts semantic-edges flags" $ do
     it "defaults both flags to False" $ do

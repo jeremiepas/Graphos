@@ -35,7 +35,7 @@ import Graphos.Domain.Graph (buildGraph, gNodes, gEdges, Graph, gDirected, gComp
 import Graphos.Domain.Graph.Core (mergeExtractions)
 import Graphos.Infrastructure.Extract.ImportResolution (loadPathsConfigs, ResolutionStats(..))
 import Graphos.UseCase.CallResolution (CallResolutionStats(..))
-import Graphos.Domain.Community (Resolution(..), MergeStrategy(..), buildReverseIndex, scoreAllCohesion, computeCompositions)
+import Graphos.Domain.Community (Resolution(..), MergeStrategy(..), buildReverseIndex, scoreAllCohesion, computeCompositions, resolutionEcho)
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
 import Graphos.UseCase.Port.ObservabilityPort (ObservabilityPort(..))
@@ -154,6 +154,7 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
     if cfgNoCluster configWithStreaming
       then pure (graph, Map.empty)
       else do
+        lpLogInfo lp $ T.pack $ resolutionEcho (cfgResolution configWithStreaming)
         let res = Resolution { resGamma = cfgResolution configWithStreaming
                              , resMinSize = cfgMinCommSize configWithStreaming
                              , resMergeInto = MergeToNeighbor
@@ -317,6 +318,7 @@ runSingleFilePipeline appEnv config filePath = catch (do
             let nodesMap = extractionNodes (firExtraction fir)
             case Map.elems nodesMap of
               (seedNode: _) -> do
+                lpLogInfo lp $ T.pack $ resolutionEcho (cfgResolution config)
                 let res = Resolution { resGamma = cfgResolution config
                                      , resMinSize = cfgMinCommSize config
                                      , resMergeInto = MergeToNeighbor

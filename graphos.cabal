@@ -1,7 +1,7 @@
 cabal-version: 3.0
 name:          graphos
 -- Release policy §2: final cabal version MUST equal the released tag.
-version:       0.3.4.0
+version:       0.3.5.0
 synopsis:      Universal knowledge graph builder using LSP for language-agnostic AST extraction
 description:   Graphos turns any folder of code, docs, papers, or images into a navigable
                knowledge graph with community detection. Unlike tree-sitter based tools,
@@ -90,6 +90,7 @@ library
                     Graphos.Infrastructure.Http
                     Graphos.Domain.Graph.FGL
                     Graphos.Domain.Graph.Index
+                    Graphos.Domain.HtmlMode
                      Graphos.Domain.Graph.Mutation
                      Graphos.Domain.Graph.Conflict
                       Graphos.Domain.Graph.Score
@@ -149,6 +150,8 @@ library
                       Graphos.UseCase.Query.Budget
                       Graphos.UseCase.Query.Research
                       Graphos.UseCase.Query.Explorer
+                      Graphos.UseCase.Query.Slice
+                      Graphos.UseCase.Query.Groups
                        Graphos.UseCase.Query.Render
                       -- UseCase - Detect submodules
                       Graphos.UseCase.Detect.Paper
@@ -234,6 +237,7 @@ library
                       Graphos.Infrastructure.Server.MCP
                       Graphos.Infrastructure.Server.Static
                       Graphos.Infrastructure.Server.QueryAPI
+                      Graphos.Infrastructure.Server.SliceAPI
                      -- Infrastructure - Tracking
                       Graphos.Infrastructure.Tracking.Cost
                       -- Infrastructure - Observability
@@ -509,6 +513,9 @@ test-suite graphos-test
     Graphos.Infrastructure.Observability.SDKSpec
     Graphos.Infrastructure.Server.MCPQuerySpec
     Graphos.Infrastructure.Server.QueryAPISpec
+    Graphos.Infrastructure.Server.SliceAPISpec
+    Graphos.UseCase.Query.SliceSpec
+    Graphos.UseCase.Query.GroupsSpec
     Graphos.Infrastructure.Server.StaticSpec
     Graphos.Infrastructure.FileSystem.OfficeConvertSpec
      Graphos.Infrastructure.FileSystem.IgnoreSpec

@@ -55,6 +55,7 @@ import Graphos.UseCase.Query.Render (CommonQueryOpts(..))
 import Graphos.UseCase.Scaffold (InstallSkillTarget(..))
 import Graphos.Domain.Config (Granularity(..), defaultGraphosConfig, defaultIngestConfig)
 import Graphos.Domain.Config.Detection (DetectionMode(..))
+import Graphos.Domain.HtmlMode (HtmlExportMode(..), defaultHtmlEmbedThreshold, parseHtmlExportMode)
 import Graphos.Domain.Config.Clustering
   ( ClusteringOverrides(..)
   , parseAlgorithmName
@@ -138,7 +139,7 @@ pipelineOpts = PipelineConfig
   <*> switch (long "verbose" <> short 'v' <> help "Verbose output: show DEBUG level logs")
   <*> switch (long "debug" <> help "Debug output: show TRACE level logs + internal details")
   <*> option auto (long "edge-density" <> value Normal <> help "Edge density: sparse|normal|dense|maximum (default: normal)")
-  <*> option auto (long "resolution" <> value 1.0 <> help "Community resolution: higher = fewer larger communities (default: 1.0, try 0.3-0.5 for 100k+ nodes)")
+  <*> option auto (long "resolution" <> value 1.0 <> help "Leiden resolution (gamma): higher = more, smaller communities; lower = fewer, larger (default: 1.0). No value splits a densely-connected subgraph: use --max-community-fraction (the post-Leiden size cap) for that")
    <*> option auto (long "min-comm-size" <> value 3 <> help "Minimum community size; smaller get merged (default: 3, try 10-20 for 100k+ nodes)")
    <*> option auto (long "max-leiden-iterations" <> value 50 <> help "Max Leiden iterations (default: 50, try 10-20 for 100k+ nodes)")
     <*> option auto (long "threads" <> short 'j' <> value (fromIntegral numCapabilities) <> help "Number of parallel extraction threads (default: numCapabilities)")
@@ -183,6 +184,10 @@ pipelineOpts = PipelineConfig
       <*> clusteringOverridesOpts
       <*> flag True False (long "no-command-extractors"
              <> help "Disable external command extractors declared with `mode: command` in graphos.yaml (default: enabled)")
+      <*> option (eitherReader parseHtmlExportMode) (long "html-mode" <> metavar "MODE" <> value HtmlModeEmbedded
+             <> help "graph.html data mode: embedded|auto|remote (default: embedded; auto embeds below --html-embed-threshold and otherwise emits a remote document, remote never embeds — both need a viewer with remote-mode support served by `graphos serve`)")
+      <*> option auto (long "html-embed-threshold" <> metavar "BYTES" <> value defaultHtmlEmbedThreshold
+             <> help "Estimated payload bytes (200 B/node + 24 B/edge) above which --html-mode auto emits a remote document (default: 33554432; ignored by the default embedded mode)")
 
 -- | Build flags selecting and tuning the clustering algorithm
 -- (bunch-search-based-modularization D7). Every value is optional: an
@@ -509,7 +514,7 @@ mergeOpts = MergeCmd
   <*> argument str (metavar "GRAPH_B" <> help "Path to second graph.json")
   <*> strOption (long "output" <> short 'o' <> value "graphos-out" <> help "Output directory")
   <*> option auto (long "edge-density" <> value Normal <> help "Edge density: sparse|normal|dense|maximum (default: normal)")
-  <*> option auto (long "resolution" <> value 1.0 <> help "Community resolution: higher = fewer larger communities (default: 1.0)")
+  <*> option auto (long "resolution" <> value 1.0 <> help "Leiden resolution (gamma): higher = more, smaller communities; lower = fewer, larger (default: 1.0)")
   <*> option auto (long "min-comm-size" <> value 3 <> help "Minimum community size; smaller get merged (default: 3)")
   <*> option auto (long "max-leiden-iterations" <> value 50 <> help "Max Leiden iterations (default: 50)")
   <*> switch (long "no-viz" <> help "Skip HTML visualization")
