@@ -7,7 +7,7 @@
 
 - [x] 2.1 Centralize checkpoint discovery/selection logic
 - [x] 2.2 Bypass discovery when `--fresh` is set
-- [x] 2.3 Log `Resuming from checkpoint <path> (age ...)` vs `Full extraction` at INFO
+- [x] 2.3 Log `Resuming from checkpoint <path> (age ...)` vs `Full extraction` at INFO — `UseCase/Pipeline/Core.hs`: `Resuming from checkpoint <out>/graph.checkpoint.json: step …` names the checkpoint, and `Full extraction (--fresh …)` / `Full extraction (no checkpoint found)` cover both other cases (the `--fresh` case logged nothing before); `ClusterOnlySpec` "checkpoint decision logging" pins the two full-extraction lines. The checkpoint's age is not logged: the checkpoint records no write time.
 
 ## 3. Genuine cluster-only
 
