@@ -158,8 +158,8 @@ spec = do
       c2 <- readIORef callsRef
       c2 `shouldBe` 0
 
-      -- (The cost-accounting line is printed to stdout by labelCommunities,
-      -- not sent to the logging port, so it is not asserted here.)
+      logs <- readIORef logRef
+      (any (T.isInfixOf "cache:") logs) `shouldBe` True
 
       -- cache contains exactly 2 communities
       cached <- loadLabelCache outDir
