@@ -232,6 +232,7 @@ data ResolvedGroup = ResolvedGroup
   , rgMatches     :: !Int   -- ^ nodes matching the query, ignoring precedence
   , rgEffective   :: !Int   -- ^ nodes this group colors (first match wins)
   , rgCommunities :: ![(Maybe CommunityId, Int)]  -- ^ effective members per community
+  , rgEvaluated   :: !Bool  -- ^ False when the match budget ran out before this group
   } deriving (Eq, Show)
 
 -- | A group set resolved over the whole graph, plus the assignment of the
@@ -242,6 +243,7 @@ data GroupResolution = GroupResolution
   , grAssignments  :: ![(NodeId, Maybe Int)]  -- ^ requested id → winning group index
   , grUnknownIds   :: ![NodeId]
   , grIdsTruncated :: !Bool
+  , grBudgetHit    :: !Bool  -- ^ the match budget stopped evaluation before the last group
   } deriving (Eq, Show)
 
 instance ToJSON GroupResolution where
@@ -256,11 +258,15 @@ instance ToJSON GroupResolution where
             , "matches"          .= rgMatches rg
             , "effective"        .= rgEffective rg
             , "community_counts" .= countsJSON (rgCommunities rg)
+            , "evaluated"        .= rgEvaluated rg
             ]
         | rg <- grGroups r ]
     , "assignments" .= object' [ (nid, toJSON gi) | (nid, gi) <- grAssignments r ]
     , "unknown_ids" .= grUnknownIds r
-    , "truncated" .= object ["node_ids" .= grIdsTruncated r]
+    , "truncated" .= object
+        [ "node_ids"     .= grIdsTruncated r
+        , "match_budget" .= grBudgetHit r
+        ]
     ]
     where
       object' kvs = toJSON (Map.fromList kvs)
@@ -268,13 +274,24 @@ instance ToJSON GroupResolution where
 -- | Resolve a group set with first-match-wins precedence (list order) over
 -- the whole graph, and assign the requested node ids (at most the group page
 -- cap; the rest is reported as truncated).
+--
+-- Work is bounded: at most 'slMaxResolveGroups' groups per request, and
+-- groups are evaluated in order only while the matches seen so far stay
+-- under 'slResolveMatchBudget'; later groups come back with
+-- @evaluated = false@ and the response flags @truncated.match_budget@.
 resolveGroups :: SliceLimits -> LoadResult -> [QueryGroup] -> [NodeId] -> Either SliceError GroupResolution
 resolveGroups lim lr groups requested = do
+  when (length groups > slMaxResolveGroups lim) $
+    Left (SliceBadRequest ("too many groups to resolve: " <> tshow (length groups)
+                           <> " (max " <> tshow (slMaxResolveGroups lim) <> ")"))
   case validateGroupSet (slMaxGroups lim) (GroupSet Nothing groups) of
     Left err -> Left (SliceBadRequest err)
     Right _  -> pure ()
   let g = lrGraph lr
-      step (claimed, acc) (i, q) =
+      step (claimed, seen, acc) (i, q)
+        | seen >= slResolveMatchBudget lim =
+            (claimed, seen, ResolvedGroup i q 0 0 [] False : acc)
+        | otherwise =
         let ids = map fst (groupMatches g lr (qgQuery q) (qgScope q))
             eff = [ nid | nid <- ids, not (Map.member nid claimed) ]
             claimed' = foldl' (\m nid -> Map.insert nid i m) claimed eff
@@ -284,9 +301,10 @@ resolveGroups lim lr groups requested = do
                    , rgMatches     = length ids
                    , rgEffective   = length eff
                    , rgCommunities = communityCounts lr eff
+                   , rgEvaluated   = True
                    }
-        in (claimed', rg : acc)
-      (owner, revGroups) = foldl' step (Map.empty, []) (zip [0 ..] groups)
+        in (claimed', seen + length ids, rg : acc)
+      (owner, _, revGroups) = foldl' step (Map.empty, 0 :: Int, []) (zip [0 ..] groups)
       (asked, idsTrunc) =
         let (h, t) = splitAt (slMaxGroupPage lim) requested in (h, not (null t))
       known = [ nid | nid <- asked, Map.member nid (gNodes g) ]
@@ -297,4 +315,5 @@ resolveGroups lim lr groups requested = do
     , grAssignments  = [ (nid, Map.lookup nid owner) | nid <- known ]
     , grUnknownIds   = unknown
     , grIdsTruncated = idsTrunc
+    , grBudgetHit    = any (not . rgEvaluated) revGroups
     }

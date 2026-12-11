@@ -104,7 +104,7 @@ walkCommunity :: SliceLimits -> LoadResult -> CommunityId -> Maybe Int -> [Commu
 walkCommunity lim lr cid size = go Nothing (0 :: Int)
   where
     go cur n
-      | n > 100 = error "cursor walk did not terminate"
+      | n > 10000 = error "cursor walk did not terminate"
       | otherwise = case communitySlice lim lr cid size cur of
           Left e -> error (show e)
           Right p -> p : maybe [] (\c -> go (Just c) (n + 1)) (cpNextCursor p)
@@ -145,6 +145,10 @@ spec = describe "graph-slice-api (pure slices)" $ do
       case decodeCursor "ffff" (encodeCursor "abcd" 500) of
         Left (SliceStaleCursor _) -> pure ()
         other -> expectationFailure ("expected a stale-cursor error, got " ++ show other)
+    it "carry an in-member edge offset for community pages" $ do
+      decodeCursorAt "abcd" (encodeCursorAt "abcd" 40 17) `shouldBe` Right (40, 17)
+      decodeCursorAt "abcd" (encodeCursor "abcd" 40) `shouldBe` Right (40, 0)
+      encodeCursorAt "abcd" 40 0 `shouldBe` encodeCursor "abcd" 40
     it "reject malformed input" $
       decodeCursor "abcd" "not-a-cursor" `shouldSatisfy` isLeft
 
@@ -225,11 +229,33 @@ spec = describe "graph-slice-api (pure slices)" $ do
       cpTotalMembers p `shouldBe` 1200
       cpNextCursor p `shouldSatisfy` (/= Nothing)
 
-    it "marks edge truncation when the edge cap cuts a page" $ do
+    it "ends the page at the member where the edge cap is reached and resumes there" $ do
       let small = lim { slMaxEdges = 10 }
           p = ok $ communitySlice small pagingFixture 1 (Just 500) Nothing
-      length (cpEdges p) `shouldBe` 10
+      length (cpEdges p) `shouldSatisfy` (<= 10)
       cpEdgesTruncated p `shouldBe` True
+      length (cpNodes p) `shouldSatisfy` (< 500)
+      cpNextCursor p `shouldSatisfy` (/= Nothing)
+
+    it "serves every internal edge of a dense community under a small edge cap" $ do
+      -- a 120-member clique: 7,140 internal edges, later members have up to
+      -- 119 earlier neighbours, so caps of 500 and 50 force page cuts both
+      -- between members and inside one member's edge list
+      let members = [ T.pack ("k" ++ show i) | i <- [0 .. 119 :: Int] ]
+          clique = [ sliceEdge a b | (i, a) <- zip [0 :: Int ..] members, b <- drop (i + 1) members ]
+          g = buildGraph False (extractionFromLists (map (sliceNode (Just 7)) members) clique)
+          lr = loadResultFrom g (Map.fromList [(7, members)])
+          expected = sort (Map.keys (gEdges g))
+      length expected `shouldBe` 7140
+      mapM_ (\cap -> do
+        let pages = walkCommunity lim { slMaxEdges = cap } lr 7 (Just 40)
+            keys = [ (sleSource e, sleTarget e) | p <- pages, e <- cpEdges p ]
+            ids = concatMap (map slnId . cpNodes) pages
+        all ((<= cap) . length . cpEdges) pages `shouldBe` True
+        length keys `shouldBe` Set.size (Set.fromList keys)
+        sort keys `shouldBe` expected
+        sort ids `shouldBe` sort members
+        cpLoadedThrough (last pages) `shouldBe` 120) [500, 50]
 
     it "returns not-found for an unknown community" $
       communitySlice lim pagingFixture 99 Nothing Nothing

@@ -21,7 +21,7 @@ import qualified Data.Vector as V
 import qualified Data.Text.Encoding as TE
 import Network.HTTP.Types
   ( Method, Status, ResponseHeaders, RequestHeaders, methodGet, methodPost, methodPut, methodDelete
-  , status200, status400, status401, status403, status404, status405, status409, status501
+  , status200, status400, status401, status403, status413, status415, status404, status405, status409, status501
   , decodePathSegments, parseQuery )
 import Network.Wai
 import Network.Wai.Internal (ResponseReceived(..))
@@ -62,6 +62,9 @@ runReq app method path hdrs body = do
     writeIORef out (Just (st, hs, b))
     pure ResponseReceived
   readIORef out >>= maybe (fail "no response") pure
+
+jsonCT :: RequestHeaders
+jsonCT = [("Content-Type", "application/json")]
 
 get :: Application -> ByteString -> IO (Status, ResponseHeaders, BSL.ByteString)
 get app p = runReq app methodGet p [] ""
@@ -143,6 +146,17 @@ spec = describe "slice + group HTTP API (graph-slice-api, query-groups)" $ do
       at ["truncated", "page_size"] o `shouldBe` Bool True
       at ["totals", "members"] o `shouldBe` Number 1200
 
+    it "clamps a page size beyond Int range instead of wrapping" $ do
+      (st, _, body) <- get app "/api/slice/community?id=1&size=1000000000000000000000000000000"
+      st `shouldBe` status200
+      let o = decodeObj body
+      at ["page", "size", "capped"] o `shouldBe` Bool True
+      at ["page", "size", "effective"] o `shouldBe` Number 2000
+      (sn, _, nb) <- get app "/api/slice/neighborhood?id=m0000&depth=99999999999999999999&limit=99999999999999999999"
+      sn `shouldBe` status200
+      at ["truncated", "depth"] (decodeObj nb) `shouldBe` Bool True
+      at ["truncated", "node_cap"] (decodeObj nb) `shouldBe` Bool True
+
     it "404s an unknown community and 400s a missing or non-numeric id" $ do
       (s1, _, b1) <- get app "/api/slice/community?id=77"
       s1 `shouldBe` status404
@@ -189,11 +203,42 @@ spec = describe "slice + group HTTP API (graph-slice-api, query-groups)" $ do
       let body = "{\"groups\":[{\"name\":\"tests\",\"query\":\"test\",\"color\":\"#888888\"},"
               <> "{\"name\":\"auth\",\"query\":\"token\",\"color\":\"#ff8800\"}],"
               <> "\"node_ids\":[\"verifyTokenTest\",\"authToken_7\"]}"
-      (st, _, b) <- runReq gapp methodPost "/api/groups/resolve" [] body
+      (st, _, b) <- runReq gapp methodPost "/api/groups/resolve" jsonCT body
       st `shouldBe` status200
       let o = decodeObj b
       at ["assignments", "verifyTokenTest"] o `shouldBe` Number 0
       at ["assignments", "authToken_7"] o `shouldBe` Number 1
+
+    it "refuses a resolve body not declared as JSON (415), so a cross-site form post cannot reach it" $ do
+      (st, _, _) <- runReq gapp methodPost "/api/groups/resolve" [("Content-Type", "text/plain")]
+                      "{\"groups\":[]}"
+      st `shouldBe` status415
+
+    it "answers 413 for an oversized resolve body, declared or streamed" $ do
+      (s1, _, _) <- runReq gapp methodPost "/api/groups/resolve"
+                      (("Content-Length", "99999999") : jsonCT) "{\"groups\":[]}"
+      s1 `shouldBe` status413
+      let padded = "{\"groups\":[]" <> BSL.replicate (1024 * 1024) 32 <> "}"
+      (s2, _, _) <- runReq gapp methodPost "/api/groups/resolve" jsonCT padded
+      s2 `shouldBe` status413
+
+    it "bounds node_ids to the group page cap and flags the truncation" $ do
+      let ids = BSL.intercalate "," [ "\"authToken_" <> BSL.fromStrict (BS8.pack (show i)) <> "\"" | i <- [0 .. 5999 :: Int] ]
+          body = "{\"groups\":[{\"name\":\"auth\",\"query\":\"token\",\"color\":\"#f80\"}],\"node_ids\":[" <> ids <> "]}"
+      (st, _, b) <- runReq gapp methodPost "/api/groups/resolve" jsonCT body
+      st `shouldBe` status200
+      let o = decodeObj b
+      at ["truncated", "node_ids"] o `shouldBe` Bool True
+      case at ["assignments"] o of
+        -- 3,000 of the first 5,000 ids exist; the rest are reported unknown
+        Object a -> (KM.size a, arrLen (at ["unknown_ids"] o)) `shouldBe` (3000, 2000)
+        other -> expectationFailure ("assignments not an object: " ++ show other)
+
+    it "rejects more than 16 groups in one resolve" $ do
+      let g i = "{\"name\":\"g" <> BSL.fromStrict (BS8.pack (show i)) <> "\",\"query\":\"token\",\"color\":\"#fff\"}"
+          body = "{\"groups\":[" <> BSL.intercalate "," (map g [0 .. 16 :: Int]) <> "]}"
+      (st, _, _) <- runReq gapp methodPost "/api/groups/resolve" jsonCT body
+      st `shouldBe` status400
 
     it "rejects GET on the resolve route and DELETE on the groups route (405)" $ do
       (s1, _, _) <- get gapp "/api/groups/resolve"
@@ -206,7 +251,7 @@ spec = describe "slice + group HTTP API (graph-slice-api, query-groups)" $ do
         withShared groupsFixture (dir </> "graph.json") $ \sapp ref -> do
           before' <- readIORef ref
           _ <- get sapp "/api/groups/evaluate?q=token"
-          _ <- runReq sapp methodPost "/api/groups/resolve" []
+          _ <- runReq sapp methodPost "/api/groups/resolve" jsonCT
                  "{\"groups\":[{\"name\":\"a\",\"query\":\"token\",\"color\":\"#fff\"}]}"
           after' <- readIORef ref
           after' `shouldBe` before'

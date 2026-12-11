@@ -29,7 +29,12 @@ module Graphos.Infrastructure.Server.SliceAPI
   ) where
 
 import Control.Exception (IOException, try)
-import Data.Aeson (FromJSON(..), ToJSON, encode, eitherDecode, object, withObject, (.:), (.:?), (.!=), (.=))
+import Data.Aeson
+  ( FromJSON(..), ToJSON, Value(..), Result(..), encode, eitherDecode, fromJSON
+  , object, withObject, (.:), (.:?), (.!=), (.=) )
+import qualified Data.Aeson.KeyMap as KM
+import Data.Char (toLower)
+import qualified Data.Vector as V
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
 import qualified Data.ByteString.Lazy as BSL
@@ -37,9 +42,10 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Network.HTTP.Types
-  ( Status, status200, status400, status404, status409, status500, status501
-  , ResponseHeaders, hContentType )
-import Network.Wai (Request, Response, queryString, responseLBS)
+  ( Status, status200, status400, status404, status409, status413, status415
+  , status500, status501, ResponseHeaders, hContentType, hContentLength )
+import Network.Wai
+  ( Request, Response, getRequestBodyChunk, queryString, requestHeaders, responseLBS )
 import System.Directory (doesFileExist)
 import System.FilePath (takeDirectory, (</>))
 import Text.Read (readMaybe)
@@ -103,11 +109,63 @@ instance FromJSON ResolveBody where
     <*> v .:? "node_ids" .!= []
 
 -- | @POST /api/groups/resolve@.
-handleGroupResolve :: SliceLimits -> LoadResult -> BSL.ByteString -> Response
-handleGroupResolve lim lr body = case eitherDecode body of
-  Left err -> errorJSON status400 ("Invalid JSON body: " <> T.pack err)
-  Right (ResolveBody groups ids) -> either errorResponse id $
-    sliceResult (resolveGroups lim lr groups ids)
+--
+-- Bounded before any group is evaluated: the body must be declared
+-- @application/json@ (so a cross-site form post cannot reach it without a
+-- CORS preflight; 415 otherwise), is read up to 'slMaxRequestBytes' (413
+-- beyond, without buffering the rest), and @node_ids@ is cut to the group
+-- page cap + 1 at the JSON-value level before it is decoded into ids (the
+-- extra element makes the response report @truncated.node_ids@).
+-- 'resolveGroups' then bounds the evaluation work itself.
+handleGroupResolve :: SliceLimits -> LoadResult -> Request -> IO Response
+handleGroupResolve lim lr req
+  | not (isJsonRequest req) =
+      pure (errorJSON status415 "Content-Type must be application/json")
+  | otherwise = do
+      mBody <- readBodyLimited (slMaxRequestBytes lim) req
+      pure $ case mBody of
+        Nothing -> tooLarge lim
+        Just body -> case eitherDecode body of
+          Left err -> errorJSON status400 ("Invalid JSON body: " <> T.pack err)
+          Right v -> case fromJSON (boundNodeIds (slMaxGroupPage lim + 1) v) of
+            Error err -> errorJSON status400 ("Invalid resolve body: " <> T.pack err)
+            Success (ResolveBody groups ids) -> either errorResponse id $
+              sliceResult (resolveGroups lim lr groups ids)
+
+-- | Keep at most @n@ entries of a top-level @node_ids@ array.
+boundNodeIds :: Int -> Value -> Value
+boundNodeIds n (Object o) = case KM.lookup "node_ids" o of
+  Just (Array a) | V.length a > n -> Object (KM.insert "node_ids" (Array (V.take n a)) o)
+  _ -> Object o
+boundNodeIds _ v = v
+
+-- | Whether the request declares a JSON body.
+isJsonRequest :: Request -> Bool
+isJsonRequest req = case lookup hContentType (requestHeaders req) of
+  Just ct -> "application/json" `BS.isPrefixOf` BSC.map toLower (BSC.strip ct)
+  Nothing -> False
+
+-- | Read a request body up to @limit@ bytes; 'Nothing' as soon as it is
+-- known to be larger (declared Content-Length, or the running total), so an
+-- oversized body is never buffered.
+readBodyLimited :: Int -> Request -> IO (Maybe BSL.ByteString)
+readBodyLimited limit req
+  | Just n <- declared, n > toInteger limit = pure Nothing
+  | otherwise = go 0 []
+  where
+    declared :: Maybe Integer
+    declared = lookup hContentLength (requestHeaders req) >>= readMaybe . BSC.unpack
+    go n acc = do
+      c <- getRequestBodyChunk req
+      if BS.null c
+        then pure (Just (BSL.fromChunks (reverse acc)))
+        else
+          let n' = n + BS.length c
+          in if n' > limit then pure Nothing else go n' (c : acc)
+
+tooLarge :: SliceLimits -> Response
+tooLarge lim = errorJSON status413
+  ("request body exceeds " <> T.pack (show (slMaxRequestBytes lim)) <> " bytes")
 
 -- | Where a graph's group set lives: beside its graph.json.
 groupsFileFor :: FilePath -> FilePath
@@ -138,9 +196,16 @@ handleGroupsGet (Just graphPath) download = do
 -- | @PUT /api/groups@: validate and save (import) a group set beside
 -- graph.json, stamped with the current graph hash. The caller has already
 -- checked the write token.
-handleGroupsPut :: SliceLimits -> Maybe FilePath -> LoadResult -> BSL.ByteString -> IO Response
+handleGroupsPut :: SliceLimits -> Maybe FilePath -> LoadResult -> Request -> IO Response
 handleGroupsPut _ Nothing _ _ = pure noBackingFile
-handleGroupsPut lim (Just graphPath) lr body =
+handleGroupsPut lim (Just graphPath) lr req = do
+  mBody <- readBodyLimited (slMaxRequestBytes lim) req
+  case mBody of
+    Nothing -> pure (tooLarge lim)
+    Just body -> saveGroupSet lim graphPath lr body
+
+saveGroupSet :: SliceLimits -> FilePath -> LoadResult -> BSL.ByteString -> IO Response
+saveGroupSet lim graphPath lr body =
   case eitherDecode body of
     Left err -> pure (errorJSON status400 ("Invalid group set: " <> T.pack err))
     Right gs -> case validateGroupSet (slMaxGroups lim) gs of
@@ -200,8 +265,10 @@ requiredText key ps = maybe (Left (SliceBadRequest ("missing parameter: " <> key
 
 optionalInt :: BS.ByteString -> Params -> Either SliceError (Maybe Int)
 optionalInt key ps = case lookup key ps of
-  Just (Just v) | not (BS.null v) -> case readMaybe (BSC.unpack v) of
-    Just n -> Right (Just n)
+  Just (Just v) | not (BS.null v) -> case readMaybe (BSC.unpack v) :: Maybe Integer of
+    -- parsed as Integer and saturated, so a huge request clamps (and is
+    -- reported as capped) instead of wrapping around Int
+    Just n -> Right (Just (fromInteger (max (toInteger (minBound :: Int)) (min (toInteger (maxBound :: Int)) n))))
     Nothing -> Left (SliceBadRequest ("parameter " <> keyText key <> " must be an integer"))
   _ -> Right Nothing
 

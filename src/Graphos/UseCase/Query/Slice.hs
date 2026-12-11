@@ -26,6 +26,8 @@ module Graphos.UseCase.Query.Slice
   , SliceError(..)
   , encodeCursor
   , decodeCursor
+  , encodeCursorAt
+  , decodeCursorAt
     -- * Slice records
   , SliceNode(..)
   , SliceEdge(..)
@@ -78,6 +80,9 @@ data SliceLimits = SliceLimits
   , slDefaultGroupPage         :: !Int  -- ^ group membership page size when none is requested
   , slMaxGroupPage             :: !Int  -- ^ hard cap on group members per page / ids per resolve
   , slMaxGroups                :: !Int  -- ^ hard cap on groups per set
+  , slMaxResolveGroups         :: !Int  -- ^ hard cap on groups per resolve request
+  , slResolveMatchBudget       :: !Int  -- ^ total matches a resolve may evaluate before stopping
+  , slMaxRequestBytes          :: !Int  -- ^ hard cap on a request body (resolve, group-set save)
   } deriving (Eq, Show)
 
 -- | The caps @graphos serve@ uses.
@@ -93,6 +98,9 @@ defaultSliceLimits = SliceLimits
   , slDefaultGroupPage         = 1000
   , slMaxGroupPage             = 5000
   , slMaxGroups                = 64
+  , slMaxResolveGroups         = 16
+  , slResolveMatchBudget       = 500000
+  , slMaxRequestBytes          = 1024 * 1024
   }
 
 -- | A requested size resolved against its default and hard cap.
@@ -136,6 +144,19 @@ decodeCursor hash c = case T.splitOn ":" c of
       then Right off
       else Left (SliceStaleCursor "cursor was issued for a previous graph; restart paging")
   _ -> Left (SliceBadRequest ("malformed cursor: " <> c))
+
+-- | Community-page cursor: a node offset plus, when the edge cap fell inside
+-- one member's edges, how many of that member's edges were already served.
+encodeCursorAt :: Text -> Int -> Int -> Text
+encodeCursorAt hash off 0    = encodeCursor hash off
+encodeCursorAt hash off skip = encodeCursor hash off <> ":" <> T.pack (show skip)
+
+-- | Decode a community-page cursor (two or three fields).
+decodeCursorAt :: Text -> Text -> Either SliceError (Int, Int)
+decodeCursorAt hash c = case T.splitOn ":" c of
+  [h, o, k] | Just skip <- readMaybe (T.unpack k), skip >= 0 ->
+    (\off -> (off, skip)) <$> decodeCursor hash (h <> ":" <> o)
+  _ -> (\off -> (off, 0)) <$> decodeCursor hash c
 
 hashPrefix :: Text -> Text
 hashPrefix h = let p = T.take 16 h in if T.null p then "0" else p
@@ -238,7 +259,8 @@ data CommunityPage = CommunityPage
   , cpEdges            :: ![SliceEdge]
   , cpBridges          :: ![Bridge]
   , cpNextCursor       :: !(Maybe Text)
-  , cpEdgesTruncated   :: !Bool
+  , cpEdgesTruncated   :: !Bool  -- ^ the page ended early at the edge cap; next_cursor resumes there, nothing is lost
+  , cpLoadedThrough    :: !Int   -- ^ members delivered (fully or in part) through this page
   , cpBridgesTruncated :: !Bool
   } deriving (Eq, Show)
 
@@ -254,7 +276,7 @@ instance ToJSON CommunityPage where
         [ "offset"   .= cpOffset p
         , "size"     .= cpPageSize p
         , "returned" .= length (cpNodes p)
-        , "loaded_through" .= (cpOffset p + length (cpNodes p))
+        , "loaded_through" .= cpLoadedThrough p
         ]
     , "nodes"   .= cpNodes p
     , "edges"   .= cpEdges p
@@ -420,6 +442,9 @@ deriveAggregates lr =
 -- Members are ranked by (degree descending, id ascending). Each internal
 -- edge is served exactly once, on the page of its later-ranked endpoint, so
 -- walking every cursor yields every member and every internal edge once.
+-- When the edge cap is reached the page ends at that member's boundary (or,
+-- for a member whose own edges exceed the cap, inside its edge list) and the
+-- cursor resumes exactly there.
 -- Cost: O(M log M + E_M) for a community of M members and E_M incident
 -- adjacency entries — never proportional to the graph.
 communitySlice :: SliceLimits -> LoadResult -> CommunityId -> Maybe Int -> Maybe Text -> Either SliceError CommunityPage
@@ -429,14 +454,14 @@ communitySlice lim lr cid mSize mCursor =
     Just raw -> do
       let g = lrGraph lr
           hash = gHash g
-      offset <- maybe (Right 0) (decodeCursor hash) mCursor
+      (offset, skip0) <- maybe (Right (0, 0)) (decodeCursorAt hash) mCursor
       let members = [ m | m <- raw, Map.member m (gNodes g) ]
           ranked = sortOn (\m -> (Down (nodeDegreeIn g m), m)) members
           rankOf = Map.fromList (zip ranked [0 :: Int ..])
           total = Map.size rankOf
           ps = clampPage (slDefaultPageNodes lim) (slMaxPageNodes lim) mSize
-          pageIds = take (psEffective ps) (drop offset ranked)
-          pageRanked = zip pageIds [offset ..]
+          edgeCap = max 1 (slMaxEdges lim)
+          candidates = take (psEffective ps) (zip (drop offset ranked) [offset ..])
           -- edges of the pair {u,v} are emitted by the later-ranked endpoint
           earlierEdges (u, ru) =
             [ e
@@ -445,8 +470,25 @@ communitySlice lim lr cid mSize mCursor =
             , rv <= ru
             , e <- pairEdges g u v
             ]
-          (pageEdges, edgesTrunc) =
-            takeCapped (slMaxEdges lim) (concatMap earlierEdges pageRanked)
+          -- Fill the page member by member. A member whose edges would push
+          -- the page past the edge cap starts the next page instead, so no
+          -- edge is dropped; a member that alone exceeds the cap is split
+          -- across pages through the cursor's edge offset.
+          fill _ [] = ([], [], Nothing)
+          fill used ((u, ru) : rest) =
+            let skip = if ru == offset then skip0 else 0
+                es = drop skip (earlierEdges (u, ru))
+                (taken, more) = takeCapped (edgeCap - used) es
+                newMember = skip == 0
+                sendNode = [ u | newMember ]
+            in if not more
+                 then let (ns, ess, nxt) = fill (used + length taken) rest
+                      in (sendNode ++ ns, taken ++ ess, nxt)
+                 else if used == 0
+                   then (sendNode, taken, Just (ru, skip + length taken))
+                   else ([], [], Just (ru, 0))
+          (pageIds, pageEdges, cut) = fill 0 candidates
+          edgesTrunc = maybe False (const True) cut
           totalInternal = length (concatMap earlierEdges (Map.toList rankOf))
           bridgesOf u = Map.toList $ Map.fromListWith (+)
             [ (communityOf lr v, 1 :: Int)
@@ -455,8 +497,11 @@ communitySlice lim lr cid mSize mCursor =
             ]
           (pageBridges, bridgesTrunc) = takeCapped (slMaxEdges lim)
             [ Bridge u c n | u <- pageIds, (c, n) <- bridgesOf u ]
-          consumed = offset + length pageIds
-          next = if consumed < total then Just (encodeCursor hash consumed) else Nothing
+          consumed = offset + length candidates
+          next = case cut of
+            Just (off', skip') -> Just (encodeCursorAt hash off' skip')
+            Nothing | consumed < total -> Just (encodeCursor hash consumed)
+                    | otherwise -> Nothing
       pure CommunityPage
         { cpHash             = hash
         , cpCommunity        = cid
@@ -469,6 +514,7 @@ communitySlice lim lr cid mSize mCursor =
         , cpBridges          = pageBridges
         , cpNextCursor       = next
         , cpEdgesTruncated   = edgesTrunc
+        , cpLoadedThrough    = offset + length pageIds + (if skip0 > 0 then 1 else 0)
         , cpBridgesTruncated = bridgesTrunc
         }
 

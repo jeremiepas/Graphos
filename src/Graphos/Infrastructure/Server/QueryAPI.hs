@@ -114,16 +114,14 @@ apiAppRef shared req respond = do
       -- set is the one write here (PUT, token-gated like mutations).
       ["api", "groups", "resolve"] | method == methodPost -> do
         lr <- readShared shared
-        body <- fullBody req
-        respond (handleGroupResolve defaultSliceLimits lr body)
+        handleGroupResolve defaultSliceLimits lr req >>= respond
       ["api", "groups"] | method == methodPut -> do
         tokResult <- mutationAuthTokenOK req
         case tokResult of
           Left (st, msg) -> respond $ jsonResponseWithStatus st (encodeText (object ["error" .= msg]))
           Right () -> do
             lr <- readShared shared
-            body <- fullBody req
-            handleGroupsPut defaultSliceLimits (sharedGraphPath shared) lr body >>= respond
+            handleGroupsPut defaultSliceLimits (sharedGraphPath shared) lr req >>= respond
       _ | method /= methodGet -> respond $ corsResponse status405 "Method not allowed"
         | otherwise -> do
             lr <- readShared shared

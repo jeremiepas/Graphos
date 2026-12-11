@@ -111,6 +111,21 @@ spec = describe "query groups" $ do
       grIdsTruncated r `shouldBe` True
       map fst (grAssignments r) `shouldBe` ["authToken_1"]
 
+    it "stops evaluating once the match budget is spent and says so" $ do
+      let r = ok $ resolveGroups lim { slResolveMatchBudget = 3000 } groupsFixture
+                [auth, tst, grp "widgets" "widget" "#00aa00"] ["widget3", "verifyTokenTest"]
+      map rgEvaluated (grGroups r) `shouldBe` [True, False, False]
+      grBudgetHit r `shouldBe` True
+      map rgEffective (grGroups r) `shouldBe` [3041, 0, 0]
+      -- assignments only reflect evaluated groups
+      lookup "widget3" (grAssignments r) `shouldBe` Just Nothing
+      lookup "verifyTokenTest" (grAssignments r) `shouldBe` Just (Just 0)
+      let full = ok $ resolveGroups lim groupsFixture [auth, tst] []
+      grBudgetHit full `shouldBe` False
+
+    it "rejects more groups than the resolve cap" $
+      resolveGroups lim { slMaxResolveGroups = 1 } groupsFixture [auth, tst] [] `shouldSatisfy` isLeft
+
     it "rejects an invalid group set" $
       resolveGroups lim groupsFixture [grp "bad" "token" "orange"] [] `shouldSatisfy` isLeft
 
