@@ -69,7 +69,7 @@ data PipelineConfig = PipelineConfig
   , cfgVerbose      :: Bool  -- ^ --verbose: show DEBUG level logs
   , cfgDebug        :: Bool  -- ^ --debug: show TRACE level logs + internal details
   , cfgEdgeDensity  :: EdgeDensity  -- ^ how many inferred edges to add
-  , cfgResolution   :: Double       -- ^ community resolution: higher = fewer larger communities (default: 1.0)
+  , cfgResolution   :: Double       -- ^ Leiden resolution gamma: higher = more, smaller communities (default: 1.0)
   , cfgMinCommSize  :: Int          -- ^ minimum community size; smaller ones get merged (default: 3)
   , cfgMaxLeidenIterations :: Int   -- ^ max Leiden iterations before stopping (default: 50, lower for large graphs)
   , cfgThreads      :: Int          -- ^ number of parallel extraction threads (default: numCapabilities)

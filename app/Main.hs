@@ -75,7 +75,7 @@ import Graphos.UseCase.Query.Refine (RefineConfig(..), refineResponse, EdgeMode(
 import Graphos.UseCase.Source (readNodeSource, renderSourceText, renderSourceJSON, sourceSucceeded, sourceWarnings)
 import Graphos.UseCase.Query.Render (CommonQueryOpts(..), renderQueryResponseText, renderQueryResponseJSON, renderSymbolResultText, renderSymbolResultJSON, renderNeighborsResultText, renderNeighborsResultJSON, renderPathResultJSON, renderExplainResultJSON, renderAmbiguousText, renderAmbiguousJSON, renderNotFoundText, renderNotFoundJSON, renderCallResultText, renderCallResultJSON, renderMutationResultText, renderMutationResultJSON)
 import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
-import Graphos.Domain.Community (detectCommunities, scoreAllCohesion, Resolution(..), MergeStrategy(..))
+import Graphos.Domain.Community (detectCommunities, scoreAllCohesion, Resolution(..), MergeStrategy(..), resolutionEcho)
 import Graphos.Infrastructure.LSP.Capabilities (LanguageServerInfo(..), discoverLanguageServers)
 import Graphos.Infrastructure.Logging (LogLevel(..), defaultLogEnv, LogEnv(..), logInfo, logDebug, logError)
 import Graphos.Infrastructure.Export.Neo4j (pushSubgraphToNeo4j, pushCommunityGraphToNeo4j, pushToNeo4jWithCommunities)
@@ -834,6 +834,7 @@ main = do
               logInfo env $ T.pack $ "[merge] Graph A: " ++ show (Map.size (gNodes (lrGraph graphA))) ++ " nodes, " ++ show (Map.size (gEdges (lrGraph graphA))) ++ " edges"
               logInfo env $ T.pack $ "[merge] Graph B: " ++ show (Map.size (gNodes (lrGraph graphB))) ++ " nodes, " ++ show (Map.size (gEdges (lrGraph graphB))) ++ " edges"
               logInfo env "[merge] Merging graphs..."
+              logInfo env $ T.pack $ "[merge] " ++ dropWhile (== ' ') (resolutionEcho resolution)
               let res = Resolution { resGamma = resolution
                                    , resMinSize = minCommSize
                                    , resMergeInto = MergeToNeighbor

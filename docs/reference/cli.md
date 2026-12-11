@@ -35,13 +35,21 @@ and exports to `graphos-out/`.
 | `--granularity LEVEL` | `function` | `fine`, `function`, or `file` |
 | `--threads, -j N` | CPU count | Parallel extraction threads |
 | `--edge-density MODE` | `normal` | `sparse`, `normal`, `dense`, `maximum` |
-| `--resolution FLOAT` | `1.0` | Leiden resolution (higher = more, smaller communities) |
+| `--resolution FLOAT` | `1.0` | Leiden resolution (higher = more, smaller communities; lower = fewer, larger) |
 | `--min-comm-size N` | `3` | Merge communities smaller than this |
 | `--max-leiden-iterations N` | `50` | Leiden iteration cap |
+| `--max-community-fraction FRAC` | `0.05` (config file) | Post-Leiden community-size cap as a fraction of all nodes |
+| `--no-community-cap` | cap on | Keep raw Leiden communities (disable the size cap) |
 | `--cluster-algorithm NAME` | `leiden` | `leiden` or `bunch` |
 | `--ignore GLOB` | — | Extra ignore pattern (repeatable) |
 | `--no-command-extractors` | command extractors on | Disable external `mode: command` extractors declared in `graphos.yaml` |
 | `--verbose, -v`, `--debug` | off | DEBUG / TRACE logging |
+
+`--resolution` is used as given (no automatic tuning by graph size) and is
+logged at INFO before clustering. Lowering it makes the biggest community larger,
+not smaller; raising it can break up a loosely connected giant community, but
+no value splits a densely-connected subgraph. Use the community-size cap
+(`--max-community-fraction`) to break up an oversized community.
 
 ## Subcommands
 

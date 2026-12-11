@@ -11,6 +11,7 @@ module Graphos.Domain.Community
   , Resolution(..)
   , MergeStrategy(..)
   , defaultResolution
+  , resolutionEcho
   , mergeSmallCommunities
 
   , countMoves
@@ -80,6 +81,24 @@ defaultResolution = Resolution
   , resMergeInto = MergeToNeighbor
   , resMaxIterations = 50
   }
+
+-- | One-line description of an effective resolution, logged at INFO before
+-- clustering so a run documents the value in use (resolution-guidance).
+--
+-- The direction matches the gain in 'bestCommunityFor'
+-- (@sigma_in/m - gamma*sigma_tot*k_i/(2m^2)@): a larger gamma weighs the null
+-- model more, so higher gamma gives more, smaller communities and lower gamma
+-- fewer, larger ones. No gamma splits a densely-connected subgraph; the
+-- post-Leiden community-size cap does.
+resolutionEcho :: Double -> String
+resolutionEcho gamma =
+  "  Leiden resolution (gamma): " ++ show gamma ++ " (" ++ direction ++ ")"
+  where
+    base = resGamma defaultResolution
+    direction
+      | gamma > base = "above default " ++ show base ++ ": expect more, smaller communities"
+      | gamma < base = "below default " ++ show base ++ ": expect fewer, larger communities"
+      | otherwise    = "default; higher = more, smaller communities, lower = fewer, larger"
 
 detectCommunities :: Graph -> CommunityMap
 detectCommunities g = detectCommunitiesWithResolution g defaultResolution
