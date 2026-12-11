@@ -409,7 +409,7 @@ spec = do
           -- tree-sitter-php's object_creation_expression carries no field
           -- metadata at all (verified via node-types.json) — the class name
           -- is just a positional child, exercising the firstIdentifierInList
-          -- fallback in calleeNameOf.
+          -- fallback in calleeOf.
           newExpr = tsNode "object_creation_expression" "new ClientData()" [ident "ClientData"]
           phpMethod name stmt =
             tsNode "method_declaration" (T.pack (name ++ "() {}")) [withField "name" (ident (T.pack name)), stmt]

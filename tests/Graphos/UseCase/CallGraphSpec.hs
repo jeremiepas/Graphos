@@ -194,6 +194,22 @@ spec = describe "function-call-graph" $ do
               "import { verdict as v } from './a.js';\nexport function wrap() { return v(); }\n"
       map pcCallee (extractionPendingCalls ex) `shouldBe` ["verdict"]
 
+    it "records nothing for a member call whose final name matches an import" $ do
+      ex <- extractSource "typescript" GranularityFunction "src/b.ts"
+              "import { save } from './db.js';\nexport function store(x) { this.cache.save(x); svc.save(x); }\n"
+      extractionPendingCalls ex `shouldBe` []
+      callPairs ex `shouldBe` []
+
+    it "still records a bare call to the same import" $ do
+      ex <- extractSource "typescript" GranularityFunction "src/b.ts"
+              "import { save } from './db.js';\nexport function store(x) { save(x); this.cache.save(x); }\n"
+      map pcCallee (extractionPendingCalls ex) `shouldBe` ["save"]
+
+    it "binds both names of a default plus namespace import" $ do
+      ex <- extractSource "typescript" GranularityFunction "src/b.ts"
+              "import d, * as ns from './a.js';\nexport function f() { d(); ns(); }\n"
+      sort (map pcCallee (extractionPendingCalls ex)) `shouldBe` ["d", "ns"]
+
     it "records nothing for a same-file call" $ do
       ex <- extractFile GranularityFunction (fixtureDir </> "a.ts")
       extractionPendingCalls ex `shouldBe` []
