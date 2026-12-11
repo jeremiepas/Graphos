@@ -35,6 +35,7 @@ import Data.Aeson
   ( FromJSON(..), ToJSON(..), Value, object, withObject, (.:), (.:?), (.!=), (.=) )
 import Data.Aeson.Types (Parser)
 import Data.Char (isHexDigit)
+import Data.Containers.ListUtils (nubOrd)
 import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Ord (Down(..))
@@ -146,7 +147,8 @@ tshow = T.pack . show
 -- Nodes removed by a mutation since load are dropped.
 groupMatches :: Graph -> LoadResult -> Text -> Maybe Text -> [(NodeId, Double)]
 groupMatches g lr query mScope =
-  let terms = queryTerms query
+  let -- Repeated terms add no members but multiply index work.
+      terms = nubOrd (queryTerms query)
       nTerms = length terms
       scored =
         [ (nid, normalizeScore raw nTerms + fullLabelBoostForTerms terms (toText (nodeLabel n)))

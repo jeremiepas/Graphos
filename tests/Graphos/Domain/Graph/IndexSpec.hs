@@ -118,6 +118,24 @@ spec = do
     it "matches ** between segments" $ do
       matchGlob "src/**/main.hs" "src/a/b/c/main.hs" `shouldBe` True
 
+    it "matches ? and * inside a segment, and ** for zero segments" $ do
+      matchGlob "src/m?in.*" "src/main.hs" `shouldBe` True
+      matchGlob "src/**/main.hs" "src/main.hs" `shouldBe` True
+      matchGlob "*spec.hs" "fooxspec.hs" `shouldBe` True
+      matchGlob "a*b*c" "axxbyyc" `shouldBe` True
+      matchGlob "a*b*c" "axxbyyd" `shouldBe` False
+
+    -- These took seconds to hours with the suffix-retrying matcher.
+    it "rejects pathological patterns without exponential work" $ do
+      matchGlob (T.replicate 40 "**/" <> "zz") (T.intercalate "/" (replicate 30 "seg"))
+        `shouldBe` False
+      matchGlob (T.replicate 30 "*a" <> "b") (T.replicate 60 "a") `shouldBe` False
+      matchGlob "*spec.hs" (T.replicate 200 "x") `shouldBe` False
+
+    it "agrees with the backtracking reference on small inputs" $ property $
+      forAll (smallGlob "ab*?/") $ \pat -> forAll (smallGlob "ab/") $ \path ->
+        matchGlob (T.pack pat) (T.pack path) == refMatchGlob (T.pack pat) (T.pack path)
+
   describe "buildLabelIndex / buildPathIndex order-insensitive equivalence" $ do
     it "buildLabelIndex is order-insensitively equal to reference" $ property $
       \(nm :: NodeMap) -> Map.map Set.fromList (buildLabelIndex (unNodeMap nm))
@@ -228,3 +246,31 @@ newtype NodeMap = NodeMap { unNodeMap :: Map NodeId Node }
 instance Arbitrary NodeMap where
   arbitrary = NodeMap <$> genNodeMap
   {-# INLINE arbitrary #-}
+-- | Short strings over a small alphabet, for the glob reference property.
+smallGlob :: String -> Gen String
+smallGlob alphabet = do
+  n <- choose (0, 7)
+  vectorOf n (elements alphabet)
+
+-- | The previous, exponential matcher, kept as the reference semantics.
+refMatchGlob :: Text -> Text -> Bool
+refMatchGlob pattern path = segs (T.splitOn "/" pattern) (T.splitOn "/" path)
+  where
+    segs [] [] = True
+    segs [] _ = False
+    segs ("**":ps) ss = segs ps ss || any (\k -> segs ("**":ps) (drop k ss)) [1..length ss]
+    segs (p:ps) (x:xs)
+      | T.null p && T.null x = segs ps xs
+      | seg p x = segs ps xs
+      | otherwise = False
+    segs _ _ = False
+    seg p x
+      | p == "*" = True
+      | T.null p && T.null x = True
+      | otherwise = wc (T.unpack p) (T.unpack x)
+    wc [] [] = True
+    wc ('*':ps) ss = wc ps ss || any (\k -> wc ('*':ps) (drop k ss)) [1..length ss]
+    wc (p:ps) (x:xs)
+      | p == x || p == '?' = wc ps xs
+      | otherwise = False
+    wc _ _ = False

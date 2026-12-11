@@ -187,14 +187,7 @@ matchGlob pattern path =
 -- * matches exactly one segment
 -- ** matches zero or more segments
 matchSegs :: [Text] -> [Text] -> Bool
-matchSegs [] [] = True
-matchSegs [] _ = False
-matchSegs ("**":ps) ss = matchSegs ps ss || any (\k -> matchSegs ("**":ps) (drop k ss)) [1..length ss]
-matchSegs (p:ps) (s:ss)
-  | T.null p && T.null s = matchSegs ps ss
-  | segMatch p s          = matchSegs ps ss
-  | otherwise             = False
-matchSegs _ _ = False
+matchSegs = starMatch (== "**") segMatch
 
 -- | Match a single segment pattern against a segment.
 -- * matches any segment; otherwise exact match.
@@ -206,12 +199,21 @@ segMatch pat seg
 
 -- | Simple wildcard: * matches any characters within a segment.
 wildcardMatch :: String -> String -> Bool
-wildcardMatch [] [] = True
-wildcardMatch ('*':ps) ss = wildcardMatch ps ss || any (\k -> wildcardMatch ('*':ps) (drop k ss)) [1..length ss]
-wildcardMatch (p:ps) (s:ss)
-  | p == s || p == '?' = wildcardMatch ps ss
-  | otherwise = False
-wildcardMatch _ _ = False
+wildcardMatch = starMatch (== '*') (\p s -> p == s || p == '?')
+
+-- | Wildcard matching with backtracking to the last star only: on a
+-- mismatch the most recent star absorbs one more element and matching
+-- resumes after it. Earlier stars never need revisiting, so the cost is
+-- O(|pattern| * |subject|) rather than exponential in the number of stars
+-- (a client-supplied @scope@ reaches this through @/api/groups/evaluate@).
+starMatch :: (p -> Bool) -> (p -> s -> Bool) -> [p] -> [s] -> Bool
+starMatch isStar eq = go Nothing
+  where
+    go _ [] [] = True
+    go _ (p:ps) ss | isStar p = go (Just (ps, ss)) ps ss
+    go bt (p:ps) (s:ss) | eq p s = go bt ps ss
+    go (Just (ps', _:ss')) _ _ = go (Just (ps', ss')) ps' ss'
+    go _ _ _ = False
 
 -- ───────────────────────────────────────────────
 -- Direct BFS (no FGL conversion)
