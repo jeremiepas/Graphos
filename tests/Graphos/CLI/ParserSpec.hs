@@ -10,6 +10,7 @@ import Graphos.UseCase.Query.Render (defaultCommonQueryOpts)
 import Graphos.CLI.Parser
 import Graphos.Domain.Types (PipelineConfig(..), FileType(..))
 import Graphos.UseCase.Query.Refine (ExplorerFilterOpts(..))
+import System.Exit (ExitCode(..))
 import Graphos.Domain.Config.Clustering
   ( ClusteringOverrides(..), ClusteringAlgorithmName(..), LinkageName(..), DistanceName(..)
   , noClusteringOverrides )
@@ -134,6 +135,16 @@ spec = do
     it "explorer filter flags parse into the command" $
       case parseWith queryOpts ["q", "--filetype", "paper", "--kind", "section", "--mixed-only"] of
         Right (QueryCmd _ _ _ fo) -> fo `shouldBe` ExplorerFilterOpts (Just PaperFile) (Just "section") True False False
+        other -> expectationFailure (show (fmap (const ()) other))
+    it "contradictory filter flags exit 2 through the parser and the runner" $ do
+      case parseWith queryOpts ["q", "--code-only", "--filetype", "paper"] of
+        Right (QueryCmd _ _ _ fo) -> withExplorerFilter fo (\_ -> pure ()) `shouldThrow` (== ExitFailure 2)
+        other -> expectationFailure (show (fmap (const ()) other))
+      case parseWith aroundOpts ["n", "--code-only", "--doc-only"] of
+        Right (AroundCmd _ _ _ fo) -> withExplorerFilter fo (\_ -> pure ()) `shouldThrow` (== ExitFailure 2)
+        other -> expectationFailure (show (fmap (const ()) other))
+      case parseWith queryOpts ["q", "--code-only"] of
+        Right (QueryCmd _ _ _ fo) -> withExplorerFilter fo (\_ -> pure ()) `shouldReturn` ()
         other -> expectationFailure (show (fmap (const ()) other))
     it "an unknown --filetype value is rejected" $
       parseWith queryOpts ["q", "--filetype", "pdf"] `shouldSatisfy` isLeft

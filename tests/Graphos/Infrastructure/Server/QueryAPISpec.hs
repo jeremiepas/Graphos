@@ -44,10 +44,13 @@ import Graphos.UseCase.Query.Render
    )
 import Graphos.Domain.Graph.Score (defaultMaxLabelChars)
 import Graphos.Infrastructure.Server.QueryAPI (apiApp)
-import Graphos.UseCase.Query.Refine (emptyExplorerFilter, ExplorerFilter(..))
+import Graphos.UseCase.Query.Refine (emptyExplorerFilter, ExplorerFilter(..), resolveExplorerFilter)
 import Graphos.UseCase.Query.Explorer
-  ( ExplorerOpts(..), defaultExplorerOpts, explorerContext, aroundNode, clusterDetail
+  ( ExplorerOpts(..), defaultExplorerOpts, explorerContext, explorerOptsFromCli, aroundNode, clusterDetail
   , renderAroundJSON, renderClusterJSON )
+import Graphos.CLI.Parser (Command(..), aroundOpts)
+import Options.Applicative (execParserPure, defaultPrefs, info, idm, ParserResult(..))
+import Network.HTTP.Types (methodPut, status409)
 
 -- ───────────────────────────────────────────────
 -- Test fixtures
@@ -370,6 +373,30 @@ explorerRouteSpec = describe "GET /api/around and /api/cluster" $ do
     (st, _, body) <- runApiWith lr methodGet "/api/cluster?id=0"
     st `shouldBe` status200
     body `shouldBe` either (error . show) (encodeExpected . renderClusterJSON) (clusterDetail ctx defaultExplorerOpts 0)
+  it "the CLI's parsed defaults serve the same bytes as the HTTP defaults" $ do
+    let viaCli args = case execParserPure defaultPrefs (info aroundOpts idm) args of
+          Success (AroundCmd n d cqo fo) ->
+            let ef = either (error . T.unpack) id (resolveExplorerFilter fo)
+            in cliJson (aroundNode ctx (explorerOptsFromCli cqo ef d) n)
+          _ -> error "around did not parse"
+    (_, _, body1) <- runApiWith lr methodGet "/api/around?node=AuthModule"
+    body1 `shouldBe` viaCli ["AuthModule", "--json"]
+    (_, _, body2) <- runApiWith lr methodGet "/api/around?node=AuthModule&depth=2&code-only=1"
+    body2 `shouldBe` viaCli ["AuthModule", "--depth", "2", "--code-only", "--json"]
+  it "an ambiguous node is a 409 listing the candidates" $ do
+    let dup nid = (testNode nid) { nodeLabel = fromText "Dup" }
+        g = buildGraph False (extractionFromLists [dup "X1", dup "X2"] [testEdge "X1" "X2"])
+        lr' = fixtureLoadResult { lrGraph = g, lrIndex = buildIndexWithLabels g Map.empty Map.empty, lrCachedFGL = toCachedFGL g }
+    (st, _, body) <- runApiWith lr' methodGet "/api/around?node=Dup"
+    st `shouldBe` status409
+    case eitherDecode body of
+      Right (Object o) -> KM.member (Key.fromText "candidates") o `shouldBe` True
+      other -> expectationFailure (show other)
+  it "non-GET methods on the new routes are a 405" $ do
+    (st1, _, _) <- runApiWith lr methodPost "/api/around?node=AuthModule"
+    st1 `shouldBe` status405
+    (st2, _, _) <- runApiWith lr methodPut "/api/cluster?id=0"
+    st2 `shouldBe` status405
   it "an unknown node or community is a 404" $ do
     statusOf lr "/api/around?node=nope" >>= (`shouldBe` status404)
     statusOf lr "/api/cluster?id=99" >>= (`shouldBe` status404)

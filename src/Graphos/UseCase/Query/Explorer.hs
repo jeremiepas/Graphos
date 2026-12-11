@@ -21,7 +21,11 @@ module Graphos.UseCase.Query.Explorer
   , defaultExplorerMaxItems
   , maxAroundDepth
   , bridgeCommunityCap
+  , bridgeEdgeCap
   , aroundScanLimit
+  , ExplorerLimits(..)
+  , defaultExplorerLimits
+  , explorerOptsFromCli
   , ExplorerError(..)
   , explorerErrorText
     -- * Orchestration
@@ -65,7 +69,7 @@ import Graphos.UseCase.Query
 import Graphos.UseCase.Query.Refine
   ( EdgeMode(..), ExplorerFilter(..), emptyExplorerFilter, isExplorerFilterActive
   , explorerNodeKeep, filterScoredSubgraph, isNoiseContainsTarget, elideLabel )
-import Graphos.UseCase.Query.Render (encodeText, truncateOutput, renderAmbiguousJSON)
+import Graphos.UseCase.Query.Render (CommonQueryOpts(..), encodeText, truncateOutput, renderAmbiguousJSON)
 
 -- ───────────────────────────────────────────────
 -- Context and options
@@ -98,7 +102,35 @@ data ExplorerOpts = ExplorerOpts
   , eoEdgeMode   :: EdgeMode       -- ^ 'Semantic' drops noise @contains@ edges ('isNoiseContainsTarget')
   , eoMaxItems   :: Int            -- ^ cap per listed collection
   , eoLabelWidth :: Int            -- ^ label elision width (0 = none)
+  , eoLimits     :: ExplorerLimits -- ^ work bounds (not user-settable)
   } deriving (Eq, Show)
+
+-- | Work bounds of one explorer call, independent of the output cap.
+data ExplorerLimits = ExplorerLimits
+  { elScan          :: Int  -- ^ adjacency entries examined per scan ('aroundScanLimit'); also members scanned by @cluster@
+  , elBridgeMembers :: Int  -- ^ 'bridgeCommunityCap'
+  , elBridgeEdges   :: Int  -- ^ 'bridgeEdgeCap'
+  } deriving (Eq, Show)
+
+defaultExplorerLimits :: ExplorerLimits
+defaultExplorerLimits = ExplorerLimits
+  { elScan = aroundScanLimit, elBridgeMembers = bridgeCommunityCap, elBridgeEdges = bridgeEdgeCap }
+
+-- | The options the CLI derives from its flags (@--depth@, @--edges@,
+-- @--max-nodes@, @--label-width@ / @--max-label-chars@). Shared by
+-- @app/Main.hs@ and the parity tests, so CLI and HTTP defaults cannot drift.
+explorerOptsFromCli :: CommonQueryOpts -> ExplorerFilter -> Int -> ExplorerOpts
+explorerOptsFromCli opts ef depth = defaultExplorerOpts
+  { eoDepth      = depth
+  , eoFilter     = ef
+  , eoEdgeMode   = cqoEdges opts
+  , eoMaxItems   = case cqoMaxNodes opts of
+      Just n | n > 0 -> n
+      _              -> eoMaxItems defaultExplorerOpts
+  , eoLabelWidth = case cqoMaxLabelChars opts of
+      Just n | n > 0 -> n
+      _              -> cqoLabelWidth opts
+  }
 
 -- | Defaults of the CLI and the HTTP port (they must agree for parity).
 defaultExplorerOpts :: ExplorerOpts
@@ -108,6 +140,7 @@ defaultExplorerOpts = ExplorerOpts
   , eoEdgeMode   = Semantic
   , eoMaxItems   = defaultExplorerMaxItems
   , eoLabelWidth = 120
+  , eoLimits     = defaultExplorerLimits
   }
 
 -- | Default cap on each listed collection (in-edges, out-edges, members,
@@ -119,8 +152,9 @@ defaultExplorerMaxItems = 500
 maxAroundDepth :: Int
 maxAroundDepth = 10
 
--- | Edges @around@ examines per direction before it stops and reports the
--- list as truncated (the work bound when a filter matches few neighbours).
+-- | Adjacency entries @around@ examines per direction (accepted or not)
+-- before it stops and reports the list as truncated; also the member and edge
+-- scan bound of @cluster@.
 aroundScanLimit :: Int
 aroundScanLimit = 200000
 
@@ -129,6 +163,11 @@ aroundScanLimit = 200000
 -- community, and this keeps one call bounded on any graph.
 bridgeCommunityCap :: Int
 bridgeCommunityCap = 20000
+
+-- | Induced edges above which the bridge computation is skipped, whatever the
+-- member count (a dense community of few members can still be large).
+bridgeEdgeCap :: Int
+bridgeEdgeCap = 100000
 
 -- | Why an explorer query has no answer.
 data ExplorerError
@@ -180,21 +219,25 @@ aroundNode ctx opts arg =
                          || edgeRelation e /= Contains
                          || edgeTarget e == nid
                          || maybe True (not . isNoiseContainsTarget) (Map.lookup (edgeTarget e) nodes)
-            inStep v  = [ (e, u) | u <- Set.toList (Map.findWithDefault Set.empty v (gAdjBack g))
-                                 , Just e <- [Map.lookup (u, v) (gEdges g)], keepEdge e ]
-            outStep v = [ (e, w) | w <- Set.toList (Map.findWithDefault Set.empty v (gAdjFwd g))
-                                 , Just e <- [Map.lookup (v, w) (gEdges g)], keepEdge e ]
-            -- At most 'aroundScanLimit' edges are examined per direction, so
-            -- a filter matching little at a large depth cannot walk the graph.
+            -- Every adjacency entry looked at is yielded, accepted ('Just')
+            -- or not, so the scan limit counts all examined edges.
+            accept e = if keepEdge e then Just e else Nothing
+            inStep v  = [ (Map.lookup (u, v) (gEdges g) >>= accept, u)
+                        | u <- Set.toList (Map.findWithDefault Set.empty v (gAdjBack g)) ]
+            outStep v = [ (Map.lookup (v, w) (gEdges g) >>= accept, w)
+                        | w <- Set.toList (Map.findWithDefault Set.empty v (gAdjFwd g)) ]
+            scanLimit = max 1 (elScan (eoLimits opts))
+            -- At most 'elScan' adjacency entries are examined per direction,
+            -- so a filter matching little at a large depth cannot walk the graph.
             collect step =
               let walked = bfsEdges step depth nid
                   stream = [ AroundEdge e (shape n') d
-                           | (e, nb, d) <- take aroundScanLimit walked
+                           | (Just e, nb, d) <- take scanLimit walked
                            , Just n' <- [Map.lookup nb nodes]
                            , keepNeighbour n' ]
                   firstN = take (cap + 1) stream
                   overCap = length firstN > cap
-              in (take cap firstN, overCap || not (null (drop aroundScanLimit walked)))
+              in (take cap firstN, overCap || not (null (drop scanLimit walked)))
             (ins, inTrunc)   = collect inStep
             (outs, outTrunc) = collect outStep
             mcid = case communityOfNode nid (ecIndex ctx) of
@@ -207,7 +250,7 @@ aroundNode ctx opts arg =
                                 , acComposition = Map.lookup c (ecCompositions ctx)
                                 , acSize = length members
                                 }) mcid
-            mBridges = communityBridges g members
+            mBridges = communityBridges (eoLimits opts) g members
             bridgesAll = fromMaybe [] mBridges
         in Right AroundResponse
              { arNode           = shape node
@@ -228,11 +271,12 @@ aroundNode ctx opts arg =
       | eoLabelWidth opts > 0 = n { nodeLabel = fromText (elideLabel (eoLabelWidth opts) (toText (nodeLabel n))) }
       | otherwise = n
 
--- | Lazy breadth-first edge stream from @start@ up to @depth@ hops. Each node
--- is expanded at most once, so each edge is emitted at most once; edges back
--- to @start@ are skipped. Consumers 'take' what they need, so the walk stops
--- as soon as the cap is reached.
-bfsEdges :: (NodeId -> [(Edge, NodeId)]) -> Int -> NodeId -> [(Edge, NodeId, Int)]
+-- | Lazy breadth-first stream of every adjacency entry examined from
+-- @start@ up to @depth@ hops: @Just edge@ when the entry is an accepted edge
+-- (and traversed), 'Nothing' when it was looked at and rejected. Each node is
+-- expanded at most once; entries back to @start@ are examined but never
+-- accepted. Consumers 'take' what they need, so the walk stops there.
+bfsEdges :: (NodeId -> [(Maybe Edge, NodeId)]) -> Int -> NodeId -> [(Maybe Edge, NodeId, Int)]
 bfsEdges step depth start = level 1 (Set.singleton start) [start]
   where
     level d visited frontier
@@ -240,28 +284,30 @@ bfsEdges step depth start = level 1 (Set.singleton start) [start]
       | otherwise = expand d visited frontier []
     expand d visited [] next = level (d + 1) visited (reverse next)
     expand d visited (f:fs) next =
-      let hops = [ (e, nb) | (e, nb) <- step f, nb /= start ]
-          emitted = [ (e, nb, d) | (e, nb) <- hops ]
+      let hops = [ (if nb == start then Nothing else me, nb) | (me, nb) <- step f ]
+          emitted = [ (me, nb, d) | (me, nb) <- hops ]
           (visited', next') = foldl add (visited, next) hops
-          add (vs, nx) (_, nb)
+          add (vs, nx) (Nothing, _) = (vs, nx)
+          add (vs, nx) (Just _, nb)
             | nb `Set.member` vs = (vs, nx)
             | otherwise          = (Set.insert nb vs, nb : nx)
       in emitted ++ expand d visited' fs next'
 
 -- | Articulation points of the subgraph induced by a community's members
 -- (edges taken undirected), generated/vendored nodes excluded, ascending.
--- 'Nothing' when the community exceeds 'bridgeCommunityCap'. Cost is linear
--- in the members and their degrees.
-communityBridges :: Graph -> [NodeId] -> Maybe [NodeId]
-communityBridges g members
-  | length members > bridgeCommunityCap = Nothing
+-- 'Nothing' (skipped) when there are more than 'elBridgeMembers' members or
+-- their forward adjacency holds more than 'elBridgeEdges' entries; the edge
+-- count is checked lazily, so a skipped community costs at most that many
+-- lookups.
+communityBridges :: ExplorerLimits -> Graph -> [NodeId] -> Maybe [NodeId]
+communityBridges lim g members
+  | not (null (drop (elBridgeMembers lim) members)) = Nothing
+  | not (null (drop (elBridgeEdges lim) adjacency)) = Nothing
   | otherwise =
-      let memberSet = Set.fromList [ m | m <- members, Map.member m (gNodes g) ]
-          subNodes = Map.restrictKeys (gNodes g) memberSet
+      let subNodes = Map.restrictKeys (gNodes g) memberSet
           subEdges = Map.fromList
             [ ((s, t), e)
-            | s <- Set.toList memberSet
-            , t <- Set.toList (Map.findWithDefault Set.empty s (gAdjFwd g))
+            | (s, t) <- adjacency
             , s /= t
             , t `Set.member` memberSet
             , Just e <- [Map.lookup (s, t) (gEdges g)] ]
@@ -273,6 +319,10 @@ communityBridges g members
       in if Set.size memberSet < 3
            then Just []
            else Just (filter (not . generated) (articulationPointsWithCached (toCachedFGL sub)))
+  where
+    memberSet = Set.fromList [ m | m <- members, Map.member m (gNodes g) ]
+    adjacency = [ (s, t) | s <- Set.toList memberSet
+                         , t <- Set.toList (Map.findWithDefault Set.empty s (gAdjFwd g)) ]
 
 -- ───────────────────────────────────────────────
 -- cluster
@@ -291,7 +341,10 @@ clusterDetail ctx opts cid =
           nodes = gNodes g
           cap = max 1 (eoMaxItems opts)
           ef = (eoFilter opts) { efMixedOnly = False }
-          memberNodes = [ n | m <- rawMembers, Just n <- [Map.lookup m nodes] ]
+          scanLimit = max 1 (elScan (eoLimits opts))
+          -- At most 'elScan' members are looked at; the rest are counted.
+          (scannedIds, unscannedIds) = splitAt scanLimit rawMembers
+          memberNodes = [ n | m <- scannedIds, Just n <- [Map.lookup m nodes] ]
           kept = [ n | n <- memberNodes
                      , not (isExplorerFilterActive ef)
                        || explorerNodeKeep ef (ecIndex ctx) (ecCompositions ctx) n ]
@@ -299,17 +352,26 @@ clusterDetail ctx opts cid =
           ordered = sortOn (\n -> (kindOf n, nodeId n)) kept
           shown = take cap ordered
           grouped = Map.fromListWith (flip (++)) [ (kindOf n, [nodeId n]) | n <- shown ]
-          memberSet = Set.fromList (map nodeId memberNodes)
+          -- Cross-type edges and bridges are over the kept members: a filter
+          -- drops the edges to the members it drops. At most 'elScan'
+          -- adjacency entries are examined.
+          keptSet = Set.fromList (map nodeId kept)
+          examined =
+            [ (n, t)
+            | n <- kept
+            , t <- Set.toList (Map.findWithDefault Set.empty (nodeId n) (gAdjFwd g)) ]
+          edgeScanTruncated = not (null (drop scanLimit examined))
           crossEdges =
             [ e
-            | n <- memberNodes
-            , t <- Set.toList (Map.findWithDefault Set.empty (nodeId n) (gAdjFwd g))
-            , t `Set.member` memberSet
+            | (n, t) <- take scanLimit examined
+            , t `Set.member` keptSet
             , Just e <- [Map.lookup (nodeId n, t) (gEdges g)]
             , edgeRelation e == References
             , Just tn <- [Map.lookup t nodes]
             , crossType (nodeFileType n) (nodeFileType tn) ]
-          mBridges = communityBridges g rawMembers
+          mBridges = if null unscannedIds
+                       then communityBridges (eoLimits opts) g (map nodeId kept)
+                       else Nothing
           bridgesAll = fromMaybe [] mBridges
       in Right ClusterResponse
            { crId              = cid
@@ -323,6 +385,8 @@ clusterDetail ctx opts cid =
            , crBridgesSkipped  = isNothing mBridges
            , crCrossTypeEdges  = take cap crossEdges
            , crOmittedCrossTypeEdges = max 0 (length crossEdges - cap)
+           , crUnscannedMembers = length unscannedIds
+           , crEdgeScanTruncated = edgeScanTruncated
            }
   where
     crossType a b = (a == CodeFile && isDocLikeFileType b) || (isDocLikeFileType a && b == CodeFile)

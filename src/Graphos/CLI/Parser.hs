@@ -20,6 +20,7 @@ module Graphos.CLI.Parser
   , cypherOpts
   , commonQueryOptsP
   , explorerFilterOptsP
+  , withExplorerFilter
   , serveOpts
   , pushOpts
   , pushMemgraphOpts
@@ -46,7 +47,9 @@ import GHC.Conc (numCapabilities)
 import Text.Read (readMaybe)
 import Graphos.Domain.Types (PipelineConfig(..), EdgeDensity(..))
 import Graphos.Domain.Types.Pipeline (Neo4jPushMode(..), MemgraphPushMode(..))
-import Graphos.UseCase.Query.Refine (EdgeMode(..), ExplorerFilterOpts(..), fileTypeNames, parseFileTypeName)
+import Graphos.UseCase.Query.Refine (EdgeMode(..), ExplorerFilter, ExplorerFilterOpts(..), fileTypeNames, parseFileTypeName, resolveExplorerFilter)
+import System.Exit (exitWith, ExitCode(..))
+import System.IO (hPutStrLn, stderr)
 import Graphos.Domain.Types (FileType)
 import Graphos.UseCase.Query.Render (CommonQueryOpts(..))
 import Graphos.UseCase.Scaffold (InstallSkillTarget(..))
@@ -350,6 +353,17 @@ explorerFilterOptsP = ExplorerFilterOpts
   <*> switch (long "doc-only" <> help "Shorthand for --filetype doc")
   where
     fileTypeChoices = foldr1 (\a b -> a ++ "|" ++ b) [ T.unpack n | (n, _) <- fileTypeNames ]
+
+-- | Reconcile the explorer filter flags and run the command with the
+-- resolved filter; contradictory flags (@--code-only --filetype paper@) print
+-- the reason on stderr and exit 2, as a usage error does. Used by every
+-- query-family command in @app/Main.hs@.
+withExplorerFilter :: ExplorerFilterOpts -> (ExplorerFilter -> IO ()) -> IO ()
+withExplorerFilter fopts k = case resolveExplorerFilter fopts of
+  Left msg -> do
+    hPutStrLn stderr $ "Error: " ++ T.unpack msg
+    exitWith (ExitFailure 2)
+  Right ef -> k ef
 
 fileTypeReader :: ReadM FileType
 fileTypeReader = eitherReader $ \s -> case parseFileTypeName (T.pack s) of

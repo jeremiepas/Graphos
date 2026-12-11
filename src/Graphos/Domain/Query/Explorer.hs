@@ -72,6 +72,8 @@ data ClusterResponse = ClusterResponse
   , crBridgesSkipped  :: Bool
   , crCrossTypeEdges  :: [Edge]               -- ^ @references@ edges between a code and a doc-like member
   , crOmittedCrossTypeEdges :: Int
+  , crUnscannedMembers :: Int                 -- ^ members beyond the scan bound, not looked at
+  , crEdgeScanTruncated :: Bool               -- ^ the cross-type edge scan hit its bound
   } deriving (Eq, Show)
 
 -- | A node without its source text or free-form @extra@ payload.
@@ -142,5 +144,7 @@ instance ToJSON ClusterResponse where
         [ "members"          .= crOmittedMembers r
         , "bridges"          .= crOmittedBridges r
         , "cross_type_edges" .= crOmittedCrossTypeEdges r
+        , "unscanned_members" .= crUnscannedMembers r
+        , "edge_scan_truncated" .= crEdgeScanTruncated r
         ]
     ]

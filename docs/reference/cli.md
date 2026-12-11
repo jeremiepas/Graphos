@@ -105,8 +105,11 @@ The same document is served at `GET /api/around?node=NODE&depth=N` by
 grouped by kind (kind-less members under `unknown`), bridges, and the
 `references` edges between a code member and a doc-like member
 (`cross_type_edges`). An unknown community exits non-zero. `--max-nodes N`
-caps each list (default 500; `omitted` counts what was cut). The explorer
-filters narrow the members; `--mixed-only` is accepted and ignored. Served at
+caps each list (default 500; `omitted` counts what was cut). At most 200 000
+members and adjacency entries are examined per call (`omitted.unscanned_members`,
+`omitted.edge_scan_truncated`). The explorer filters narrow the members, and
+the cross-type edges and bridges are taken over the kept members only;
+`--mixed-only` is accepted and ignored. Served at
 `GET /api/cluster?id=ID`.
 
 ### Explorer filters

@@ -31,7 +31,7 @@
 - [x] Compute out-edges: edges where `edgeSource == nodeId`, with the target neighbor node
 - [x] At `--depth N > 1`: BFS expand in/out edges N hops (reuse `bfsFrom` from `GraphIndex`) — directional lazy BFS over `gAdjBack`/`gAdjFwd` instead of `bfsFrom` (which is undirected and unbounded per level); stops at the item cap
 - [x] Look up community via `communityOfNode nodeId idx`; attach `(cid, label, composition)` if present
-- [x] Get community bridges: `articulationPoints g` filtered to members of the node's community — articulation points of the community-induced subgraph (`communityBridges`): a global `articulationPoints g` is O(graph) per call; communities over 20 000 members are skipped (`bridges_skipped`)
+- [x] Get community bridges: `articulationPoints g` filtered to members of the node's community — articulation points of the community-induced subgraph (`communityBridges`): a global `articulationPoints g` is O(graph) per call; skipped (`bridges_skipped`) above 20 000 members or 100 000 induced adjacency entries
 - [x] Apply `ExplorerFilter` to `arInEdges`/`arOutEdges` (drop edges whose neighbor doesn't match filter)
 - [x] Return `Left "Node not found: ..."` on unknown node — `Left (NodeNotFound arg)`
 - [x] Hspec: around returns expected fields; unknown node → `Left`; label resolution works; `--depth 2` includes 2-hop neighbors; filter narrows edges; community is `Nothing` when unassigned — tests/Graphos/UseCase/Query/ExplorerSpec.hs "aroundNode"
@@ -52,7 +52,7 @@
 - [x] Get community bridges: `articulationPoints g` filtered to community members — community-induced subgraph, as for `around`
 - [x] Attach `crComposition` from `Map.lookup cid comps` (or `Nothing`)
 - [x] Attach `crLabel` from community label map (via `GraphIndex` or passed) — passed (`lrCommunityLabels`)
-- [x] Apply `ExplorerFilter` to `crMembersByKind` (drop members not matching filetype/kind) — bridges and cross-type edges describe the whole community and are not filtered
+- [x] Apply `ExplorerFilter` to `crMembersByKind` (drop members not matching filetype/kind) — cross-type edges and bridges are computed over the kept members too (review of #334); members and adjacency entries scanned are bounded by 200 000 (`omitted.unscanned_members`, `omitted.edge_scan_truncated`)
 - [x] Hspec: cluster returns composition + members grouped + cross-type edges; unknown community → `Left`; filter narrows members; `crComposition = Nothing` on legacy graph — tests/Graphos/UseCase/Query/ExplorerSpec.hs
 
 ## 4. CLI parser: filter flags + new subcommands
@@ -104,7 +104,7 @@
 
 ### 7.2 Build + warnings
 - [x] `cabal build` with `-Wall -Werror` clean — `devenv shell -- cabal build all` (flags: +dev)
-- [x] `cabal test` green (existing tests + new Hspec cases) — `devenv shell -- cabal test graphos-test`: 2191 examples, 0 failures, 5 pending
+- [x] `cabal test` green (existing tests + new Hspec cases) — `devenv shell -- cabal test graphos-test`: 2200 examples, 0 failures, 5 pending (after the #334 review fixes)
 
 ### 7.3 Manual mixed-corpus verification
 - [x] Build a mixed corpus; confirm `graphos around mod_Graphos --json` returns < 500ms on a 10K-node graph — repo graph (23 253 nodes, 82 854 edges): `around mod_Graphos.UseCase.Query --json` 2.28 s wall vs 2.00 s for `explain` on the same graph, i.e. ~0.3 s over the shared load

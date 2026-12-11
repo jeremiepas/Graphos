@@ -71,9 +71,9 @@ import Graphos.Domain.Graph (Graph, gNodes, gEdges, gAdjFwd, gAdjBack, neighbors
 import Graphos.Domain.Graph.Query (shortestPath)
 import Graphos.Domain.Graph.Analysis (articulationPoints, toCachedFGL)
 import Graphos.Domain.Graph.Index (communityOfNode, pathGlobFilter)
-import Graphos.UseCase.Query.Refine (RefineConfig(..), refineResponse, EdgeMode(..), ExplorerFilter, ExplorerFilterOpts, resolveExplorerFilter, isExplorerFilterActive, applyExplorerFilter, mixedOnlyWarning)
+import Graphos.UseCase.Query.Refine (RefineConfig(..), refineResponse, EdgeMode(..), ExplorerFilter, isExplorerFilterActive, applyExplorerFilter, mixedOnlyWarning)
 import Graphos.UseCase.Query.Explorer
-  ( ExplorerContext(..), explorerContext, ExplorerOpts(..), defaultExplorerOpts
+  ( ExplorerContext(..), explorerContext, ExplorerOpts, explorerOptsFromCli
   , ExplorerError(..), explorerErrorText, aroundNode, clusterDetail
   , filterSymbolResult, filterNeighborsResult
   , renderAroundJSON, renderAroundText, renderClusterJSON, renderClusterText )
@@ -1250,16 +1250,6 @@ main = do
 -- Helpers
 -- ───────────────────────────────────────────────
 
--- | Reconcile the explorer filter flags (explorer-queries) and run the
--- command with the resolved filter; contradictory flags exit 2, as a usage
--- error does.
-withExplorerFilter :: ExplorerFilterOpts -> (ExplorerFilter -> IO ()) -> IO ()
-withExplorerFilter fopts k = case resolveExplorerFilter fopts of
-  Left msg -> do
-    hPutStrLn stderr $ "Error: " ++ T.unpack msg
-    exitWith (ExitFailure 2)
-  Right ef -> k ef
-
 -- | @--mixed-only@ on a graph without compositions: say so on stderr (stdout
 -- stays a single JSON document) and filter nothing.
 warnMixedOnly :: ExplorerFilter -> ExplorerContext -> IO ()
@@ -1289,18 +1279,7 @@ runExplorerQuery opts ef depth run renderJson renderText = do
     Right loaded -> do
       let ctx = explorerContext loaded
       warnMixedOnly ef ctx
-      let labelWidth = case cqoMaxLabelChars opts of
-            Just n | n > 0 -> n
-            _              -> cqoLabelWidth opts
-          eo = defaultExplorerOpts
-            { eoDepth      = depth
-            , eoFilter     = ef
-            , eoEdgeMode   = cqoEdges opts
-            , eoMaxItems   = case cqoMaxNodes opts of
-                Just n | n > 0 -> n
-                _              -> eoMaxItems defaultExplorerOpts
-            , eoLabelWidth = labelWidth
-            }
+      let eo = explorerOptsFromCli opts ef depth
       case run ctx eo of
         Left err -> do
           hPutStrLn stderr $ "Error: " ++ T.unpack (explorerErrorText err)

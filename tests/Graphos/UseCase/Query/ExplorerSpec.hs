@@ -255,15 +255,40 @@ spec = do
       let r = aroundOk defaultExplorerOpts { eoLabelWidth = 5 } "sec_jwt"
       T.length (labelText (arNode r)) `shouldSatisfy` (<= 6)
 
+  describe "around work bounds" $ do
+    it "the scan limit counts every examined adjacency entry, rejected ones included" $ do
+      let g = buildGraph False $ extractionFromLists
+                [ mkNode "s" "subject" CodeFile Nothing Nothing
+                , mkNode "a_any" "any" CodeFile Nothing Nothing
+                , mkNode "b_none" "none" CodeFile Nothing Nothing
+                , mkNode "c_real" "realTarget" CodeFile Nothing Nothing ]
+                [ mkEdge "s" "a_any" Contains, mkEdge "s" "b_none" Contains, mkEdge "s" "c_real" Calls ]
+          c = ExplorerContext g (buildIndex g Map.empty) Map.empty Map.empty Map.empty
+          run n = either (error . show) id
+                    (aroundNode c defaultExplorerOpts { eoLimits = defaultExplorerLimits { elScan = n } } "s")
+      -- the two trivia contains edges are examined and rejected (semantic mode)
+      (neighbourIds (arOutEdges (run 2)), arOutTruncated (run 2)) `shouldBe` ([], True)
+      (neighbourIds (arOutEdges (run 3)), arOutTruncated (run 3)) `shouldBe` (["c_real"], False)
+    it "the scan limit counts entries whose neighbour the filter drops" $ do
+      let r = aroundOk (withFilter docFilter) { eoLimits = defaultExplorerLimits { elScan = 1 } } "mod_Auth"
+      (arInEdges r, arInTruncated r) `shouldBe` ([], True)
+    it "skips bridges above the member cap or the edge cap (bridges_skipped)" $ do
+      let byMembers = aroundOk defaultExplorerOpts { eoLimits = defaultExplorerLimits { elBridgeMembers = 2 } } "mod_Auth"
+          byEdges = aroundOk defaultExplorerOpts { eoLimits = defaultExplorerLimits { elBridgeEdges = 1 } } "mod_Auth"
+      arBridgesSkipped byMembers `shouldBe` True
+      arBridgesSkipped byEdges `shouldBe` True
+      arBridgesSkipped (aroundOk defaultExplorerOpts "mod_Auth") `shouldBe` False
+      field "bridges_skipped" (jsonObject (renderAroundJSON byEdges)) `shouldBe` Bool True
+
   describe "communityBridges" $ do
     it "finds the articulation points of the community's induced subgraph" $ do
       let g = buildGraph False $ extractionFromLists
                 [ mkNode n n CodeFile Nothing (Just 7) | n <- ["a", "b", "c", "d"] ]
                 [ mkEdge "a" "b" Calls, mkEdge "b" "c" Calls, mkEdge "d" "a" Calls ]
-      communityBridges g ["a", "b", "c"] `shouldBe` Just ["b"]
-      communityBridges g ["a", "b", "c", "d"] `shouldBe` Just ["a", "b"]
+      communityBridges defaultExplorerLimits g ["a", "b", "c"] `shouldBe` Just ["b"]
+      communityBridges defaultExplorerLimits g ["a", "b", "c", "d"] `shouldBe` Just ["a", "b"]
     it "a triangle has no bridge" $
-      communityBridges fixtureGraph ["mod_Auth", "fn_verify", "sec_jwt"] `shouldBe` Just []
+      communityBridges defaultExplorerLimits fixtureGraph ["mod_Auth", "fn_verify", "sec_jwt"] `shouldBe` Just []
 
   describe "AroundResponse JSON" $ do
     it "has the design's fields and a community object" $ do
@@ -300,6 +325,20 @@ spec = do
       let r = either (error . show) id (clusterDetail ctx (withFilter docFilter) 1)
       crMembersByKind r `shouldBe` Map.fromList [("section", ["sec_jwt"])]
       crMemberCount r `shouldBe` 1
+    it "the filter also drops the cross-type edges to dropped members" $ do
+      let r = either (error . show) id (clusterDetail ctx (withFilter emptyExplorerFilter { efFiletype = Just CodeFile }) 1)
+      crMembersByKind r `shouldBe` Map.fromList [("function", ["fn_verify"]), ("module", ["mod_Auth"])]
+      crCrossTypeEdges r `shouldBe` []
+      crOmittedCrossTypeEdges r `shouldBe` 0
+    it "scans at most elScan members, counts the rest and skips bridges" $ do
+      let r = either (error . show) id
+                (clusterDetail ctx defaultExplorerOpts { eoLimits = defaultExplorerLimits { elScan = 2 } } 1)
+      crUnscannedMembers r `shouldBe` 1
+      crMemberCount r `shouldBe` 2
+      crBridgesSkipped r `shouldBe` True
+      case field "omitted" (jsonObject (renderClusterJSON r)) of
+        Object o -> field "unscanned_members" o `shouldBe` Number 1
+        other    -> expectationFailure (show other)
     it "--mixed-only is a no-op on cluster" $
       clusterDetail ctx (withFilter mixedFilter) 2 `shouldBe` clusterDetail ctx defaultExplorerOpts 2
     it "kind-less members are grouped under \"unknown\"" $ do
