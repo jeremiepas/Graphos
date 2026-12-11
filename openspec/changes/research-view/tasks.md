@@ -3,97 +3,97 @@
 ## 1. Domain types: ResearchView + ToJSON
 
 ### 1.1 Define ResearchView records
-- [ ] Add `src/Graphos/Domain/Query/Research.hs` with `ResearchView`, `ResearchNode`, `ResearchCommunity`, `ResearchMetadata` records per design Decision 1
-- [ ] Add `ToJSON` instances with field names: `terms`, `nodes` (each with `id`, `label`, `source_file`, `community`, `discovered_by`, `best_score`, `scores`), `edges` (each with `source`, `target`, `type`, `confidence`), `communities` (keyed by id, each with `label`, `composition`, `member_count`), `metadata` (`generated_at`, `graph_hash`, `node_count`, `edge_count`)
-- [ ] `composition` serializes as `null` when `gCompositions` absent (legacy graph)
-- [ ] Hspec: JSON shape matches design; `null` composition on legacy graph; round-trips via Aeson
+- [x] Add `src/Graphos/Domain/Query/Research.hs` with `ResearchView`, `ResearchNode`, `ResearchCommunity`, `ResearchMetadata` records per design Decision 1 — exists on main (`src/Graphos/Domain/Query/Research.hs`)
+- [x] Add `ToJSON` instances with field names: `terms`, `nodes` (each with `id`, `label`, `source_file`, `community`, `discovered_by`, `best_score`, `scores`), `edges` (each with `source`, `target`, `type`, `confidence`), `communities` (keyed by id, each with `label`, `composition`, `member_count`), `metadata` (`generated_at`, `graph_hash`, `node_count`, `edge_count`) — exists on main; shape pinned by `tests/Graphos/Domain/Query/ResearchSpec.hs` ("ResearchView ToJSON")
+- [x] `composition` serializes as `null` when `gCompositions` absent (legacy graph) — `researchFromLoad` takes compositions from `lrCompositions` (the CLI used to recompute them, so legacy graphs never got `null`); `tests/Graphos/Domain/Query/ResearchSpec.hs` + `tests/Graphos/UseCase/ResearchSpec.hs`
+- [x] Hspec: JSON shape matches design; `null` composition on legacy graph; round-trips via Aeson — `tests/Graphos/Domain/Query/ResearchSpec.hs`; round-trip is Value-level (encode . decode . encode stable) since the type is output-only (no FromJSON)
 
 ### 1.2 Term color assignment
-- [ ] Add `assignTermColors :: [Text] -> Map Text HexColor` — deterministic palette (e.g., D3 schemeCategory10) keyed by term
-- [ ] Hspec: same terms → same colors; distinct terms → distinct colors; > 10 terms cycles palette
+- [x] Add `assignTermColors :: [Text] -> Map Text HexColor` — deterministic palette (e.g., D3 schemeCategory10) keyed by term — exists on main (`src/Graphos/Domain/HexColor.hs`, 20-colour palette; module now exposed for tests)
+- [x] Hspec: same terms → same colors; distinct terms → distinct colors; > 10 terms cycles palette — `tests/Graphos/Domain/Query/ResearchSpec.hs` ("assignTermColors"; cycle checked at palette size + 1 = 21 terms)
 
 ## 2. UseCase: buildResearchView (multi-query union + induce)
 
 ### 2.1 Implement buildResearchView
-- [ ] Add `src/Graphos/UseCase/Query/Research.hs` with `buildResearchView :: Graph -> GraphIndex -> Map CommunityId CommunityComposition -> [Text] -> Maybe RefineConfig -> ResearchView`
-- [ ] Run `queryGraphWithIndexScored` per term with the `--budget` default (2000); thread `RefineConfig` for `--edges` + noise control
-- [ ] Fold results into `Map NodeId ResearchNode` — accumulate `rnDiscoveredBy` (ordered by input term order), `rnScores` (per-term), keep max as `rnBestScore`
-- [ ] Compute induced edges: `filter (\e -> edgeSource e ∈ unionIds && edgeTarget e ∈ unionIds) (gEdges g)`; apply `refineEdges` for `--edges semantic|all`
-- [ ] Collect communities: for each union node, look up its `CommunityId` via `communityOfNode`; group; attach label + composition (or `Nothing`)
-- [ ] Build `ResearchMetadata` with `UTCTime` (via `getCurrentTime` in IO wrapper, not the pure function), `gHash`, counts
-- [ ] Hspec: union equals set-union of per-term `qrNodes` ids; single-term equivalence with `query --json` node set; induced edges have both endpoints in union; `discovered_by` attribution is correct (a node matched by two terms has both in the list); empty results (all terms return no matches) → empty nodes + edges, non-empty metadata; `--edges semantic` drops trivia-target edges from induced set
+- [x] Add `src/Graphos/UseCase/Query/Research.hs` with `buildResearchView :: Graph -> GraphIndex -> Map CommunityId CommunityComposition -> [Text] -> Maybe RefineConfig -> ResearchView` — exists on main; now `buildResearchViewWith :: ResearchOptions -> Graph -> GraphIndex -> CachedFGL -> CommunityMap -> labels -> compositions -> terms -> seeds -> ResearchView`, `researchFromLoad` shared by CLI and HTTP; old `buildResearchView` kept as a default-options wrapper
+- [x] Run `queryGraphWithIndexScored` per term with the `--budget` default (2000); thread `RefineConfig` for `--edges` + noise control — per-term query now honours `--budget`/`--max-nodes`/`--path` and applies `refineResponse` exactly like `query --json` (was hard-coded budget 2000, no refine)
+- [x] Fold results into `Map NodeId ResearchNode` — accumulate `rnDiscoveredBy` (ordered by input term order), `rnScores` (per-term), keep max as `rnBestScore` — rewritten: the old `Map.insertWith` merge dropped middle terms for nodes matched by 3+ terms; test "attributes every discovering term in input order" in `tests/Graphos/UseCase/ResearchSpec.hs`
+- [x] Compute induced edges: `filter (\e -> edgeSource e ∈ unionIds && edgeTarget e ∈ unionIds) (gEdges g)`; apply `refineEdges` for `--edges semantic|all` — original `Edge` records kept (relation, confidence, id); semantic mode also drops self-edges per spec; the target degree for the long-leaf rule is computed from the graph (loaded nodes carry none, which had dropped every `contains` edge); `tests/Graphos/UseCase/ResearchSpec.hs` ("induced edges")
+- [x] Collect communities: for each union node, look up its `CommunityId` via `communityOfNode`; group; attach label + composition (or `Nothing`) — labels from `lrCommunityLabels` (fallback "Community N"), community 0 no longer dropped; `tests/Graphos/UseCase/ResearchSpec.hs`
+- [x] Build `ResearchMetadata` with `UTCTime` (via `getCurrentTime` in IO wrapper, not the pure function), `gHash`, counts — `buildResearchViewIO` / `researchFromLoadIO`; pure path uses the Unix epoch (was 1928-12-31)
+- [x] Hspec: union equals set-union of per-term `qrNodes` ids; single-term equivalence with `query --json` node set; induced edges have both endpoints in union; `discovered_by` attribution is correct (a node matched by two terms has both in the list); empty results (all terms return no matches) → empty nodes + edges, non-empty metadata; `--edges semantic` drops trivia-target edges from induced set — `tests/Graphos/UseCase/ResearchSpec.hs` ("buildResearchView", "induced edges")
 
 ### 2.2 Optional --subgraph seed expansion
-- [ ] Add `expandWithSeeds :: Graph -> GraphIndex -> Set NodeId -> [Text] -> Set NodeId` — runs queries for seed terms, adds matched nodes to union, then 1-hop BFS expansion (`bfsFrom` or `neighbors`)
-- [ ] Integration in `buildResearchView`: when `--subgraph` terms supplied, expand union before inducing edges
-- [ ] Hspec: `--subgraph` adds nodes never reduces; expanded union includes all 1-hop neighbors of original union; induced edges recomputed on expanded set
+- [x] Add `expandWithSeeds :: Graph -> GraphIndex -> Set NodeId -> [Text] -> Set NodeId` — runs queries for seed terms, adds matched nodes to union, then 1-hop BFS expansion (`bfsFrom` or `neighbors`) — plus `expandWithSeedsCapped` (≤ 10,000 added neighbours, id order) to bound per-request work
+- [x] Integration in `buildResearchView`: when `--subgraph` terms supplied, expand union before inducing edges — `tests/Graphos/UseCase/ResearchSpec.hs` ("--subgraph seed expansion")
+- [x] Hspec: `--subgraph` adds nodes never reduces; expanded union includes all 1-hop neighbors of original union; induced edges recomputed on expanded set — `tests/Graphos/UseCase/ResearchSpec.hs`
 
 ## 3. HTML rendering: renderResearchHtml
 
 ### 3.1 Refactor renderHtml to accept HtmlRenderConfig
-- [ ] In `src/Graphos/Infrastructure/Export/HTML.hs`: extract the existing `renderHtml` into `renderHtmlConfig :: Graph -> GraphIndex -> Map CommunityId CommunityComposition -> Analysis -> HtmlRenderConfig -> Text`
-- [ ] Add `HtmlRenderConfig` record: `hrcNodeColors :: Maybe (NodeId -> HexColor)`, `hrcDiscoveryMeta :: Maybe (NodeId -> [Text])`, `hrcTitle :: Text`, `hrcLegendItems :: [(Text, HexColor)]`
-- [ ] Keep existing `renderHtml` as a thin wrapper calling `renderHtmlConfig` with default config (no behavior change for `graph.html`)
-- [ ] Hspec: existing `graph.html` rendering unchanged (regression); `renderHtmlConfig` with default config == old `renderHtml` output
+- [ ] In `src/Graphos/Infrastructure/Export/HTML.hs`: extract the existing `renderHtml` into `renderHtmlConfig :: Graph -> GraphIndex -> Map CommunityId CommunityComposition -> Analysis -> HtmlRenderConfig -> Text` — not applicable: the in-repo graph.html viewer scaffolding was removed in #282 (`exportHTML` only assembles the payload; the viewer lives in graphos-studio), so there is no `renderHtml` scaffolding to parameterise. `renderResearchHtml` is a standalone self-contained exporter instead
+- [ ] Add `HtmlRenderConfig` record: `hrcNodeColors :: Maybe (NodeId -> HexColor)`, `hrcDiscoveryMeta :: Maybe (NodeId -> [Text])`, `hrcTitle :: Text`, `hrcLegendItems :: [(Text, HexColor)]` — not applicable: the in-repo graph.html viewer scaffolding was removed in #282 (`exportHTML` only assembles the payload; the viewer lives in graphos-studio), so there is no `renderHtml` scaffolding to parameterise. `renderResearchHtml` is a standalone self-contained exporter instead
+- [ ] Keep existing `renderHtml` as a thin wrapper calling `renderHtmlConfig` with default config (no behavior change for `graph.html`) — not applicable: the in-repo graph.html viewer scaffolding was removed in #282 (`exportHTML` only assembles the payload; the viewer lives in graphos-studio), so there is no `renderHtml` scaffolding to parameterise. `renderResearchHtml` is a standalone self-contained exporter instead
+- [ ] Hspec: existing `graph.html` rendering unchanged (regression); `renderHtmlConfig` with default config == old `renderHtml` output — not applicable: the in-repo graph.html viewer scaffolding was removed in #282 (`exportHTML` only assembles the payload; the viewer lives in graphos-studio), so there is no `renderHtml` scaffolding to parameterise. `renderResearchHtml` is a standalone self-contained exporter instead; the existing `HTMLSpec` still passes unchanged
 
 ### 3.2 Implement renderResearchHtml
-- [ ] Add `renderResearchHtml :: ResearchView -> Graph -> GraphIndex -> Map CommunityId CommunityComposition -> Text`
-- [ ] Build `inducedGraph :: ResearchView -> Graph` — a `Graph` containing only `rvNodes` (as `gNodes` entries) + `rvEdges` (as `gEdges`)
-- [ ] Build `HtmlRenderConfig` with: `hrcNodeColors = Just (colorByFirstDiscoveringTerm rv)`, `hrcDiscoveryMeta = Just (\n -> rnDiscoveredBy <$> lookupResearchNode n rv)`, `hrcTitle = "Research View — " <> intercalate ", " (rvTerms rv)`, `hrcLegendItems = map (\t -> (t, termColors ! t)) (rvTerms rv)`
-- [ ] Call `renderHtmlConfig inducedGraph idx comps emptyAnalysis cfg`
-- [ ] Hspec: output is self-contained HTML (single `<html>` block); contains the term legend with one entry per term; contains `<div id="research-detail">` for the detail panel; node hover JS populates detail panel with `discovered_by` and `best_score`; no network calls required for static rendering (vis-network CDN tag is present, matching existing `graph.html`)
+- [x] Add `renderResearchHtml :: ResearchView -> Graph -> GraphIndex -> Map CommunityId CommunityComposition -> Text` — exists on main as `renderResearchHtml :: ResearchView -> Text` (standalone); `renderResearchHtmlTitled` adds `--label`; title, terms and detail-panel strings are now HTML-escaped
+- [ ] Build `inducedGraph :: ResearchView -> Graph` — a `Graph` containing only `rvNodes` (as `gNodes` entries) + `rvEdges` (as `gEdges`) — not needed: the standalone renderer draws `rv.nodes`/`rv.edges` from the embedded JSON (see 3.1)
+- [ ] Build `HtmlRenderConfig` with: `hrcNodeColors = Just (colorByFirstDiscoveringTerm rv)`, `hrcDiscoveryMeta = Just (\n -> rnDiscoveredBy <$> lookupResearchNode n rv)`, `hrcTitle = "Research View — " <> intercalate ", " (rvTerms rv)`, `hrcLegendItems = map (\t -> (t, termColors ! t)) (rvTerms rv)` — not applicable (see 3.1); the same behaviour — first-discoverer colouring, per-term legend, title — is in `renderResearchHtml`
+- [ ] Call `renderHtmlConfig inducedGraph idx comps emptyAnalysis cfg` — not applicable (see 3.1)
+- [x] Hspec: output is self-contained HTML (single `<html>` block); contains the term legend with one entry per term; contains `<div id="research-detail">` for the detail panel; node hover JS populates detail panel with `discovered_by` and `best_score`; no network calls required for static rendering (vis-network CDN tag is present, matching existing `graph.html`) — `tests/Graphos/Infrastructure/Export/ResearchHTMLSpec.hs`
 
 ### 3.3 Detail panel JS
-- [ ] Add `~30 lines` of JS to the HTML scaffolding: on vis-network `selectNode` event, populate `<div id="research-detail">` with the node's `discovered_by`, `scores`, `best_score`, `source_file`, `community`
-- [ ] The JS reads from a JSON blob embedded in the HTML (`<script type="application/json" id="research-data">`) keyed by `NodeId`
-- [ ] Hspec: HTML contains the embedded JSON blob; blob parses and contains all `rvNodes` keyed by id
+- [x] Add `~30 lines` of JS to the HTML scaffolding: on vis-network `selectNode` event, populate `<div id="research-detail">` with the node's `discovered_by`, `scores`, `best_score`, `source_file`, `community` — exists on main (hover + select populate `#research-detail`); community 0 now shown instead of "—"
+- [x] The JS reads from a JSON blob embedded in the HTML (`<script type="application/json" id="research-data">`) keyed by `NodeId` — exists on main (`#research-data`)
+- [x] Hspec: HTML contains the embedded JSON blob; blob parses and contains all `rvNodes` keyed by id — `tests/Graphos/Infrastructure/Export/ResearchHTMLSpec.hs` ("embedded research-data blob parses and contains every node id")
 
 ## 4. CLI parser: research subcommand
 
 ### 4.1 Add research subcommand + flags
-- [ ] In `src/Graphos/CLI/Parser.hs`: add `researchOpts` with positional `<term>...` (one or more), `--subgraph <term>...` (zero or more), `--terms-file <path>` (optional), `--label <text>` (optional), `--html` (switch, default on), `--json` (switch), common flags (`--graph`, `--budget`, `--label-width`, `--edges`)
-- [ ] `--terms-file` reads newline-delimited terms; terms are appended to positional terms (dedup, preserve order)
-- [ ] `--label` titles the output HTML and is used in the output filename; defaults to a timestamp (`research-YYYYMMDD-HHMMSS`)
-- [ ] Register `research` as a new top-level command (sibling to `query`, `serve`, etc.)
-- [ ] Hspec: parser accepts `research phase work block`; `--help` lists all flags; `--terms-file` with nonexistent path errors clearly; `--subgraph` with no positional terms errors (at least one term required); invalid `--edges` value errors
+- [x] In `src/Graphos/CLI/Parser.hs`: add `researchOpts` with positional `<term>...` (one or more), `--subgraph <term>...` (zero or more), `--terms-file <path>` (optional), `--label <text>` (optional), `--html` (switch, default on), `--json` (switch), common flags (`--graph`, `--budget`, `--label-width`, `--edges`) — `ResearchCmd ResearchArgs CommonQueryOpts`; uniform flags now come from `commonQueryOptsP` (`--budget`/`--label-width` were missing); `--output` added; old `--mode` kept as a hidden no-op
+- [x] `--terms-file` reads newline-delimited terms; terms are appended to positional terms (dedup, preserve order) — `resolveResearchTerms` in `src/Graphos/CLI/Research.hs`; blank and `#` lines ignored
+- [x] `--label` titles the output HTML and is used in the output filename; defaults to a timestamp (`research-YYYYMMDD-HHMMSS`) — label is the HTML title and, slugged to `[A-Za-z0-9._-]`, the filename suffix; timestamp default format kept as on main (`YYYYMMDDTHHMMSS`)
+- [x] Register `research` as a new top-level command (sibling to `query`, `serve`, etc.) — exists on main
+- [x] Hspec: parser accepts `research phase work block`; `--help` lists all flags; `--terms-file` with nonexistent path errors clearly; `--subgraph` with no positional terms errors (at least one term required); invalid `--edges` value errors — `tests/Graphos/CLI/ParserSpec.hs` ("research subcommand parsing"); missing terms file is an IO-time error, tested in `tests/Graphos/CLI/ResearchSpec.hs`
 
 ## 5. app/Main.hs dispatch + output
 
 ### 5.1 Dispatch research command
-- [ ] In `app/Main.hs`: add case for `Research cmd`; load `graph.json`, build `GraphIndex`, load compositions
-- [ ] Call `buildResearchView` with terms, seeds, `RefineConfig` from `--edges`/`--budget`
-- [ ] If `--json`: emit `ResearchView` as a single JSON document on stdout (no interleaved logs)
-- [ ] If `--html` (default): write `renderResearchHtml` to `graphos-out/research-<label>.html`
-- [ ] If both `--json` and `--html`: write HTML to file and JSON to stdout (or to `graphos-out/research-<label>.json` if `--json-file` is passed — decide: `--json` to stdout, HTML to file, both is fine)
-- [ ] Hspec (integration): `graphos research phase work --json` against `graphos-out/graph.json` returns valid `ResearchView` JSON on stdout; `graphos research phase work --html --label test` writes `graphos-out/research-test.html` that opens in a browser
+- [x] In `app/Main.hs`: add case for `Research cmd`; load `graph.json`, build `GraphIndex`, load compositions — dispatch moved into `Graphos.CLI.Research.runResearch`; load failure now exits 1
+- [x] Call `buildResearchView` with terms, seeds, `RefineConfig` from `--edges`/`--budget` — via `researchOptionsFromCli`
+- [x] If `--json`: emit `ResearchView` as a single JSON document on stdout (no interleaved logs) — `--json` alone prints only JSON and writes no file
+- [x] If `--html` (default): write `renderResearchHtml` to `graphos-out/research-<label>.html` — HTML written when no output flag is given (unchanged default) or with `--html`
+- [x] If both `--json` and `--html`: write HTML to file and JSON to stdout (or to `graphos-out/research-<label>.json` if `--json-file` is passed — decide: `--json` to stdout, HTML to file, both is fine) — both: JSON to stdout, HTML to file
+- [x] Hspec (integration): `graphos research phase work --json` against `graphos-out/graph.json` returns valid `ResearchView` JSON on stdout; `graphos research phase work --html --label test` writes `graphos-out/research-test.html` that opens in a browser — `tests/Graphos/CLI/ResearchSpec.hs` runs `runResearch` on a legacy graph.json written to a temp dir (JSON-only, default HTML, `--json --html --output`, missing terms file); browser check is 7.3
 
 ### 5.2 Output filename + path
-- [ ] Default output dir: `graphos-out/` (respect `--graph` parent dir if graph is elsewhere)
-- [ ] Default filename: `research-<label-or-timestamp>.html` and `.json`
-- [ ] `--output <path>` flag overrides the full path (optional, add if low-cost)
-- [ ] Hspec: default filename contains the label or a timestamp; `--output` overrides
+- [ ] Default output dir: `graphos-out/` (respect `--graph` parent dir if graph is elsewhere) — kept the config `output:` dir (multi-source-graphs 2.2) so the default location does not change; `--output` covers graphs elsewhere
+- [x] Default filename: `research-<label-or-timestamp>.html` and `.json` — `researchHtmlPath`; JSON goes to stdout, not to a file
+- [x] `--output <path>` flag overrides the full path (optional, add if low-cost) — added
+- [x] Hspec: default filename contains the label or a timestamp; `--output` overrides — `tests/Graphos/CLI/ResearchSpec.hs` ("researchHtmlPath / researchSlug", runResearch cases)
 
 ## 6. HTTP port endpoint (deferred)
 
 ### 6.1 Add /api/research
-- [ ] **Dependency**: waits for `query-http-port` to merge
-- [ ] In `src/Graphos/Infrastructure/Server/QueryAPI.hs`: add `GET /api/research?terms=a,b,c&subgraph=d,e&edges=semantic` returning the same `ResearchView` JSON as CLI `--json`
-- [ ] Reuse `buildResearchView`; ensure byte-for-byte parity with CLI `--json`
-- [ ] Hspec: HTTP response equals CLI `--json` for same inputs; `terms` parameter parsed comma-separated; empty `terms` returns 400
+- [x] **Dependency**: waits for `query-http-port` to merge — landed: `src/Graphos/Infrastructure/Server/QueryAPI.hs` is on main
+- [x] In `src/Graphos/Infrastructure/Server/QueryAPI.hs`: add `GET /api/research?terms=a,b,c&subgraph=d,e&edges=semantic` returning the same `ResearchView` JSON as CLI `--json` — handler in new `src/Graphos/Infrastructure/Server/ResearchAPI.hs`, one route line in `QueryAPI`; read-only GET, bounded (8 KiB query string, ≤32 terms, ≤16 seeds, ≤200 chars/term, budget/max_nodes ≤20,000, expansion cap), invalid input → 400
+- [x] Reuse `buildResearchView`; ensure byte-for-byte parity with CLI `--json` — both call `researchFromLoadIO`; equal except `metadata.generated_at` (a per-run timestamp cannot be byte-equal — spec delta adjusted)
+- [x] Hspec: HTTP response equals CLI `--json` for same inputs; `terms` parameter parsed comma-separated; empty `terms` returns 400 — `tests/Graphos/Infrastructure/Server/ResearchAPISpec.hs`
 
 ## 7. Build + cross-cutting
 
 ### 7.1 Legacy graph compatibility
-- [ ] Verify: `graph.json` without `compositions` loads; `research` works (communities have `composition: null`); no crash
-- [ ] Hspec: legacy graph fixture + `research` produces valid `ResearchView` with `composition: null` in communities
+- [x] Verify: `graph.json` without `compositions` loads; `research` works (communities have `composition: null`); no crash — `tests/Graphos/CLI/ResearchSpec.hs` loads a legacy graph.json; `tests/Graphos/UseCase/ResearchSpec.hs` checks `composition: null`
+- [x] Hspec: legacy graph fixture + `research` produces valid `ResearchView` with `composition: null` in communities — `tests/Graphos/UseCase/ResearchSpec.hs` ("communities and legacy graphs")
 
 ### 7.2 Build + warnings
-- [ ] `cabal build` with `-Wall -Werror` clean
-- [ ] `cabal test` green (existing tests + new Hspec cases)
+- [x] `cabal build` with `-Wall -Werror` clean — `devenv shell -- cabal build all` (dev flag, -Werror), 0 warnings
+- [x] `cabal test` green (existing tests + new Hspec cases) — `devenv shell -- cabal test graphos-test`: 2216 examples, 0 failures, 5 pending
 
 ### 7.3 Manual end-to-end verification
-- [ ] Run `graphos research phase work block governance --html --label solario-phases` against the Solario Core `graph.json` (or this repo's `graph.json`)
-- [ ] Open the generated HTML via `file://` in a browser; confirm: legend lists all 4 terms with distinct colors; nodes are color-coded by discovering term; hovering a node shows detail panel with `discovered_by`, `scores`, `best_score`; edges only connect union nodes
-- [ ] Confirm `graphos research phase --json` node set == `graphos query phase --json` node set (single-term equivalence)
-- [ ] Time end-to-end on a 10K-node graph: target < 2s (4 queries × < 500ms + induce + render)
-- [ ] Confirm `--terms-file` with a 10-line file produces a research view with all 10 terms attributed
+- [x] Run `graphos research phase work block governance --html --label solario-phases` against the Solario Core `graph.json` (or this repo's `graph.json`) — ran against this repo's graphos-out/graph.json (23,253 nodes, 82,854 edges): 21 nodes, 19 communities, all edges union-internal
+- [ ] Open the generated HTML via `file://` in a browser; confirm: legend lists all 4 terms with distinct colors; nodes are color-coded by discovering term; hovering a node shows detail panel with `discovered_by`, `scores`, `best_score`; edges only connect union nodes — not done in this run (no browser session); HTML structure covered by `tests/Graphos/Infrastructure/Export/ResearchHTMLSpec.hs`
+- [x] Confirm `graphos research phase --json` node set == `graphos query phase --json` node set (single-term equivalence) — checked on this repo's graph with term "Query": 7 = 7 node ids
+- [ ] Time end-to-end on a 10K-node graph: target < 2s (4 queries × < 500ms + induce + render) — measured on the 23K-node graph: 2.97 s end-to-end for 4 terms, of which ~2.5 s is graph load (`graphos query phase` alone: 2.50 s; 1-term research 2.56 s); the < 2 s end-to-end target is not met because of load time, the research work itself is ~0.5 s
+- [x] Confirm `--terms-file` with a 10-line file produces a research view with all 10 terms attributed — 10 terms, every term attributed to at least one node (63 nodes)

@@ -125,6 +125,9 @@ import qualified Graphos.Infrastructure.Export.PersistMutationSpec
 import qualified Graphos.Infrastructure.Export.ResearchHTMLSpec
 import qualified Graphos.UseCase.SubgraphSpec
 import qualified Graphos.UseCase.ResearchSpec
+import qualified Graphos.CLI.ResearchSpec
+import qualified Graphos.Infrastructure.Server.ResearchAPISpec
+import qualified Graphos.Domain.Query.ResearchSpec
 import qualified Graphos.UseCase.DetectSpec
 import qualified Graphos.UseCase.DetectClassificationSpec
 import qualified Graphos.Fidelity.ImportEdgesSpec
@@ -259,6 +262,9 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.Export.ResearchHTMLSpec.spec
   Graphos.UseCase.SubgraphSpec.spec
   Graphos.UseCase.ResearchSpec.spec
+  Graphos.CLI.ResearchSpec.spec
+  Graphos.Infrastructure.Server.ResearchAPISpec.spec
+  Graphos.Domain.Query.ResearchSpec.spec
   Graphos.UseCase.DetectSpec.spec
   Graphos.UseCase.DetectClassificationSpec.spec
   Graphos.Fidelity.ImportEdgesSpec.spec
