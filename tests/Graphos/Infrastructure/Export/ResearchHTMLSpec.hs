@@ -12,7 +12,14 @@ import Graphos.Domain.Graph.Index (buildIndexWithLabels)
 import Graphos.Domain.Community (CommunityComposition(..))
 import Graphos.UseCase.Query.Research (buildResearchView)
 import Graphos.UseCase.Query.Refine (EdgeMode (Semantic))
-import Graphos.Infrastructure.Export.HTML (renderResearchHtml)
+import Graphos.Infrastructure.Export.HTML (renderResearchHtml, renderResearchHtmlTitled)
+import Graphos.Domain.Query.Research (ResearchView(..), ResearchNode(..))
+import Graphos.Domain.HexColor (assignTermColors, unHexColor)
+import Data.Aeson (Value(..), eitherDecodeStrict)
+import qualified Data.Aeson.KeyMap as KM
+import qualified Data.Set as Set
+import Data.Text.Encoding (encodeUtf8)
+import qualified Data.Vector as V
 
 testNode :: T.Text -> Node
 testNode nid = Node
@@ -86,3 +93,51 @@ spec = do
           html = renderResearchHtml rv
       T.isInfixOf "Auth" html `shouldBe` True
       T.isInfixOf "Database" html `shouldBe` True
+
+    let mkRv terms = buildResearchView
+          (buildGraph False (extractionFromLists [testNode "PhaseWork", testNode "PhaseOnly", testNode "BlockStore"] []))
+          (buildIndexWithLabels (buildGraph False (extractionFromLists [testNode "PhaseWork", testNode "PhaseOnly", testNode "BlockStore"] [])) (Map.empty :: CommunityMap) Map.empty)
+          (Map.empty :: CommunityMap) (Map.empty :: Map CommunityId CommunityComposition)
+          terms [] (Just Semantic)
+        between open close t = fst (T.breakOn close (snd (T.breakOnEnd open t)))
+
+    it "embedded research-data blob parses and contains every node id" $ do
+      let rv = mkRv ["phase", "work", "block"]
+          blob = between "id='research-data'>" "</script>" (renderResearchHtml rv)
+          ids = Set.fromList [ nodeId (rnNode n) | n <- rvNodes rv ]
+      Set.size ids `shouldBe` 3
+      case eitherDecodeStrict (encodeUtf8 blob) of
+        Right (Object o) -> case KM.lookup "nodes" o of
+          Just (Array ns) -> Set.fromList [ i | Object n <- V.toList ns, Just (String i) <- [KM.lookup "id" n] ] `shouldBe` ids
+          other -> expectationFailure ("nodes: " ++ show other)
+        other -> expectationFailure ("blob: " ++ show other)
+
+    it "embeds one distinct legend color per term" $ do
+      let html = renderResearchHtml (mkRv ["phase", "work", "block"])
+          colors = assignTermColors ["phase", "work", "block"]
+      mapM_ (\(t, c) -> T.isInfixOf ("\"" <> t <> "\":\"" <> unHexColor c <> "\"") html `shouldBe` True) (Map.toList colors)
+      Set.size (Set.fromList (map unHexColor (Map.elems colors))) `shouldBe` 3
+      T.isInfixOf "rv.terms.forEach" html `shouldBe` True
+
+    it "colors a node by its first discovering term and shows discovery details" $ do
+      let html = renderResearchHtml (mkRv ["phase"])
+      T.isInfixOf "termColors[n.discovered_by[0]]" html `shouldBe` True
+      mapM_ (\k -> T.isInfixOf k html `shouldBe` True)
+        ["n.discovered_by", "n.best_score", "n.scores", "n.source_file", "n.community", "hoverNode"]
+
+    it "titles the document with --label when given" $ do
+      let html = renderResearchHtmlTitled (Just "solario-phases") (mkRv ["phase"])
+      T.isInfixOf "<title>Research View — solario-phases</title>" html `shouldBe` True
+
+    it "HTML-escapes terms and labels in the markup" $ do
+      let html = renderResearchHtmlTitled (Just "<script>x</script>") (mkRv ["phase"])
+          html2 = renderResearchHtml (mkRv ["<b>phase</b>"])
+      T.isInfixOf "<script>x</script>" html `shouldBe` False
+      T.isInfixOf "&lt;script&gt;x&lt;/script&gt;" html `shouldBe` True
+      T.isInfixOf "<title>Research View — &lt;b&gt;phase&lt;/b&gt;</title>" html2 `shouldBe` True
+      T.isInfixOf "<b>phase</b>" html2 `shouldBe` False
+
+    it "is a single self-contained HTML document" $ do
+      let html = renderResearchHtml (mkRv ["phase"])
+      length (T.breakOnAll "<html" html) `shouldBe` 1
+      length (T.breakOnAll "</html>" html) `shouldBe` 1

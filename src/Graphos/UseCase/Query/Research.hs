@@ -1,53 +1,111 @@
 {-# LANGUAGE StrictData #-}
 -- | Research view use case: multi-query union + induced subgraph extraction.
 --
--- `buildResearchView` runs a scored query for each input term, folds the
+-- `buildResearchViewWith` runs the scored query path for each input term
+-- (with the same refinement the @query --json@ path applies), folds the
 -- matched nodes into a deduplicated map carrying per-term discovery
 -- attribution, optionally expands the union with `--subgraph` seed terms, and
 -- induces (and refines) the subgraph over the resulting node set.
+--
+-- The CLI (@graphos research --json@) and the HTTP port
+-- (@GET /api/research@) both go through 'researchFromLoad', so the two
+-- surfaces produce the same document for the same inputs (only
+-- @metadata.generated_at@ differs between two runs).
 module Graphos.UseCase.Query.Research
-  ( buildResearchView
+  ( -- * Options
+    ResearchOptions(..)
+  , defaultResearchOptions
+  , defaultExpansionCap
+
+    -- * Building a view
+  , buildResearchView
+  , buildResearchViewWith
   , buildResearchViewIO
+  , researchFromLoad
+  , researchFromLoadIO
   , expandWithSeeds
+  , expandWithSeedsCapped
+
+    -- * Term handling
+  , normaliseTerms
+  , parseTermsFileContent
   ) where
 
-import Data.Time (UTCTime(..), Day(ModifiedJulianDay), getCurrentTime)
+import Control.Applicative ((<|>))
+import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
-import Data.List (sortOn)
 import Data.Text (Text)
 import qualified Data.Text as T
-import Data.Text.Short (fromText)
+import Data.Text.Short (fromText, toText)
+import Data.Time (UTCTime(..), Day(ModifiedJulianDay), getCurrentTime)
 
 import Graphos.Domain.Types
   ( NodeId, Node(..)
-  , Edge(..), edgeRelation, edgeConfidence, edgeWeight, Confidence(..)
-  , Relation(..), textToRelation, relationToText
-  , EdgeId(..), CommunityId, CommunityMap
-  , FileType(..)
+  , Edge(..)
+  , relationToText
+  , CommunityId, CommunityMap
   )
 import Graphos.Domain.Community (CommunityComposition(..))
 import Graphos.Domain.Query.Research
 import Graphos.Domain.Graph.Core (Graph(..), gHash, gNodes, gEdges)
-import Graphos.Domain.Graph.Index (GraphIndex(..), bfsFromSet, communityMembers)
+import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
+import Graphos.Domain.Graph.Index (GraphIndex(..), communityOfNode, communityMembers)
+import Graphos.UseCase.Load (LoadResult(..))
 import Graphos.UseCase.Query
-  ( queryGraphWithIndexScored
+  ( queryGraphWithIndexScoredCached
   , QueryResponse(..)
   , ScoredNode(..)
   )
 import Graphos.UseCase.Query.Refine
   ( EdgeMode(..)
+  , RefineConfig(..)
   , refineEdges
+  , refineResponse
+  , elideLabel
   )
 
--- | Build the research view for a set of query terms.
---
--- Runs `queryGraphWithIndexScored` for each term (budget 2000), folds the
--- matched nodes into a deduplicated map with per-term discovery attribution,
--- optionally expands the union with seed terms (`--subgraph`), then induces
--- and refines the subgraph over the final node set.
+-- ---------------------------------------------------------------------------
+-- Options
+-- ---------------------------------------------------------------------------
+
+-- | Knobs shared by the CLI and the HTTP port. Each per-term query runs with
+-- exactly these settings, so a single-term research view has the same node
+-- set as @graphos query TERM --json@ with the same flags.
+data ResearchOptions = ResearchOptions
+  { roBudget       :: !Int          -- ^ per-term token budget (@--budget@)
+  , roEdgeMode     :: !EdgeMode     -- ^ @--edges semantic|all@
+  , roLabelWidth   :: !Int          -- ^ label elision width (@--label-width@)
+  , roMaxNodes     :: !(Maybe Int)  -- ^ per-term node cap (@--max-nodes@)
+  , roScope        :: !(Maybe Text) -- ^ source-path glob (@--path@)
+  , roExpansionCap :: !Int          -- ^ max nodes added by @--subgraph@ expansion
+  } deriving (Eq, Show)
+
+-- | Maximum number of nodes the 1-hop @--subgraph@ expansion may add. Bounds
+-- the work of a single research request on hub-heavy graphs.
+defaultExpansionCap :: Int
+defaultExpansionCap = 10000
+
+-- | Defaults matching the query family: budget 2000, semantic edges, label
+-- width 120, no node cap, no path scope.
+defaultResearchOptions :: ResearchOptions
+defaultResearchOptions = ResearchOptions
+  { roBudget       = 2000
+  , roEdgeMode     = Semantic
+  , roLabelWidth   = 120
+  , roMaxNodes     = Nothing
+  , roScope        = Nothing
+  , roExpansionCap = defaultExpansionCap
+  }
+
+-- ---------------------------------------------------------------------------
+-- Building
+-- ---------------------------------------------------------------------------
+
+-- | Convenience entry point with default options (kept for callers that only
+-- choose the edge mode).
 buildResearchView
   :: Graph
   -> GraphIndex
@@ -55,118 +113,153 @@ buildResearchView
   -> Map CommunityId CommunityComposition
   -> [Text]              -- ^ query terms
   -> [Text]              -- ^ seed terms (--subgraph), may be empty
-  -> Maybe EdgeMode      -- ^ edge refinement mode
+  -> Maybe EdgeMode      -- ^ edge refinement mode (default: semantic)
   -> ResearchView
-buildResearchView g idx commMap comps terms seeds mbMode = do
-  let mode = maybe Semantic id mbMode
-      queries :: [QueryResponse]
-      queries = map (\t -> queryGraphWithIndexScored g idx t (T.pack "bfs") 2000) terms
+buildResearchView g idx commMap comps terms seeds mbMode =
+  buildResearchViewWith
+    defaultResearchOptions { roEdgeMode = maybe Semantic id mbMode }
+    g idx (toCachedFGL g) commMap Map.empty comps terms seeds
 
-      -- Fold all scored nodes into a ResearchNode map, tracking per-term
-      -- discovery attribution and best score.
-      nodeMap :: Map NodeId ResearchNode
-      nodeMap = foldQueryResponses (zip terms queries)
+-- | Build a research view from a loaded graph. Compositions come from the
+-- graph file: a legacy graph without @compositions@ yields
+-- @composition: null@ for every community.
+researchFromLoad :: ResearchOptions -> LoadResult -> [Text] -> [Text] -> ResearchView
+researchFromLoad opts lr =
+  buildResearchViewWith opts
+    (lrGraph lr) (lrIndex lr) (lrCachedFGL lr)
+    (lrCommunities lr) (lrCommunityLabels lr)
+    (maybe Map.empty id (lrCompositions lr))
 
-      -- Replace reconstructed nodes with the originals from gNodes so line
-      -- info, file type, signature, etc. survive into the view.
-      nodeMap' :: Map NodeId ResearchNode
-      nodeMap' = Map.map fixNode nodeMap
-        where
-          fixNode n =
-            let real = Map.findWithDefault (rnNode n) (nodeId (rnNode n)) (gNodes g)
-             in n { rnNode = real }
+-- | 'researchFromLoad' stamped with the current time.
+researchFromLoadIO :: ResearchOptions -> LoadResult -> [Text] -> [Text] -> IO ResearchView
+researchFromLoadIO opts lr terms seeds = stamp (researchFromLoad opts lr terms seeds)
+
+-- | Build the research view for a set of query terms.
+--
+-- Pure: @metadata.generated_at@ is the Unix epoch; use 'buildResearchViewIO'
+-- or 'researchFromLoadIO' for a real timestamp.
+buildResearchViewWith
+  :: ResearchOptions
+  -> Graph
+  -> GraphIndex
+  -> CachedFGL
+  -> CommunityMap
+  -> Map Int Text                          -- ^ community labels
+  -> Map CommunityId CommunityComposition  -- ^ empty for a legacy graph
+  -> [Text]                                -- ^ query terms (normalised)
+  -> [Text]                                -- ^ seed terms (--subgraph)
+  -> ResearchView
+buildResearchViewWith opts g idx fgl commMap labels comps terms0 seeds0 =
+  let terms = normaliseTerms terms0
+      seeds = normaliseTerms seeds0
+      allNodes = gNodes g
+
+      perTerm :: [(Text, [ScoredNode])]
+      perTerm = [ (t, qrespNodes (runTermQuery opts g idx fgl t)) | t <- terms ]
+
+      attributed :: Map NodeId ResearchNode
+      attributed = foldQueryResponses allNodes perTerm
 
       unionIds :: Set NodeId
-      unionIds = Map.keysSet nodeMap'
+      unionIds = Map.keysSet attributed
 
-      -- Seed expansion: add seed-matched nodes + 1-hop BFS neighbours. This is
-      -- additive — the expanded set only ever grows the original union.
+      -- Seed expansion is additive: it only ever grows the original union.
       expandedIds :: Set NodeId
-      expandedIds = case seeds of
-        [] -> unionIds
-        _  -> expandWithSeeds g idx unionIds seeds
+      expandedIds
+        | null seeds = unionIds
+        | otherwise  = expandWithSeedsCapped opts g idx fgl unionIds seeds
 
-      -- Final node list over the expanded set: attributed nodes keep their
-      -- discovery info; any extra nodes (seed hits / BFS neighbours) get an
-      -- unattributed entry so every induced edge has both endpoints present.
+      -- Attributed nodes keep their discovery info; nodes added by the seed
+      -- expansion get an unattributed entry. Ids absent from the graph (never
+      -- produced by the index, but guarded anyway) are dropped.
       finalNodes :: [ResearchNode]
-      finalNodes = map lookupOrUnattributed (Set.toList expandedIds)
-        where
-          lookupOrUnattributed nid =
-            case Map.lookup nid nodeMap' of
-              Just rn -> rn
-              Nothing -> unattributedNode (Map.findWithDefault undefined nid (gNodes g))
-
-      -- Fill each node's scores with every input term (0 for non-matching).
-      filledNodes :: [ResearchNode]
-      filledNodes = map (fillScores terms) finalNodes
-
-      nodeNodes :: Map NodeId Node
-      nodeNodes = Map.fromList [ (nodeId (rnNode n), rnNode n) | n <- filledNodes ]
-
-      inducedEdges :: [(NodeId, NodeId, Text, Double)]
-      inducedEdges =
-        [ (edgeSource e, edgeTarget e, relationToText (edgeRelation e), edgeWeight e)
-        | e <- Map.elems (gEdges g)
-        , edgeSource e `Set.member` expandedIds
-        , edgeTarget e `Set.member` expandedIds
+      finalNodes =
+        [ rn
+        | nid <- Set.toList expandedIds
+        , Just rn <- [Map.lookup nid attributed <|> (unattributedNode <$> Map.lookup nid allNodes)]
         ]
 
-      refinedEdges :: [Edge]
-      refinedEdges = map edgeFromTuple (refineEdges mode nodeNodes inducedEdges)
+      withCommunity :: ResearchNode -> ResearchNode
+      withCommunity rn =
+        let n = rnNode rn
+            cid = communityOfNode (nodeId n) idx <|> nodeCommunityId n
+            lbl = elideLabel (roLabelWidth opts) (toText (nodeLabel n))
+         in rn { rnNode = n { nodeCommunityId = cid, nodeLabel = fromText lbl } }
+
+      filledNodes :: [ResearchNode]
+      filledNodes = map (withCommunity . fillScores terms) finalNodes
+
+      finalIds :: Set NodeId
+      finalIds = Set.fromList (map (nodeId . rnNode) filledNodes)
+
+      induced :: [Edge]
+      induced = inducedEdges (roEdgeMode opts) allNodes finalIds (Map.elems (gEdges g))
 
       commIds :: [CommunityId]
-      commIds =
-        [ cid | n <- filledNodes
-              , Just cid <- [nodeCommunityId (rnNode n)]
-              , cid /= 0 ]
+      commIds = Set.toList (Set.fromList
+        [ cid | n <- filledNodes, Just cid <- [nodeCommunityId (rnNode n)] ])
 
       commMapOut :: Map CommunityId ResearchCommunity
       commMapOut = Map.fromList
         [ (cid, ResearchCommunity
-               { rcLabel       = Just (T.pack ("Community " ++ show cid))
+              { rcLabel       = Just (Map.findWithDefault (T.pack ("Community " ++ show cid)) cid labels)
               , rcComposition = Map.lookup cid comps
               , rcMemberCount = length (communityMembers cid commMap)
               })
-        | cid <- nub commIds ]
+        | cid <- commIds ]
 
       termIdx :: Map Text Int
       termIdx = Map.fromList (zip terms [0 :: Int ..])
 
+      -- Order: by first discovering term (input order), then best score
+      -- descending, then id; unattributed (seed-expansion) nodes last.
       sortedNodes :: [ResearchNode]
       sortedNodes = sortOn rankOf filledNodes
         where
           rankOf n = case rnDiscoveredBy n of
-            t:_ -> (False, Map.findWithDefault (length terms) t termIdx, nodeId (rnNode n))
-            []  -> (True, length terms, nodeId (rnNode n))
+            t:_ -> (False, Map.findWithDefault (length terms) t termIdx, negate (rnBestScore n), nodeId (rnNode n))
+            []  -> (True, length terms, 0, nodeId (rnNode n))
 
-  ResearchView
-    { rvTerms       = terms
-    , rvNodes       = sortedNodes
-    , rvEdges       = refinedEdges
-    , rvCommunities = commMapOut
-    , rvMetadata    = ResearchMetadata
-      { rmGeneratedAt = utctEpoch
-      , rmGraphHash   = gHash g
-      , rmNodeCount   = length sortedNodes
-      , rmEdgeCount   = length refinedEdges
-      }
-    }
+   in ResearchView
+        { rvTerms       = terms
+        , rvNodes       = sortedNodes
+        , rvEdges       = induced
+        , rvCommunities = commMapOut
+        , rvMetadata    = ResearchMetadata
+            { rmGeneratedAt = utctEpoch
+            , rmGraphHash   = gHash g
+            , rmNodeCount   = length sortedNodes
+            , rmEdgeCount   = length induced
+            }
+        }
+
+-- | Run one term through the scored query path with the same refinement and
+-- node cap as @graphos query TERM --json@.
+runTermQuery :: ResearchOptions -> Graph -> GraphIndex -> CachedFGL -> Text -> QueryResponse
+runTermQuery opts g idx fgl term =
+  let resp0 = queryGraphWithIndexScoredCached g idx fgl term (T.pack "bfs") (roBudget opts) (roScope opts)
+      resp1 = case roMaxNodes opts of
+        Just n | n > 0 -> resp0 { qrespNodes = take n (qrespNodes resp0) }
+        _              -> resp0
+      cfg = RefineConfig { rcEdgeMode = roEdgeMode opts, rcLabelWidth = roLabelWidth opts }
+   in refineResponse cfg (gNodes g) resp1
+
+-- | Edges of the graph with both endpoints in the node set. In semantic mode
+-- trivia-target @contains@ edges and self-edges are dropped (the same rules
+-- the query family applies); @all@ keeps every induced edge.
+inducedEdges :: EdgeMode -> Map NodeId Node -> Set NodeId -> [Edge] -> [Edge]
+inducedEdges mode nodeMap ids = filter keep
   where
-    edgeFromTuple :: (NodeId, NodeId, Text, Double) -> Edge
-    edgeFromTuple (src, tgt, rel, conf) =
-      let eid = EdgeId (src <> "-" <> tgt)
-          rel' = case textToRelation rel of
-            Just r -> r
-            Nothing -> Inferred
-       in Edge { edgeId = eid
-              , edgeSource = src
-              , edgeTarget = tgt
-              , edgeRelation = rel'
-              , edgeWeight = conf
-              , edgeConfidence = Confidence conf
-              , edgeExtra = Nothing
-              }
+    keep e =
+      edgeSource e `Set.member` ids
+        && edgeTarget e `Set.member` ids
+        && semanticOk e
+    semanticOk e = case mode of
+      All      -> True
+      Semantic ->
+        edgeSource e /= edgeTarget e
+          && not (null (refineEdges Semantic nodeMap
+                          [(edgeSource e, edgeTarget e, relationToText (edgeRelation e), edgeWeight e)]))
 
 unattributedNode :: Node -> ResearchNode
 unattributedNode n = ResearchNode
@@ -181,60 +274,34 @@ unattributedNode n = ResearchNode
 fillScores :: [Text] -> ResearchNode -> ResearchNode
 fillScores allTerms rn =
   let existing = Map.fromList (rnScores rn)
-      newScores = [ (t, Map.findWithDefault 0 t existing) | t <- allTerms ]
-   in rn { rnScores = newScores }
+   in rn { rnScores = [ (t, Map.findWithDefault 0 t existing) | t <- allTerms ] }
 
 utctEpoch :: UTCTime
-utctEpoch = UTCTime (ModifiedJulianDay (25568 :: Integer)) 0
+utctEpoch = UTCTime (ModifiedJulianDay (40587 :: Integer)) 0
 
--- | Fold a list of query responses into a ResearchNode map.
+-- | Fold per-term query responses (in input order) into a ResearchNode map.
 --
--- Each response's scored nodes are accumulated into the map, tracking
--- `rnDiscoveredBy` (in term order), `rnScores` (per-term), and keeping the
--- maximum as `rnBestScore`. Nodes are deduplicated by `NodeId`.
-foldQueryResponses :: [(Text, QueryResponse)] -> Map NodeId ResearchNode
-foldQueryResponses entries =
-  let scoredNodeToNode sn = Node
-          { nodeId = snNodeId sn
-          , nodeLabel = fromText (snLabel sn)
-          , nodeFileType = CodeFile
-          , nodeSourceFile = fromText (snSourceFile sn)
-          , nodeSource = Nothing
-          , nodeLineStart = Nothing
-          , nodeLineEnd = Nothing
-          , nodeSignature = Nothing
-          , nodeCommunityId = snCommunityId sn
-          , nodeKind = Nothing
-          , nodeDegree = Nothing
-          , nodeIsBridge = Nothing
-          , nodeExtra = Nothing
-          , nodePresentBits = 0
-          }
-      mergeNode :: ResearchNode -> ResearchNode -> ResearchNode
-      mergeNode existing newRn =
-        case rnDiscoveredBy newRn of
-          term:otherTerms ->
-            case rnScores newRn of
-              (term', snScore'):_ ->
-                let n = rnNode newRn
-                    newDisc = term : otherTerms ++ rnDiscoveredBy existing
-                    newScores = (term', snScore') : rnScores existing
-                    newBest = max (rnBestScore existing) snScore'
-                in existing { rnNode = n, rnDiscoveredBy = newDisc, rnScores = newScores, rnBestScore = newBest }
-              [] -> existing
-          [] -> existing
-      createNode :: Text -> ScoredNode -> ResearchNode
-      createNode term sn =
-        let n = scoredNodeToNode sn
-        in ResearchNode { rnNode = n, rnDiscoveredBy = [term], rnBestScore = snScore sn, rnScores = [(term, snScore sn)] }
-      processTerm :: Map NodeId ResearchNode -> Text -> [ScoredNode] -> Map NodeId ResearchNode
-      processTerm acc term scoredNodes =
-        let insertOne :: Map NodeId ResearchNode -> ScoredNode -> Map NodeId ResearchNode
-            insertOne a sn = let nid = snNodeId sn in Map.insertWith mergeNode nid (createNode term sn) a
-        in foldl insertOne acc scoredNodes
-      acc0 :: Map NodeId ResearchNode
-      acc0 = Map.empty
-    in foldl (\acc (term, qr) -> processTerm acc term (qrespNodes qr)) acc0 entries
+-- A node matched by several terms accumulates every term in
+-- `rnDiscoveredBy` (input order) and `rnScores`, and keeps the maximum score
+-- as `rnBestScore`. The node record is the original from the graph.
+foldQueryResponses :: Map NodeId Node -> [(Text, [ScoredNode])] -> Map NodeId ResearchNode
+foldQueryResponses allNodes = foldl' addTerm Map.empty
+  where
+    addTerm acc (term, sns) = foldl' (addOne term) acc sns
+    addOne term acc sn = case Map.lookup (snNodeId sn) allNodes of
+      Nothing -> acc
+      Just n  -> Map.alter (Just . merge term (snScore sn) n) (snNodeId sn) acc
+    merge term s n Nothing = ResearchNode
+      { rnNode = n, rnDiscoveredBy = [term], rnBestScore = s, rnScores = [(term, s)] }
+    merge term s _ (Just rn)
+      | term `elem` rnDiscoveredBy rn =
+          -- Same term twice in one response: keep the higher score.
+          rn { rnScores = [ (t, if t == term then max s' s else s') | (t, s') <- rnScores rn ]
+             , rnBestScore = max (rnBestScore rn) s }
+      | otherwise =
+          rn { rnDiscoveredBy = rnDiscoveredBy rn ++ [term]
+             , rnScores = rnScores rn ++ [(term, s)]
+             , rnBestScore = max (rnBestScore rn) s }
 
 -- | IO wrapper that attaches the real `getCurrentTime` timestamp.
 buildResearchViewIO
@@ -246,40 +313,78 @@ buildResearchViewIO
   -> [Text]
   -> Maybe EdgeMode
   -> IO ResearchView
-buildResearchViewIO g idx commMap comps terms seeds mbMode = do
+buildResearchViewIO g idx commMap comps terms seeds mbMode =
+  stamp (buildResearchView g idx commMap comps terms seeds mbMode)
+
+stamp :: ResearchView -> IO ResearchView
+stamp rv = do
   t <- getCurrentTime
-  let rv = buildResearchView g idx commMap comps terms seeds mbMode
   pure rv { rvMetadata = (rvMetadata rv) { rmGeneratedAt = t } }
 
--- | Expand the union node set with 1-hop BFS from matched nodes of seed terms.
---
--- Runs a scored query for each seed term, adds the matched nodes to the union,
--- then expands by one BFS hop. Additive: never removes any node.
+-- | Expand the union with the matches of the seed terms, then by one hop
+-- (every immediate neighbour of every node), with default options.
 expandWithSeeds
   :: Graph
   -> GraphIndex
   -> Set NodeId           -- ^ current union of node ids
   -> [Text]               -- ^ seed terms to expand from
   -> Set NodeId
-expandWithSeeds g idx union seeds =
-  let queries :: [QueryResponse]
-      queries = map (\s -> queryGraphWithIndexScored g idx s (T.pack "bfs") 2000) seeds
-      matched :: Set NodeId
-      matched = Set.union union (Set.fromList
-        [ snNodeId n
-        | q <- queries
-        , n <- qrespNodes q
-        ])
-      -- 1-hop BFS from matched nodes
-      expanded :: Set NodeId
-      expanded = Set.union matched (bfsFromSet idx matched 1 10000)
-   in expanded
+expandWithSeeds g idx =
+  expandWithSeedsCapped defaultResearchOptions g idx (toCachedFGL g)
 
-nub :: (Ord a) => [a] -> [a]
-nub = go Map.empty
+-- | Seed expansion bounded by 'roExpansionCap': the union and the seed
+-- matches are always kept; at most @roExpansionCap@ neighbour nodes are
+-- added, visiting frontier nodes and their neighbours in id order so the
+-- result is deterministic. Additive: never removes any node.
+expandWithSeedsCapped
+  :: ResearchOptions
+  -> Graph
+  -> GraphIndex
+  -> CachedFGL
+  -> Set NodeId
+  -> [Text]
+  -> Set NodeId
+expandWithSeedsCapped opts g idx fgl union seeds =
+  let seedHits = Set.fromList
+        [ snNodeId n
+        | s <- normaliseTerms seeds
+        , n <- qrespNodes (runTermQuery opts g idx fgl s)
+        , Map.member (snNodeId n) (gNodes g)
+        ]
+      matched = Set.union union seedHits
+      neighbours =
+        [ m
+        | nid <- Set.toList matched
+        , m <- Set.toList (Map.findWithDefault Set.empty nid (giAdj idx))
+        , not (Set.member m matched)
+        ]
+      added = takeDistinct (max 0 (roExpansionCap opts)) neighbours
+   in Set.union matched added
+
+-- | First @k@ distinct elements of a list, as a set.
+takeDistinct :: Ord a => Int -> [a] -> Set a
+takeDistinct k = go Set.empty
   where
-    go _seen [] = []
-    go _seen (x:xs) =
-      if Map.member x _seen
-      then go _seen xs
-      else x : go (Map.insert x () _seen) xs
+    go acc [] = acc
+    go acc (x:xs)
+      | Set.size acc >= k = acc
+      | otherwise         = go (Set.insert x acc) xs
+
+-- ---------------------------------------------------------------------------
+-- Terms
+-- ---------------------------------------------------------------------------
+
+-- | Strip whitespace, drop empty terms and duplicates, keep first-seen order.
+normaliseTerms :: [Text] -> [Text]
+normaliseTerms = go Set.empty . map T.strip
+  where
+    go _ [] = []
+    go seen (t:ts)
+      | T.null t || Set.member t seen = go seen ts
+      | otherwise = t : go (Set.insert t seen) ts
+
+-- | Parse a @--terms-file@: one term per line, blank lines and lines starting
+-- with @#@ ignored, surrounding whitespace stripped.
+parseTermsFileContent :: Text -> [Text]
+parseTermsFileContent =
+  filter (\t -> not (T.null t) && not ("#" `T.isPrefixOf` t)) . map T.strip . T.lines

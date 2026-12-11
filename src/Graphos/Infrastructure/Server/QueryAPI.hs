@@ -2,6 +2,7 @@
 -- | HTTP API for the query family.
 --
 -- Routes: /api/query, /api/path, /api/explain, /api/symbols, /api/neighbors,
+-- /api/research (research-view; see "Graphos.Infrastructure.Server.ResearchAPI"),
 -- /api/cypher/mutate (POST; explicit write surface, opencypher-write-mutations).
 -- All responses: Content-Type application/json; charset=utf-8 + CORS header.
 -- OPTIONS -> 200; unknown /api/* -> 404; reads are GET, the mutation route is POST.
@@ -45,6 +46,7 @@ import Graphos.Domain.Query.Cypher.AST (CypherStatement(..))
 import Graphos.Domain.Query.Cypher.Eval (evaluateStatement, MutationResult(..), CypherResult(..))
 import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
 import Graphos.UseCase.Load (LoadResult(..))
+import Graphos.Infrastructure.Server.ResearchAPI (handleResearch)
 import Graphos.UseCase.Query
   ( queryGraphWithIndexScored
   , pathQueryWithIndex
@@ -105,6 +107,7 @@ apiAppRef shared req respond = do
               ["api", "explain"]  -> handleExplain lr req respond
               ["api", "symbols"]  -> handleSymbols lr req respond
               ["api", "neighbors"] -> handleNeighbors lr req respond
+              ["api", "research"] -> handleResearch lr req respond
               _ -> respond $ corsResponse status404 "Not found"
 
 -- | GET /api/query?q=<question>&mode=bfs|dfs&budget=<n>

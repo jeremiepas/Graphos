@@ -6,7 +6,8 @@ import qualified Data.Text as T
 import Options.Applicative
 import Options.Applicative.Help (renderHelp, parserHelp)
 
-import Graphos.UseCase.Query.Render (defaultCommonQueryOpts)
+import Graphos.UseCase.Query.Render (defaultCommonQueryOpts, CommonQueryOpts(..))
+import Graphos.UseCase.Query.Refine (EdgeMode(..))
 import Graphos.CLI.Parser
 import Graphos.Domain.Types (PipelineConfig(..))
 import Graphos.Domain.Config.Clustering
@@ -130,6 +131,37 @@ spec = do
       parseWith researchOpts ["Auth", "--edges", "all"] `shouldSatisfy` isRight
     it "rejects an unknown --edges mode" $ do
       parseWith researchOpts ["Auth", "--edges", "bogus"] `shouldSatisfy` isLeft
+    it "parses terms, seeds and research flags into ResearchArgs (research-view 4.1)" $ do
+      parseWith researchOpts
+        [ "phase", "work", "block", "--subgraph", "seed1", "--subgraph", "seed2"
+        , "--terms-file", "t.txt", "--label", "solario", "--output", "out.html", "--html" ]
+        `shouldBe` Right (ResearchCmd ResearchArgs
+          { raTerms = ["phase", "work", "block"]
+          , raSeeds = ["seed1", "seed2"]
+          , raHtml = True
+          , raTermsFile = Just "t.txt"
+          , raLabel = Just "solario"
+          , raOutput = Just "out.html"
+          } defaultCommonQueryOpts)
+    it "honours the uniform query-family flags (--graph/--budget/--json/--label-width/--edges)" $ do
+      parseWith researchOpts
+        [ "auth", "--graph", "g.json", "--budget", "500", "--json"
+        , "--label-width", "40", "--edges", "all" ]
+        `shouldBe` Right (ResearchCmd ResearchArgs
+          { raTerms = ["auth"], raSeeds = [], raHtml = False
+          , raTermsFile = Nothing, raLabel = Nothing, raOutput = Nothing }
+          defaultCommonQueryOpts
+            { cqoGraphPath = "g.json", cqoBudget = 500, cqoJson = True
+            , cqoLabelWidth = 40, cqoEdges = All })
+    it "rejects --subgraph without a positional term" $ do
+      parseWith researchOpts ["--subgraph", "seed"] `shouldSatisfy` isLeft
+    it "still accepts the deprecated --mode flag as a no-op" $ do
+      parseWith researchOpts ["auth", "--mode", "deep"] `shouldSatisfy` isRight
+    it "--help lists every research flag" $ do
+      let helpText = renderHelp 100 (parserHelp defaultPrefs (infoParser (info researchOpts idm)))
+      mapM_ (\f -> helpText `shouldSatisfy` isInfixOf f)
+        [ "--subgraph", "--terms-file", "--label", "--html", "--json", "--output"
+        , "--graph", "--budget", "--label-width", "--edges" ]
 
   describe "cypherOpts --write (opencypher-write-mutations)" $ do
     it "parses --write" $ do

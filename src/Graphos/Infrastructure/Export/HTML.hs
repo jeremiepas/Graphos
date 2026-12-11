@@ -20,6 +20,7 @@ module Graphos.Infrastructure.Export.HTML
   , computePayload
   , convertAggregate
   , renderResearchHtml
+  , renderResearchHtmlTitled
   , VisCommunityAggregate(..)
   , VisPayload(..)
   ) where
@@ -396,8 +397,16 @@ communityAggregatesToJSON g commMap mLabels =
 -- JSON in a <script> blob, colors nodes by their first-discovering term, shows a
 -- per-term discovery legend, and populates a detail panel on hover/click.
 renderResearchHtml :: ResearchView -> Text
-renderResearchHtml rv =
-  let title = "Research View — " <> T.intercalate ", " (rvTerms rv)
+renderResearchHtml = renderResearchHtmlTitled Nothing
+
+-- | 'renderResearchHtml' with an optional @--label@: the label replaces the
+-- term list in the document title. Every user-supplied string reaching the
+-- markup (label, terms) is HTML-escaped.
+renderResearchHtmlTitled :: Maybe Text -> ResearchView -> Text
+renderResearchHtmlTitled mLabel rv =
+  let title = htmlEscape $ "Research View — " <> case mLabel of
+        Just l | not (T.null (T.strip l)) -> l
+        _ -> T.intercalate ", " (rvTerms rv)
       dataJson = escapeForScript (decodeUtf8 (BSL.toStrict (encode rv)))
       colorsJson = termColorJSON rv
    in T.unlines
@@ -441,6 +450,17 @@ termColorJSON rv =
 escapeForScript :: Text -> Text
 escapeForScript = T.replace "<" "\\u003c"
 
+-- | Escape text for an HTML text node.
+htmlEscape :: Text -> Text
+htmlEscape = T.concatMap esc
+  where
+    esc '&'  = "&amp;"
+    esc '<'  = "&lt;"
+    esc '>'  = "&gt;"
+    esc '"'  = "&quot;"
+    esc '\'' = "&#39;"
+    esc c    = T.singleton c
+
 researchCss :: Text
 researchCss =
   T.unlines
@@ -479,7 +499,7 @@ researchJs colorsJson =
     , "function findNode(id){ for (var i=0;i<rv.nodes.length;i++){ if (rv.nodes[i].id === id) return rv.nodes[i]; } return null; }"
     , "function esc(s){ return (s==null?'':String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }"
     , "function nodeIdsFromEvent(e){ if (!e) return []; if (e.nodes) return e.nodes; if (e.node) return [e.node]; return []; }"
-    , "function updateDetail(e){ var ids = nodeIdsFromEvent(e); var detail = document.getElementById('research-detail'); if (!ids.length){ detail.innerHTML = \"<p class='hint'>Hover or click a node to inspect.</p>\"; return; } var n = findNode(ids[0]); if (!n){ detail.innerHTML = \"\"; return; } var html = \"<div class='detail-name'>\" + esc(n.label || ids[0]) + \"</div>\"; html += \"<div class='row'><span class='k'>Source</span><span class='v'>\" + esc(n.source_file || '') + \"</span></div>\"; html += \"<div class='row'><span class='k'>Community</span><span class='v'>\" + (n.community || '\\u2014') + \"</span></div>\"; html += \"<div class='row'><span class='k'>Best score</span><span class='v'>\" + (n.best_score != null ? n.best_score : '\\u2014') + \"</span></div>\"; html += \"<div class='row'><span class='k'>Discovered by</span><span class='v'>\" + (n.discovered_by && n.discovered_by.length ? n.discovered_by.join(', ') : '\\u2014') + \"</span></div>\"; if (n.scores && n.scores.length){ html += \"<div class='scores'>\"; n.scores.forEach(function(s){ html += \"<div class='row'><span class='k'>\" + esc(s.term) + \"</span><span class='v'>\" + s.score + \"</span></div>\"; }); html += \"</div>\"; } detail.innerHTML = html; }"
+    , "function updateDetail(e){ var ids = nodeIdsFromEvent(e); var detail = document.getElementById('research-detail'); if (!ids.length){ detail.innerHTML = \"<p class='hint'>Hover or click a node to inspect.</p>\"; return; } var n = findNode(ids[0]); if (!n){ detail.innerHTML = \"\"; return; } var html = \"<div class='detail-name'>\" + esc(n.label || ids[0]) + \"</div>\"; html += \"<div class='row'><span class='k'>Source</span><span class='v'>\" + esc(n.source_file || '') + \"</span></div>\"; html += \"<div class='row'><span class='k'>Community</span><span class='v'>\" + (n.community != null ? n.community : '\\u2014') + \"</span></div>\"; html += \"<div class='row'><span class='k'>Best score</span><span class='v'>\" + (n.best_score != null ? n.best_score : '\\u2014') + \"</span></div>\"; html += \"<div class='row'><span class='k'>Discovered by</span><span class='v'>\" + (n.discovered_by && n.discovered_by.length ? n.discovered_by.map(esc).join(', ') : '\\u2014') + \"</span></div>\"; if (n.scores && n.scores.length){ html += \"<div class='scores'>\"; n.scores.forEach(function(s){ html += \"<div class='row'><span class='k'>\" + esc(s.term) + \"</span><span class='v'>\" + s.score + \"</span></div>\"; }); html += \"</div>\"; } detail.innerHTML = html; }"
     , "network.on('select', function(e){ updateDetail(e); });"
     , "network.on('blur', function(){ updateDetail(); });"
     , "network.on('hoverNode', function(e){ updateDetail(e); });"

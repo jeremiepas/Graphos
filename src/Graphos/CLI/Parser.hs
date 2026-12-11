@@ -9,6 +9,7 @@ module Graphos.CLI.Parser
   , pipelineOpts
   , queryOpts
   , researchOpts
+  , ResearchArgs(..)
   , symbolsOpts
   , neighborsOpts
   , callersOpts
@@ -64,7 +65,7 @@ data Command
   = Run PipelineConfig
   | QueryCmd Text Text CommonQueryOpts
   | CypherCmd Text Bool CommonQueryOpts
-  | ResearchCmd [Text] [Text] FilePath Bool Bool (Maybe FilePath) (Maybe FilePath) (Maybe Text) CommonQueryOpts
+  | ResearchCmd ResearchArgs CommonQueryOpts
   | PathCmd Text Text CommonQueryOpts
   | ExplainCmd Text CommonQueryOpts
   | SymbolsCmd Text CommonQueryOpts
@@ -340,30 +341,30 @@ cypherOpts = CypherCmd
       ( long "write"
      <> help "Permit openCypher write clauses (CREATE/MERGE/SET/REMOVE/DELETE); persist graph.json when set" )
 
+-- | Research-specific arguments; the query-family flags (@--graph@,
+-- @--budget@, @--json@, @--label-width@, @--edges@, @--strict-graph@,
+-- @--max-nodes@, @--max-label-chars@, @--path@) come from
+-- 'commonQueryOptsP' like every other query-family command.
+data ResearchArgs = ResearchArgs
+  { raTerms     :: [Text]          -- ^ positional terms (one or more)
+  , raSeeds     :: [Text]          -- ^ @--subgraph@ seed terms
+  , raHtml      :: Bool            -- ^ @--html@ (HTML is also written when @--json@ is absent)
+  , raTermsFile :: Maybe FilePath  -- ^ @--terms-file@
+  , raLabel     :: Maybe Text      -- ^ @--label@ (HTML title + output filename)
+  , raOutput    :: Maybe FilePath  -- ^ @--output@ (full HTML output path)
+  } deriving (Eq, Show)
+
 researchOpts :: Parser Command
-researchOpts =
-  let graphPath = "graphos-out/graph.json"
-      baseCqo = CommonQueryOpts
-        { cqoGraphPath   = graphPath
-        , cqoBudget      = 2000
-        , cqoJson        = False
-        , cqoLabelWidth  = 120
-        , cqoEdges       = Semantic
-        , cqoStrictGraph = False
-        , cqoMaxNodes      = Nothing
-        , cqoMaxLabelChars = Nothing
-        , cqoPath          = Nothing
-        }
-  in ResearchCmd
-       <$> some (argument str (metavar "TERM"))
-       <*> many (strOption (long "subgraph" <> metavar "TERM" <> help "Seed terms for 1-hop BFS expansion (added to union before inducing edges)"))
-       <*> strOption (long "graph" <> value graphPath <> help "Path to graph.json file")
-       <*> switch (long "html" <> help "Render interactive HTML research view (default: on)")
-       <*> switch (long "json" <> help "Output ResearchView as JSON")
-       <*> optional (strOption (long "terms-file" <> metavar "PATH" <> help "File with newline-delimited query terms (appended to positional terms)"))
-       <*> optional (strOption (long "label" <> metavar "TEXT" <> help "Label for output file (default: timestamp)"))
-       <*> optional (strOption (long "mode" <> value "default" <> metavar "MODE" <> help "Research mode (default, deep, etc.)"))
-       <*> fmap (\e -> baseCqo { cqoEdges = e }) (option edgeModeReader (long "edges" <> value Semantic <> metavar "MODE" <> help "Edge mode: semantic|all (default: semantic)"))
+researchOpts = ResearchCmd
+  <$> (ResearchArgs
+        <$> some (argument str (metavar "TERM..." <> help "Query terms; the view is the union of their matches"))
+        <*> many (strOption (long "subgraph" <> metavar "TERM" <> help "Seed term: its matches join the union, then the union grows by one hop (repeatable)"))
+        <*> switch (long "html" <> help "Write the interactive HTML view (default when --json is not given)")
+        <*> optional (strOption (long "terms-file" <> metavar "PATH" <> help "File with newline-delimited query terms (appended to positional terms; blank and # lines ignored)"))
+        <*> optional (strOption (long "label" <> metavar "TEXT" <> help "Title of the HTML view and suffix of its filename (default: timestamp)"))
+        <*> optional (strOption (long "output" <> metavar "PATH" <> help "Write the HTML view to PATH instead of <output-dir>/research-<label>.html"))
+        <* optional (strOption (long "mode" <> metavar "MODE" <> internal <> help "Deprecated no-op, accepted for compatibility") :: Parser String))
+  <*> commonQueryOptsP
 
 symbolsOpts :: Parser Command
 symbolsOpts = SymbolsCmd

@@ -205,5 +205,21 @@ opencode).
 ### `research`
 
 `graphos research` — multi-query knowledge research with subgraph extraction.
-Accepts one or more queries plus the common query options, `--json`, and output
-paths.
+Runs the scored query for each `TERM` (as `graphos query TERM --json` would),
+takes the union of the matched nodes and the edges between them, and renders the
+result as a self-contained HTML view and/or one `ResearchView` JSON document
+(`terms`, `nodes`, `edges`, `communities`, `metadata`).
+
+- `--subgraph TERM` (repeatable): add the term's matches, then grow the union by
+  one hop.
+- `--terms-file PATH`: newline-delimited terms appended to the positional ones.
+- `--label TEXT`: HTML title and filename suffix (default: a timestamp).
+- `--output PATH`: HTML path (default `<output-dir>/research-<label>.html`).
+- `--json`: print the JSON document on stdout; alone it writes no HTML file, with
+  `--html` it writes both.
+- The common query options apply: `--graph`, `--budget`, `--label-width`,
+  `--edges semantic|all`, `--strict-graph`, `--max-nodes`, `--max-label-chars`,
+  `--path`.
+
+`graphos serve` exposes the same document at
+`GET /api/research?terms=a,b&subgraph=c&edges=semantic|all&budget=N`.
