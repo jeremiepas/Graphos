@@ -1,7 +1,7 @@
 # community-detection Specification
 
 ## Purpose
-TBD - created by archiving change graphos-product. Update Purpose after archive.
+Detect communities in the code graph with the Leiden algorithm: its three phases, the resolution settings and defaults, and how small communities are merged into their neighbours.
 
 ## Requirements
 
@@ -144,3 +144,24 @@ number of pairs with both endpoints in `c`. The result SHALL NOT depend on
 #### Scenario: range
 - **WHEN** `modularity` scores any partition covering every node of a graph with at least one support pair
 - **THEN** the result lies in `[-0.5, 1]`
+
+### Requirement: Agglomerative and auto clustering algorithms
+
+`--cluster-algorithm` and `clustering.algorithm` SHALL also accept
+`agglomerative` and `auto`; the default stays `leiden`. `agglomerative` SHALL
+use `--linkage`, `--distance` and `--cluster-divisor` (defaults: single,
+cosine, 25) and push each file's cluster to its symbols. `auto` SHALL apply the
+configuration sweep's winner (`clustering-selection`). Each returns a
+`ClusterQuality` naming its algorithm. (PRD §5.1)
+
+#### Scenario: default unchanged
+- **WHEN** a build runs without `--cluster-algorithm`
+- **THEN** the communities equal those of the same build with `--cluster-algorithm leiden`, byte for byte
+
+#### Scenario: agglomerative build
+- **WHEN** a build runs with `--cluster-algorithm agglomerative --linkage average --distance manhattan --cluster-divisor 10`
+- **THEN** `graph.json` holds communities whose file-level partition has ⌈F / 10⌉ clusters, and `ClusterQuality` names `agglomerative`
+
+#### Scenario: existing values kept
+- **WHEN** a build runs with `--cluster-algorithm bunch`
+- **THEN** it behaves as specified by "Bunch as a selectable clustering algorithm"

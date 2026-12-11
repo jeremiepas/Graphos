@@ -50,3 +50,9 @@ approach SHALL be preserved to avoid building the full HTML in memory.
 - **WHEN** an above-threshold document is opened from `file://` with no server reachable
 - **THEN** the page shows an explicit message that this graph requires `graphos serve`,
   rather than an empty canvas or a script error
+
+#### Scenario: Streaming write preserves low memory
+
+- **WHEN** the export runs on a 100K-node graph
+- **THEN** the export writes header, embedded assets, inline payload and footer in separate handle
+  writes, so peak memory does not hold the full HTML in memory

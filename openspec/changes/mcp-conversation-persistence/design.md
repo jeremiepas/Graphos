@@ -1,0 +1,101 @@
+## Context
+
+See proposal.md for the motivation. Depends on `mcp-mutable-graph-state`, whose
+D2 keeps conversations in an overlay of the live state rather than in the code
+graph; this change fills that overlay at startup instead of only appending ids
+to community 0.
+
+Current startup (`startMCPServerFromFileIn`): load `graph.json` → load
+`memory/` → `enrichWithChatHistory` (ids only) → `analyze` → request loop with
+`defaultMCPMemoryDir` (the `memDir` argument is not forwarded). `app/Main.hs`
+calls `startMCPServerFromFile`, which uses the default directory.
+
+Agent memory is also handled by the separate mnemo tool; restoring these
+conversations stays in Graphos' MCP server because they are edges onto the code
+graph's node ids, which only the server that loaded that graph can resolve.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- A restarted server answers history-aware calls exactly as the previous
+  session ended (minus references to nodes that no longer exist).
+- One memory directory per server, the configured one.
+- Conversation files that survive crashes and arbitrary text.
+
+**Non-Goals:**
+
+- Writing conversations into `graph.json` (rejected in D1).
+- Automatic graph snapshots (rejected in D2).
+- Migrating existing files: the new loader reads the current format.
+
+## Decisions
+
+### D1 — `memory/` stays the source of truth for conversations
+
+| Option | Verdict |
+| --- | --- |
+| Restore from `memory/` into the live overlay at each startup | **Chosen**: one store, already written per call, human-readable, untouched by re-extraction |
+| Merge conversations into `graph.json` (the issue's plan) | Rejected: every extraction run rewrites `graph.json` and would erase them; it duplicates `memory/`; and it puts non-code nodes into the file every other consumer (HTML, Neo4j push, Cypher) reads as code |
+
+### D2 — No automatic snapshot policy
+
+The issue asks for a `graph.json` snapshot every 10 mutations and on SIGTERM.
+Conversations are already durable once `add_conversation` returns (file written
+before state is published, per #5 D4), so they need no snapshot. Graph
+mutations through `cypher_mutate` are in-memory by default and persisted only on
+`persist=true`, which the `cypher-mutation` capability specifies on purpose
+("Mutation persistence opt-in"); snapshotting them automatically would silently
+override that contract. Alternative considered: an explicit `snapshot` MCP tool
+— rejected as a duplicate of `cypher_mutate persist=true`.
+
+### D3 — Memory directory resolved once, passed everywhere (Infrastructure)
+
+`startMCPServerFromFileIn memDir` becomes the only entry point used by
+`app/Main.hs`, which passes `<effective output dir>/memory` (the same resolution
+`multi-source-graphs` uses for the other artifacts). `memDir` is stored in the
+server state, so no handler can fall back to the default. Alternative: keep the
+default and document it — rejected, it is the current bug.
+
+### D4 — File format: same layout, JSON-escaped scalars (Infrastructure)
+
+Values stay in the YAML front matter, written as JSON strings (a valid YAML
+double-quoted scalar), and are parsed back with Aeson, which gives correct
+escaping for free. Files written today contain no escapes, so they parse the
+same way. Alternatives: a full YAML library (heavier, a new dependency) or
+switching to `.json` files (breaks the human-readable `.md` layout the
+`context-selection` capability specifies).
+
+### D5 — Unique ids from timestamp plus a counter
+
+Id = `conv_<UTC timestamp to the second>_<n>`, where `n` is the smallest
+suffix whose file does not exist yet, checked under the server's write lock
+from #5. Alternatives: UUIDs (lose chronological file order, which the loader's
+sort relies on) or millisecond timestamps (still collide in tests).
+
+### D6 — Atomic write
+
+Use `Infrastructure.FileSystem.AtomicWrite.writeTextFileAtomic` (temp file,
+fsync, rename), already used for other artifacts.
+
+## Risks / Trade-offs
+
+- [Large memory directories slow startup] → loading is linear in the number of
+  files; at 10k conversations it stays well under a second. Pruning old
+  conversations is a separate concern.
+- [Removing the per-call disk re-scan hides conversations written by another
+  process] → two servers sharing one memory directory was never coordinated;
+  the stderr startup count makes the restored set visible.
+- [`from_disk` consumers] → the field is kept, empty, for one release and the
+  tool description says so.
+
+## Migration Plan
+
+No data migration. After upgrade, the first startup restores every existing
+conversation. Rollback: revert; files written with escapes remain readable by
+the old loader except values that actually contain escaped characters.
+
+## Verification
+
+`devenv shell -- cabal build --flag dev` and `devenv shell -- cabal test
+graphos-test` with round-trip, restart and output-directory specs.
