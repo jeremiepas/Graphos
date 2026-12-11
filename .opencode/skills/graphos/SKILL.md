@@ -60,7 +60,7 @@ graphos query QUESTION          Query the knowledge graph
   --max-nodes N / --max-label-chars N
 
 graphos cypher QUERY [--write]  openCypher/GQL query; --write permits/persists mutations
-  --graph FILE / --budget N / --json
+  --graph FILE / --budget N / --json / --format json|csv|tsv
 
 graphos path FROM TO             Shortest path between two nodes (exact resolution)
   --graph FILE / --budget N / --json
@@ -81,9 +81,9 @@ NODE/FROM/TO resolve exactly: id (65227_db_Function:dbGetById) or identifier (db
 graphos ingest FILE             Ingest single file
   --embed / --no-embed / --output, -o DIR
 
-graphos subgraph                Extract a path-driven subgraph
-  --graph FILE / --config CONFIG / --out, -o FILE
-  --boundary-hops N / --no-derive
+graphos subgraph [PATTERN]      Sub-graph: --path GLOB / --seeds FILE / stdin, --hops N, -o FILE
+  --graphml / --canvas FILE / --config CONFIG / --boundary-hops N / --no-derive
+graphos diff OLD NEW            Per-file symbol diff: --scope GLOB / --json / --canvas FILE
 
 graphos init                    Generate graphos.yaml
 
