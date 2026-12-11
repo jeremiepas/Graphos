@@ -115,6 +115,16 @@ as "nothing calls it". The check is one pass over the relation index.
 - Before/after build of one real repository at `function` granularity: node count
   (must be equal), `calls` edge count, share of `calls` edges ending on a function or
   method node, and build time.
+- A large TypeScript repository checked against an independent reference: solario-core
+  at `9f45bb2f5` (about 7,100 `.ts`/`.tsx` files), built at `function` granularity with
+  this change, against the `calls` edges of an LSP build (`mode: lsp`,
+  `call_hierarchy: on`, `call_hierarchy_max_symbols: 0`, `maxTsServerMemory: 16384`) of
+  the same commit. The LSP edges come from tsserver's call hierarchy, so they serve as
+  the reference for recall and precision. They are mapped onto the tree-sitter node ids
+  by file, name and nearest line, because the two modes name nodes differently
+  (`<n>_<stem>_Function:<name>` against `<n>_<stem>_<name>`). Expected misses, recorded
+  and not fixed here: method calls on a typed receiver (`obj.m()`, the receiver type is
+  not known), calls through re-export chains (Non-Goals), and callees outside the corpus.
 
 ## Risks / Trade-offs
 
@@ -135,7 +145,8 @@ Rebuild the graph. No schema change; a graph built before the change still loads
 ## Open Questions
 
 - Should `callers` also follow LSP-sourced `calls` edges differently from name-based
-  ones (for example a `--min-confidence` flag)? Deferred until `lsp-project-session`
-  produces them.
+  ones (for example a `--min-confidence` flag)? `lsp-project-session` now produces them
+  (task 5.4 uses them as a reference); still deferred, since one build holds either
+  tree-sitter or LSP edges, never both.
 - Haskell call edges: tree-sitter queries on application nodes, or the LSP path?
   Deferred to a separate change.

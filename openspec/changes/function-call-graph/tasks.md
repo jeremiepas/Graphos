@@ -29,4 +29,5 @@
 - [x] 5.1 `cabal build --flag dev` and `cabal test` pass. Check: test summary line in `README.md`. Done: 2062 examples, 0 failures, 5 pending.
 - [x] 5.2 Rebuild the repository of 1.2 at `function` granularity. Record node count, `calls` edge count, share of `calls` edges ending on a function or method node, build time, community count and modularity, against 1.2. Check: node count is equal. Done: node count equal (identical id set), `README.md` §5.2.
 - [x] 5.3 Add the `CHANGELOG.md` entry. Check: entry present under Unreleased. Done.
-- [ ] 5.4 Comment on #297, #78 and #164 with the measured outcome. Check: each links the pull request.
+- [ ] 5.4 Check against an LSP reference on a large TypeScript repository: build solario-core at `9f45bb2f5` at `function` granularity with this change, and compare its `calls` edges with the LSP build of the same commit (design, Verification strategy). Record in `README.md` §5.4: `calls` edge count, share ending on a function or method node, share left on a module node, build time, and against the LSP reference the edges in both, only in the LSP build (misses, split by cause: member call, re-export, other) and only in this build. Check: node count equal to the build without the change; the table is in `README.md`.
+- [ ] 5.5 Comment on #297, #78 and #164 with the measured outcome. Check: each links the pull request.
