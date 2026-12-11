@@ -7,6 +7,8 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
+import Test.QuickCheck.Gen (unGen)
+import Test.QuickCheck.Random (mkQCGen)
 import Graphos.Domain.Types
 import Graphos.Domain.Graph (Graph(..), buildGraph, gNodes, gDirected, mergeGraphs, neighbors, degree)
 import Graphos.Domain.Community
@@ -57,7 +59,10 @@ spec = do
 
   describe "UQI-5 monotonicity boundary" $ do
     it "a cross-merge modularity decrease is measured in at least one boundary case" $ do
-      gs <- sequence [ generate (fmap (\(SmallGraph g) -> g) (arbitrary :: Gen SmallGraph)) | _ <- [1..50 :: Int] ]
+      -- Fixed seeds: the search must not depend on the run's random draw
+      -- (it found no decrease on one CI run with fresh randomness).
+      let gs = [ unGen (fmap (\(SmallGraph g) -> g) (arbitrary :: Gen SmallGraph)) (mkQCGen seed) 30
+               | seed <- [1 .. 50 :: Int] ]
       let found =
             take 1
               [ ()
