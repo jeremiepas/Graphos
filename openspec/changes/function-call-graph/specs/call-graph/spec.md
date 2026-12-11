@@ -4,11 +4,14 @@
 
 At `function` granularity the tree-sitter extractor SHALL emit a `calls` edge for every
 call located inside the body of an emitted function, method or constructor, with the
-same source, target and edge shape as at `fine` granularity. The walk that collects
-call edges MUST descend into bodies that are opaque for node emission. No node SHALL be
-emitted for a construct inside such a body. For a given file, the set of `calls` edges
-whose two ends are nodes emitted at `function` granularity SHALL be identical at
-`function` and `fine` granularity.
+same target and edge shape as at `fine` granularity. The source is the nearest
+enclosing definition that is emitted as a node at `function` granularity, so a call
+inside a nested function or callback (`xs.map(y => helper(y))`) is attributed to the
+emitted function around it, where `fine` attributes it to the nested definition. The
+walk that collects call edges MUST descend into bodies that are opaque for node
+emission. No node SHALL be emitted for a construct inside such a body. For a given file
+without nested definitions, the set of `calls` edges whose two ends are nodes emitted
+at `function` granularity SHALL be identical at `function` and `fine` granularity.
 
 #### Scenario: Same-file call inside a body at function granularity
 
@@ -17,8 +20,13 @@ whose two ends are nodes emitted at `function` granularity SHALL be identical at
 
 #### Scenario: Function and fine granularity agree on call edges
 
-- **WHEN** the same file is extracted at `function` and at `fine` granularity
+- **WHEN** the same file, with no definition nested inside a function body, is extracted at `function` and at `fine` granularity
 - **THEN** the `calls` edges between definition nodes SHALL be the same set in both extractions
+
+#### Scenario: A call in a callback is attributed to the emitted function
+
+- **WHEN** `function wrap() { return [1].map(y => helper(y)); }` and `function helper() {}` are extracted at `function` granularity
+- **THEN** the extraction SHALL contain a `calls` edge from `wrap` to `helper`
 
 #### Scenario: Node volume is unchanged
 
@@ -32,13 +40,21 @@ This applies when the import's target is a file of the corpus that emits exactly
 definition node with that name: the graph SHALL then contain a `calls` edge from the
 caller's node to that definition node, and SHALL NOT contain a `calls` edge from that
 caller to the imported file's module node for that call. When the target file is outside the corpus, emits no definition with that name,
-or emits more than one, the edge SHALL keep the target the extractor gave it.
+or emits more than one, the edge SHALL keep the target the extractor gave it. When one
+caller makes several calls into the same imported file, each resolvable call SHALL get
+its edge to the definition, and the edge to the module node SHALL remain as long as at
+least one of those calls does not resolve.
 Resolution SHALL be name-based and SHALL NOT use type information.
 
 #### Scenario: Cross-file call ends on the function
 
 - **WHEN** `a.ts` exports `function verdict()` and `b.ts` contains `import { verdict } from './a.js'` and `function wrap() { return verdict(); }`, and both are built into one graph
 - **THEN** the graph SHALL contain a `calls` edge from the node of `wrap` to the node of `verdict`, and no `calls` edge from `wrap` to the module node of `a.ts`
+
+#### Scenario: Calls into one file that partly resolve
+
+- **WHEN** `a.ts` exports `function verdict()` and re-exports `Missing` from another file, and `b.ts` imports both and calls them from `function wrap()`
+- **THEN** the graph SHALL contain `wrap → verdict`, and the `calls` edge from `wrap` to the module node of `a.ts` SHALL remain for `Missing`
 
 #### Scenario: Renamed import resolves through the binding
 

@@ -15,8 +15,8 @@
   the graph goes from 0 to 3 `calls` edges with the same 8 nodes.
 - **A call nested in another call emits its own `calls` edge.** `parse({ x: f(y) })`,
   `f(x).map(g)` and `send(toView(x))` now give an edge to `f` and `toView`; before,
-  only the outermost call did. Only a call node directly under a call node (a grammar
-  wrapper such as Ruby `method_call` over `call`) is skipped. On solario-core the
+  only the outermost call did. Only the Ruby wrapper pair (`method_call` over its
+  `call`) counts once. On solario-core the
   graph goes from 37,686 to 63,019 `calls` edges with the same nodes. Cached
   extractions are rebuilt (`callEdges=2` in the fingerprint).
 - **`mode: lsp` keeps its server alive and emits `calls` edges.** `initialize`

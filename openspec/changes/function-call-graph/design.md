@@ -108,7 +108,7 @@ as "nothing calls it". The check is one pass over the relation index.
 | Always return an empty list | Indistinguishable from a true negative; this is what made the gap invisible. |
 | Warn on stderr only | Lost with `--json`, which agents use. |
 
-### D5 — Emit calls nested in another call; skip only a call node directly under a call node
+### D5 — Emit calls nested in another call; skip only the Ruby wrapper
 
 The `extraction` requirement from AVI-1447 emits only the top-level call of an
 enclosing function, and its proposal gives no reason. In TypeScript the excluded shape
@@ -120,14 +120,18 @@ Of the tree-sitter edges absent from the LSP build of `src/infrastructure`, 97 %
 the call written in the caller's source; the LSP build lacks them because a sub-tree
 build drops callers outside the sub-tree (`README.md` §5.4).
 
-The walk now marks a node `wrapped` when its direct parent is a call node, instead of
-`inside` when any ancestor is. A Ruby `method_call` whose `method` field is a `call`
-node stays one edge.
+The walk now marks a node `wrapped` only when it is the `method` field of a Ruby
+`method_call`, instead of `inside` when any ancestor is a call. A first version skipped
+every call node whose direct parent is a call node; review found that this drops the
+receiver call in Java (`method_invocation` holds `helper(1)` of `helper(1).other()` as
+its `object` field) and PHP (`member_call_expression`), so the skip is limited to the
+one wrapper pair.
 
 | Alternative | Why rejected |
 |---|---|
 | Keep the rule | Loses a third of real calls on TypeScript; `callers` would answer "nothing calls it" for functions only called inside arguments. |
 | Drop the check entirely | A grammar that wraps one call in two call nodes (Ruby) would emit the edge twice (same id, one edge, but a second source of pending records). |
+| Skip any call node whose direct parent is a call node | Drops Java and PHP receiver calls (`repo.findById(id).orElseThrow()`), the normal builder shape there. |
 | Make it a flag | No caller has asked for the old behavior; one more knob for a rule with no recorded purpose. |
 
 `callEdgesVersion` becomes `2` so extractions cached under the old rule are not reused.

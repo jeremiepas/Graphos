@@ -327,12 +327,6 @@ spec = do
           ex = run [ func "a", fnWith "b" [outer] ]
       callsOf ex `shouldBe` [ (makeNodeId sf "Function" "b", makeNodeId sf "Function" "a") ]
 
-    it "a call node directly under a call node (a grammar wrapper) emits no second edge" $ do
-      let inner = callNode "call_expression" "a"
-          wrapper = tsNode "call_expression" "a()" [inner]
-          ex = run [ func "a", fnWith "b" [wrapper] ]
-      length (callsOf ex) `shouldBe` 1
-
     it "an imported callee targets the import's target node" $ do
       let imp = tsNode "import_statement" "import { Foo } from './foo'" [tsNode "string" "'./foo'" []]
           ex = run [ imp, fnWith "b" [callNode "new_expression" "Foo"] ]

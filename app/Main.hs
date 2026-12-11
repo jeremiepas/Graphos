@@ -1217,8 +1217,6 @@ main = do
 -- Helpers
 -- ───────────────────────────────────────────────
 
--- | Convert the rich 'Graph' (edges keyed by endpoint pair) into the plain
--- 'LabeledGraph' used by the pure subgraph module.
 -- | @graphos callers@ / @graphos callees@ (function-call-graph): resolve the
 -- argument like every node-argument command, then follow `calls` edges. A
 -- graph with no `calls` edge, an unknown or an ambiguous argument exit 1.
@@ -1266,6 +1264,8 @@ runCallQuery dir nodeArg depth opts = do
             NoCallEdges -> exitWith (ExitFailure 1)
             CallRows _  -> pure ()
 
+-- | Convert the rich 'Graph' (edges keyed by endpoint pair) into the plain
+-- 'LabeledGraph' used by the pure subgraph module.
 toLabeledGraph :: Graph -> LG.LabeledGraph
 toLabeledGraph gr = LG.LabeledGraph
   { LG.gNodes   = gNodes gr

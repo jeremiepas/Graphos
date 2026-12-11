@@ -843,8 +843,9 @@ collectCallsCtx sf gran roots = CallsCtx
             Nothing  -> []
       | otherwise = []
 
-    -- Every identifier run in the import text before `from <specifier>`.
-    bindingNames = bindingRuns
+    -- The local names an import clause binds: @verdict as v@ binds @v@ only,
+    -- so a same-file @verdict@ is not taken for the import.
+    bindingNames = map fst . importNamePairs . bindingRuns
 
     bindingRuns n =
       let txt  = normalizeText (tsnText n)
@@ -864,9 +865,10 @@ collectCallsCtx sf gran roots = CallsCtx
 
 -- | (enclosing definition id, callee target id, imported name) for every
 -- resolvable call, including calls nested in another call's arguments
--- (@parse({ x: f(y) })@) or receiver (@f(x).map(g)@). A call node whose direct
--- parent is itself a call node is skipped: that shape is a grammar wrapper
--- around one call (Ruby @method_call@ over @call@), not a second call.
+-- (@parse({ x: f(y) })@) or receiver (@f(x).map(g)@, Java
+-- @helper(1).other()@, PHP @helper()->go()@). The one call node skipped is the
+-- @method@ field of a Ruby @method_call@: that pair is a grammar wrapper
+-- around one call, not a second call.
 -- Unresolvable callees (globals) are dropped. For a callee bound by
 -- an import, the third component is its name in the imported file (the
 -- original name of a renamed import): the data of a 'PendingCall'
@@ -883,7 +885,7 @@ callEdgeTriples sf gran roots = concatMap (walk Nothing False False) roots
   where
     ctx = collectCallsCtx sf gran roots
 
-    -- @wrapped@: the direct parent is a call node (see the comment above).
+    -- @wrapped@: @n@ is the @method@ field of a Ruby @method_call@ (see above).
     walk enc wrapped opaque n =
       let tType   = tsnType n
           isCall  = tType `elem` callTypes
@@ -898,9 +900,11 @@ callEdgeTriples sf gran roots = concatMap (walk Nothing False False) roots
                     , Just (tgt, orig) <- [resolveCallee callee] ]
           gate    = descendInto gran emitted n
           kids    = if gate || gran == GranularityFunction
-                      then concatMap (walk enc' isCall (opaque || not gate)) (tsnChildren n)
+                      then concatMap (\k -> walk enc' (wrapperOf n k) (opaque || not gate) k) (tsnChildren n)
                       else []
       in here ++ kids
+
+    wrapperOf parent k = tsnType parent == "method_call" && tsnFieldName k == Just "method"
 
     resolveCallee callee =
       case Map.lookup callee (callsCtxImports ctx) of

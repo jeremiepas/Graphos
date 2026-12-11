@@ -36,8 +36,8 @@ So three things are missing:
   call does: on solario-core (`9f45bb2f5`) that exclusion hid 25,333 of 63,019 call
   edges, and recall against tsserver's call hierarchy rose from 0.63 to 1.00 on
   `src/api` and from 0.68 to 0.92 on `src/infrastructure` once it was lifted
-  (`README.md` §5.4). A call node whose direct parent is a call node stays skipped:
-  that shape is one call wrapped by the grammar (Ruby `method_call` over `call`).
+  (`README.md` §5.4). Only the `call` node in the `method` field of a Ruby
+  `method_call` stays skipped: that pair is one call wrapped by the grammar.
 - New commands `graphos callers <node>` and `graphos callees <node>`, with the flags
   of the query family, `--depth` and `--path`.
 - When the graph holds no `calls` edge at all, both commands say so explicitly
@@ -56,7 +56,7 @@ Graph size: more edges at `function` granularity, no additional node.
 
 - `extraction`: the requirement "Tree-Sitter emits `calls` edges for call/new
   expressions" no longer excludes calls nested in a call's arguments; it excludes only
-  a call node whose direct parent is a call node. The edge shape is unchanged.
+  the Ruby wrapper pair (`method_call` over `call`). The edge shape is unchanged.
 
 ## Impact
 

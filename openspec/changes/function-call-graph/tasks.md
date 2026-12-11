@@ -11,7 +11,7 @@
 - [x] 2.2 Add one Java and one Python case to the converter specs. Check: each emits its same-file call edge at `function` granularity. Done.
 - [x] 2.3 Change the extraction fingerprint so cached extractions from before the change are not reused. Check: a spec shows the fingerprint differs from the previous constant. Done: `callEdges=1` (`callEdgesVersion`).
 
-- [x] 2.4 Emit calls nested in another call's arguments or receiver; skip only a call node whose direct parent is a call node (design D5). Bump `callEdgesVersion` to `2`. Check: the three `extraction` scenarios of the change's `specs/extraction/spec.md` pass in `ConvertSpec` (nested argument, chained receiver, wrapper counted once); the Ruby `method_call` spec still passes; `CacheSoundnessSpec` expects `2`. Done: `wrapped` replaces `inside` in `callEdgeTriples`; 2064 examples, 0 failures, 4 pending.
+- [x] 2.4 Emit calls nested in another call's arguments or receiver; skip only the `call` in the `method` field of a Ruby `method_call` (design D5). Bump `callEdgesVersion` to `2`. Check: the three `extraction` scenarios of the change's `specs/extraction/spec.md` pass in `ConvertSpec` (nested argument, chained receiver, wrapper counted once); the Ruby `method_call` spec still passes; `CacheSoundnessSpec` expects `2`. Done: `wrapped` replaces `inside` in `callEdgeTriples`; 2064 examples, 0 failures, 4 pending.
 
 ## 3. Cross-file callee resolution
 
@@ -31,5 +31,6 @@
 - [x] 5.1 `cabal build --flag dev` and `cabal test` pass. Check: test summary line in `README.md`. Done: 2062 examples, 0 failures, 5 pending.
 - [x] 5.2 Rebuild the repository of 1.2 at `function` granularity. Record node count, `calls` edge count, share of `calls` edges ending on a function or method node, build time, community count and modularity, against 1.2. Check: node count is equal. Done: node count equal (identical id set), `README.md` §5.2.
 - [x] 5.3 Add the `CHANGELOG.md` entry. Check: entry present under Unreleased. Done.
+- [x] 3.4 An edge whose pending calls only partly resolve: add the edges of the resolved calls and keep the module edge for the others (spec "Calls into one file that partly resolve"). Bind only the local names of an import clause, so a same-file function named like the original name of a renamed import is not taken for the import. Check: two `CallGraphSpec` cases. Done (review of PR #303).
 - [ ] 5.4 Check against an LSP reference on a large TypeScript repository: build solario-core at `9f45bb2f5` at `function` granularity with this change, and compare its `calls` edges with the LSP build of the same commit (design, Verification strategy). Record in `README.md` §5.4: `calls` edge count, share ending on a function or method node, share left on a module node, build time, and against the LSP reference the edges in both, only in the LSP build (misses, split by cause: member call, re-export, other) and only in this build. Check: node count equal to the build without the change; the table is in `README.md`.
 - [ ] 5.5 Comment on #297, #78 and #164 with the measured outcome. Check: each links the pull request.

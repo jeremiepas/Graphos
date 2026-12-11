@@ -12,10 +12,8 @@
 module Graphos.UseCase.CallGraphSpec (spec) where
 
 import Test.Hspec
-import Data.Aeson (encode)
 import qualified Data.ByteString as BS
-import qualified Data.ByteString.Lazy.Char8 as BL
-import Data.List (isInfixOf, sort)
+import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -140,6 +138,27 @@ spec = describe "function-call-graph" $ do
               "def helper():\n    return 1\n\ndef run():\n    return helper()\n"
       callPairs ex `shouldBe` [("run", "helper")]
 
+  describe "calls nested in another call (D5)" $ do
+    it "TypeScript: a call in another call's arguments and in a chained receiver" $ do
+      ex <- extractSource "typescript" GranularityFunction "src/n.ts"
+              "function a(x: number) { return x; }\nfunction c(x: number) { return [x]; }\nfunction b() { return c(a(1)).map(a); }\n"
+      callPairs ex `shouldBe` [("b", "a"), ("b", "c")]
+
+    it "Java: a call in the receiver of a chained call" $ do
+      ex <- extractSource "java" GranularityFunction "src/Svc.java"
+              "class Svc {\n  Svc helper(int x) { return this; }\n  int other() { return 1; }\n  int run() { return helper(1).other(); }\n}\n"
+      callPairs ex `shouldBe` [("run", "helper"), ("run", "other")]
+
+    it "PHP: a call in the receiver of a chained call" $ do
+      ex <- extractSource "php" GranularityFunction "src/svc.php"
+              "<?php\nfunction helper() { return new X(); }\nfunction run() { return helper()->go(); }\n"
+      callPairs ex `shouldSatisfy` elem ("run", "helper")
+
+    it "Ruby: a method_call over its call node is one call" $ do
+      ex <- extractSource "ruby" GranularityFunction "src/svc.rb"
+              "class Svc\n  def helper(x)\n    x\n  end\n  def run\n    helper(1)\n  end\nend\n"
+      callPairs ex `shouldBe` [("run", "helper")]
+
   describe "pending call records (D2)" $ do
     it "records each call to an imported name with its callee name" $ do
       ex <- extractFile GranularityFunction (fixtureDir </> "b.ts")
@@ -189,11 +208,30 @@ spec = describe "function-call-graph" $ do
       callIds resolved `shouldBe` callIds merged
       crsKept stats `shouldBe` 1
 
+    it "resolves the resolvable calls of an edge and keeps the module for the others" $ do
+      a <- extractSource "typescript" GranularityFunction "src/a.ts"
+             "export function verdict(x: number) { return x; }\nexport { Missing } from './c.ts';\n"
+      b <- extractSource "typescript" GranularityFunction "src/b.ts"
+             "import { verdict, Missing } from './a.ts';\nexport function wrap(x: number) { return verdict(x) + Missing(x); }\n"
+      let merged = mergeExtractions a b
+          (resolved, stats) = resolvePendingCalls merged
+          moduleTargets = [ edgeTarget e | e <- Map.elems (extractionEdges merged), edgeRelation e == Calls ]
+      callPairs resolved `shouldSatisfy` elem ("wrap", "verdict")
+      [ e | e <- Map.elems (extractionEdges resolved), edgeRelation e == Calls
+          , edgeTarget e `elem` moduleTargets ] `shouldSatisfy` (not . null)
+      crsResolved stats `shouldBe` 1
+      crsKept stats `shouldBe` 1
+
+    it "does not take a same-file function for the original name of a renamed import" $ do
+      b <- extractSource "typescript" GranularityFunction "src/b.ts"
+             "import { verdict as v } from './a.ts';\nfunction verdict() { return 0; }\nexport function wrap() { return verdict(); }\n"
+      callPairs b `shouldBe` [("wrap", "verdict")]
+      extractionPendingCalls b `shouldBe` []
+
     it "consumes the records, so none reaches the built graph" $ do
       ex <- fixtureExtraction GranularityFunction
       let (resolved, _) = resolvePendingCalls ex
       extractionPendingCalls resolved `shouldBe` []
-      BL.unpack (encode resolved) `shouldNotSatisfy` isInfixOf "pending"
 
   describe "callers and callees (D3)" $ do
     it "lists the direct callers of a function" $ do

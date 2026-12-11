@@ -58,7 +58,8 @@ call node types. This change must archive after it.
   edge id. The pass looks the edge `caller->call:target` up by id, reads the
   module node it now ends on, and retargets the edge to the single definition
   node of that file with the callee's label (kinds in `definitionKinds`). It
-  replaces an edge only when every record on it resolves, then drops the
+  adds the edge to the definition for every record that resolves, removes the
+  module edge only when every record on it resolves, then drops the
   records.
 - **Not covered**: the `--watch` / `--update` batch path runs neither corpus
   import resolution nor this pass, so calls extracted there keep the module
@@ -112,17 +113,20 @@ project's own `graphos.yaml` and `.graphosignore`, at `function` granularity:
 `graphos . -o <out> --directed --no-cluster --no-viz --fresh --no-semantic-edges
 --no-observability --granularity function`.
 
-| | `main` (0.3.2) | this change, nested calls excluded | this change (D5) |
+| | `main` (0.3.2) | this change, nested calls excluded | this change (D5 + review fixes) |
 |---|---|---|---|
 | Nodes | 186,352 | 186,352 (identical id set) | 186,352 (identical id set) |
 | `imports` edges | 38,831 | 38,831 | 38,831 |
-| `calls` edges | 15 | 37,686 | 62,986 |
-| … ending on a function or method node | — | 76.5 % | 79.6 % |
+| `calls` edges | 15 | 37,686 | 64,005 |
+| … ending on a function or method node | — | 76.5 % | 79.8 % |
 | … ending on a module node | — | 1.9 % | 1.6 % |
-| … ending on an `External` node (outside the corpus) | — | 7.0 % | 6.6 % |
-| Build time | 87 s | 116 s | 127 s |
+| … ending on an `External` node (outside the corpus) | — | 7.0 % | 6.5 % |
+| Build time | 87 s | 116 s | 89 s |
 
-(The build times were taken while an LSP build of the same tree ran on the machine.)
+(The build times were taken while an LSP build of the same tree ran on the machine.
+The review of PR #303 found that partly resolvable edges stayed on the module and that
+Java/PHP receiver calls were skipped; with those fixed (task 3.4, D5), 1,019 more
+edges end on their definition. Recall against the LSP sub-tree builds is unchanged.)
 
 **Reference.** LSP builds (`mode: lsp`, `call_hierarchy: on`,
 `call_hierarchy_max_symbols: 0`, `initialization_options: { maxTsServerMemory: 16384 }`)
@@ -149,8 +153,8 @@ constant, and the name mapping lands on the type of the same name, so most are
 mapping noise, not missed calls; 28 are function or method to function or method;
 1 is a member call (`this.m()`); 5 go through a re-export.
 
-Tree-sitter edges absent from the LSP build of `src/infrastructure` (D5): 2,082, of
-which 2,013 (96.7 %) have the call written in the caller's source (callers outside the
+Tree-sitter edges absent from the LSP build of `src/infrastructure` (D5): 2,133, of
+which 2,064 (96.8 %) have the call written in the caller's source (callers outside the
 sub-tree, which a sub-tree LSP build drops), 38 (1.8 %) match only a member call
 `x.name()` — a same-named method of another type, a wrong target — and 31 (1.5 %) have
 no call text in the caller.

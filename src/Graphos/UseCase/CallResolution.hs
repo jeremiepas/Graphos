@@ -14,7 +14,8 @@
 --   * the file must declare exactly one definition node with the callee's
 --     label; otherwise (file outside the corpus, no such name, two or more)
 --     the edge keeps its target;
---   * an edge is replaced only when every pending call recorded on it
+--   * every resolved call gets its edge to the definition; the edge to the
+--     module is removed only when every pending call recorded on it
 --     resolves, so a call that cannot be resolved still reaches the module.
 --
 -- Resolution is by name only, never by type. The records are consumed: the
@@ -70,16 +71,18 @@ resolvePendingCalls ext
               _                      -> Nothing
           outcomes = [ (callEdgeId (pcCaller pc) (pcImportTarget pc), (pc, resolveOne pc)) | pc <- pending ]
           byEdge = Map.fromListWith (++) [ (eid, [o]) | (eid, o) <- outcomes ]
-          -- An edge is replaced only when all of its pending calls resolve.
-          replaced = Map.filter (all (\(_, r) -> r /= Nothing)) byEdge
+          -- Every resolved call gets its edge to the definition. The edge to
+          -- the module is removed only when all of its pending calls resolve:
+          -- an unresolved one (a re-exported name, an ambiguous one) keeps it.
           newEdges = Map.fromList
             [ (edgeId e, e)
-            | (eid, os) <- Map.toList replaced
+            | (eid, os) <- Map.toList byEdge
             , Just old <- [Map.lookup eid edges]
             , (pc, Just d) <- os
             , let e = callEdge (pcCaller pc) d (edgeConfidence old) (edgeWeight old) ]
+          replaced = Map.filter (all (\(_, r) -> r /= Nothing)) byEdge
           edges' = Map.union newEdges (Map.withoutKeys edges (Map.keysSet replaced))
-          resolvedN = length (concat (Map.elems replaced))
+          resolvedN = length [ () | (_, Just _) <- concat (Map.elems byEdge) ]
       in ( ext { extractionEdges = edges', extractionPendingCalls = [] }
          , CallResolutionStats resolvedN (length pending - resolvedN) )
 

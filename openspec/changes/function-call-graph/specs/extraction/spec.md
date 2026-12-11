@@ -56,9 +56,10 @@ modules — not only top-level ones:
 
 The extractor SHALL emit these edges only — call-denoting node types are NOT
 whitelisted definition types and SHALL never be emitted as nodes. A call nested inside another call's arguments or receiver SHALL emit its own
-edge. A call node whose direct parent is itself a call node SHALL NOT emit an
-edge: that shape is one call wrapped by the grammar (a Ruby `method_call` whose
-`method` field is a `call`). This edge addition SHALL NOT alter the
+edge. The `call` node in the `method` field of a Ruby `method_call` SHALL NOT emit an
+edge: that pair is one call wrapped by the grammar. Any other call node directly
+under a call node (a receiver call in Java `helper(1).other()` or PHP
+`helper()->go()`) SHALL emit its own edge. This edge addition SHALL NOT alter the
 behavior of `contains`, `imports`, or `depends_on` edges. Haskell function
 application emits no `calls` edges (no call node in the grammar).
 
@@ -85,11 +86,17 @@ application emits no `calls` edges (no call node in the grammar).
 - **WHEN** the body of `b` contains `a(x).map(f)` and the module defines `a`
 - **THEN** the extractor emits a `calls` edge from `b` to `a`.
 
-#### Scenario: A call wrapped by a call node is counted once
+#### Scenario: A Ruby method_call over its call node is one call
 
-- **WHEN** a call node is the direct child of another call node for the same call
-  (a Ruby `method_call` over `call`)
-- **THEN** the extractor emits one `calls` edge for that call, not two.
+- **WHEN** a Ruby method body contains `helper(1)` (a `method_call` whose `method`
+  field is a `call`) and the class defines `helper`
+- **THEN** the extractor emits one `calls` edge to `helper`, not two.
+
+#### Scenario: A receiver call under a call node emits its own edge
+
+- **WHEN** a Java method `run` contains `helper(1).other()` and the class defines
+  `helper` and `other`
+- **THEN** the extractor emits `calls` edges from `run` to `helper` and to `other`.
 
 #### Scenario: Calls addition does not regress other edges
 
