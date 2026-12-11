@@ -12,7 +12,8 @@ import Data.Aeson (toJSON)
 import Graphos.UseCase.Report (generateReport)
 import Graphos.Domain.Types hiding (PushMode(..))
 import Graphos.Domain.Types.Pipeline (Neo4jPushMode(..), MemgraphPushMode(..))
-import Graphos.Domain.Graph (Graph, gNodes)
+import Graphos.Domain.Graph (Graph, gNodes, gEdges)
+import Graphos.Domain.HtmlMode (HtmlDocMode(..), estimatePayloadBytes)
 import Graphos.UseCase.Port.ExportPort (ExportPort(..), ExportResult(..))
 
 -- | Export all output formats via the ExportPort.
@@ -38,7 +39,13 @@ exportAll ep g analysis config detection extractionErrs mLabels aggregates = do
     then pure Nothing
     else do
       let hPath = cfgOutputDir config ++ "/graph.html"
-      Just hPath <$ epExportHTML ep g analysis mLabels aggregates hPath
+          nNodes = Map.size (gNodes g)
+          nEdges = Map.size (gEdges g)
+      docMode <- epExportHTML ep (cfgHtmlMode config) (cfgHtmlEmbedThreshold config) g analysis mLabels aggregates hPath
+      TIO.putStrLn $ "[export] graph.html: " <> describeHtmlMode docMode
+        <> " (estimated payload " <> T.pack (show (estimatePayloadBytes nNodes nEdges))
+        <> " B, threshold " <> T.pack (show (cfgHtmlEmbedThreshold config)) <> " B)"
+      pure (Just hPath)
 
   obsidianPath <- if cfgObsidian config
     then do
@@ -145,3 +152,7 @@ exportAll ep g analysis config detection extractionErrs mLabels aggregates = do
     , erNeo4j     = neo4jPath
     , erMemgraph  = memgraphPath
     }
+-- | One-line description of the emitted HTML mode for the run output.
+describeHtmlMode :: HtmlDocMode -> T.Text
+describeHtmlMode HtmlEmbedded = "embedded payload"
+describeHtmlMode HtmlRemote   = "remote mode (no embedded payload; open it through graphos serve)"

@@ -90,6 +90,7 @@ library
                     Graphos.Infrastructure.Http
                     Graphos.Domain.Graph.FGL
                     Graphos.Domain.Graph.Index
+                    Graphos.Domain.HtmlMode
                      Graphos.Domain.Graph.Mutation
                      Graphos.Domain.Graph.Conflict
                       Graphos.Domain.Graph.Score
@@ -147,6 +148,8 @@ library
                       Graphos.UseCase.Query.Refine
                       Graphos.UseCase.Query.Budget
                       Graphos.UseCase.Query.Research
+                      Graphos.UseCase.Query.Slice
+                      Graphos.UseCase.Query.Groups
                        Graphos.UseCase.Query.Render
                       -- UseCase - Detect submodules
                       Graphos.UseCase.Detect.Paper
@@ -232,6 +235,7 @@ library
                       Graphos.Infrastructure.Server.MCP
                       Graphos.Infrastructure.Server.Static
                       Graphos.Infrastructure.Server.QueryAPI
+                      Graphos.Infrastructure.Server.SliceAPI
                      -- Infrastructure - Tracking
                       Graphos.Infrastructure.Tracking.Cost
                       -- Infrastructure - Observability
@@ -506,6 +510,9 @@ test-suite graphos-test
     Graphos.Infrastructure.Observability.SDKSpec
     Graphos.Infrastructure.Server.MCPQuerySpec
     Graphos.Infrastructure.Server.QueryAPISpec
+    Graphos.Infrastructure.Server.SliceAPISpec
+    Graphos.UseCase.Query.SliceSpec
+    Graphos.UseCase.Query.GroupsSpec
     Graphos.Infrastructure.Server.StaticSpec
     Graphos.Infrastructure.FileSystem.OfficeConvertSpec
      Graphos.Infrastructure.FileSystem.IgnoreSpec

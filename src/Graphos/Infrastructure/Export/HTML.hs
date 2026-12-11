@@ -16,6 +16,8 @@
 -- used by the viewer.
 module Graphos.Infrastructure.Export.HTML
   ( exportHTML
+  , exportHTMLWith
+  , remotePayloadMarker
   , communityAggregatesToJSON
   , computePayload
   , convertAggregate
@@ -39,6 +41,8 @@ import qualified Data.Set as Set
 import Graphos.Domain.Types
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, articulationPoints, gCompositions)
 import Graphos.Domain.Community (cohesionScore, CommunityComposition(..))
+import Graphos.Domain.HtmlMode
+  ( HtmlExportMode(..), HtmlDocMode(..), defaultHtmlEmbedThreshold, selectHtmlDocMode )
 import Graphos.Domain.HexColor (assignTermColors, unHexColor)
 import Graphos.Domain.Query.Research (ResearchView(..))
 import Graphos.UseCase.Cluster (colorForCommunity)
@@ -72,18 +76,58 @@ convertAggregate ca = VisCommunityAggregate
 -- @graphos-studio@ bundle. Relative references keep the only network origin
 -- the local serve origin (no CDN).
 exportHTML :: Graph -> Analysis -> Maybe (Map.Map CommunityId Text) -> [VisCommunityAggregate] -> FilePath -> IO ()
-exportHTML g analysis mLabels aggregates htmlPath = do
-  let payload = computePayload g analysis mLabels aggregates
+exportHTML g analysis mLabels aggregates htmlPath =
+  () <$ exportHTMLWith HtmlModeEmbedded defaultHtmlEmbedThreshold g analysis mLabels aggregates htmlPath
+
+-- | Export with an explicit mode request and embed threshold (estimated
+-- payload bytes, see 'estimatePayloadBytes'). The mode is decided from the
+-- node and edge counts before anything is written; in remote mode the payload
+-- is never computed, so an above-threshold export costs no payload memory.
+-- Returns the mode actually emitted.
+exportHTMLWith :: HtmlExportMode -> Int -> Graph -> Analysis -> Maybe (Map.Map CommunityId Text) -> [VisCommunityAggregate] -> FilePath -> IO HtmlDocMode
+exportHTMLWith requested threshold g analysis mLabels aggregates htmlPath = do
+  let docMode = selectHtmlDocMode requested threshold (Map.size (gNodes g)) (Map.size (gEdges g))
   -- Stream into a temp file and rename over the target only when complete.
   withAtomicHandle htmlPath $ \h -> do
     -- Document head + body skeleton (static markup and asset references)
     hPutStr h $ T.unpack htmlDocStart
-    hPutStr h $ T.unpack (htmlBodySkeleton g analysis)
-    -- Stream payload JSON directly to handle
-    BSL.hPut h (encode payload)
+    case docMode of
+      HtmlEmbedded -> do
+        hPutStr h $ T.unpack (htmlBodySkeleton g analysis)
+        -- Stream payload JSON directly to handle
+        BSL.hPut h (encode (computePayload g analysis mLabels aggregates))
+      HtmlRemote -> do
+        hPutStr h $ T.unpack htmlRemoteMeta
+        hPutStr h $ T.unpack (htmlBodySkeletonWith (remoteNotice g) g analysis)
+        hPutStr h remotePayloadMarker
     -- Close the payload script, load the runtime-served renderer and viewer
     hPutStr h payloadClose
     hFlush h
+  pure docMode
+
+-- | What stands in for the payload in a remote-mode document: the viewer
+-- reads @_payloadData === null@ together with the @graphos-data-mode@ meta
+-- and boots from the slice API instead.
+remotePayloadMarker :: String
+remotePayloadMarker = "null"
+
+-- | Remote-mode head metadata: the data mode and the slice API entry point,
+-- addressed relative to the serving origin (no external origin).
+htmlRemoteMeta :: Text
+htmlRemoteMeta =
+  T.unlines
+    [ "<meta name='graphos-data-mode' content='remote'>"
+    , "<meta name='graphos-slice-api' content='api/slice/overview'>"
+    ]
+
+-- | Static loading text of a remote-mode document. It is what a reader sees
+-- when the file is opened without @graphos serve@ (the runtime-served viewer
+-- never loads there), and the viewer replaces it once the aggregates arrive.
+remoteNotice :: Graph -> Text
+remoteNotice g =
+  "This graph (" <> T.pack (show (Map.size (gNodes g))) <> " nodes) is too large to embed: "
+  <> "it requires graphos serve. Run <code>graphos serve --dir &lt;output-dir&gt;</code> "
+  <> "and open the served graph.html."
 
 -- | Everything after the inline payload: close the payload script, then load
 -- the vendored renderer followed by the viewer application from the bundle.
@@ -190,7 +234,12 @@ htmlDocStart =
 -- stylesheet is linked from the head (see 'htmlDocStart'); the renderer bundle
 -- and the viewer script are loaded after the payload (see 'payloadClose').
 htmlBodySkeleton :: Graph -> Analysis -> Text
-htmlBodySkeleton g analysis =
+htmlBodySkeleton = htmlBodySkeletonWith "Loading graph..."
+
+-- | Body skeleton with an explicit loading text (remote mode names its
+-- @graphos serve@ requirement there).
+htmlBodySkeletonWith :: Text -> Graph -> Analysis -> Text
+htmlBodySkeletonWith loadingText g analysis =
   T.unlines
     [ "</head><body>"
     , "<header>"
@@ -217,7 +266,7 @@ htmlBodySkeleton g analysis =
     , "  </div>"
     , "</header>"
     , "<div class='layout'>"
-    , "  <div id='graph'><div id='loading'>Loading graph...</div></div>"
+    , "  <div id='graph'><div id='loading'>" <> loadingText <> "</div></div>"
     , "  <div id='sidebar'>"
     , "    <div class='sidebar-scroll'>"
     , "      <div class='sidebar-section' id='searchResults'>"

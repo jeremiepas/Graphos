@@ -40,6 +40,7 @@ import GHC.Generics (Generic)
 
 import Graphos.Domain.Config (GraphosConfig, defaultGraphosConfig, Granularity, OtelConfig(..), defaultOtelConfig, IngestConfig, defaultIngestConfig)
 import Graphos.Domain.Config.Detection (DetectionMode(..))
+import Graphos.Domain.HtmlMode (HtmlExportMode(..), defaultHtmlEmbedThreshold)
 import Graphos.Domain.Config.Clustering (ClusteringOverrides, noClusteringOverrides)
 import Graphos.Infrastructure.FileSystem.Ignore (AnnotatedPattern)
 
@@ -116,6 +117,8 @@ data PipelineConfig = PipelineConfig
 , cfgClusteringOverrides    :: ClusteringOverrides     -- ^ CLI --cluster-algorithm / --seed / --bunch-* overrides; Main applies them to gcClustering
 , cfgAllowCommandExtractors :: Bool                    -- ^ allow external command extractors (custom-extractors 3.4).
                                                        --   CLI default: True; library default ('defaultConfig'): False.
+, cfgHtmlMode               :: HtmlExportMode          -- ^ --html-mode auto|embedded|remote (progressive-graph-interface §3)
+, cfgHtmlEmbedThreshold     :: Int                     -- ^ --html-embed-threshold: estimated payload bytes above which auto mode emits a remote document
      } deriving (Eq, Show)
 
 -- | Edge density level for inference
@@ -214,6 +217,8 @@ defaultConfig = PipelineConfig
 , cfgCommunityCapDisabled = False
 , cfgClusteringOverrides = noClusteringOverrides
 , cfgAllowCommandExtractors = False
+, cfgHtmlMode = HtmlModeEmbedded
+, cfgHtmlEmbedThreshold = defaultHtmlEmbedThreshold
     }
 
 -- | Neo4j streaming push configuration — pushed node-by-node during extraction.
