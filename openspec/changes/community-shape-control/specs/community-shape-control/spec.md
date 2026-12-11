@@ -2,11 +2,15 @@
 
 ### Requirement: Community-shape post-pass runs after clustering
 
-The system SHALL apply the community-shape post-pass — split above the cap, then merge to the count target — to every Leiden partition the build produces: the Step 4 partition before edge inference, the Step 5 re-cluster partition before export, the incremental update's partition and both partitions of `graphos merge`. A file-level partition (Bunch or agglomerative) SHALL be returned unchanged. The post-pass SHALL be a pure, deterministic and idempotent function of the graph, the partition and its parameters. Query and context-selection behavior SHALL be unaffected.
+The system SHALL apply the community-shape post-pass — split above the cap, then merge to the count target — to the Step 5 Leiden partition before export, on graphs of any size. On graphs of at least 100,000 nodes (the large band) it SHALL also run on the Step 4 Leiden partition before edge inference, on the incremental update's partition and after both clusterings of `graphos merge`; below the large band those partitions SHALL be left as Leiden returns them. A file-level partition (Bunch or agglomerative) SHALL be returned unchanged. The post-pass SHALL be a pure, deterministic and idempotent function of the graph, the partition and its parameters. Query and context-selection behavior SHALL be unaffected.
 
-#### Scenario: post-pass runs on both clustering outputs
-- **WHEN** a build clusters with Leiden and then re-clusters the enriched graph
+#### Scenario: post-pass runs on both clustering outputs of a large graph
+- **WHEN** a build clusters a graph of 130,000 nodes with Leiden and then re-clusters the enriched graph
 - **THEN** the post-pass runs on the Step 4 partition and again on the Step 5 partition before export
+
+#### Scenario: small graphs keep their Step 4 partition
+- **WHEN** a build clusters a graph of 500 nodes with Leiden
+- **THEN** edge inference reads the Step 4 partition as Leiden returned it, and the post-pass runs on the Step 5 partition only
 
 #### Scenario: already-shaped partition is a no-op
 - **WHEN** every community is at or below the cap and the community count is at or below `K(N)`

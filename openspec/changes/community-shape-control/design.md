@@ -13,7 +13,7 @@ Current code this design builds on:
 ## Goals / Non-Goals
 
 **Goals:**
-- A pure, deterministic community-shape post-pass (split above the cap, then merge smallest-first down to `K(N)`) run after every Leiden partition the pipeline produces: Step 4, Step 5, the incremental update and `graphos merge`.
+- A pure, deterministic community-shape post-pass (split above the cap, then merge smallest-first down to `K(N)`) run on the Step 5 partition at every size, and on large graphs (≥ 100k nodes) also on Step 4, the incremental update and `graphos merge`.
 - Auto-tuned Leiden parameters per graph-size band, with per-parameter CLI override.
 - A count target `K(N)` with a feasibility clamp so the target never asks for more merging than the cap allows.
 - Seed the large-graph Step 5 re-cluster from the Step 4 partition.
@@ -68,9 +68,13 @@ Current code this design builds on:
 
 ### D6 — Where the pass runs
 
-**Decision:** `UseCase.Cluster.shapePartition` applies the pass to Leiden partitions (file partitions returned unchanged). The pipeline runs it on Step 4 (before inference) and Step 5 (before export); the incremental pipeline runs it on the bounded-delta result; `graphos merge` runs it after both of its clusterings with the default settings.
+**Decision:** `UseCase.Cluster.shapePartition` applies the pass to Leiden partitions (file partitions returned unchanged). It runs on the Step 5 partition (before export) at every size, where it replaces the former `capPartition` call. In the large band (`shapeLargeGraph`, N ≥ 100k) it also runs on the Step 4 partition before inference, on the incremental bounded-delta result and after both clusterings of `graphos merge` (default settings).
 
-**Default change:** Step 4 is now capped before inference, and incremental and merge results are now capped; on graphs where no community exceeds the cap nothing changes.
+**Rationale:** On small graphs the 5 % cap is coarse (below 40 nodes it allows one node per community), so applying it before inference, or to incremental and merge results that were never capped, would change every small build's inferred edges and partitions. The large band is where mega-communities and fragment counts hurt; below it the stage keeps its historical behaviour (cap on Step 5 only), and since `K(N) = 0` there, the merge half never runs.
+
+**Default change:** none below 100k nodes beyond the cohesion of split communities (next paragraph). In the large band Step 4, incremental and merge partitions are now shaped.
+
+**Cohesion:** when the Step 5 post-pass splits or merges anything, cohesion is rescored on the final partition. Before, cohesion was scored on the pre-split partition, so split children had no cohesion entry.
 
 ### D7 — Configuration and CLI
 
