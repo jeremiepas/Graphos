@@ -8,7 +8,8 @@ import Options.Applicative.Help (renderHelp, parserHelp)
 
 import Graphos.UseCase.Query.Render (defaultCommonQueryOpts)
 import Graphos.CLI.Parser
-import Graphos.Domain.Types (PipelineConfig(..))
+import Graphos.Domain.Types (PipelineConfig(..), FileType(..))
+import Graphos.UseCase.Query.Refine (ExplorerFilterOpts(..))
 import Graphos.Domain.Config.Clustering
   ( ClusteringOverrides(..), ClusteringAlgorithmName(..), LinkageName(..), DistanceName(..)
   , noClusteringOverrides )
@@ -38,6 +39,12 @@ parsePipeline args =
 isRight :: Either a b -> Bool
 isRight (Right _) = True
 isRight _         = False
+
+-- | Rendered @--help@ of a command parser.
+commandHelp :: Parser Command -> String
+commandHelp p = case execParserPure defaultPrefs (info (p <**> helper) idm) ["--help"] of
+  Failure f -> fst (renderFailure f "cmd")
+  _         -> ""
 
 isLeft :: Either a b -> Bool
 isLeft (Left _) = True
@@ -113,6 +120,47 @@ spec = do
         Right (CalleesCmd n d _) -> (T.unpack n, d) `shouldBe` ("verdict", 3)
         other -> expectationFailure (show (fmap (const ()) other))
       renderCommandReference `shouldSatisfy` isInfixOf "graphos callers|callees NODE"
+
+    it "explorer filter flags are accepted by every query-family command (explorer-queries)" $ do
+      let flags = ["--filetype", "doc", "--kind", "function", "--mixed-only", "--doc-only"]
+      parseWith queryOpts ("q" : flags) `shouldSatisfy` isRight
+      parseWith pathOpts (["a", "b"] ++ flags) `shouldSatisfy` isRight
+      parseWith explainOpts ("n" : flags) `shouldSatisfy` isRight
+      parseWith symbolsOpts ("n" : flags) `shouldSatisfy` isRight
+      parseWith neighborsOpts ("n" : flags) `shouldSatisfy` isRight
+      parseWith aroundOpts ("n" : flags) `shouldSatisfy` isRight
+      parseWith clusterOpts ("3" : flags) `shouldSatisfy` isRight
+      parseWith queryOpts ["q", "--code-only"] `shouldSatisfy` isRight
+    it "explorer filter flags parse into the command" $
+      case parseWith queryOpts ["q", "--filetype", "paper", "--kind", "section", "--mixed-only"] of
+        Right (QueryCmd _ _ _ fo) -> fo `shouldBe` ExplorerFilterOpts (Just PaperFile) (Just "section") True False False
+        other -> expectationFailure (show (fmap (const ()) other))
+    it "an unknown --filetype value is rejected" $
+      parseWith queryOpts ["q", "--filetype", "pdf"] `shouldSatisfy` isLeft
+    it "--help of every query-family command lists the explorer filter flags" $
+      mapM_ (\p -> do
+               let h = commandHelp p
+               mapM_ (\f -> h `shouldSatisfy` isInfixOf f) ["--filetype", "--kind", "--mixed-only", "--code-only", "--doc-only"])
+            [queryOpts, pathOpts, explainOpts, symbolsOpts, neighborsOpts, aroundOpts, clusterOpts]
+    it "around takes a node and --depth (default 1, range 1-10)" $ do
+      case parseWith aroundOpts ["mod_Auth"] of
+        Right (AroundCmd n d _ _) -> (T.unpack n, d) `shouldBe` ("mod_Auth", 1)
+        other -> expectationFailure (show (fmap (const ()) other))
+      case parseWith aroundOpts ["Auth", "--depth", "3", "--json", "--budget", "100", "--label-width", "40", "--edges", "all", "--max-nodes", "5"] of
+        Right (AroundCmd _ d _ _) -> d `shouldBe` 3
+        other -> expectationFailure (show (fmap (const ()) other))
+      parseWith aroundOpts ["n", "--depth", "0"] `shouldSatisfy` isLeft
+      parseWith aroundOpts ["n", "--depth", "-1"] `shouldSatisfy` isLeft
+      parseWith aroundOpts ["n", "--depth", "11"] `shouldSatisfy` isLeft
+    it "cluster takes a non-negative integer community id" $ do
+      case parseWith clusterOpts ["483", "--json"] of
+        Right (ClusterCmd c _ _) -> c `shouldBe` 483
+        other -> expectationFailure (show (fmap (const ()) other))
+      parseWith clusterOpts ["abc"] `shouldSatisfy` isLeft
+      parseWith clusterOpts ["-1"] `shouldSatisfy` isLeft
+    it "around and cluster are registered subcommands" $ do
+      parseWith commandOpts ["around", "n", "--json"] `shouldSatisfy` isRight
+      parseWith commandOpts ["cluster", "1", "--json"] `shouldSatisfy` isRight
 
     it "neighbors accepts a display-name argument (metavar widened)" $ do
       parseWith neighborsOpts ["Some.Display.Name", "--depth", "1"] `shouldSatisfy` isRight

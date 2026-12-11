@@ -94,6 +94,7 @@ library
                      Graphos.Domain.Graph.Conflict
                       Graphos.Domain.Graph.Score
                      Graphos.Domain.Query.Research
+                     Graphos.Domain.Query.Explorer
                      Graphos.Domain.Query.Cypher.Mapping
                      Graphos.Domain.Query.Cypher.AST
                      Graphos.Domain.Query.Cypher.Parser
@@ -147,6 +148,7 @@ library
                       Graphos.UseCase.Query.Refine
                       Graphos.UseCase.Query.Budget
                       Graphos.UseCase.Query.Research
+                      Graphos.UseCase.Query.Explorer
                        Graphos.UseCase.Query.Render
                       -- UseCase - Detect submodules
                       Graphos.UseCase.Detect.Paper
@@ -457,6 +459,7 @@ test-suite graphos-test
     Graphos.UseCase.ClusterSpec
     Graphos.UseCase.ClusterEvalSpec
     Graphos.UseCase.Query.RefineSpec
+    Graphos.UseCase.Query.ExplorerSpec
     Graphos.UseCase.Query.RenderSpec
     Graphos.UseCase.SelectContextSpec
     Graphos.UseCase.SelectContextNoiseSpec

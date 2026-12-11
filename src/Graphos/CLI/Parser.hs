@@ -15,8 +15,11 @@ module Graphos.CLI.Parser
   , calleesOpts
   , pathOpts
   , explainOpts
+  , aroundOpts
+  , clusterOpts
   , cypherOpts
   , commonQueryOptsP
+  , explorerFilterOptsP
   , serveOpts
   , pushOpts
   , pushMemgraphOpts
@@ -43,7 +46,8 @@ import GHC.Conc (numCapabilities)
 import Text.Read (readMaybe)
 import Graphos.Domain.Types (PipelineConfig(..), EdgeDensity(..))
 import Graphos.Domain.Types.Pipeline (Neo4jPushMode(..), MemgraphPushMode(..))
-import Graphos.UseCase.Query.Refine (EdgeMode(..))
+import Graphos.UseCase.Query.Refine (EdgeMode(..), ExplorerFilterOpts(..), fileTypeNames, parseFileTypeName)
+import Graphos.Domain.Types (FileType)
 import Graphos.UseCase.Query.Render (CommonQueryOpts(..))
 import Graphos.UseCase.Scaffold (InstallSkillTarget(..))
 import Graphos.Domain.Config (Granularity(..), defaultGraphosConfig, defaultIngestConfig)
@@ -62,13 +66,15 @@ import Graphos.Infrastructure.FileSystem.Ignore (AnnotatedPattern(..), parsePatt
 
 data Command
   = Run PipelineConfig
-  | QueryCmd Text Text CommonQueryOpts
+  | QueryCmd Text Text CommonQueryOpts ExplorerFilterOpts
   | CypherCmd Text Bool CommonQueryOpts
   | ResearchCmd [Text] [Text] FilePath Bool Bool (Maybe FilePath) (Maybe FilePath) (Maybe Text) CommonQueryOpts
-  | PathCmd Text Text CommonQueryOpts
-  | ExplainCmd Text CommonQueryOpts
-  | SymbolsCmd Text CommonQueryOpts
-  | NeighborsCmd Text Int CommonQueryOpts
+  | PathCmd Text Text CommonQueryOpts ExplorerFilterOpts
+  | ExplainCmd Text CommonQueryOpts ExplorerFilterOpts
+  | SymbolsCmd Text CommonQueryOpts ExplorerFilterOpts
+  | NeighborsCmd Text Int CommonQueryOpts ExplorerFilterOpts
+  | AroundCmd Text Int CommonQueryOpts ExplorerFilterOpts  -- ^ a node's structural neighbourhood in one document (explorer-queries)
+  | ClusterCmd Int CommonQueryOpts ExplorerFilterOpts      -- ^ one community in detail (explorer-queries)
   | CallersCmd Text Int CommonQueryOpts   -- ^ who calls NODE, through `calls` edges (function-call-graph)
   | CalleesCmd Text Int CommonQueryOpts   -- ^ what NODE calls, through `calls` edges (function-call-graph)
   | SourceCmd Text FilePath Int CommonQueryOpts
@@ -329,6 +335,27 @@ queryOpts = QueryCmd
   <$> argument str (metavar "QUESTION")
   <*> flag "bfs" "dfs" (long "dfs" <> help "Use DFS traversal instead of BFS")
   <*> commonQueryOptsP
+  <*> explorerFilterOptsP
+
+-- | Explorer filter flags (explorer-queries), accepted by every query-family
+-- command: post-filters on the result set, no-ops where they do not apply.
+-- The @--code-only@ / @--doc-only@ shorthands are reconciled with
+-- @--filetype@ by 'Graphos.UseCase.Query.Refine.resolveExplorerFilter'.
+explorerFilterOptsP :: Parser ExplorerFilterOpts
+explorerFilterOptsP = ExplorerFilterOpts
+  <$> optional (option fileTypeReader (long "filetype" <> metavar "TYPE" <> help ("Keep only nodes of this file type: " ++ fileTypeChoices)))
+  <*> optional (strOption (long "kind" <> metavar "KIND" <> help "Keep only nodes of this kind (e.g. function, module, section)"))
+  <*> switch (long "mixed-only" <> help "Keep only nodes whose community mixes code and docs (no-op without compositions)")
+  <*> switch (long "code-only" <> help "Shorthand for --filetype code")
+  <*> switch (long "doc-only" <> help "Shorthand for --filetype doc")
+  where
+    fileTypeChoices = foldr1 (\a b -> a ++ "|" ++ b) [ T.unpack n | (n, _) <- fileTypeNames ]
+
+fileTypeReader :: ReadM FileType
+fileTypeReader = eitherReader $ \s -> case parseFileTypeName (T.pack s) of
+  Just ft -> Right ft
+  Nothing -> Left $ "Unknown file type: " ++ s ++ ". Expected one of "
+                    ++ foldr1 (\a b -> a ++ ", " ++ b) [ T.unpack n | (n, _) <- fileTypeNames ]
 
 cypherOpts :: Parser Command
 cypherOpts = CypherCmd
@@ -369,12 +396,31 @@ symbolsOpts :: Parser Command
 symbolsOpts = SymbolsCmd
   <$> argument str (metavar "NAME")
   <*> commonQueryOptsP
+  <*> explorerFilterOptsP
 
 neighborsOpts :: Parser Command
 neighborsOpts = NeighborsCmd
   <$> argument str (metavar "NODE")
   <*> option auto (long "depth" <> value 2 <> help "BFS depth (default: 2)")
   <*> commonQueryOptsP
+  <*> explorerFilterOptsP
+
+-- | @graphos around <node>@ (explorer-queries): the node, its in- and
+-- out-edges with the neighbour nodes, its community and the community's
+-- bridges, in one document.
+aroundOpts :: Parser Command
+aroundOpts = AroundCmd
+  <$> argument str (metavar "NODE")
+  <*> option (boundedIntReader "--depth" 1 10) (long "depth" <> metavar "N" <> value 1 <> help "Hops to follow in each direction, 1-10 (default: 1)")
+  <*> commonQueryOptsP
+  <*> explorerFilterOptsP
+
+-- | @graphos cluster <id>@ (explorer-queries): one community in detail.
+clusterOpts :: Parser Command
+clusterOpts = ClusterCmd
+  <$> argument (boundedIntReader "ID" 0 maxBound) (metavar "ID")
+  <*> commonQueryOptsP
+  <*> explorerFilterOptsP
 
 -- | @graphos callers <node>@ / @graphos callees <node>@ (function-call-graph):
 -- follow `calls` edges in one direction, up to @--depth@ hops.
@@ -406,11 +452,13 @@ pathOpts = PathCmd
   <$> argument str (metavar "FROM")
   <*> argument str (metavar "TO")
   <*> commonQueryOptsP
+  <*> explorerFilterOptsP
 
 explainOpts :: Parser Command
 explainOpts = ExplainCmd
   <$> argument str (metavar "NODE")
   <*> commonQueryOptsP
+  <*> explorerFilterOptsP
 
 serveOpts :: Parser Command
 serveOpts = Serve
@@ -533,7 +581,7 @@ migrateGraphOpts = MigrateGraphCmd
 -- reference documents the whole surface.
 subcommandNames :: [Text]
 subcommandNames =
-  [ "query", "cypher", "path", "explain", "symbols", "neighbors", "callers", "callees", "source"
+  [ "query", "cypher", "path", "explain", "symbols", "neighbors", "around", "cluster", "callers", "callees", "source"
   , "push", "push-memgraph", "merge", "ingest", "subgraph", "migrate-graph"
   , "speccheck", "intentcheck", "impact", "view", "clustereval", "lservers"
   , "serve", "init", "install-skill", "research"
@@ -547,6 +595,8 @@ commandOpts = subparser
   <> command "explain" (info (explainOpts <**> helper) (progDesc "Explain a node"))
   <> command "symbols" (info (symbolsOpts <**> helper) (progDesc "Look up an exact symbol by name"))
   <> command "neighbors" (info (neighborsOpts <**> helper) (progDesc "Expand neighborhood around a node"))
+  <> command "around" (info (aroundOpts <**> helper) (progDesc "A node's in/out edges, community and bridges in one document" <> footer "Example: graphos around mod_Auth --depth 2 --doc-only --json"))
+  <> command "cluster" (info (clusterOpts <**> helper) (progDesc "One community: composition, members by kind, bridges, code-doc references" <> footer "Example: graphos cluster 12 --json"))
   <> command "callers" (info (callersOpts <**> helper) (progDesc "List the functions that call a node, through calls edges" <> footer "Example: graphos callers verdict --depth 2"))
   <> command "callees" (info (calleesOpts <**> helper) (progDesc "List the functions a node calls, through calls edges" <> footer "Example: graphos callees verdict --json"))
   <> command "source" (info (sourceOpts <**> helper) (progDesc "Print the source lines of a node from disk" <> footer "Example: graphos source lspInitialize --root . --context 2"))

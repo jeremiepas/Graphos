@@ -44,6 +44,10 @@ import Graphos.UseCase.Query.Render
    )
 import Graphos.Domain.Graph.Score (defaultMaxLabelChars)
 import Graphos.Infrastructure.Server.QueryAPI (apiApp)
+import Graphos.UseCase.Query.Refine (emptyExplorerFilter, ExplorerFilter(..))
+import Graphos.UseCase.Query.Explorer
+  ( ExplorerOpts(..), defaultExplorerOpts, explorerContext, aroundNode, clusterDetail
+  , renderAroundJSON, renderClusterJSON )
 
 -- ───────────────────────────────────────────────
 -- Test fixtures
@@ -112,7 +116,11 @@ fixtureLoadResult =
 
 -- | Helper to run a request against apiApp and return status, headers, and body.
 runApi :: Method -> ByteString -> IO (Status, ResponseHeaders, BSL.ByteString)
-runApi method path = do
+runApi = runApiWith fixtureLoadResult
+
+-- | 'runApi' against a given load result.
+runApiWith :: LoadResult -> Method -> ByteString -> IO (Status, ResponseHeaders, BSL.ByteString)
+runApiWith lr method path = do
   let (rawPath, rawQuery) = BS8.break (== '?') path
       req = defaultRequest
         { requestMethod = method
@@ -121,7 +129,7 @@ runApi method path = do
         , queryString   = parseQuery (BS8.drop 1 rawQuery)
         }
   ref <- newIORef Nothing
-  _ <- apiApp fixtureLoadResult req $ \resp -> do
+  _ <- apiApp lr req $ \resp -> do
     let (status, headers, withStream) = responseToStream resp
     bodyRef <- newIORef []
     withStream $ \stream -> stream (\builder -> modifyIORef bodyRef (B.toLazyByteString builder :)) (return ())
@@ -170,6 +178,7 @@ encodeExpected = BSL.fromStrict . TE.encodeUtf8
 spec :: Spec
 spec = do
   mutateRouteSpec
+  explorerRouteSpec
   describe "apiApp" $ do
     it "GET /api/query returns the same JSON as the CLI renderer" $ do
       let g = fixtureGraph
@@ -327,3 +336,57 @@ mutateRouteSpec = describe "POST /api/cypher/mutate" $ do
     (status, _headers, body) <- runApi methodGet "/api/explain?node=m9"
     status `shouldBe` status200
     BSL.length body `shouldSatisfy` (> 0)
+
+-- ───────────────────────────────────────────────
+-- /api/around and /api/cluster (explorer-queries)
+-- ───────────────────────────────────────────────
+
+-- | The fixture with one community over the Auth* nodes.
+communityLoadResult :: LoadResult
+communityLoadResult =
+  let comms = Map.fromList [(0, ["AuthModule", "AuthLogin", "AuthSession"])]
+  in fixtureLoadResult
+       { lrCommunities = comms
+       , lrIndex = buildIndexWithLabels fixtureGraph comms Map.empty }
+
+statusOf :: LoadResult -> ByteString -> IO Status
+statusOf lr path = (\(st, _, _) -> st) <$> runApiWith lr methodGet path
+
+explorerRouteSpec :: Spec
+explorerRouteSpec = describe "GET /api/around and /api/cluster" $ do
+  let lr = communityLoadResult
+      ctx = explorerContext lr
+      cliJson r = either (error . show) (encodeExpected . renderAroundJSON) r
+  it "around equals the CLI --json document for the same inputs" $ do
+    (st, _, body) <- runApiWith lr methodGet "/api/around?node=AuthModule&depth=1"
+    st `shouldBe` status200
+    body `shouldBe` cliJson (aroundNode ctx defaultExplorerOpts { eoDepth = 1 } "AuthModule")
+  it "around honours depth and the filter parameters" $ do
+    let opts = defaultExplorerOpts { eoDepth = 2, eoFilter = emptyExplorerFilter { efFiletype = Just CodeFile, efKind = Nothing } }
+    (st, _, body) <- runApiWith lr methodGet "/api/around?node=AuthModule&depth=2&code-only=1"
+    st `shouldBe` status200
+    body `shouldBe` cliJson (aroundNode ctx opts "AuthModule")
+  it "cluster equals the CLI --json document" $ do
+    (st, _, body) <- runApiWith lr methodGet "/api/cluster?id=0"
+    st `shouldBe` status200
+    body `shouldBe` either (error . show) (encodeExpected . renderClusterJSON) (clusterDetail ctx defaultExplorerOpts 0)
+  it "an unknown node or community is a 404" $ do
+    statusOf lr "/api/around?node=nope" >>= (`shouldBe` status404)
+    statusOf lr "/api/cluster?id=99" >>= (`shouldBe` status404)
+  it "malformed parameters are a 400" $
+    mapM_ (\p -> statusOf lr p >>= (`shouldBe` status400))
+      [ "/api/around"
+      , "/api/around?node=AuthModule&depth=0"
+      , "/api/around?node=AuthModule&depth=11"
+      , "/api/around?node=AuthModule&depth=abc"
+      , "/api/around?node=AuthModule&filetype=pdf"
+      , "/api/around?node=AuthModule&edges=some"
+      , "/api/around?node=AuthModule&mixed-only=maybe"
+      , "/api/around?node=AuthModule&max_items=0"
+      , "/api/around?node=AuthModule&max_items=100000"
+      , "/api/around?node=AuthModule&code-only=1&filetype=paper"
+      , BS8.pack ("/api/around?node=" ++ replicate 2000 'x')
+      , "/api/cluster"
+      , "/api/cluster?id=-1"
+      , "/api/cluster?id=one"
+      ]

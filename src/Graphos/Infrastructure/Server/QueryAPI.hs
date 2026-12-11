@@ -2,6 +2,7 @@
 -- | HTTP API for the query family.
 --
 -- Routes: /api/query, /api/path, /api/explain, /api/symbols, /api/neighbors,
+-- /api/around, /api/cluster (explorer-queries),
 -- /api/cypher/mutate (POST; explicit write surface, opencypher-write-mutations).
 -- All responses: Content-Type application/json; charset=utf-8 + CORS header.
 -- OPTIONS -> 200; unknown /api/* -> 404; reads are GET, the mutation route is POST.
@@ -22,6 +23,7 @@ import Network.HTTP.Types
   , status401
   , status403
   , status404
+  , status409
   , status405
   , hContentType
   , hAuthorization
@@ -52,7 +54,13 @@ import Graphos.UseCase.Query
   , symbolLookup
   , neighborhoodExpansion
   )
-import Graphos.UseCase.Query.Refine (defaultRefineConfig, refineResponse)
+import Graphos.UseCase.Query.Refine
+  ( defaultRefineConfig, refineResponse, EdgeMode(..)
+  , ExplorerFilterOpts(..), emptyExplorerFilterOpts, resolveExplorerFilter, parseFileTypeName )
+import Graphos.UseCase.Query.Explorer
+  ( ExplorerOpts(..), defaultExplorerOpts, maxAroundDepth, ExplorerError(..)
+  , explorerContext, aroundNode, clusterDetail
+  , renderAroundJSON, renderClusterJSON, renderExplorerErrorJSON )
 import Graphos.UseCase.Query.Render
    ( renderQueryResponseJSON
    , renderSymbolResultJSON
@@ -105,6 +113,8 @@ apiAppRef shared req respond = do
               ["api", "explain"]  -> handleExplain lr req respond
               ["api", "symbols"]  -> handleSymbols lr req respond
               ["api", "neighbors"] -> handleNeighbors lr req respond
+              ["api", "around"]   -> handleAround lr req respond
+              ["api", "cluster"]  -> handleCluster lr req respond
               _ -> respond $ corsResponse status404 "Not found"
 
 -- | GET /api/query?q=<question>&mode=bfs|dfs&budget=<n>
@@ -169,6 +179,127 @@ handleNeighbors lr req respond = do
       result = neighborhoodExpansion nid depth g idx
       body = renderNeighborsResultJSON result
   respond $ jsonResponse body
+
+-- | GET /api/around?node=<id|label>&depth=<1..10>&filetype=&kind=&mixed-only=1
+--   &code-only=1&doc-only=1&edges=semantic|all&label_width=<n>&max_items=<n>
+--
+-- Same 'AroundResponse' document as @graphos around NODE --json@ for the
+-- same parameters (the defaults are the CLI's). Every parameter is
+-- validated: a malformed one is a 400 naming it; an unknown node is a 404,
+-- an ambiguous one a 409 listing the candidates. The work is bounded by
+-- @max_items@ (at most 'maxApiItems') and @depth@.
+handleAround :: LoadResult -> Application
+handleAround lr req respond =
+  case parseAroundParams (queryString req) of
+    Left msg -> respond $ badRequest msg
+    Right (node, eo) -> respondExplorer respond renderAroundJSON
+                          (aroundNode (explorerContext lr) eo node)
+
+-- | GET /api/cluster?id=<n>&filetype=&kind=&mixed-only=1&code-only=1&doc-only=1
+--   &label_width=<n>&max_items=<n>
+--
+-- Same 'ClusterResponse' document as @graphos cluster ID --json@. An unknown
+-- community is a 404.
+handleCluster :: LoadResult -> Application
+handleCluster lr req respond =
+  case parseClusterParams (queryString req) of
+    Left msg -> respond $ badRequest msg
+    Right (cid, eo) -> respondExplorer respond renderClusterJSON
+                         (clusterDetail (explorerContext lr) eo cid)
+
+respondExplorer :: (Response -> IO ResponseReceived) -> (a -> Text) -> Either ExplorerError a -> IO ResponseReceived
+respondExplorer respond render result = respond $ case result of
+  Right r -> jsonResponse (render r)
+  Left err@(NodeAmbiguous _)     -> jsonResponseWithStatus status409 (renderExplorerErrorJSON err)
+  Left err@(NodeNotFound _)      -> jsonResponseWithStatus status404 (renderExplorerErrorJSON err)
+  Left err@(CommunityNotFound _) -> jsonResponseWithStatus status404 (renderExplorerErrorJSON err)
+
+badRequest :: Text -> Response
+badRequest msg = jsonResponseWithStatus status400 (encodeText (object ["error" .= msg]))
+
+-- | Upper bound of @max_items@ on the HTTP port.
+maxApiItems :: Int
+maxApiItems = 5000
+
+-- | Longest accepted text parameter (node argument, kind).
+maxParamChars :: Int
+maxParamChars = 1024
+
+type Params = [(BS.ByteString, Maybe BS.ByteString)]
+
+parseAroundParams :: Params -> Either Text (Text, ExplorerOpts)
+parseAroundParams ps = do
+  node <- textParam "node" ps >>= maybe (Left "missing required parameter: node") Right
+  depth <- boundedParam "depth" 1 maxAroundDepth 1 ps
+  edges <- case textParamRaw "edges" ps of
+    Nothing         -> Right Semantic
+    Just "semantic" -> Right Semantic
+    Just "all"      -> Right All
+    Just other      -> Left ("invalid edges: " <> other <> " (expected semantic or all)")
+  eo <- explorerParams ps
+  pure (node, eo { eoDepth = depth, eoEdgeMode = edges })
+
+parseClusterParams :: Params -> Either Text (Int, ExplorerOpts)
+parseClusterParams ps = do
+  cid <- case textParamRaw "id" ps of
+    Nothing -> Left "missing required parameter: id"
+    Just t  -> case reads (T.unpack t) of
+      [(n, "")] | n >= 0 -> Right n
+      _ -> Left ("invalid id: " <> T.take 64 t <> " (expected a community id >= 0)")
+  eo <- explorerParams ps
+  pure (cid, eo)
+
+-- | Filter, label-width and item-cap parameters shared by both routes.
+explorerParams :: Params -> Either Text ExplorerOpts
+explorerParams ps = do
+  ft <- case textParamRaw "filetype" ps of
+    Nothing -> Right Nothing
+    Just t  -> maybe (Left ("invalid filetype: " <> T.take 64 t)) (Right . Just) (parseFileTypeName t)
+  kind <- textParam "kind" ps
+  mixed <- boolParam "mixed-only" ps
+  codeOnly <- boolParam "code-only" ps
+  docOnly <- boolParam "doc-only" ps
+  ef <- resolveExplorerFilter emptyExplorerFilterOpts
+          { efoFiletype = ft, efoKind = kind, efoMixedOnly = mixed
+          , efoCodeOnly = codeOnly, efoDocOnly = docOnly }
+  lw <- boundedParam "label_width" 0 100000 (eoLabelWidth defaultExplorerOpts) ps
+  cap <- boundedParam "max_items" 1 maxApiItems (eoMaxItems defaultExplorerOpts) ps
+  pure defaultExplorerOpts { eoFilter = ef, eoLabelWidth = lw, eoMaxItems = cap }
+
+-- | A parameter's raw value (UTF-8 decoded leniently); absent or valueless is 'Nothing'.
+textParamRaw :: BS.ByteString -> Params -> Maybe Text
+textParamRaw key ps = case lookup key ps of
+  Just (Just v) -> Just (TE.decodeUtf8With (\_ _ -> Just '\xFFFD') v)
+  _             -> Nothing
+
+-- | A non-empty text parameter of bounded length.
+textParam :: BS.ByteString -> Params -> Either Text (Maybe Text)
+textParam key ps = case textParamRaw key ps of
+  Nothing -> Right Nothing
+  Just t
+    | T.null t -> Right Nothing
+    | T.length t > maxParamChars -> Left (T.pack (BSC.unpack key) <> " too long (max " <> T.pack (show maxParamChars) <> " characters)")
+    | otherwise -> Right (Just t)
+
+-- | An integer parameter within @[lo, hi]@, @def@ when absent.
+boundedParam :: BS.ByteString -> Int -> Int -> Int -> Params -> Either Text Int
+boundedParam key lo hi def ps = case textParamRaw key ps of
+  Nothing -> Right def
+  Just t  -> case reads (T.unpack (T.take 32 t)) of
+    [(n, "")] | n >= lo && n <= hi -> Right n
+    _ -> Left ("invalid " <> T.pack (BSC.unpack key) <> ": expected an integer in ["
+               <> T.pack (show lo) <> "," <> T.pack (show hi) <> "]")
+
+-- | A boolean flag parameter: absent = false; present without a value, @1@ or
+-- @true@ = true; @0@ or @false@ = false; anything else is an error.
+boolParam :: BS.ByteString -> Params -> Either Text Bool
+boolParam key ps = case lookup key ps of
+  Nothing        -> Right False
+  Just Nothing   -> Right True
+  Just (Just v)
+    | v `elem` ["", "1", "true"] -> Right True
+    | v `elem` ["0", "false"]    -> Right False
+    | otherwise -> Left ("invalid " <> T.pack (BSC.unpack key) <> ": expected 1, true, 0 or false")
 
 -- | POST /api/cypher/mutate — body {"query": ..., "persist": false}.
 -- Evaluates an openCypher statement against the shared in-memory graph;
