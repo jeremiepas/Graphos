@@ -50,11 +50,25 @@ and exports to `graphos-out/`.
 | `--no-command-extractors` | command extractors on | Disable external `mode: command` extractors declared in `graphos.yaml` |
 | `--verbose, -v`, `--debug` | off | DEBUG / TRACE logging |
 
-`--resolution` is used as given (no automatic tuning by graph size) and is
-logged at INFO before clustering. Lowering it makes the biggest community larger,
-not smaller; raising it can break up a loosely connected giant community, but
-no value splits a densely-connected subgraph. Use the community-size cap
-(`--max-community-fraction`) to break up an oversized community.
+Without the flags, the Leiden parameters are tuned by graph size
+(gamma / minimum community size / maximum iterations):
+
+| Nodes | gamma | min size | max iterations |
+|-------|-------|----------|----------------|
+| < 1k | 1.0 | 3 | 50 |
+| 1k–10k | 0.8 | 5 | 30 |
+| 10k–100k | 0.5 | 10 | 20 |
+| ≥ 100k | 0.4 | 15 | 12 |
+
+Each flag overrides only its own value. The effective gamma is logged at INFO
+before clustering. Higher gamma gives more, smaller communities, and lower gamma
+fewer, larger ones. Lowering gamma makes the biggest community larger, not
+smaller. The lower auto-tuned gamma on larger graphs therefore makes their
+biggest community larger, and the community-size cap splits it when it goes
+above `--max-community-fraction`. Raising gamma can break up a loosely connected
+giant community, but no value splits a densely-connected subgraph. Use the
+community-size cap (`--max-community-fraction`) to break up an oversized
+community.
 
 ## Subcommands
 

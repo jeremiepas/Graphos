@@ -135,12 +135,23 @@ entries, so changing any of them invalidates cached extractions.
 
 **Output**: `(CommunityMap, CohesionMap)`
 
-**Resolution (`--resolution`, Leiden gamma, default 1.0)**: higher gamma gives
-more, smaller communities; lower gamma gives fewer, larger ones. There is no
-automatic tuning by graph size: the value you pass (or the default) is used as
-is, and the run logs it at INFO before clustering. Lowering gamma on a large
-graph does not shrink its biggest community — it grows it. Measured with
-`--cluster-only --no-community-cap` on a 23,253-node graph:
+**Resolution (`--resolution`, Leiden gamma)**: higher gamma gives more, smaller
+communities; lower gamma gives fewer, larger ones. Without the flags, the Leiden
+parameters are tuned by graph size (community-detection, PRD §5.2):
+
+| Nodes | gamma | min size (`--min-comm-size`) | max iterations (`--max-leiden-iterations`) |
+|-------|-------|------------------------------|--------------------------------------------|
+| < 1k | 1.0 | 3 | 50 |
+| 1k–10k | 0.8 | 5 | 30 |
+| 10k–100k | 0.5 | 10 | 20 |
+| ≥ 100k | 0.4 | 15 | 12 |
+
+Each flag overrides only its own value, and the run logs the effective gamma at
+INFO before clustering. Lowering gamma on a large graph does not shrink its
+biggest community; it grows it. The lower auto-tuned gamma of the larger bands
+therefore makes the biggest community larger, and the community-size cap then
+splits it (see the caveat below). Measured with `--cluster-only
+--no-community-cap` on a 23,253-node graph:
 
 | gamma | communities | largest community |
 |-------|-------------|-------------------|
