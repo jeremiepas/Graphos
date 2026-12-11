@@ -57,9 +57,10 @@ modules — not only top-level ones:
   extractor never crashes on such a call.
 
 The extractor SHALL emit these edges only — call-denoting node types are NOT
-whitelisted definition types and SHALL never be emitted as nodes. Only the
-top-level call of an enclosing function SHALL be emitted; calls nested inside
-a call's arguments are excluded. This edge addition SHALL NOT alter the
+whitelisted definition types and SHALL never be emitted as nodes. A call nested inside another call's arguments or receiver SHALL emit its own
+edge. A call node whose direct parent is itself a call node SHALL NOT emit an
+edge: that shape is one call wrapped by the grammar (a Ruby `method_call` whose
+`method` field is a `call`). This edge addition SHALL NOT alter the
 behavior of `contains`, `imports`, or `depends_on` edges. Haskell function
 application emits no `calls` edges (no call node in the grammar).
 
@@ -76,10 +77,21 @@ application emits no `calls` edges (no call node in the grammar).
 - **THEN** the extractor emits a `calls` edge targeting the `External` node for
   `Foo`.
 
-#### Scenario: Nested calls are excluded
+#### Scenario: A call nested in another call's arguments emits its own edge
 
-- **WHEN** a call expression contains a nested call in its arguments
-- **THEN** only the top-level call emits a `calls` edge; the nested call does not.
+- **WHEN** the body of `b` contains `c(a())` and the module defines `a` and `c`
+- **THEN** the extractor emits two `calls` edges from `b`: one to `c` and one to `a`.
+
+#### Scenario: A call in the receiver of a chained call emits its own edge
+
+- **WHEN** the body of `b` contains `a(x).map(f)` and the module defines `a`
+- **THEN** the extractor emits a `calls` edge from `b` to `a`.
+
+#### Scenario: A call wrapped by a call node is counted once
+
+- **WHEN** a call node is the direct child of another call node for the same call
+  (a Ruby `method_call` over `call`)
+- **THEN** the extractor emits one `calls` edge for that call, not two.
 
 #### Scenario: Calls addition does not regress other edges
 

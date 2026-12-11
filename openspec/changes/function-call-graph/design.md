@@ -132,6 +132,11 @@ node stays one edge.
 
 `callEdgesVersion` becomes `2` so extractions cached under the old rule are not reused.
 
+The unarchived change `extraction-semantic-enrichment` modifies the same `extraction`
+requirement (per-language call node types). This change's delta is that change's text
+with the D5 rule, and that change's delta carries the same D5 rule, so the main spec
+ends with both whichever change archives first.
+
 ### Verification strategy
 
 - `cabal build --flag dev` after each task group.
