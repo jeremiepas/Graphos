@@ -1,4 +1,4 @@
-## ADDED Requirements
+## MODIFIED Requirements
 
 ### Requirement: Product Owner gates task status on dependency resolution
 
@@ -15,7 +15,7 @@ dependencies have resolved. Blockers SHALL be expressed with `blockedByIssueIds`
 as prose, and a comment on the issue SHALL NOT by itself be treated as evidence that a
 blocker is resolved.
 
-#### Scenario: fully-resolved dependencies return the task to backlog
+#### Scenario: fully-resolved blockers return the task to backlog
 
 - **WHEN** a blocked task has all of its child tasks and all of its
   `blockedByIssueIds` in a terminal state (`done` or `cancelled`)
@@ -28,7 +28,7 @@ blocker is resolved.
 - **THEN** the Product Owner treats those blockers as resolved and moves the task out of
   `blocked` into `backlog` instead of leaving it blocked
 
-#### Scenario: any pending dependency keeps the task blocked
+#### Scenario: any pending blocker keeps the task blocked
 
 - **WHEN** at least one child task or at least one `blockedByIssueIds` of a blocked
   task is in `todo`, `in_progress`, `in_review`, `backlog`, or `blocked`

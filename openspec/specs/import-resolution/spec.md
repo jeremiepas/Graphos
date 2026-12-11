@@ -1,7 +1,7 @@
 # import-resolution Specification
 
 ## Purpose
-TBD - created by archiving change fix-graph-quality-and-tracing. Update Purpose after archive.
+Give every source module one canonical node and resolve import targets to it, so files are connected across the corpus and stub edges carry the right relation.
 
 ## Requirements
 
@@ -246,3 +246,34 @@ imports stays a path of `imports` hops (`lean/ReviewGraph.lean`, `chain_lifts`).
 #### Scenario: top-level call through an import
 - **WHEN** `index.ts` imports `dbGetById` from `./db` and calls it at top level, so the module node of `index.ts` has both an `imports` and a `calls` edge to the module node of `db.ts`
 - **THEN** the graph keeps the `imports` edge, and `graphos path index.ts db.ts` returns a path of `imports` hops
+
+### Requirement: Declarative resolve configuration
+
+Graphos SHALL support top-level resolve: mapping extensions to built-in resolver
+kinds (package, psr4, module-path, path-prefix) with roots or source-of-truth
+file, replacing hardcoded per-language handling.
+
+#### Scenario: Java package resolution from config
+
+- **WHEN** build uses resolve: { ".java": { kind: package, roots: ["src/main/java"] } }
+  and imports com.example.Foo
+- **THEN** imports edge targets src/main/java/com/example/Foo.java when present
+
+### Requirement: Unknown resolver kind fails fast
+
+Graphos SHALL fail config loading on unknown kind, naming extension and kind.
+
+#### Scenario: Unknown kind rejected
+
+- **WHEN** config contains resolve: { ".x": { kind: frobnicate } }
+- **THEN** config loading fails naming .x and frobnicate
+
+### Requirement: Resolution precedence
+
+A config resolve: entry SHALL override a built-in resolver for the same extension with a warning
+naming the extension and the overridden resolver.
+
+#### Scenario: Config overrides built-in resolver
+
+- **WHEN** user provides resolve entry for extension with built-in resolution
+- **THEN** config resolver used and warning logged
