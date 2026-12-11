@@ -90,6 +90,7 @@ library
                     Graphos.Infrastructure.Http
                     Graphos.Domain.Graph.FGL
                     Graphos.Domain.Graph.Index
+                    Graphos.Domain.HtmlMode
                      Graphos.Domain.Graph.Mutation
                      Graphos.Domain.Graph.Conflict
                       Graphos.Domain.Graph.Score

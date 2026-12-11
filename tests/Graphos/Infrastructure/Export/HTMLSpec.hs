@@ -21,11 +21,14 @@ import Graphos.Domain.Types
 import Graphos.Domain.Graph (Graph, buildGraph, gNodes, gEdges, gCompositions)
 import Graphos.Domain.Community.Composition (CommunityComposition(..))
 import Graphos.Domain.Analysis (analyze)
+import Graphos.Domain.HtmlMode
+import System.IO.Temp (withSystemTempDirectory)
 import Graphos.Domain.Community (detectCommunities, scoreAllCohesion)
 import Graphos.Infrastructure.Export.HTML
   ( communityAggregatesToJSON
   , computePayload
   , exportHTML
+  , exportHTMLWith
   , VisCommunityAggregate(..)
   , VisPayload(..)
   )
@@ -322,6 +325,77 @@ spec = do
           length (fromMaybe [] nodes) `shouldSatisfy` (> 0)
           length (fromMaybe [] edges) `shouldSatisfy` (> 0)
           length (fromMaybe [] aggs) `shouldSatisfy` (> 0)
+
+  describe "export mode selection (progressive-graph-interface §3)" $ do
+    let g = buildGraph False (extractionFromLists
+            [ mkNode "a" "label-a" "src/A.hs" (Just "Function")
+            , mkNode "b" "label-b" "src/A.hs" (Just "Function")
+            , mkNode "c" "label-c" "src/B.hs" Nothing
+            ]
+            [ mkEdge "a" "b" Calls, mkEdge "b" "c" Imports ])
+        commMap = detectCommunities g
+        analysis = analyze g commMap (scoreAllCohesion g commMap)
+        exportWith mode threshold = withSystemTempDirectory "graphos-html-mode" $ \dir -> do
+          let path = dir ++ "/graph.html"
+          docMode <- exportHTMLWith mode threshold g analysis Nothing [] path
+          raw <- TIO.readFile path
+          pure (docMode, raw)
+        isExternal t = "http://" `T.isInfixOf` t || "https://" `T.isInfixOf` t
+        externalRefs raw =
+          [ t | t <- T.lines raw
+              , let tl = T.toLower t
+              , "src=" `T.isInfixOf` tl || "href=" `T.isInfixOf` tl
+              , isExternal t ]
+
+    it "estimates the payload from the budgeted per-node and per-edge bytes" $ do
+      estimatePayloadBytes 104101 122347 `shouldBe` (104101 * 200 + 122347 * 24)
+      -- the html-lod-viewer reference corpus stays embedded under the default
+      selectHtmlDocMode HtmlModeAuto defaultHtmlEmbedThreshold 104101 122347 `shouldBe` HtmlEmbedded
+      -- a 500k-node graph does not
+      selectHtmlDocMode HtmlModeAuto defaultHtmlEmbedThreshold 500000 1500000 `shouldBe` HtmlRemote
+
+    it "embeds at the threshold and switches to remote one byte above it" $ do
+      let est = estimatePayloadBytes 3 2
+      selectHtmlDocMode HtmlModeAuto est 3 2 `shouldBe` HtmlEmbedded
+      selectHtmlDocMode HtmlModeAuto (est - 1) 3 2 `shouldBe` HtmlRemote
+
+    it "lets the CLI force either mode regardless of size" $ do
+      selectHtmlDocMode HtmlModeEmbedded 0 10000000 10000000 `shouldBe` HtmlEmbedded
+      selectHtmlDocMode HtmlModeRemote maxBound 1 0 `shouldBe` HtmlRemote
+
+    it "parses the --html-mode values" $ do
+      map parseHtmlExportMode ["auto", "embedded", "remote"]
+        `shouldBe` [Right HtmlModeAuto, Right HtmlModeEmbedded, Right HtmlModeRemote]
+      parseHtmlExportMode "inline" `shouldSatisfy` either (const True) (const False)
+
+    it "below the threshold embeds the payload exactly as exportHTML does" $ do
+      (docMode, raw) <- exportWith HtmlModeAuto defaultHtmlEmbedThreshold
+      docMode `shouldBe` HtmlEmbedded
+      legacy <- withSystemTempDirectory "graphos-html-legacy" $ \dir -> do
+        exportHTML g analysis Nothing [] (dir ++ "/graph.html")
+        TIO.readFile (dir ++ "/graph.html")
+      raw `shouldBe` legacy
+      fmap (T.isPrefixOf "{" . T.strip) (extractPayload raw) `shouldBe` Just True
+      T.isInfixOf "graphos-data-mode" raw `shouldBe` False
+
+    it "above the threshold emits no payload, keeps the asset references, and names graphos serve" $ do
+      (docMode, raw) <- exportWith HtmlModeAuto 1
+      docMode `shouldBe` HtmlRemote
+      fmap T.strip (extractPayload raw) `shouldBe` Just "null"
+      T.isInfixOf "\"nodes\"" raw `shouldBe` False
+      T.isInfixOf "label-a" raw `shouldBe` False
+      T.isInfixOf "<meta name='graphos-data-mode' content='remote'>" raw `shouldBe` True
+      T.isInfixOf "<meta name='graphos-slice-api' content='api/slice/overview'>" raw `shouldBe` True
+      T.isInfixOf "requires graphos serve" raw `shouldBe` True
+      T.isInfixOf "<script src='viewer.js'></script>" raw `shouldBe` True
+      T.isInfixOf "<link rel='stylesheet' href='viewer.css'>" raw `shouldBe` True
+      T.isInfixOf "</html>" raw `shouldBe` True
+
+    it "references no external origin in either mode" $ do
+      (_, embedded) <- exportWith HtmlModeEmbedded 0
+      (_, remote) <- exportWith HtmlModeRemote maxBound
+      externalRefs embedded `shouldBe` []
+      externalRefs remote `shouldBe` []
 
   -- The viewer's own source (viewer.js/viewer.css) lives in graphos-studio and
   -- its internal conformance checks (renderer options, sessionStorage, BFS,
