@@ -11,6 +11,8 @@ module Graphos.UseCase.Query
   , queryGraphWithIndexScored
    , queryGraphWithIndexScoredCached
    , queryGraphWithIndexScoredScoped
+   , queryTerms
+   , scopedMatches
    , pathQuery
   , pathQueryWithIndex
   , pathQueryWithIndexCached
@@ -148,22 +150,34 @@ queryGraphWithIndexScoredScoped :: Graph -> GraphIndex -> CachedFGL -> Text -> T
 queryGraphWithIndexScoredScoped g idx cfg query mode budget mScope =
   queryGraphWithIndexScoredCached g idx cfg query mode budget mScope
 
+-- | The query language's terms: lowercased words longer than two characters.
+queryTerms :: Text -> [Text]
+queryTerms query = filter ((> 2) . T.length) (T.words (T.toLower query))
+
+-- | Every node matching at least one query term (raw match count, sorted
+-- descending), restricted to a source-path glob when given. This is the
+-- candidate set of the scored query before traversal; query groups
+-- (progressive-graph-interface §4) use it as their membership so a group
+-- covers the whole graph, not a traversal neighbourhood.
+scopedMatches :: Graph -> GraphIndex -> [Text] -> Maybe Text -> [(NodeId, Int)]
+scopedMatches g idx terms mScope =
+  let matched = findMatchingNodes terms idx
+  in case mScope of
+       Just glob ->
+         let candidates = Set.fromList [nid | (nid, _) <- matched]
+             inScope = pathGlobFilter (gNodes g) glob candidates
+         in filter (\(nid, _) -> nid `Set.member` inScope) matched
+       Nothing -> matched
+
 -- | Scored query path using a prebuilt CachedFGL — no per-call FGL rebuild.
 -- The dfs-mode expansion reads from the cached FGL instead of rebuilding it.
 queryGraphWithIndexScoredCached :: Graph -> GraphIndex -> CachedFGL -> Text -> Text -> Int -> Maybe Text -> QueryResponse
 queryGraphWithIndexScoredCached g idx cfg query mode budget mScope =
-  let terms = filter ((> 2) . T.length) (T.words (T.toLower query))
-      -- Scored term matching via inverted index
-      matched :: [(NodeId, Int)]
-      matched = findMatchingNodes terms idx
-      -- REQ-S2 path scope: restrict candidate matches to C_g before scoring.
+  let terms = queryTerms query
+      -- Scored term matching via inverted index, restricted to the path
+      -- scope (REQ-S2) before scoring.
       scopedMatched :: [(NodeId, Int)]
-      scopedMatched = case mScope of
-        Just glob ->
-          let candidates = Set.fromList [nid | (nid, _) <- matched]
-              inScope = pathGlobFilter (gNodes g) glob candidates
-          in filter (\(nid, _) -> nid `Set.member` inScope) matched
-        Nothing -> matched
+      scopedMatched = scopedMatches g idx terms mScope
       -- Build score map: NodeId -> raw score
       scoreMap :: Map NodeId Int
       scoreMap = Map.fromList scopedMatched

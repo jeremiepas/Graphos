@@ -6,6 +6,13 @@ per-community drill-down) is unchanged — only where the data comes from change
 with `viewer-navigation` (deep links address slices) and `html-viewer-interaction` (facets
 apply to loaded slices).
 
+Ownership: since `split-graphos-studio` (#282) the viewer is the `graphos-studio` bundle
+served by `graphos serve --frontend-dir`; the client-side requirements below (boot, drill-down,
+eviction, load state) are implemented and verified in that repository. This repository
+supplies what they consume: the bounded endpoints of `graph-slice-api` (graph hash, totals,
+cursors and truncation flags on every response) and the export mode selection of the
+"Mode selection and export threshold" requirement.
+
 ## ADDED Requirements
 
 ### Requirement: Aggregates-first load
@@ -80,30 +87,36 @@ be a live-tunable parameter (see `live-render-tuning`).
 
 ### Requirement: Mode selection and export threshold
 
-The HTML export SHALL choose the viewer mode by payload size: below a configurable threshold
-it SHALL emit today's self-contained document (embedded payload, works on `file://`); above
-it, it SHALL emit a remote-mode document — assets still inline, no embedded payload — plus a
-clear in-page message when a remote-mode document is opened without a reachable server. A
-CLI flag SHALL force either mode. Embedded-mode behavior remains exactly as specified by
-`html-lod-viewer`.
+The HTML export SHALL be able to choose the viewer mode by payload size (`--html-mode auto`):
+below a configurable threshold it SHALL emit today's embedded document; above it, a
+remote-mode document — relative asset references, no embedded payload — plus a clear in-page
+message when a remote-mode document is opened without a reachable server. A CLI flag SHALL
+force either mode. Until the remote-mode viewer ships in `graphos-studio`, the default SHALL
+remain the embedded document, so no existing export loses its working viewer.
+Embedded-mode behavior remains exactly as specified by `html-lod-viewer`.
 
 - **Plan**: Keeps the small-graph/file:// experience byte-compatible while making large
   graphs possible at all.
-- **Do**: Threshold check in the HTML export; remote documents carry the serve origin
-  relative-path convention already used by the query navigator.
+- **Do**: Threshold check in the HTML export (`--html-mode embedded|auto|remote`, default
+  `embedded`; `--html-embed-threshold`, default 32 MiB of estimated payload at 200 B/node +
+  24 B/edge, used by `auto`);
+  remote documents carry the serve origin relative-path convention already used by the query
+  navigator (`graphos-slice-api` = `api/slice/overview`).
 - **Check**: Scenarios below.
 - **Act**: Record the chosen default threshold in the design doc after measuring parse-time
   on reference hardware; revisit if browsers move.
 
 #### Scenario: Small graph stays self-contained
 
-- **WHEN** the pipeline exports a graph whose payload is below the threshold
+- **WHEN** the pipeline exports a graph with the default mode, or with `--html-mode auto` and a
+  payload below the threshold
 - **THEN** the emitted `graph.html` embeds the payload and works opened from `file://` with
   no server, unchanged from today
 
 #### Scenario: Large graph exports remote-mode
 
-- **WHEN** the pipeline exports a graph whose payload exceeds the threshold
+- **WHEN** the pipeline exports with `--html-mode auto` a graph whose payload exceeds the
+  threshold
 - **THEN** the emitted document contains no embedded payload, boots from the aggregates
   endpoint under `graphos serve`, and shows an explicit "needs graphos serve" message when
   opened from `file://`

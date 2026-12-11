@@ -4,6 +4,11 @@ Obsidian-style live parameters: a tuning panel whose changes apply to the runnin
 immediately — no reload, no re-mount, no rebuild. Today these values are compile-time
 constants in the viewer assets.
 
+Ownership: this capability is entirely client-side. Since `split-graphos-studio` (#282) the
+viewer and its assets live in `graphos-studio`, where the panel is implemented and verified;
+the one server value it depends on — the slice page-size hard cap — is stated in every
+`graph-slice-api` response (`page.size.effective`, `truncated.page_size`).
+
 ## ADDED Requirements
 
 ### Requirement: Live physics parameters
