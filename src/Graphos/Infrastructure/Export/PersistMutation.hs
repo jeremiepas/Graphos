@@ -35,6 +35,7 @@ import Graphos.Infrastructure.Export.IncrementalJSON
   , writeAnalysisTail
   , writeCommunityAggregates
   , writeCompositions
+  , writeCommunityHierarchy
   )
 
 -- | Persist the mutated graph to the original graph.json path. Returns
@@ -72,6 +73,7 @@ persistMutatedGraph path lr mutated = do
       writeAnalysisTail iw (Just (lrCommunityLabels lr))
       writeCommunityAggregates iw (lrCommunityAggregates lr)
       writeCompositions iw (lrCompositions lr)
+      writeCommunityHierarchy iw (lrCommunityHierarchy lr)
       pure (Right ())
 
 -- | A backup path like @graph.json.bak-20260904T120000Z@.

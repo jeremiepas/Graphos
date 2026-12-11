@@ -11,7 +11,7 @@ import Graphos.CLI.Parser
 import Graphos.Domain.Types (PipelineConfig(..))
 import Graphos.Domain.Config.Clustering
   ( ClusteringOverrides(..), ClusteringAlgorithmName(..), LinkageName(..), DistanceName(..)
-  , noClusteringOverrides )
+  , noClusteringOverrides, BunchLevels(..) )
 import Graphos.Domain.Community.Landscape (RandomGraphSpec(..))
 
 parseServe :: [String] -> Either String Command
@@ -259,7 +259,8 @@ spec = do
           , covThreshold = Just 50, covAnnealing = Just (100, 0.99)
           , covMaxIterations = Just 200, covMaxFiles = Just 3000, covMaxFilesPerRun = Just 250, covWeighted = True
           , covLinkage = Nothing, covDistance = Nothing, covDivisor = Nothing
-          , covAgglomerativeMaxFiles = Nothing }
+          , covAgglomerativeMaxFiles = Nothing
+          , covLevels = Nothing, covTargetClusters = Nothing, covClusterLevel = Nothing }
 
     it "rejects --bunch-max-files-per-run below 2 (bunch-real-projects D3)" $
       fmap cfgClusteringOverrides (parsePipeline ["--bunch-max-files-per-run", "1"])
@@ -280,6 +281,19 @@ spec = do
       parsePipeline ["--bunch-sa", "100"] `shouldSatisfy` isLeft
       parsePipeline ["--bunch-sa", "100,1.5"] `shouldSatisfy` isLeft
       parsePipeline ["--bunch-sa", "0,0.9"] `shouldSatisfy` isLeft
+
+    it "parses --bunch-levels, --bunch-target-clusters and --cluster-level (bunch-hierarchy 3.2)" $ do
+      let o = fmap cfgClusteringOverrides (parsePipeline
+                [ "--bunch-levels", "3", "--bunch-target-clusters", "5", "--cluster-level", "2" ])
+      fmap covLevels o `shouldBe` Right (Just (BunchLevelsN 3))
+      fmap covTargetClusters o `shouldBe` Right (Just 5)
+      fmap covClusterLevel o `shouldBe` Right (Just 2)
+      fmap (covLevels . cfgClusteringOverrides) (parsePipeline ["--bunch-levels", "auto"])
+        `shouldBe` Right (Just BunchLevelsAuto)
+      parsePipeline ["--bunch-levels", "0"] `shouldSatisfy` isLeft
+      parsePipeline ["--bunch-levels", "some"] `shouldSatisfy` isLeft
+      parsePipeline ["--bunch-target-clusters", "0"] `shouldSatisfy` isLeft
+      parsePipeline ["--cluster-level", "0"] `shouldSatisfy` isLeft
 
     it "accepts agglomerative and auto, and parses the agglomerative flags" $ do
       fmap (covAlgorithm . cfgClusteringOverrides) (parsePipeline ["--cluster-algorithm", "agglomerative"])

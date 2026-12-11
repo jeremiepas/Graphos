@@ -108,6 +108,7 @@ fixtureLoadResult =
         , lrDegradedFileTypes   = 0
         , lrSkippedNodes        = 0
         , lrSkippedEdges        = 0
+        , lrCommunityHierarchy  = Nothing
         }
 
 -- | Helper to run a request against apiApp and return status, headers, and body.

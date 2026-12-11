@@ -120,7 +120,7 @@ startMCPServer g idx cfg commMap analysis = do
 -- that did not load from a file (persistence unavailable).
 emptyLoadResult :: Graph -> GraphIndex -> CachedFGL -> LoadResult
 emptyLoadResult g idx cfg = LoadResult
-  g idx cfg Map.empty Map.empty [] Map.empty Nothing [] 0 0 0 0
+  g idx cfg Map.empty Map.empty [] Map.empty Nothing [] 0 0 0 0 Nothing
 
 -- | Like 'startMCPServer', with the source LoadResult + graph.json path
 -- threaded so @cypher_mutate persist@ can write the mutated graph back.

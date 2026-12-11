@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Added
+- **Bunch hierarchy: clusters of clusters (`--bunch-levels N|auto`).** With
+  `--cluster-algorithm bunch`, level `k+1` is a Bunch search on the graph
+  whose nodes are the clusters of level `k`, weighted by the number of file
+  pairs that cross two clusters; a cluster with no crossing edge stays alone,
+  and a level is kept only when it has fewer clusters than the one below.
+  `auto` stops once a level has at most `--bunch-target-clusters` clusters
+  (default 8). `--cluster-level L` chooses the level the symbols receive as
+  their community (default 1). `graph.json` gains an optional
+  `community_hierarchy` section (per level: cluster count, MQ, parent of every
+  cluster) and `GRAPH_REPORT.md` one line per level. With the default options
+  nothing changes (openspec change `bunch-hierarchy`).
 - **`graphos callers <node>` and `graphos callees <node>`.** Both resolve the
   node like `neighbors` and follow `calls` edges in one direction, up to
   `--depth` hops (default 1); each row carries the distance, the node's kind,

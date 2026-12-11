@@ -26,6 +26,7 @@ import System.Directory (doesFileExist)
 import Graphos.Domain.Types
   ( Analysis(..)
   , CommunityMap, CohesionMap
+  , ClusterQuality(..), HierarchyRun(..)
   , GodNode(..)
   , Node, Edge
   , NullModel(..)
@@ -60,6 +61,8 @@ exportGraphWithLabels g analysis mLabels path =
       , ("graph_hash",       toJSON (gHash g))
       ]
       ++ [ ("compositions", toJSON cs) | Just cs <- [gCompositions g] ]
+      ++ [ ("community_hierarchy", toJSON h)
+         | Just h <- [analysisPartitionQuality analysis >>= cqHierarchy >>= hrSection] ]
 
 -- | Assemble the @graph@ object: JGF directives + node/edge payload +
 -- @metadata.graphos@.

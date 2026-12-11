@@ -34,6 +34,7 @@ import qualified Graphos.Domain.Community.PartitionSpec
 import qualified Graphos.Domain.Community.AgglomerativeSpec
 import qualified Graphos.Domain.Community.MQSpec
 import qualified Graphos.Domain.Community.BunchSpec
+import qualified Graphos.Domain.Community.BunchHierarchySpec
 import qualified Graphos.Domain.Community.LandscapeSpec
 import qualified Graphos.Domain.RandomSpec
 import qualified Graphos.Domain.LabelingSpec
@@ -165,6 +166,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.Community.AgglomerativeSpec.spec
   Graphos.Domain.Community.MQSpec.spec
   Graphos.Domain.Community.BunchSpec.spec
+  Graphos.Domain.Community.BunchHierarchySpec.spec
   Graphos.Domain.Community.LandscapeSpec.spec
   Graphos.Domain.RandomSpec.spec
   Graphos.Domain.LabelingSpec.spec

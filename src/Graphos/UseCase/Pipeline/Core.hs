@@ -881,7 +881,8 @@ clusterGraph appEnv graph config _embeddingsPath = do
           -- MDG relations by 'stepFiveClustering'.
           quality
             | isBunchPartition rawQuality = rawQuality
-            | otherwise = partitionQuality (cqAlgorithm rawQuality) enrichedGraph' finalComm (cqSkip rawQuality)
+            | otherwise = (partitionQuality (cqAlgorithm rawQuality) enrichedGraph' finalComm (cqSkip rawQuality))
+                            { cqHierarchy = cqHierarchy rawQuality }
           anal = (analyzeGraph enrichedGraph' finalComm finalCohes)
                    { analysisPartitionQuality = Just quality
                    , analysisClusterEval = fmap sweepReport sweepResult }
@@ -892,6 +893,8 @@ clusterGraph appEnv graph config _embeddingsPath = do
         lpLogInfo lp $ T.pack $ "  Bunch: " ++ show (length (briRuns r)) ++ " search run(s) over "
                              ++ show (sum (briRuns r)) ++ " files, refinement " ++ show (briMoves r)
                              ++ " moves in " ++ show (briPasses r) ++ " passes"
+      forM_ (cqHierarchy quality) $ \h ->
+        mapM_ (lpLogInfo lp . ("  " <>)) (hrLog h)
       when capActive $
         forM_ (oversizedCommunities enrichedGraph' rawComm frac) $ \(cid, cnt) ->
           lpLogWarn lp $ T.pack $ "Oversized community " ++ show cid ++ " (" ++ show cnt ++ " nodes) exceeds cap " ++ show frac ++ " of graph; splitting into sub-communities"
@@ -960,6 +963,7 @@ writeClusterOutput ep iw clusterOut embeddingsPath = do
   epWriteGodNodes ep iw (analysisGodNodes (coAnalysis clusterOut))
   epWriteCommunityAggregates ep iw (coAggregates clusterOut)
   epWriteCompositions ep iw (gCompositions (coEnrichedGraph clusterOut))
+  epWriteCommunityHierarchy ep iw (analysisPartitionQuality (coAnalysis clusterOut) >>= cqHierarchy >>= hrSection)
   epWriteEmbeddingsPath ep iw (fmap T.pack embeddingsPath)
   epWriteAnalysisTail ep iw (coLabels clusterOut)
   epFlushWriter ep iw

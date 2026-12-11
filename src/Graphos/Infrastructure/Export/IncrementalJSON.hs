@@ -37,6 +37,7 @@ module Graphos.Infrastructure.Export.IncrementalJSON
   , writeAnalysisTail
   , writeCommunityAggregates
   , writeCompositions
+  , writeCommunityHierarchy
   , writeEmbeddingsPath
   ) where
 
@@ -207,6 +208,16 @@ writeCompositions :: W.IncrementalWriter -> Maybe CompositionMap -> IO ()
 writeCompositions iw mCompositions = do
   writeGraphosKey iw "\"compositions\""
   safePut iw (encode (maybe (Map.empty :: CompositionMap) id mCompositions))
+
+-- | Write the @community_hierarchy@ section (bunch-hierarchy). Unlike
+-- @compositions@ it is written only when a hierarchy of more than one level
+-- was built, so a default build's @graph.json@ is unchanged.
+writeCommunityHierarchy :: W.IncrementalWriter -> Maybe CommunityHierarchy -> IO ()
+writeCommunityHierarchy iw mh = case mh of
+  Nothing -> pure ()
+  Just h  -> do
+    writeGraphosKey iw "\"community_hierarchy\""
+    safePut iw (encode h)
 
 writeEmbeddingsPath :: W.IncrementalWriter -> Maybe Text -> IO ()
 writeEmbeddingsPath iw mp = case mp of

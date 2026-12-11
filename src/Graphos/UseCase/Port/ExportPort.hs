@@ -13,7 +13,7 @@ module Graphos.UseCase.Port.ExportPort
 import Data.Aeson (Value)
 import Data.Map.Strict (Map)
 import Data.Text (Text)
-import Graphos.Domain.Types (Analysis, CommunityAggregate, CommunityId, PipelineConfig, Detection, ExtractionError, NodeId, CommunityMap, CohesionMap, Node, Edge, GodNode, IncrementalWriter)
+import Graphos.Domain.Types (Analysis, CommunityAggregate, CommunityId, PipelineConfig, Detection, ExtractionError, NodeId, CommunityMap, CohesionMap, Node, Edge, GodNode, IncrementalWriter, CommunityHierarchy)
 import Graphos.Domain.Graph (Graph)
 import Graphos.Domain.Community.Composition (CompositionMap)
 
@@ -65,6 +65,7 @@ data ExportPort = ExportPort
   , epWriteAnalysisTail       :: IncrementalWriter -> Maybe (Map CommunityId Text) -> IO ()
   , epWriteCommunityAggregates :: IncrementalWriter -> [CommunityAggregate] -> IO ()
   , epWriteCompositions       :: IncrementalWriter -> Maybe CompositionMap -> IO ()
+  , epWriteCommunityHierarchy :: IncrementalWriter -> Maybe CommunityHierarchy -> IO ()
   , epWriteEmbeddingsPath     :: IncrementalWriter -> Maybe Text -> IO ()
   , epFlushWriter             :: IncrementalWriter -> IO ()
   , epCloseWriter             :: IncrementalWriter -> IO ()

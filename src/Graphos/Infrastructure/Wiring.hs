@@ -277,6 +277,7 @@ productionExportPort _logEnv _obsEnv =
         , UEP.epWriteAnalysisTail = Inc.writeAnalysisTail
         , UEP.epWriteCommunityAggregates = Inc.writeCommunityAggregates
         , UEP.epWriteCompositions = Inc.writeCompositions
+        , UEP.epWriteCommunityHierarchy = Inc.writeCommunityHierarchy
         , UEP.epWriteEmbeddingsPath = Inc.writeEmbeddingsPath
         , UEP.epFlushWriter = Inc.flushWriter
         , UEP.epCloseWriter = Inc.closeWriter

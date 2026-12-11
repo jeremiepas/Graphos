@@ -39,6 +39,9 @@ and exports to `graphos-out/`.
 | `--min-comm-size N` | `3` | Merge communities smaller than this |
 | `--max-leiden-iterations N` | `50` | Leiden iteration cap |
 | `--cluster-algorithm NAME` | `leiden` | `leiden` or `bunch` |
+| `--bunch-levels N\|auto` | `1` | Bunch: build up to `N` levels of clusters of clusters (level `k+1` is a Bunch search on the graph of the clusters of level `k`); `auto` goes on until a level has at most `--bunch-target-clusters` clusters or no longer coarsens. Config key `clustering.bunch.levels` |
+| `--bunch-target-clusters K` | `8` | Bunch: the stop rule of `--bunch-levels auto`. Config key `clustering.bunch.target_clusters` |
+| `--cluster-level L` | `1` | Bunch: the level whose clusters become the communities; beyond the last kept level, the last one is used and the log says so. Config key `clustering.bunch.level` |
 | `--ignore GLOB` | — | Extra ignore pattern (repeatable) |
 | `--no-command-extractors` | command extractors on | Disable external `mode: command` extractors declared in `graphos.yaml` |
 | `--verbose, -v`, `--debug` | off | DEBUG / TRACE logging |
