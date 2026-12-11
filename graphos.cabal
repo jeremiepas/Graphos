@@ -272,6 +272,7 @@ library
                      Graphos.Domain.Scaffold
                      -- CLI
                      Graphos.CLI.Parser
+                     Graphos.CLI.Readers
 
   if flag(lean-critique)
     exposed-modules: Graphos.Infrastructure.Critique.Lean

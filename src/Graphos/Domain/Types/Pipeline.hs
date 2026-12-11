@@ -9,6 +9,14 @@ module Graphos.Domain.Types.Pipeline
   , MemgraphPushMode(..)
   , defaultConfig
 
+    -- * CLI token vocabularies (cli-enum-flag-vocabulary D2)
+  , edgeDensityTokens
+  , edgeDensityAliases
+  , neo4jPushModeTokens
+  , neo4jPushModeAliases
+  , memgraphPushModeTokens
+  , memgraphPushModeAliases
+
     -- * Checkpoint & resume
   , PipelineStep(..)
   , PipelineCheckpoint(..)
@@ -143,6 +151,41 @@ data MemgraphPushMode
   | MemgraphSubgraph
   | MemgraphCommunity
   deriving (Eq, Show, Read)
+
+-- | Documented token vocabulary of 'EdgeDensity', in help order
+-- (cli-enum-flag-vocabulary D2). The CLI reader, its metavar and its help
+-- text are all derived from this table.
+edgeDensityTokens :: [(String, EdgeDensity)]
+edgeDensityTokens =
+  [("sparse", Sparse), ("normal", Normal), ("dense", Dense), ("maximum", Maximum)]
+
+-- | Constructor spellings once required by @option auto@: still accepted,
+-- never printed.
+edgeDensityAliases :: [(String, EdgeDensity)]
+edgeDensityAliases =
+  [("Sparse", Sparse), ("Normal", Normal), ("Dense", Dense), ("Maximum", Maximum)]
+
+-- | Documented token vocabulary of 'Neo4jPushMode', matching its JSON
+-- instances and spec @12-neo4j-push@.
+neo4jPushModeTokens :: [(String, Neo4jPushMode)]
+neo4jPushModeTokens =
+  [("full", FullPush), ("subgraph", SubgraphPush), ("community", CommunityPush)]
+
+-- | Constructor spellings of 'Neo4jPushMode', accepted as silent aliases.
+neo4jPushModeAliases :: [(String, Neo4jPushMode)]
+neo4jPushModeAliases =
+  [("FullPush", FullPush), ("SubgraphPush", SubgraphPush), ("CommunityPush", CommunityPush)]
+
+-- | Documented token vocabulary of 'MemgraphPushMode' — the same tokens as
+-- Neo4j's.
+memgraphPushModeTokens :: [(String, MemgraphPushMode)]
+memgraphPushModeTokens =
+  [("full", MemgraphFull), ("subgraph", MemgraphSubgraph), ("community", MemgraphCommunity)]
+
+-- | Constructor spellings of 'MemgraphPushMode', accepted as silent aliases.
+memgraphPushModeAliases :: [(String, MemgraphPushMode)]
+memgraphPushModeAliases =
+  [("MemgraphFull", MemgraphFull), ("MemgraphSubgraph", MemgraphSubgraph), ("MemgraphCommunity", MemgraphCommunity)]
 
 -- | Default pipeline configuration
 defaultConfig :: PipelineConfig

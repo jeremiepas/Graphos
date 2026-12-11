@@ -238,7 +238,7 @@ With `--no-cluster`, the pipeline runs stages 1–3, skips 4–5, and goes direc
 | `--min-comm-size N` | 3 | Cluster stage: minimum community size |
 | `--max-leiden-iterations N` | 50 | Cluster stage: max iterations |
 | `--community-graph` | off | Export stage: community-level graph |
-| `--edge-density N` | 0.0 | Infer stage: edge inference density |
+| `--edge-density DENSITY` | normal | Infer stage: edge inference density, one of `sparse`, `normal`, `dense`, `maximum` |
 | `--obsidian` | off | Export stage: Obsidian vault |
 | `--neo4j` | off | Export stage: Neo4j push |
 | `--svg` | off | Export stage: SVG export |

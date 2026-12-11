@@ -31,7 +31,8 @@ import System.FilePath
   )
 import Test.Hspec
 
-import Graphos.CLI.Parser (subcommandNames)
+import Graphos.CLI.Parser (subcommandNames, enumFlagRegistry)
+import Graphos.CLI.Readers (EnumFlagEntry(..))
 import Graphos.Infrastructure.Server.MCP (allTools)
 
 -- ── Markdown helpers ─────────────────────────────────────────────────────────
@@ -270,6 +271,16 @@ spec = describe "documentation drift guard" $ do
         expectationFailure ("docs/reference/cli.md does not document `" ++ T.unpack name ++ "`")
       when (not (mentioned name cli || T.isInfixOf name readme)) $
         expectationFailure ("README plus CLI reference omit `" ++ T.unpack name ++ "`")
+    -- cli-enum-flag-vocabulary: the reference documents each enum option's
+    -- primary tokens and none of its constructor-spelling aliases.
+    forM_ enumFlagRegistry $ \e ->
+      it ("documents the vocabulary of " ++ unwords (efeCommand e ++ [efeFlag e])) $ do
+        forM_ (efeTokens e) $ \tok ->
+          unless (T.isInfixOf ("`" <> T.pack tok <> "`") cli) $
+            expectationFailure ("docs/reference/cli.md omits token `" ++ tok ++ "` of " ++ efeFlag e)
+        forM_ (efeAliases e) $ \al ->
+          when (T.isInfixOf (T.pack al) cli) $
+            expectationFailure ("docs/reference/cli.md documents alias " ++ al ++ " of " ++ efeFlag e)
 
   describe "governance documentation" $ do
     contributing <- runIO (readText "CONTRIBUTING.md")

@@ -48,12 +48,13 @@ graphos [PATH]                  Build the knowledge graph (default: .)
   --cluster-only / --no-cluster / --fresh (--no-checkpoint)
   --community-graph / --embed / --vision / --watch
   --neo4j / --memgraph / --svg / --graphml / --wiki
+  --neo4j-push-mode / --memgraph-push-mode full|subgraph|community
   --verbose, -v / --debug
   --granularity LEVEL           fine|function|file
-  --threads, -j N / --edge-density MODE
+  --threads, -j N / --edge-density sparse|normal|dense|maximum
   --resolution FLOAT / --mcp GRAPH_JSON
   --ignore GLOB                 Additional ignore pattern (repeatable)
-  --cluster-algorithm leiden|bunch / --seed N / --bunch-* (see --help)
+  --cluster-algorithm leiden|bunch|agglomerative|auto / --seed N / --bunch-*
 
 graphos query QUESTION          Query the knowledge graph
   --dfs / --budget N / --graph FILE
@@ -93,8 +94,7 @@ graphos clustereval landscape   Bunch search landscape (--graph/--runs/--random-
 
 graphos init                    Generate graphos.yaml
 
-graphos push [opts]             Push to Neo4j
-graphos push-memgraph [opts]    Push to Memgraph
+graphos push|push-memgraph      Push to Neo4j / Memgraph (--mode full|subgraph|community)
 graphos merge A B               Merge graph files
 graphos serve [opts]            Serve HTML + query API
   --dir DIR / --graph FILE / --port N

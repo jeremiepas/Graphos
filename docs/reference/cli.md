@@ -27,21 +27,33 @@ and exports to `graphos-out/`.
 | `--community-graph` | off | Write `community_graph.json` |
 | `--obsidian [DIR]` | off | Write an Obsidian vault |
 | `--neo4j`, `--neo4j-push URI` | off | Emit Cypher or push to Neo4j |
+| `--neo4j-push-mode MODE` | `subgraph` | `full`, `subgraph`, `community` |
 | `--memgraph`, `--memgraph-push URI` | off | Emit Cypher or push to Memgraph |
+| `--memgraph-push-mode MODE` | `subgraph` | `full`, `subgraph`, `community` |
 | `--label` | off | LLM-label communities |
 | `--embed` | off | Generate node embeddings |
 | `--svg`, `--graphml`, `--wiki` | off | Additional exports |
 | `--mcp GRAPH_JSON` | — | Start the MCP server instead of running the pipeline |
 | `--granularity LEVEL` | `function` | `fine`, `function`, or `file` |
+| `--detect-mode MODE` | `exclude` | Generated/vendored/minified files: `exclude`, `collapse`, `off` |
 | `--threads, -j N` | CPU count | Parallel extraction threads |
-| `--edge-density MODE` | `normal` | `sparse`, `normal`, `dense`, `maximum` |
+| `--edge-density DENSITY` | `normal` | `sparse`, `normal`, `dense`, `maximum` |
 | `--resolution FLOAT` | `1.0` | Leiden resolution (higher = more, smaller communities) |
 | `--min-comm-size N` | `3` | Merge communities smaller than this |
 | `--max-leiden-iterations N` | `50` | Leiden iteration cap |
-| `--cluster-algorithm NAME` | `leiden` | `leiden` or `bunch` |
+| `--cluster-algorithm ALGO` | `leiden` | `leiden`, `bunch`, `agglomerative`, or `auto` |
+| `--linkage LINKAGE` | `single` | Agglomerative linkage: `single`, `average`, `complete` |
+| `--distance DISTANCE` | `cosine` | Agglomerative distance: `euclidean`, `manhattan`, `cosine` |
 | `--ignore GLOB` | — | Extra ignore pattern (repeatable) |
 | `--no-command-extractors` | command extractors on | Disable external `mode: command` extractors declared in `graphos.yaml` |
 | `--verbose, -v`, `--debug` | off | DEBUG / TRACE logging |
+
+Enum-valued options accept exactly the tokens listed above, in any letter
+case; an unknown value is rejected with the list of accepted tokens. Numeric
+options are range-checked when parsed: counts such as `--threads` and the
+subgraph sizes must be at least 1, ports lie in 1..65535, `--resolution` must
+be greater than 0, and `--budget`, `--depth`, `--max-nodes` and
+`--max-label-chars` accept 0.
 
 ## Subcommands
 
@@ -89,7 +101,7 @@ gives the distance from NODE, the label, kind, source file and line range, and
 the confidence of the edge that reached it. Edges of any other relation are
 ignored. Flags: `--depth N` (hops to follow, default 1), `--graph FILE`,
 `--budget N`, `--json`, `--label-width N`, `--edges MODE` (`semantic`, the
-default, ignores edges under confidence 0.7), `--max-nodes N`, `--path GLOB`
+default, ignores edges under confidence 0.7; `all` keeps them), `--max-nodes N`, `--path GLOB`
 (keep rows whose source file matches).
 
 A graph that holds no `calls` edge cannot answer the question: the command says
@@ -124,7 +136,8 @@ the graph after editing the sources.
 ### `push`
 
 `graphos push` — push an existing `graph.json` to Neo4j without re-extracting.
-Flags: `--graph FILE`, `--uri URI`, credentials, push mode.
+Flags: `--graph FILE`, `--uri URI`, credentials, `--mode MODE` (`full`,
+`subgraph`, `community`; default `subgraph`), `--subgraph-size N`.
 
 ### `push-memgraph`
 
@@ -199,8 +212,8 @@ the viewer assets; auto-detected from `graphos-studio/public` or
 
 ### `install-skill`
 
-`graphos install-skill` — install user-level AI assistant skills (for example
-opencode).
+`graphos install-skill --target TARGET` — install user-level AI assistant
+skills. Supported targets: `opencode`.
 
 ### `research`
 
