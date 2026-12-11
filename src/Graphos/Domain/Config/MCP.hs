@@ -22,10 +22,19 @@ import GHC.Generics (Generic)
 --
 -- Defaults are chosen to comfortably exceed typical requests; the node cap
 -- bounds worst-case expansions (e.g. a 40k-member community) and the timeout
--- is a safety net so a request never hangs.
+-- is a safety net so a request never hangs (mcp-request-resilience).
+--
+-- graphos.yaml:
+--
+-- > mcp:
+-- >   maxRequestNodes: 5000   # nodes a request may expand or return
+-- >   requestTimeout: 30      # seconds per tool call; 0 disables the timeout
+--
+-- Both are ceilings: a tool call may lower them with its own
+-- @maxRequestNodes@ / @requestTimeoutMs@ arguments, never raise them.
 data MCPConfig = MCPConfig
-  { mcMaxRequestNodes :: Int   -- ^ Per-request cap on nodes returned (neighborhoods, community members, context)
-  , mcRequestTimeout  :: Int   -- ^ Per-request wall-clock timeout in seconds
+  { mcMaxRequestNodes :: Int   -- ^ Per-request cap on nodes expanded/returned (neighbourhoods, community members, context)
+  , mcRequestTimeout  :: Int   -- ^ Per-request wall-clock timeout in seconds (0 or less disables it)
   } deriving (Eq, Show, Generic)
 
 instance ToJSON MCPConfig where
@@ -33,8 +42,8 @@ instance ToJSON MCPConfig where
 
 instance FromJSON MCPConfig where
   parseJSON = withObject "MCPConfig" $ \v -> MCPConfig
-    <$> v .:? "maxRequestNodes" .!= 5000
-    <*> v .:? "requestTimeout"  .!= 30
+    <$> v .:? "maxRequestNodes" .!= mcMaxRequestNodes defaultMCPConfig
+    <*> v .:? "requestTimeout"  .!= mcRequestTimeout defaultMCPConfig
 
 defaultMCPConfig :: MCPConfig
 defaultMCPConfig = MCPConfig

@@ -93,7 +93,7 @@ import Graphos.Domain.Config.Clustering (ClusteringConfig(..), validClusteringCo
 import Graphos.Infrastructure.Config (loadConfig, loadConfigSilent, generateDefaultConfig, writeConfigYaml, configDocComments)
 import Graphos.Infrastructure.System.Memory (readMemInfo)
 import Graphos.Infrastructure.Server.Static (startServeServer)
-import Graphos.Infrastructure.Server.MCP (startMCPServerFromFileOn)
+import Graphos.Infrastructure.Server.MCP (startMCPServerFromFileWith)
 import Graphos.Infrastructure.FileSystem.Watcher (watchDirectory, watchSources, defaultGraphosWatchConfig, resolveWatchPaths)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -388,7 +388,7 @@ main = do
       case cfgMCP config' of
          Just graphPath -> do
            hPutStrLn stderr $ "[graphos] Starting MCP server with " ++ graphPath
-           startMCPServerFromFileOn (fromMaybe stdout mcpOut) graphPath
+           startMCPServerFromFileWith (gcMcp graphosCfg) (fromMaybe stdout mcpOut) graphPath
          Nothing ->
            -- Watch mode: run initial pipeline, then watch for changes
            if cfgWatch config'

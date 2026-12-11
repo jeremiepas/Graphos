@@ -68,6 +68,7 @@ import qualified Graphos.UseCase.LoadSpec
 import qualified Graphos.UseCase.ReportSpec
 import qualified Graphos.UseCase.StartupValidationSpec
 import qualified Graphos.Domain.Graph.ScoreSpec
+import qualified Graphos.Domain.Graph.BoundedSpec
 import qualified Graphos.Domain.Graph.IndexSpec
 import qualified Graphos.Domain.Graph.CollisionSpec
 import qualified Graphos.Domain.Graph.NaturTransformationSpec
@@ -104,6 +105,7 @@ import qualified Graphos.Infrastructure.LLM.EmbeddingSpec
 import qualified Graphos.Infrastructure.LLM.EmbeddingCacheSpec
 import qualified Graphos.Infrastructure.Observability.SDKSpec
 import qualified Graphos.Infrastructure.Server.MCPQuerySpec
+import qualified Graphos.Infrastructure.Server.MCPResilienceSpec
 import qualified Graphos.Infrastructure.Server.QueryAPISpec
 import qualified Graphos.Infrastructure.Server.StaticSpec
 import qualified Graphos.Infrastructure.FileSystem.OfficeConvertSpec
@@ -199,6 +201,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.ReportSpec.spec
   Graphos.UseCase.StartupValidationSpec.spec
   Graphos.Domain.Graph.ScoreSpec.spec
+  Graphos.Domain.Graph.BoundedSpec.spec
   Graphos.Domain.Graph.IndexSpec.spec
   Graphos.Domain.Graph.CollisionSpec.spec
   Graphos.Domain.Graph.NaturTransformationSpec.spec
@@ -235,6 +238,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.LLM.EmbeddingCacheSpec.spec
   Graphos.Infrastructure.Observability.SDKSpec.spec
   Graphos.Infrastructure.Server.MCPQuerySpec.spec
+  Graphos.Infrastructure.Server.MCPResilienceSpec.spec
   Graphos.Infrastructure.Server.QueryAPISpec.spec
   Graphos.Infrastructure.Server.StaticSpec.spec
   Graphos.Infrastructure.FileSystem.OfficeConvertSpec.spec
