@@ -17,6 +17,8 @@ module Graphos.Infrastructure.Extract.TreeSitter.Vendored
   , tree_sitter_elixir
   , tree_sitter_bash
   , tree_sitter_hcl
+  , tree_sitter_COBOL
+  , tree_sitter_COBOL_free
   ) where
 
 import Foreign.Ptr (Ptr)
@@ -67,3 +69,14 @@ foreign import ccall unsafe "vendor/tree-sitter-bash/src/parser.c tree_sitter_ba
 -- unmodified.
 foreign import ccall unsafe "vendor/tree-sitter-hcl/src/parser.c tree_sitter_hcl"
   tree_sitter_hcl :: Ptr Language
+
+-- | COBOL (cobol-language-support), fixed source format: @parser.c@
+-- regenerated at ABI 11 with tree-sitter CLI 0.16.9 from upstream
+-- @yutaro-sakamoto/tree-sitter-cobol@ (see @vendor/README.md@).
+foreign import ccall unsafe "vendor/tree-sitter-cobol/src/parser.c tree_sitter_COBOL"
+  tree_sitter_COBOL :: Ptr Language
+
+-- | COBOL, free source format: the same parse table with the free-format
+-- external scanner (@vendor/tree-sitter-cobol/src/free_format.c@, design D2).
+foreign import ccall unsafe "vendor/tree-sitter-cobol/src/free_format.c tree_sitter_COBOL_free"
+  tree_sitter_COBOL_free :: Ptr Language

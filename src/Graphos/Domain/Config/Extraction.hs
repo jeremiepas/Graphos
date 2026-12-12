@@ -308,6 +308,12 @@ defaultExtractors = Map.fromList
   , ts ".tf"     "hcl"      "terraform"
   , ts ".tfvars" "hcl"      "terraform"
   , ts ".hcl"    "hcl"      "hcl"
+    -- COBOL (vendored tree-sitter-cobol): programs from the parse tree;
+    -- COPY, CALL and ENTRY sites read lexically (cobol-language-support).
+    -- `source_format: auto | fixed | free` selects the source format.
+  , ts ".cob"    "cobol"    "cobol"
+  , ts ".cbl"    "cobol"    "cobol"
+  , ts ".cpy"    "cobol"    "cobol"
     -- JSON: tree-sitter parser; data files collapse to one node per file
     -- so lock files and config JSON do not inflate the graph
   , atFileGranularity (ts ".json" "json" "json")
@@ -553,6 +559,7 @@ defaultFileExtensions = FileExtensionConfig
                  , ".sbt"                        -- Scala build definitions (vendored tree-sitter-scala)
                  , ".sh", ".bash", ".zsh"        -- Shell (vendored tree-sitter-bash)
                  , ".tf", ".tfvars", ".hcl"      -- Terraform / HCL (vendored tree-sitter-hcl)
+                 , ".cob", ".cbl", ".cpy"        -- COBOL (vendored tree-sitter-cobol)
                  , ".json"                       -- JSON (vendored tree-sitter-json, file granularity)
                  , ".xml"                        -- XML: file-level node only (see 'fileLevelExtensions')
                  ]

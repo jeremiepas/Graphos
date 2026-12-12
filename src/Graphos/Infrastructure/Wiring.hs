@@ -102,6 +102,7 @@ import qualified TreeSitter.Ruby as TSRuby
 import qualified TreeSitter.Java as TSJava
 import qualified TreeSitter.PHP as TSPhp
 import qualified TreeSitter.Language as TS_LANG
+import qualified Graphos.Infrastructure.Extract.TreeSitter.Cobol as Cobol
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Vendored as TSVendored
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Component as Component
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Shell as Shell
@@ -441,6 +442,19 @@ parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath conte
       -- TypeScript / TSX grammars (tree-sitter-missing-grammars D4)
       | grammar `elem` ["svelte", "vue"] ->
           Just <$> Component.extractComponent gran filePath content
+      -- COBOL: the language of the file's source format, then the hybrid
+      -- extraction of cobol-language-support (tree for programs, lexical
+      -- sites for COPY / CALL / ENTRY).
+      | grammar == "cobol" -> do
+          let text = TE.decodeUtf8With TEE.lenientDecode content
+              fmt = case Map.lookup filePath (icCobolFormats ctx) of
+                Just "free"  -> CobolFree
+                Just "fixed" -> CobolFixed
+                _            -> chooseFormat FormatAuto Nothing text
+              lang = case fmt of
+                CobolFree  -> TSVendored.tree_sitter_COBOL_free
+                CobolFixed -> TSVendored.tree_sitter_COBOL
+          fmap (Cobol.cobolExtraction ctx gran fmt filePath text) <$> parseWithGrammar lang content
       | otherwise -> case getGrammarPtr grammar of
           Nothing -> pure Nothing
           Just lang -> parseWithLang lang mQueries
@@ -514,6 +528,9 @@ getGrammarPtr "scala"        = Just TSVendored.tree_sitter_scala
 getGrammarPtr "elixir"       = Just TSVendored.tree_sitter_elixir
 getGrammarPtr "bash"         = Just TSVendored.tree_sitter_bash
 getGrammarPtr "hcl"          = Just TSVendored.tree_sitter_hcl
+-- COBOL: fixed format here; 'parseWithConfiguredGrammar' picks the
+-- free-format language per file (cobol-language-support D2).
+getGrammarPtr "cobol"        = Just TSVendored.tree_sitter_COBOL
 getGrammarPtr _              = Nothing
 
 -- | Production source reader for @graphos source@ (function-source-access).

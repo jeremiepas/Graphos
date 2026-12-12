@@ -324,6 +324,7 @@ library
                      Graphos.Domain.ComponentScript
                      Graphos.Domain.Shebang
                      Graphos.Domain.Cobol
+                     Graphos.Infrastructure.Extract.TreeSitter.Cobol
                      -- CLI
                      Graphos.CLI.Parser
                      Graphos.CLI.Readers
