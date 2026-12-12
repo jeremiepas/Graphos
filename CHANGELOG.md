@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Fixed
+- **Calls to functions imported from another Python file get a `calls`
+  edge.** The call resolution only read quoted import specifiers, so the
+  names Python's `import` / `from … import` statements bind never reached
+  it. The bindings found by the Python import resolver now do:
+  `from one import b` then `b()` (also `from one import b as g`, relative
+  `from .mod import f`) ends on `b` in `one.py`, and `import pkg.mod as m`
+  then `m.f()` (or `pkg.mod.f()`, `import one` then `one.b()`) ends on `f`
+  in `pkg/mod.py`. A name bound by two imports, by an external or
+  unresolved import, or only through a shorter module prefix gives no
+  edge. Cached extractions are redone (`callEdgesVersion` 5) (#361).
 - **The `mcp:` configuration serialises with its graphos.yaml key names.**
   Its JSON encoding dropped one letter too many from each field
   (`axRequestNodes`, `equestTimeout`); it now writes `maxRequestNodes`,

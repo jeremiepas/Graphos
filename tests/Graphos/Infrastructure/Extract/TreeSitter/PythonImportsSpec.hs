@@ -14,6 +14,7 @@ import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString as BS
 import Data.List (sort, isSuffixOf)
+import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -30,7 +31,7 @@ import Graphos.Domain.Community.MQ (Weighting(..))
 import Graphos.Domain.Extraction (ImportContext(..), emptyImportContext)
 import Graphos.Domain.Graph (buildGraph, mergeExtractions)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (TSNodeInfo, parseWithGrammar, mkSourceFile, defaultTruncationBudget)
-import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
+import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction, CallBindings(..))
 import Graphos.Infrastructure.Extract.TreeSitter.Imports
 import Graphos.Infrastructure.FileSystem.Cache (saveCachedFingerprinted)
 import Graphos.Infrastructure.Logging (LogLevel(..))
@@ -41,6 +42,7 @@ import Graphos.UseCase.Extract.Core
   ( extractAll, extractChangedFiles, extractionConfigFingerprint, fileCacheFingerprint
   , importAwareFingerprint, importContextDigest )
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..))
+import Graphos.UseCase.Pipeline.Core (resolveCorpus)
 
 -- ───────────────────────────────────────────────
 -- Helpers
@@ -513,3 +515,94 @@ spec = describe "Python imports (python-import-resolution)" $ do
       T.length (importAwareFingerprint d "cfg" "a/x.py" ) - T.length (fileCacheFingerprint "cfg" "a/x.py")
         `shouldBe` T.length (";pythonImports=1;pythonContext=" <> d)
       T.length d `shouldBe` 64
+
+  describe "Calls to functions imported from another Python file (issue #361)" $ do
+    it "a call through an import binding or an imported module ends on the definition" $
+      withSystemTempDirectory "graphos-pycalls" $ \tmp -> do
+        writeTree tmp callTree
+        pairs <- callPairsOf tmp
+        pairs `shouldBe` sort
+          [ ("one.py", "a", "one.py", "b")                  -- same file, as before
+          , ("two.py", "d", "one.py", "b")                  -- from one import b; b()
+          , ("alias.py", "e", "one.py", "b")                -- from one import b as g; g()
+          , ("modalias.py", "h", "pkg/mod.py", "f")         -- import pkg.mod as m; m.f()
+          , ("modalias.py", "k", "pkg/mod.py", "f")         -- import pkg.mod; pkg.mod.f()
+          , ("modalias.py", "o", "one.py", "b")             -- import one; one.b()
+          , ("pkg/rel.py", "r", "pkg/mod.py", "f")          -- from .mod import f; f()
+          , ("pkg/rel.py", "s", "pkg/mod.py", "f")          -- from . import mod as mm; mm.f()
+          , ("usesdup.py", "z", "dup.py", "dup.py") ]       -- two `dup`: the call stays on the module
+
+    it "an ambiguous, external or unresolved import gives no edge" $
+      withSystemTempDirectory "graphos-pycalls" $ \tmp -> do
+        writeTree tmp callTree
+        pairs <- callPairsOf tmp
+        [ p | p@(f, _, _, _) <- pairs, f `elem` ["ambig.py", "unresolved.py"] ] `shouldBe` []
+
+    it "binds local names to the imported file and name, aliases included" $
+      withSystemTempDirectory "graphos-pycalls" $ \tmp -> do
+        writeTree tmp callTree
+        files <- listTree tmp
+        ctx <- discoverPythonContext [tmp] files
+        let bindingsOf rel = BS.readFile (tmp </> rel) >>= parsePython >>= pythonCallBindings ctx (tmp </> rel)
+        oneId <- moduleIdOf (tmp </> "one.py")
+        modId <- moduleIdOf (tmp </> "pkg/mod.py")
+        alias <- bindingsOf "alias.py"
+        cbNames alias `shouldBe` Map.fromList [("g", (oneId, "b"))]
+        cbModules alias `shouldBe` Map.empty
+        mods <- bindingsOf "modalias.py"
+        cbModules mods `shouldBe` Map.fromList [("m", modId), ("one", oneId), ("pkg.mod", modId)]
+        rel <- bindingsOf "pkg/rel.py"
+        cbNames rel `shouldBe` Map.fromList [("f", (modId, "f"))]
+        cbModules rel `shouldBe` Map.fromList [("mm", modId)]
+        ambig <- bindingsOf "ambig.py"
+        ambig `shouldBe` CallBindings Map.empty Map.empty
+        unres <- bindingsOf "unresolved.py"
+        unres `shouldBe` CallBindings Map.empty Map.empty
+
+-- | A corpus of Python calls across files (issue #361).
+callTree :: [(FilePath, Text)]
+callTree =
+  [ ("pyproject.toml", "[project]\nname = \"calls\"\n")
+  , ("one.py", "def a():\n    return b()\n\ndef b():\n    return 1\n")
+  , ("two.py", "from one import b\n\ndef d():\n    return b()\n")
+  , ("alias.py", "from one import b as g\n\ndef e():\n    return g()\n")
+  , ("modalias.py", T.unlines
+      [ "import pkg.mod as m", "import pkg.mod", "import one", ""
+      , "def h():", "    return m.f()", ""
+      , "def k():", "    return pkg.mod.f()", ""
+      , "def o():", "    return one.b()" ])
+  , ("pkg/__init__.py", "")
+  , ("pkg/mod.py", "def f():\n    return 1\n")
+  , ("pkg/rel.py", T.unlines
+      [ "from .mod import f", "from . import mod as mm", ""
+      , "def r():", "    return f()", ""
+      , "def s():", "    return mm.f()" ])
+  -- the same local name bound by two imports: no edge rather than a guess
+  , ("ambig.py", T.unlines
+      [ "try:", "    from one import b", "except ImportError:", "    from pkg.mod import f as b", ""
+      , "def x():", "    return b()" ])
+  -- an external module, a missing one, and modules that only resolve to a
+  -- shorter prefix (pkg/__init__.py): none of them binds anything
+  , ("unresolved.py", T.unlines
+      [ "from missing_mod import b", "from pkg.nothere import f", "import pkg.gone as pg", "import os", ""
+      , "def y():", "    return b() + f() + pg.f() + os.getcwd()" ])
+  , ("dup.py", "def dup():\n    return 1\n\ndef dup():\n    return 2\n")
+  , ("usesdup.py", "from dup import dup\n\ndef z():\n    return dup()\n") ]
+
+-- | Build the corpus under @root@ through the production extraction port and
+-- the corpus passes, and list its @calls@ edges as (caller file, caller,
+-- callee file, callee), files relative to @root@.
+callPairsOf :: FilePath -> IO [(Text, Text, Text, Text)]
+callPairsOf root = do
+  files <- listTree root
+  appEnv <- quietAppEnv (root </> ".traces") defaultGraphosConfig
+  let config = (fixtureConfig (root </> ".out") defaultGraphosConfig True) { cfgInputPath = root }
+  ex0 <- extractAll appEnv config (fixtureDetection files) Nothing
+  let (ex, _, _) = resolveCorpus [] ex0
+      nodes = extractionNodes ex
+      rel n = let f = toText (nodeSourceFile n) in fromMaybe f (T.stripPrefix (T.pack root <> "/") f)
+  pure $ sort
+    [ (rel s, toText (nodeLabel s), rel d, toText (nodeLabel d))
+    | e <- Map.elems (extractionEdges ex), edgeRelation e == Calls
+    , Just s <- [Map.lookup (edgeSource e) nodes]
+    , Just d <- [Map.lookup (edgeTarget e) nodes] ]
