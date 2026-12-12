@@ -680,6 +680,13 @@ runPipelineStages appEnv config = do
         ++ show (length pathsConfigs) ++ " config(s)); "
         ++ show (rsDropped resolution) ++ " placeholder node(s) dropped"
       lpLogInfo lp $ T.pack $ "  C" ++ drop 1 (callResolutionLogLine declLinks callResolution)
+      let cobolSites = crsScopedResolved callResolution + crsScopedAmbiguous callResolution
+                         + crsScopedExternal callResolution
+      when (cobolSites > 0) $
+        lpLogInfo lp $ T.pack $ "  COBOL call sites: "
+          ++ show (crsScopedResolved callResolution) ++ " resolved to a program, "
+          ++ show (crsScopedAmbiguous callResolution) ++ " ambiguous, "
+          ++ show (crsScopedExternal callResolution) ++ " external"
       let tfRefs = terraformReferenceCount extraction
       when (tfRefs > 0) $
         lpLogInfo lp $ T.pack $ "  Terraform references: " ++ show tfRefs ++ " edge(s) within module directories"

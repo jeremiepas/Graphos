@@ -51,6 +51,7 @@ import Graphos.UseCase.Ingest (ingestFile, FileIngestResult(..))
 import Graphos.UseCase.Label (labelCommunities)
 import Graphos.Domain.Labeling (LabelingResult(..))
 import Graphos.UseCase.IngestIndex (loadIndex, saveIndex, mergeIndices)
+import Graphos.UseCase.CallResolution (CallResolutionStats(..))
 import Graphos.UseCase.Pipeline.Core
   ( PipelineResult(..)
   , logSemanticInference
@@ -113,9 +114,16 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
                    , case retained of
                        Just old -> not (Map.member nid (gNodes old))
                        Nothing  -> True ]
+  let cobolSites = crsScopedResolved callResolution + crsScopedAmbiguous callResolution
+                     + crsScopedExternal callResolution
   lpLogInfo lp $ T.pack $ "  [watch] Corpus import resolution: "
     ++ show (rsExtension resolution + rsAlias resolution + rsPaths resolution)
     ++ " import target(s) resolved; " ++ callResolutionLogLine declLinks callResolution
+    ++ (if cobolSites > 0
+          then "; COBOL call sites: " ++ show (crsScopedResolved callResolution) ++ " resolved, "
+               ++ show (crsScopedAmbiguous callResolution) ++ " ambiguous, "
+               ++ show (crsScopedExternal callResolution) ++ " external"
+          else "")
 
   -- Wire-incremental-update 5.2: when embeddings are enabled, generate
   -- embeddings for the merged graph through the content-addressed cache.

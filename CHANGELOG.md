@@ -63,6 +63,19 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **COBOL.** `.cob`, `.cbl` and `.cpy` are read by a built-in, line-based
+  COBOL extractor, in fixed or free source format (detected per file,
+  `source_format` pins it); a tree-sitter grammar is a planned follow-up. Programs and functions become nodes, nested
+  programs contained in their parent; `COPY` becomes an `imports` edge to the
+  copybook, `CALL "Name"` a `calls` edge and `SET … TO ENTRY "Name"` a
+  `references` edge to the program of that name, resolved at build time,
+  nearest scope first, with resolved / ambiguous / external counts in the
+  log. `mode: lsp` maps the three extensions to SuperBOL (`superbol-free
+  lsp`). A new CI job, `cobolcraft`, builds meyfa/CobolCraft at a pinned
+  commit with the default extractor, Bunch and SuperBOL and checks each graph
+  against counts taken from the files (on CobolCraft: 631 of 631 programs,
+  526 of 526 `COPY` file pairs). Walkthrough in `docs/tutorials/cobol.md`
+  (openspec change `cobol-language-support`).
 - **C and C++ prototypes, `extern` declarations and tentative definitions
   are symbols.** At function and fine granularity a header that only
   declares now holds a `Function` node per prototype and a `Variable` /

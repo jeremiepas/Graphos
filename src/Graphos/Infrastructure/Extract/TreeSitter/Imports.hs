@@ -616,7 +616,7 @@ discoverPythonContext bounds files = do
 -- every script directory (see 'pythonRootsFor'), read off @files@.
 pythonContext :: [FilePath] -> Bool -> [FilePath] -> [FilePath] -> ImportContext
 pythonContext bounds configured roots files =
-  ImportContext roots configured names (map dropTrailingPathSeparator bounds) [] Map.empty
+  ImportContext roots configured names (map dropTrailingPathSeparator bounds) [] Map.empty [] Map.empty
   where
     pyFiles = filter isPythonFile files
     initDirs = Set.fromList [ takeDirectory f | f <- pyFiles, takeFileName f == "__init__.py" ]
@@ -1828,7 +1828,7 @@ withShellEdges file modNode outcomes commands ex
       [ shellCallEdge caller tgt | (caller, _, Just tgt) <- resolvedCalls ]
     pending = case sourcedModules of
       [] -> []
-      (m0 : _) -> nub [ PendingCall caller m0 name sourcedModules ScopeCandidates
+      (m0 : _) -> nub [ PendingCall caller m0 name sourcedModules Nothing ScopeCandidates
                       | (caller, name, Nothing) <- resolvedCalls ]
     nubOn f = Map.elems . Map.fromList . map (\x -> (f x, x))
 

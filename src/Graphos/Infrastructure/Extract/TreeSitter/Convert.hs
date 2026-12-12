@@ -625,13 +625,13 @@ tsNodesToExtraction sf gran budget rawRoots
                   | r <- nodes, tsnType r == "translation_unit"
                   , Just bid <- [definitionBaseId sf gran r] ]
       includeCalls =
-        [ PendingCall s' m callee [] ScopeIncludes
+        [ PendingCall s' m callee [] Nothing ScopeIncludes
         | m : _ <- [filter (`Set.member` nodeIds) moduleIds]
         , (s, callee) <- unboundCallSites sf gran nodes
         , let s' = remap2 s
         , s' `Set.member` nodeIds ]
       pendingCalls = Set.toList $ Set.fromList $
-        [ PendingCall s' t' name [] ScopeImport | (s', t', Just name) <- callTriples ]
+        [ PendingCall s' t' name [] Nothing ScopeImport | (s', t', Just name) <- callTriples ]
         ++ includeCalls
       annRefEdges = [ mkReferencesEdge 1.0 s' tid
                     | (srcKey, tid) <- annotationRefPairs sf gran nodes

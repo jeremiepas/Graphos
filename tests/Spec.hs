@@ -117,6 +117,7 @@ import qualified Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammarSpec
 import qualified Graphos.Infrastructure.Extract.ImportResolutionSpec
 import qualified Graphos.Infrastructure.Extract.ResolveConfigSpec
 import qualified Graphos.Infrastructure.Extract.CommandExtractorSpec
+import qualified Graphos.Infrastructure.Extract.CobolSpec
 import qualified Graphos.Infrastructure.Extract.TreeSitterSpec
 import qualified Graphos.Infrastructure.LSP.ClientSpec
 import qualified Graphos.Infrastructure.LSP.TransportSpec
@@ -170,10 +171,13 @@ import qualified Graphos.Infrastructure.Server.ResearchAPISpec
 import qualified Graphos.Domain.Query.ResearchSpec
 import qualified Graphos.UseCase.DetectSpec
 import qualified Graphos.Domain.ShebangSpec
+import qualified Graphos.Domain.CobolSpec
+import qualified Graphos.UseCase.CobolCallResolutionSpec
 import qualified Graphos.UseCase.TerraformReferencesSpec
 import qualified Graphos.UseCase.DetectClassificationSpec
 import qualified Graphos.Fidelity.ImportEdgesSpec
 import qualified Graphos.Fidelity.GraphCoverageSpec
+import qualified Graphos.Fidelity.CobolCorpusSpec
 import qualified Graphos.UseCase.ExportSpec
 import qualified Graphos.UseCase.PipelineIncrementalSpec
 import qualified Graphos.UseCase.InferBetweennessWiringSpec
@@ -296,6 +300,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.Extract.ImportResolutionSpec.spec
   Graphos.Infrastructure.Extract.ResolveConfigSpec.spec
   Graphos.Infrastructure.Extract.CommandExtractorSpec.spec
+  Graphos.Infrastructure.Extract.CobolSpec.spec
   Graphos.Infrastructure.Extract.TreeSitterSpec.spec
   Graphos.Infrastructure.LSP.ClientSpec.spec
   Graphos.Infrastructure.LSP.TransportSpec.spec
@@ -349,10 +354,13 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.Query.ResearchSpec.spec
   Graphos.UseCase.DetectSpec.spec
   Graphos.Domain.ShebangSpec.spec
+  Graphos.Domain.CobolSpec.spec
+  Graphos.UseCase.CobolCallResolutionSpec.spec
   Graphos.UseCase.TerraformReferencesSpec.spec
   Graphos.UseCase.DetectClassificationSpec.spec
   Graphos.Fidelity.ImportEdgesSpec.spec
   Graphos.Fidelity.GraphCoverageSpec.spec
+  Graphos.Fidelity.CobolCorpusSpec.spec
   Graphos.UseCase.ExportSpec.spec
   Graphos.UseCase.PipelineIncrementalSpec.spec
   Graphos.UseCase.InferBetweennessWiringSpec.spec

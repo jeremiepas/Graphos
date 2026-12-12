@@ -32,6 +32,11 @@
 -- give no edge. Last, a @calls@ edge ending on a linked declaration (a
 -- prototype in the caller's own file) is moved to the definition.
 --
+-- A COBOL record ('pcRelation' set, cobol-language-support D5) has no edge
+-- either: its literal is looked up among the @Program@ and @Function@ nodes
+-- of the corpus, nearest scope first ('resolveScopedCall'), and one edge of
+-- the record's relation is added from the caller to the program found.
+--
 -- Resolution is by name only, never by type. The records are consumed: the
 -- result carries no pending call, so nothing of them reaches @graph.json@.
 module Graphos.UseCase.CallResolution
@@ -69,6 +74,9 @@ data CallResolutionStats = CallResolutionStats
   , crsIncludeUnresolved :: !Int  -- ^ include-scoped records with no candidate in the include closure
   , crsIncludeAmbiguous  :: !Int  -- ^ include-scoped records with several candidates
   , crsRetargeted        :: !Int  -- ^ @calls@ edges moved from a linked declaration to its definition
+  , crsScopedResolved  :: !Int  -- ^ COBOL call sites resolved to a program
+  , crsScopedAmbiguous :: !Int  -- ^ COBOL call sites whose nearest scope names several programs
+  , crsScopedExternal  :: !Int  -- ^ COBOL call sites naming no program of the corpus
   } deriving (Eq, Show)
 
 -- | Node kinds a call can end on. A name also declared as, say, a parameter
@@ -80,9 +88,21 @@ definitionKinds =
 
 -- | Retarget the @calls@ edges of the pending calls (see module header).
 resolvePendingCalls :: Extraction -> (Extraction, CallResolutionStats)
-resolvePendingCalls ext
+resolvePendingCalls ext0
+  | null (extractionPendingCalls ext0) && Map.null (linkedDefinitions ext0) =
+      (ext0, CallResolutionStats 0 0 0 0 0 0 0 0 0 0 0)
+  | otherwise =
+      let (scopedRecs, rest) = partition (\pc -> pcRelation pc /= Nothing) (extractionPendingCalls ext0)
+          (scopedExt, (sr, sa, sx)) = resolveScopedCalls scopedRecs ext0
+          (ext, stats) = resolveImportBound (scopedExt { extractionPendingCalls = rest })
+      in (ext, stats { crsScopedResolved = sr, crsScopedAmbiguous = sa, crsScopedExternal = sx })
+
+-- | The import-bound, candidate-module and include-scoped records, and the
+-- calls ending on a linked declaration (see module header).
+resolveImportBound :: Extraction -> (Extraction, CallResolutionStats)
+resolveImportBound ext
   | null (extractionPendingCalls ext) && Map.null declDef =
-      (ext, CallResolutionStats 0 0 0 0 0 0 0 0)
+      (ext, CallResolutionStats 0 0 0 0 0 0 0 0 0 0 0)
   | otherwise =
       let nodes = extractionNodes ext
           edges = extractionEdges ext
@@ -152,7 +172,7 @@ resolvePendingCalls ext
                                inferredN (length inferred - length inferredHits)
                                (length includeHits)
                                (length includeOutcomes - length includeHits - includeAmbiguousN)
-                               includeAmbiguousN retargetedN )
+                               includeAmbiguousN retargetedN 0 0 0 )
   where
     declDef = linkedDefinitions ext
     includeGraph = cIncludeGraph ext
@@ -164,6 +184,79 @@ resolvePendingCalls ext
           without = Map.withoutKeys es (Set.fromList (map fst moved))
       in ( Map.union without (Map.fromList [ (edgeId e, e) | (_, e) <- moved ])
          , length moved )
+
+-- ───────────────────────────────────────────────
+-- COBOL calls by scope (cobol-language-support D5)
+-- ───────────────────────────────────────────────
+
+-- | Where one COBOL call site goes.
+data ScopedOutcome = ScopedTo !NodeId | ScopedAmbiguous | ScopedExternal
+  deriving (Eq, Show)
+
+-- | Add one edge per COBOL record that resolves; count (resolved, ambiguous,
+-- external). Repeated sites from one caller to one target are one edge.
+resolveScopedCalls :: [PendingCall] -> Extraction -> (Extraction, (Int, Int, Int))
+resolveScopedCalls [] ext = (ext, (0, 0, 0))
+resolveScopedCalls recs ext =
+  let nodes = extractionNodes ext
+      programs = [ n | n <- Map.elems nodes, Just k <- [nodeKind n], toText k `elem` ["Program", "Function"] ]
+      programIds = Set.fromList (map nodeId programs)
+      parentOf = Map.fromList
+        [ (edgeTarget e, edgeSource e)
+        | e <- Map.elems (extractionEdges ext), edgeRelation e == Contains
+        , edgeSource e `Set.member` programIds, edgeTarget e `Set.member` programIds ]
+      childrenOf = Map.fromListWith (++) [ (p, [c]) | (c, p) <- Map.toList parentOf ]
+      fileOf nid = maybe "" (normaliseFile . toText . nodeSourceFile) (Map.lookup nid nodes)
+      byName = Map.fromListWith (++) [ (toText (nodeLabel n), [n]) | n <- programs ]
+      byUpper = Map.fromListWith (++) [ (T.toUpper (toText (nodeLabel n)), [n]) | n <- programs ]
+      outcome pc =
+        let caller = pcCaller pc
+            isProgram = caller `Set.member` programIds
+            parent = if isProgram then Map.lookup caller parentOf else Nothing
+            nearScope = Set.fromList $ concat
+              [ if isProgram then Map.findWithDefault [] caller childrenOf else []
+              , maybe [] pure parent
+              , maybe [] (\p -> Map.findWithDefault [] p childrenOf) parent ]
+            scopes =
+              [ \n -> nodeId n `Set.member` nearScope
+              , \n -> normaliseFile (toText (nodeSourceFile n)) == fileOf caller
+              , const True ]
+            notSelf = filter ((/= caller) . nodeId)
+            exact = notSelf (Map.findWithDefault [] (pcCallee pc) byName)
+            loose = notSelf (Map.findWithDefault [] (T.toUpper (pcCallee pc)) byUpper)
+            step []           = ScopedExternal
+            step (inScope : more) =
+              case (filter inScope exact, filter inScope loose) of
+                ([n], _)  -> ScopedTo (nodeId n)
+                (_ : _ : _, _) -> ScopedAmbiguous
+                ([], [n]) -> ScopedTo (nodeId n)
+                ([], _ : _ : _) -> ScopedAmbiguous
+                ([], [])  -> step more
+        in if null loose then ScopedExternal else step scopes
+      results = [ (pc, outcome pc) | pc <- recs ]
+      newEdges = Map.fromList
+        [ (edgeId e, e)
+        | (pc, ScopedTo t) <- results
+        , Just rel <- [pcRelation pc]
+        , let e = scopedEdge rel (pcCaller pc) t ]
+      count o = length [ () | (_, r) <- results, r == o ]
+  in ( ext { extractionEdges = Map.union (extractionEdges ext) newEdges }
+     , ( length [ () | (_, ScopedTo _) <- results ], count ScopedAmbiguous, count ScopedExternal ) )
+
+-- | The edge of a resolved COBOL site: @calls@ (id @->call:@) or
+-- @references@ (id @->ref:@), the ids the tree-sitter converter uses.
+scopedEdge :: Relation -> NodeId -> NodeId -> Edge
+scopedEdge rel src tgt = case rel of
+  Calls -> callEdge src tgt (Confidence 0.9) 1.0
+  _     -> Edge
+    { edgeId         = EdgeId (src <> "->ref:" <> tgt)
+    , edgeSource     = src
+    , edgeTarget     = tgt
+    , edgeRelation   = rel
+    , edgeConfidence = Confidence 0.9
+    , edgeWeight     = 1.0
+    , edgeExtra      = Nothing
+    }
 
 -- | The definition each linked C/C++ declaration is linked to: the source of
 -- the @implements@ edge ending on a node marked @extra.declaration = true@.

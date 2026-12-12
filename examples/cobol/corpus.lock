@@ -1,0 +1,5 @@
+# Reference corpus of cobol-language-support (cobol-corpus-validation).
+# scripts/fetch-cobol-corpus.sh fetches exactly this commit; CI checks the
+# graphs of it against ground truth counted from disk.
+url=https://github.com/meyfa/CobolCraft
+commit=e8c420df7a901b51b10c70bc08b56af7310d00f2
