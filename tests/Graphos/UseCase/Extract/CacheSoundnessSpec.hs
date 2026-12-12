@@ -43,7 +43,8 @@ import Graphos.Domain.Graph (makeStubNode)
 import Graphos.Infrastructure.Wiring (productionFileSystemPort)
 import Graphos.UseCase.Extract.Core
   ( extractionConfigFingerprint, fileCacheFingerprint, partitionByExtractor, callEdgesVersion
-  , scriptAwareFingerprint, shellSourcesVersion, corpusDigest, watchCacheable )
+  , scriptAwareFingerprint, shellSourcesVersion, corpusDigest, watchCacheable
+  , declarationShapesVersion )
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..))
 
 -- ───────────────────────────────────────────────
@@ -140,6 +141,13 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     let eff f = if f == "nvm-exec" then ".sh" else if '.' `elem` f then dropWhile (/= '.') f else ""
     map (watchCacheable eff) ["a.sh", "b.bash", "c.zsh", "nvm-exec", "main.py", "x.c"]
       `shouldBe` [False, False, False, False, True, True]
+
+  it "carries the declaration-shape version, so caches from before declaration shapes miss (declaration-symbol-shapes 2.3)" $ do
+    fp <- fingerprintOf (pipeline defaultGraphosConfig)
+    -- Fingerprints written before this change have no `declShapes=` entry,
+    -- so a cached `.ts` / `.c` extraction is re-extracted once.
+    fp `shouldSatisfy` T.isInfixOf (T.pack ("declShapes=" ++ declarationShapesVersion))
+    declarationShapesVersion `shouldBe` "2"
 
   it "identical configs fingerprint identically" $ do
     let cfg = pipeline (withCommandExtractor ["perl-extract", "{file}"])

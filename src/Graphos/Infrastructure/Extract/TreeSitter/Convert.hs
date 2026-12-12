@@ -58,6 +58,9 @@ import Graphos.Infrastructure.Extract.TreeSitter.Core
   , extractIdentifier, defaultTruncationBudget, truncateText, truncateWithElision , nodeIdentityBudget
   , childByField, childrenByField )
 import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveImport)
+import Graphos.Infrastructure.Extract.TreeSitter.Shape
+  ( ShapeFamily(..), bindingShape, shapeFamilyOf
+  , cConstantDeclaratorType, cVariableDeclaratorType, cDeclaredTypeType )
 
 -- ───────────────────────────────────────────────
 -- Whitelisted AST types (unchanged tiers)
@@ -147,6 +150,9 @@ apiSurfaceTypes =
      -- C / C++ (tree-sitter-missing-grammars): a specifier with a body; the
      -- body-less reference (`struct item *p`) is renamed by 'normalizeTree'
   , "enum_specifier", "union_specifier"
+     -- C / C++ (declaration-symbol-shapes): a file- or namespace-level
+     -- `init_declarator`, renamed by 'normalizeTree'
+  , cConstantDeclaratorType, cVariableDeclaratorType
      -- Scala (vendored tree-sitter-scala 211bb72, node-types.json)
   , "object_definition", "trait_definition"
      -- Elixir: `call` nodes renamed by 'normalizeTree'
@@ -577,8 +583,16 @@ tsNodesToExtraction sf gran budget rawRoots =
       -- Notable strings (extraction-semantic-enrichment): canonical env/
       -- config/topic nodes, added to the node set before 'nodeIds' is
       -- computed so their reference edges validate like any other edge.
+      -- Shapes of module-level constants and variables
+      -- (declaration-symbol-shapes), keyed like 'annMap'.
+      shapeMap = Map.fromList
+        [ ((bid, tsnStartRow n), shape)
+        | n <- concatMap (moduleLevelBindings gran) nodes
+        , let shape = bindingShape n
+        , not (null shape)
+        , let bid = makeNodeId sf (T.pack (tsTypeToKind (tsnType n))) (emittedIdentifier sf gran n) ]
       notables = notableTriples sf gran nodes
-      graphNodes = [ rnFinalNode annMap r fid | (r, fid) <- resolved ]
+      graphNodes = [ rnFinalNode annMap shapeMap r fid | (r, fid) <- resolved ]
                  ++ importTargetNodes sf [ t | (_src, t) <- imports ]
                  ++ notableNodes notables
       nodeIds = Set.fromList (map nodeId graphNodes)
@@ -1185,6 +1199,42 @@ mergeAnnotationExtra anns existing =
       withDistilled = foldr (\(k, v) acc -> KM.insert (Key.fromText k) v acc) withAnns (distillAnnotations anns)
   in Just (Object withDistilled)
 
+-- | Merge string keys into a node's @extra@ object, keeping the keys it
+-- already carries (the @exported@ marker, annotations).
+mergeExtraKeys :: [(Text, Text)] -> Maybe Value -> Maybe Value
+mergeExtraKeys [] existing = existing
+mergeExtraKeys kvs existing =
+  let base = case existing of Just (Object o) -> o; _ -> KM.empty
+  in Just (Object (foldr (\(k, v) acc -> KM.insert (Key.fromText k) (String v) acc) base kvs))
+
+-- | The binding forms of a tree that stand at module or namespace level and
+-- are emitted at @gran@ (declaration-symbol-shapes): the walk does not enter
+-- a function body ('functionBoundaryTypes') nor a Rust @impl@ / @trait@
+-- body, so a local or an associated constant carries no shape. Mirrors
+-- 'traverseNode''s emission test, so every binding returned is a raw node.
+moduleLevelBindings :: Granularity -> TSNodeInfo -> [TSNodeInfo]
+moduleLevelBindings gran = go True
+  where
+    -- @jsTop@: no block lies between the root and @n@. A TS/JS binding
+    -- counts only then — at the top of the program, under an @export@ /
+    -- @declare@, or in a namespace body — so @if (c) { const x = 1 }@ at the
+    -- top of a file carries no shape. The other families' bindings are
+    -- module-level by their grammar position.
+    go jsTop n
+      | tsnType n `elem` functionBoundaryTypes = []
+      | tsnType n `elem` ["impl_item", "trait_item"] = []
+      | otherwise =
+          [ n | tsnIsNamed n, tsnType n `elem` typesFor gran, not (isTransparent n)
+              , Just fam <- [shapeFamilyOf (tsnType n)]
+              , fam /= FamilyJs || jsTop ]
+          ++ concatMap (\c -> go (jsTop && jsScopeChild n c) c) (tsnChildren n)
+    jsScopeChild n c
+      | tsnType n `elem` ["internal_module", "module"] = tsnFieldName c == Just "body"
+      | otherwise = tsnType n `elem` jsScopeTypes && tsnType c /= "statement_block"
+    jsScopeTypes =
+      [ "program", "export_statement", "ambient_declaration", "expression_statement"
+      , "lexical_declaration", "variable_declaration", "statement_block" ]
+
 -- | (definition's (base id, line) key, resolved annotation-import id) pairs
 -- — one `references` edge per annotation whose name resolves through the
 -- file's import bindings (reusing the same best-effort import index the
@@ -1352,11 +1402,13 @@ mkReferencesEdge conf src tgt =
 -- Edge + endpoint-node construction
 -- ───────────────────────────────────────────────
 
-rnFinalNode :: Map.Map (NodeId, Int) [Annotation] -> RawNode -> NodeId -> Node
-rnFinalNode annMap r fid =
+rnFinalNode :: Map.Map (NodeId, Int) [Annotation] -> Map.Map (NodeId, Int) [(Text, Text)]
+            -> RawNode -> NodeId -> Node
+rnFinalNode annMap shapeMap r fid =
   let anns = Map.findWithDefault [] (rnBaseId r, rnLine r) annMap
+      shape = Map.findWithDefault [] (rnBaseId r, rnLine r) shapeMap
       base = rnNode r
-      extra' = mergeAnnotationExtra anns (nodeExtra base)
+      extra' = mergeExtraKeys shape (mergeAnnotationExtra anns (nodeExtra base))
   in base
        { nodeId = fid
        , nodeExtra = extra'
@@ -1574,6 +1626,9 @@ tsTypeToKind t = case t of
   -- C / C++ (tree-sitter-missing-grammars)
   "enum_specifier" -> "Enum"
   "union_specifier" -> "Union"
+  -- C / C++ (declaration-symbol-shapes, synthetic types, see 'normalizeTree')
+  "c_constant_declarator" -> "Constant"
+  "c_variable_declarator" -> "Variable"
   -- Scala
   "object_definition" -> "Object"
   "trait_definition" -> "Trait"
@@ -1625,13 +1680,142 @@ bodiedSpecifierTypes = ["struct_specifier", "union_specifier", "enum_specifier",
 --     without a @body@ field is renamed @<type>_reference@ so only
 --     definitions are emitted.
 normalizeTree :: TSNodeInfo -> TSNodeInfo
-normalizeTree n =
+normalizeTree n
+  | tsnType n == "translation_unit" = markCFileScope (normalizeNode n)
+  | otherwise = normalizeNode n
+
+-- | The per-node reshaping of 'normalizeTree' (Elixir definitions, C/C++
+-- body-less specifiers).
+normalizeNode :: TSNodeInfo -> TSNodeInfo
+normalizeNode n =
   case elixirDefinition n of
-    Just n' -> n' { tsnChildren = map normalizeTree (tsnChildren n') }
+    Just n' -> n' { tsnChildren = map normalizeNode (tsnChildren n') }
     Nothing
       | tsnType n `elem` bodiedSpecifierTypes, isNothing (childByField "body" n) ->
-          n { tsnType = tsnType n ++ "_reference", tsnChildren = map normalizeTree (tsnChildren n) }
-      | otherwise -> n { tsnChildren = map normalizeTree (tsnChildren n) }
+          n { tsnType = tsnType n ++ "_reference", tsnChildren = map normalizeNode (tsnChildren n) }
+      | otherwise -> n { tsnChildren = map normalizeNode (tsnChildren n) }
+
+-- | C / C++ nodes whose children stand at file scope when they do
+-- (declaration-symbol-shapes): preprocessor conditionals (include guards),
+-- namespaces and their bodies, @extern "C"@ blocks and templates.
+cFileScopeTypes :: [String]
+cFileScopeTypes =
+  [ "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "preproc_elifdef"
+  , "namespace_definition", "declaration_list", "linkage_specification"
+  , "template_declaration" ]
+
+-- | Rename every @init_declarator@ of a C / C++ @declaration@ that stands at
+-- file scope or in a namespace (D1): 'cConstantDeclaratorType' when the
+-- declaration carries a @const@ or @constexpr@ qualifier (@const char *p@,
+-- a pointer to const, included) or the pointer nearest the name is
+-- @*const@ (@char *const q@), 'cVariableDeclaratorType' otherwise. The name
+-- comes from the declarator chain only ('cDeclaratorName') and is attached
+-- as the declarator's @name@ field. A declaration holding a parse error outside its initialisers, or
+-- whose declarator is named by a keyword, is a macro the parser misread and
+-- is left alone. A declarator without an initialiser
+-- (a prototype, an @extern@ declaration, a tentative definition, @b@ of
+-- @int a = 1, b;@) keeps its type and is not emitted. Function bodies and
+-- class bodies are never entered, so locals and members stay out at every
+-- granularity. The declaration's @type@ specifier is copied, childless, onto
+-- each renamed declarator under the @type@ field ('cDeclaredTypeType'), for
+-- its declared type.
+markCFileScope :: TSNodeInfo -> TSNodeInfo
+markCFileScope scope = scope { tsnChildren = map visit (tsnChildren scope) }
+  where
+    visit c
+      | tsnType c == "declaration"      = markDeclaration c
+      | tsnType c `elem` cFileScopeTypes = markCFileScope c
+      | otherwise                        = c
+    markDeclaration d
+      | misparsed d = d
+      | otherwise =
+          let typeCopy = [ t { tsnType = cDeclaredTypeType, tsnFieldName = Just "type"
+                             , tsnText = specifierHeader t, tsnChildren = [] }
+                         | Just t <- [childByField "type" d] ]
+              rename k
+                | tsnType k == "init_declarator"
+                , Just (nameLeaf, nearestPointer) <- cDeclaratorName k
+                , normalizeText (tsnText nameLeaf) `notElem` cKeywords =
+                    let declType = if isConstQualified d || maybe False isConstQualified nearestPointer
+                                     then cConstantDeclaratorType else cVariableDeclaratorType
+                        nameNode = nameLeaf { tsnFieldName = Just "name", tsnChildren = [] }
+                    in k { tsnType = declType, tsnChildren = nameNode : typeCopy ++ tsnChildren k }
+                | otherwise = k
+          in d { tsnChildren = map rename (tsnChildren d) }
+    -- A parse error in the declaration's specifiers or declarators (not in
+    -- an initialiser: tmux's `.usage = "…" CMD_TARGET_SESSION_USAGE` holds
+    -- one, and its entry is still a real definition).
+    misparsed n = tsnType n == "ERROR" || any misparsed (filter (not . isValue) (tsnChildren n))
+    isValue c = tsnFieldName c == Just "value"
+    isConstQualified n = any (\q -> tsnType q == "type_qualifier"
+                                    && T.strip (tsnText q) `elem` ["const", "constexpr"])
+                             (tsnChildren n)
+
+-- | The declared type of a C / C++ declaration as written before its
+-- declarators: a specifier with a body is cut before the body
+-- (@struct pt { int x; }@ gives @struct pt@, an anonymous
+-- @struct { … }@ gives @struct <anonymous>@); any other specifier is kept.
+specifierHeader :: TSNodeInfo -> Text
+specifierHeader t = case childByField "body" t of
+  Just body | tsnType t `elem` bodiedSpecifierTypes ->
+    let header = T.strip (normalizeText (fst (T.breakOn (tsnText body) (tsnText t))))
+    in if isJust (childByField "name" t) then header else header <> " <anonymous>"
+  _ -> tsnText t
+
+-- | The name of a C / C++ @init_declarator@, found through its declarator
+-- chain only — never in its @value@ — with the pointer declarator nearest
+-- the name, if any. The chain descends a @declarator@ field
+-- (@pointer_declarator@, @array_declarator@, @function_declarator@) or, for
+-- the field-less layers (@reference_declarator@ @&r@,
+-- @parenthesized_declarator@ @(*cb)@), the first named child that is a name
+-- or a declarator. 'Nothing' when the chain ends elsewhere (a
+-- @template_function@ or a structured binding): such a declarator is not
+-- emitted.
+cDeclaratorName :: TSNodeInfo -> Maybe (TSNodeInfo, Maybe TSNodeInfo)
+cDeclaratorName k = childByField "declarator" k >>= go Nothing
+  where
+    go ptr n
+      -- `Query::mode_` is named `mode_`, as a member function defined out of
+      -- its class is ('extractIdentifier').
+      | tsnType n `elem` ["qualified_identifier", "scoped_identifier"]
+      , Just nm <- childByField "name" n = go ptr nm
+      | tsnType n `elem` nameLeaves = Just (n, ptr)
+      | otherwise =
+          let ptr' = case tsnType n of
+                "pointer_declarator"       -> Just n
+                "parenthesized_declarator" -> ptr
+                _                          -> Nothing
+          in case childByField "declarator" n of
+               Just c -> go ptr' c
+               Nothing
+                 | tsnType n `elem` ["reference_declarator", "parenthesized_declarator"] ->
+                     case filter (\c -> tsnIsNamed c && (tsnType c `elem` nameLeaves
+                                                         || "_declarator" `T.isSuffixOf` T.pack (tsnType c)))
+                                 (tsnChildren n) of
+                       (c : _) -> go ptr' c
+                       []      -> Nothing
+                 | otherwise -> Nothing
+    nameLeaves = [ "identifier", "field_identifier", "qualified_identifier", "scoped_identifier"
+                 , "destructor_name", "operator_name" ]
+
+-- | C and C++ keywords: a declarator "named" by one is a macro the parser
+-- misread (@FMT_END_NAMESPACE static_assert(…);@ parses as a declaration of
+-- @static_assert@), never a symbol.
+cKeywords :: [Text]
+cKeywords =
+  [ "alignas", "alignof", "asm", "auto", "bool", "break", "case", "catch", "char"
+  , "char8_t", "char16_t", "char32_t", "class", "co_await", "co_return", "co_yield"
+  , "concept", "const", "consteval", "constexpr", "constinit", "const_cast", "continue"
+  , "decltype", "default", "delete", "do", "double", "dynamic_cast", "else", "enum"
+  , "explicit", "export", "extern", "false", "float", "for", "friend", "goto", "if"
+  , "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "nullptr"
+  , "operator", "private", "protected", "public", "register", "reinterpret_cast"
+  , "requires", "restrict", "return", "short", "signed", "sizeof", "static"
+  , "static_assert", "static_cast", "struct", "switch", "template", "this"
+  , "thread_local", "throw", "true", "try", "typedef", "typeid", "typename", "union"
+  , "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while"
+  , "_Alignas", "_Alignof", "_Atomic", "_Bool", "_Complex", "_Generic", "_Imaginary"
+  , "_Noreturn", "_Static_assert", "_Thread_local" ]
 
 -- | The renamed node of an Elixir definition call, if @n@ is one.
 elixirDefinition :: TSNodeInfo -> Maybe TSNodeInfo
