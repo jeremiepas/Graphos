@@ -146,10 +146,15 @@ grammar name (the one `grammarForFile` assigns), covering at minimum:
 
 For each such call node the extractor SHALL emit exactly one edge:
 
-- **Source** = `makeNodeId filePath <enclosingDefLabel>`, where the enclosing
-  definition label is the nearest ancestor definition (`parentLabel`) — i.e.
-  the enclosing function/method/constructor name, or `module` for
-  module-level calls.
+- **Source** = the node of the call's caller, which is the nearest enclosing
+  emitted definition that has a name of its own and is a caller: a named
+  function, method or constructor, or a named binding (a variable, constant or
+  field) whose value is a nameless function or arrow function. A nameless
+  function is never the source: its calls go to the nearest such caller around
+  it. A call with no such caller around it (a module-level call, or a call inside
+  a nameless function that is itself at module level) SHALL have the file's
+  module node as its source. Every call that resolves to a callee SHALL get an
+  edge: no call is dropped for want of a source.
 - **Target** = `makeNodeId filePath <calleeName>`, where `<calleeName>` is
   extracted from the call node's grammar *field* (`function`, `name`, `type`,
   `method`, per grammar) where the grammar exposes one; for a member or
@@ -244,6 +249,28 @@ application emits no `calls` edges (no call node in the grammar).
 - **WHEN** a Java method body contains `new ClientData(key, id)` and
   `ClientData` is imported
 - **THEN** a `calls` edge is emitted targeting the `ClientData` import node
+
+#### Scenario: A module-level call has the module node as its source
+
+- **WHEN** a TypeScript file contains `function verdict() {}` and, at top level,
+  `verdict(1);`
+- **THEN** the extractor emits a `calls` edge from the file's module node to the
+  node of `verdict`, at `function` and at `fine` granularity.
+
+#### Scenario: A function bound to a const has the binding as its source
+
+- **WHEN** a TypeScript file contains `function verdict() {}` and
+  `const h1 = (x) => verdict(x);`
+- **THEN** the extractor emits a `calls` edge from the node of the binding `h1`
+  to the node of `verdict`, and no `calls` edge whose source is a
+  `Function:anonymous` node.
+
+#### Scenario: An anonymous callback at module level has the module as its source
+
+- **WHEN** a TypeScript file contains `function verdict() {}` and, at top level,
+  `[1].forEach(function (y) { verdict(y); });`
+- **THEN** the extractor emits a `calls` edge from the file's module node to the
+  node of `verdict`.
 
 ### Requirement: Tree-sitter grammar bindings for PHP
 
