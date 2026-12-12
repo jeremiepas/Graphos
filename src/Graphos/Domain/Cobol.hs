@@ -62,13 +62,16 @@ parseFormatSetting t = case T.toLower (T.strip t) of
 
 -- | Rules 2 and 3 of the spec: a @>>SOURCE [FORMAT] [IS] FREE|FIXED@ directive
 -- among the first 50 non-blank lines decides; otherwise a line among them with
--- a character in columns 1–6 that is neither a digit nor a space means free.
--- 'Nothing' when neither rule decides.
+-- a character in columns 1–6 that is neither a digit nor a space means free,
+-- and lines with only digits and spaces there, one of them a digit (sequence
+-- numbers), mean fixed. 'Nothing' when no rule decides (for example a
+-- copybook indented with spaces only).
 formatEvidence :: Text -> Maybe CobolFormat
 formatEvidence src =
   case mapMaybe directive firstLines of
     (f : _) -> Just f
     []      | any freeEvidence firstLines -> Just CobolFree
+            | any (T.any isDigit . T.take 6) firstLines -> Just CobolFixed
             | otherwise                   -> Nothing
   where
     firstLines = take 50 (filter (not . T.all isSpace) (T.lines src))

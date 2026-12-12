@@ -48,16 +48,19 @@ spec = describe "Graphos.Domain.Cobol" $ do
     it "detects free format from columns 1-6" $
       formatEvidence freeSample `shouldBe` Just CobolFree
 
-    it "detects nothing in a fixed-format file without a directive" $
+    it "detects fixed format from sequence numbers in columns 1-6" $
       formatEvidence (T.unlines [ "000100 IDENTIFICATION DIVISION.", "000200 PROGRAM-ID. LEGACY.", "000300*COMMENT" ])
-        `shouldBe` Nothing
+        `shouldBe` Just CobolFixed
+
+    it "detects nothing in a file indented with spaces only" $
+      formatEvidence (T.unlines [ "        01 A PIC X.", "        01 B PIC 9." ]) `shouldBe` Nothing
 
     it "reads a >>SOURCE directive in both spellings" $ do
       formatEvidence (T.unlines [ "       >>SOURCE FORMAT IS FREE", "000100 X." ]) `shouldBe` Just CobolFree
       formatEvidence (T.unlines [ ">>SOURCE FIXED", "IDENTIFICATION DIVISION." ]) `shouldBe` Just CobolFixed
 
     it "only reads the first 50 non-blank lines" $ do
-      let src = T.unlines (replicate 50 "000100 MOVE A TO B." ++ ["IDENTIFICATION DIVISION."])
+      let src = T.unlines (replicate 50 "       MOVE A TO B." ++ ["IDENTIFICATION DIVISION."])
       formatEvidence src `shouldBe` Nothing
 
     it "lets an undecided file take the corpus majority, then fixed" $ do

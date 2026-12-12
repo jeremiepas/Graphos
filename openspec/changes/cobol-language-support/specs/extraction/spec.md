@@ -33,7 +33,7 @@ The format of a file SHALL be chosen in this order:
 
 1. the `source_format` key of the extractor entry for the file's extension, when it is `fixed` or `free`;
 2. a `>>SOURCE FORMAT [IS] FREE` or `>>SOURCE FORMAT [IS] FIXED` directive among the first 50 non-blank lines of the file;
-3. `free`, when one of the first 50 non-blank lines of the file has, in columns 1–6, a character that is neither a digit nor a space;
+3. `free`, when one of the first 50 non-blank lines of the file has, in columns 1–6, a character that is neither a digit nor a space; `fixed`, when every one of those lines has only digits and spaces in columns 1–6 and at least one of them has a digit there (sequence numbers);
 4. the format chosen by rules 2–3 for the majority of the corpus's COBOL files that those rules decide;
 5. `fixed`.
 
@@ -52,6 +52,10 @@ an extractor entry whose grammar is not `cobol`.
 #### Scenario: Fixed-format file is detected
 - **WHEN** every non-blank line of `legacy.cbl` has digits or spaces in columns 1–6, `000100 IDENTIFICATION DIVISION.` and `000200 PROGRAM-ID. LEGACY.` among them, and one line has `*` in column 7
 - **THEN** the file is parsed as fixed format, holds a `Program` node labelled `LEGACY`, and the line with `*` in column 7 produces no node and no edge
+
+#### Scenario: Sequence numbers decide fixed format in a free-format corpus
+- **WHEN** `legacy.cbl` has sequence numbers in columns 1–6 of every line and sits in a corpus where rule 3 decides `free` for 12 files
+- **THEN** `legacy.cbl` is parsed as fixed format, and its line with `*` in column 7 produces no edge
 
 #### Scenario: An undecided file takes the corpus majority
 - **WHEN** a copybook whose lines are all indented by eight spaces sits in a corpus where rules 2–3 decide `free` for 12 files and `fixed` for none
