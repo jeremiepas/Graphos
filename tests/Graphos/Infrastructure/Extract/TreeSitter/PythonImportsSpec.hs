@@ -146,6 +146,7 @@ fixtureDetection files = Detection
   , detectionFiles = Map.singleton CodeFiles [ f | f <- files, takeExtension f == ".py" ]
   , detectionClassification = Map.empty
   , detectionExclusions = emptyExclusionCounts
+  , detectionScriptExtensions = Map.empty
   }
 
 fixtureConfig :: FilePath -> GraphosConfig -> Bool -> PipelineConfig

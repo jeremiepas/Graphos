@@ -52,7 +52,7 @@ import Graphos.UseCase.Port.LLMPort (LLMPort(..), ImageAnalysis(..), ImageKind(.
 import qualified Graphos.Infrastructure.Config as Cfg
 import qualified Graphos.Infrastructure.LSP.Client as LSP
 import qualified Graphos.Infrastructure.LSP.Protocol as LSPProtocol
-import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
+import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Imports (withImportEdges, discoverPythonContext, pythonContext, includeContext, cFamilyExtensions)
 import qualified Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar as RG
@@ -99,6 +99,7 @@ import qualified TreeSitter.PHP as TSPhp
 import qualified TreeSitter.Language as TS_LANG
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Vendored as TSVendored
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Component as Component
+import qualified Graphos.Infrastructure.Extract.TreeSitter.Shell as Shell
 
 -- UseCase imports (for delegation to sub-modules)
 import Graphos.UseCase.Extract.Haskell (extractHaskellStub)
@@ -434,8 +435,13 @@ parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath conte
           finally (parseAndConvert lang (Just queries))
                   (RG.deleteRuntimeQueries queries)
 
+    -- see 'Shell.shellParseInput': a leading `\.` would be glued to the
+    -- previous command by the vendored bash grammar
+    parseInput | grammar == "bash" = Shell.shellParseInput content
+               | otherwise         = content
+
     parseAndConvert lang mq = do
-      result <- parseWithGrammar lang content
+      result <- parseWithGrammar lang parseInput
       case result of
         Nothing -> pure Nothing
         Just nodes -> do
@@ -448,7 +454,7 @@ parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath conte
                     (RG.runtimeQueryList queries)
             Nothing -> pure ()
           extraction <- withImportEdges ctx grammar filePath nodes
-            (tsNodesToExtraction (mkSourceFile filePath "") gran defaultTruncationBudget nodes)
+            (tsNodesToExtraction (extractedSourceFile filePath) gran defaultTruncationBudget nodes)
           pure (Just extraction)
 
 -- | Get the tree-sitter language pointer for a grammar name.
@@ -481,6 +487,7 @@ getGrammarPtr "sql"          = Just TSVendored.tree_sitter_sql
 getGrammarPtr "c"            = Just TSVendored.tree_sitter_c
 getGrammarPtr "scala"        = Just TSVendored.tree_sitter_scala
 getGrammarPtr "elixir"       = Just TSVendored.tree_sitter_elixir
+getGrammarPtr "bash"         = Just TSVendored.tree_sitter_bash
 getGrammarPtr _              = Nothing
 
 -- | Production source reader for @graphos source@ (function-source-access).

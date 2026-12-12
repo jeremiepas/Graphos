@@ -20,6 +20,10 @@ module Graphos.UseCase.Extract.Core
   , includeContextDigest
   , includeResolutionVersion
   , pruneMissingIncludes
+  , scriptAwareFingerprint
+  , watchCacheable
+  , shellSourcesVersion
+  , corpusDigest
   , isStubExtraction
   , stubRouteExtraction
   , StubCoverage(..)
@@ -46,7 +50,7 @@ import Control.Monad (filterM, forM, forM_, unless, void, when)
 import Data.List (nub, nubBy, sortBy, intercalate, maximumBy)
 import Data.Ord (comparing)
 import Data.Bits ((.|.))
-import qualified Data.List as List (foldl', partition)
+import qualified Data.List as List (foldl', partition, sort)
 import qualified Data.Map.Strict as Map
 import Data.IORef (IORef, newIORef, readIORef, atomicModifyIORef')
 import qualified Data.Text as T
@@ -78,15 +82,16 @@ import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId)
 import Graphos.Infrastructure.Extract.Resolve
   ( resolveExtraction, resolveOverrideWarnings, resolveTotal
   , ResolveStats(..), absAgainst )
-import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile)
-import Graphos.Infrastructure.Extract.TreeSitter.Imports (pythonImportCounts, saveImportContext, loadImportContext, includeCounts, cFamilyExtensions)
+import Graphos.Infrastructure.Extract.TreeSitter.Core (extractedSourceFile)
+import Graphos.Infrastructure.Extract.TreeSitter.Imports (pythonImportCounts, saveImportContext, loadImportContext, includeCounts, cFamilyExtensions, shellExtensions, shellSourceCounts)
 import Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar
   ( QueryKind(..), queryKindFile, resolveRuntimePath )
 import Graphos.UseCase.Extract.Haskell (haskellDeclsVersion)
 import Graphos.UseCase.Extract.LSP (FileGroup, groupByLSPServer, extractGroup)
 import Graphos.UseCase.Extract.TreeSitter
   ( extractViaTreeSitterFFI, grammarForFile
-  , grammarSelectionForFile, hasRuntimeGrammar )
+  , grammarSelectionForFile, hasRuntimeGrammar, effectiveExtension )
+import Graphos.UseCase.Detect (scriptExtensionsOf)
 import Data.Aeson (object, (.=))
 
 -- | Extract entities from all detected files.
@@ -99,7 +104,11 @@ import Data.Aeson (object, (.=))
 -- single-source case) the extraction is returned unchanged, preserving prior
 -- behavior byte-for-byte.
 extractAll :: AppEnv -> PipelineConfig -> Detection -> Maybe (Map Text (Text, Text)) -> IO Extraction
-extractAll appEnv config detection mProvenance = do
+extractAll appEnv config0 detection mProvenance = do
+  -- Extensionless scripts dispatch by the extension their shebang gave them
+  -- (shell-script-extraction D2).
+  let config = config0 { cfgScriptExtensions =
+        Map.union (detectionScriptExtensions detection) (cfgScriptExtensions config0) }
   let ep = extractionPort appEnv
       lp = loggingPort appEnv
       fsp = fileSystemPort appEnv
@@ -141,8 +150,10 @@ extractAll appEnv config detection mProvenance = do
   importCtx <- epImportContext ep config codeFiles
   logImportContext lp importCtx
   saveImportContext (cfgOutputDir config) importCtx
-  let cacheFp = includeAwareFingerprint (includeContextDigest importCtx)
-                (importAwareFingerprint (importContextDigest importCtx) fingerprint)
+  let cacheFp = scriptAwareFingerprint (effectiveExtension config) (importContextDigest importCtx)
+                (corpusDigest codeFiles)
+                (includeAwareFingerprint (includeContextDigest importCtx)
+                  (importAwareFingerprint (importContextDigest importCtx) fingerprint))
   let consultCache :: [FilePath] -> IO (Maybe ([(FilePath, Extraction)], [FilePath]))
       consultCache files
         | not cacheEnabled = pure Nothing
@@ -167,7 +178,7 @@ extractAll appEnv config detection mProvenance = do
       missingGrammars = nubBy (\(g1, _) (g2, _) -> g1 == g2)
         $ sortBy (comparing fst)
         $ filter (\(g, fp) -> not (grammarAvailable g fp))
-        $ fmap (\fp -> (grammarForFile config fp, takeExtension fp)) treeSitterFiles
+        $ fmap (\fp -> (grammarForFile config fp, effectiveExtension config fp)) treeSitterFiles
   unless (null missingGrammars) $
     lpLogWarn lp $ T.pack $ "  [extract] WARNING: No tree-sitter grammar binding for: "
       ++ unwords (map (\(g, ext) -> g ++ " (" ++ ext ++ ")") missingGrammars)
@@ -518,6 +529,7 @@ extractAll appEnv config detection mProvenance = do
       ++ show (rsDropped resolveStats) ++ " placeholder node(s) dropped)"
   logPythonImportCounts lp resolved
   logIncludeCounts lp resolved
+  logShellSourceCounts lp resolved
 
   -- Cache hit/miss report (wire-incremental-update 4.3): how much of the code
   -- stage was served from the persistent extraction cache.
@@ -626,7 +638,7 @@ applyTaggingSources (Just prov) ext =
         let kindText = case nodeKind n of
               Just k  -> toText k
               Nothing -> ""
-            newNid = makeNodeId (mkSourceFile (T.unpack qPath) "") kindText (toText (nodeLabel n))
+            newNid = makeNodeId (extractedSourceFile (T.unpack qPath)) kindText (toText (nodeLabel n))
             tagged  = n { nodeId           = newNid
                       , nodeSource       = Just (fromText srcName)
                       , nodeSourceFile   = fromText qPath
@@ -656,7 +668,7 @@ pushExtractionStreaming ep config extraction =
 partitionByExtractor :: PipelineConfig -> [FilePath] -> ([FilePath], [FilePath], [FilePath], [FilePath])
 partitionByExtractor config files = foldr go ([], [], [], []) files
   where
-    go fp (ts, lsp, cmd, stub) = case extractorForExt config (takeExtension fp) of
+    go fp (ts, lsp, cmd, stub) = case extractorForExt config (effectiveExtension config fp) of
       ExtractTreeSitter -> (fp:ts, lsp, cmd, stub)
       ExtractLSP        -> (ts, fp:lsp, cmd, stub)
       ExtractCommand    -> (ts, lsp, fp:cmd, stub)
@@ -668,9 +680,9 @@ partitionByExtractor config files = foldr go ([], [], [], []) files
 commandFileGroups :: PipelineConfig -> [FilePath] -> [(ExtractorConfig, [FilePath])]
 commandFileGroups config files =
   [ (ec, fps)
-  | ext <- nub [ takeExtension fp | fp <- files ]
+  | ext <- nub [ effectiveExtension config fp | fp <- files ]
   , Just ec <- [ Map.lookup ext (gcExtractors (cfgGraphosConfig config)) ]
-  , let fps = [ fp | fp <- files, takeExtension fp == ext ]
+  , let fps = [ fp | fp <- files, effectiveExtension config fp == ext ]
   ]
 
 -- | Sequential concatMapM
@@ -768,7 +780,7 @@ resolveGranularity cliOverride gcfg ext =
 -- | Resolve the effective granularity for a concrete file path.
 granularityForFile :: PipelineConfig -> FilePath -> Granularity
 granularityForFile config fp =
-  resolveGranularity (cfgGranularity config) (cfgGraphosConfig config) (takeExtension fp)
+  resolveGranularity (cfgGranularity config) (cfgGraphosConfig config) (effectiveExtension config fp)
 
 -- | Human-readable granularity name for logs.
 granularityName :: Granularity -> String
@@ -904,11 +916,15 @@ extractionConfigFingerprint config = do
           -- vendored C / Scala / Elixir grammars and the single-file
           -- component script extractor (tree-sitter-missing-grammars)
         , "grammars=c-99151b1,scala-211bb72,elixir-549a016;components=1"
+          -- vendored bash grammar for .sh/.bash/.zsh and shebang scripts
+          -- (shell-script-extraction)
+        , "shellGrammar=bash-a06c2e4"
         , "jsxGrammar=tsx-aa950f5"  -- .tsx/.js/.jsx/.mjs/.cjs parsed with the vendored TSX grammar
           -- bump when tree-sitter node ids/labels/sig scheme changes (AVI-1452)
         , "nodeIdentity=av1452-bounded-ids"
-        , "idScheme=4"  -- 3: nameless definitions keyed `anonymous`, nameless const/var lists not emitted;
-                        -- 4: C/C++ ids keyed on the full file name (foo.c / foo.h no longer collide)
+        , "idScheme=5"  -- 3: nameless definitions keyed `anonymous`, nameless const/var lists not emitted;
+                        -- 4: C/C++ ids keyed on the full file name (foo.c / foo.h no longer collide);
+                        -- 5: shell ids keyed on the full file name (foo.sh / foo no longer collide)
           -- Haskell declarations carry line range and signature (function-source-access)
         , "haskellDecls=" ++ haskellDeclsVersion
           -- tree-sitter call edges inside function bodies and pending call
@@ -1003,6 +1019,54 @@ fileCacheFingerprint configFp fp = configFp <> ";file=" <> T.pack fp
 pythonImportsVersion :: String
 pythonImportsVersion = "1"
 
+-- | Version of the shell @source@ resolution and command call binding,
+-- part of the cache key of every shell script ('scriptAwareFingerprint').
+-- @1@: @source@ / @.@ @imports@ edges and calls to same-file and sourced
+-- functions (shell-script-extraction).
+shellSourcesVersion :: String
+shellSourcesVersion = "1"
+
+-- | @base@ plus what the extraction of a script depends on beyond its bytes
+-- (shell-script-extraction D2):
+--
+--   * an extensionless file detected by its shebang carries its effective
+--     extension (@;as=.sh@), and a python one the Python resolver version and
+--     context digest an extension-keyed 'importAwareFingerprint' does not see;
+--   * a shell script carries the @source@ resolution version and the digest
+--     of the corpus file list, since a @source@d path resolves against the
+--     files on disk: adding or removing a file re-extracts the scripts, and
+--     only them.
+scriptAwareFingerprint :: (FilePath -> String) -> Text -> Text -> (FilePath -> Text) -> FilePath -> Text
+scriptAwareFingerprint effExt pyDigest corpus base fp =
+  base fp <> asPart <> pyPart <> shPart
+  where
+    e = map toLower (effExt fp)
+    own = map toLower (takeExtension fp)
+    asPart | e /= own  = ";as=" <> T.pack e
+           | otherwise = ""
+    pyPart | e /= own && e `elem` [".py", ".pyw"] =
+               ";pythonImports=" <> T.pack pythonImportsVersion <> ";pythonContext=" <> pyDigest
+           | otherwise = ""
+    shPart | e `elem` shellExtensions =
+               ";shellSources=" <> T.pack shellSourcesVersion <> ";corpus=" <> corpus
+           | otherwise = ""
+
+-- | Whether watch mode writes a file's extraction through to the cache. A
+-- shell script's key names the corpus file list ('scriptAwareFingerprint'),
+-- which watch mode does not have (only the changed batch), so its
+-- extraction is not cached there: the next full build re-extracts it
+-- against the corpus. Watch mode does not re-extract the scripts that
+-- source a file when that file appears or disappears; the next full build
+-- does.
+watchCacheable :: (FilePath -> String) -> FilePath -> Bool
+watchCacheable effExt fp = map toLower (effExt fp) `notElem` shellExtensions
+
+-- | SHA-256 (hex) of a file list, order-independent.
+corpusDigest :: [FilePath] -> Text
+corpusDigest files =
+  T.pack $ concatMap (printf "%02x") $ BS.unpack $ SHA256.hash $ TE.encodeUtf8 $ T.pack $
+    show (List.sort files)
+
 -- | 'fileCacheFingerprint' plus, for a Python file, the resolver version and
 -- the source roots its @imports@ edges were resolved against: the same bytes
 -- resolve differently under other roots, so a change of roots (a new
@@ -1089,6 +1153,16 @@ logIncludeCounts lp ext =
          ++ " to repository files, " ++ show external ++ " to external headers, "
          ++ show unresolved ++ " unresolved, " ++ show ambiguous ++ " ambiguous"
 
+-- | The shell @source@ counts of an extraction: sources resolved to a
+-- repository file, and literal paths that resolved to none
+-- (import-resolution, "Shell source resolution").
+logShellSourceCounts :: LoggingPort -> Extraction -> IO ()
+logShellSourceCounts lp ext =
+  let (repo, unresolved) = shellSourceCounts ext
+  in unless (repo + unresolved == 0) $
+       lpLogInfo lp $ T.pack $ "  [resolve] shell sources: " ++ show repo
+         ++ " to repository files, " ++ show unresolved ++ " unresolved"
+
 -- | Size+mtime stamp of a runtime input file (grammar library, @.scm@ query,
 -- resolve source-of-truth index). A missing file fingerprints as @missing@, so
 -- creating or deleting it always changes the extraction fingerprint.
@@ -1138,7 +1212,10 @@ isStubExtraction ext =
 -- through to the persistent extraction cache under the fingerprinted key, so
 -- a subsequent @--update@ run over the same content is a cache hit.
 extractChangedFiles :: AppEnv -> PipelineConfig -> [FilePath] -> IO Extraction
-extractChangedFiles appEnv config changedFiles = do
+extractChangedFiles appEnv config0 changedFiles = do
+  -- A changed extensionless file is read for its shebang, as detection does.
+  changedScripts <- scriptExtensionsOf (filter (null . takeExtension) changedFiles)
+  let config = config0 { cfgScriptExtensions = Map.union changedScripts (cfgScriptExtensions config0) }
   let ep = extractionPort appEnv
       lp = loggingPort appEnv
       fsp = fileSystemPort appEnv
@@ -1162,8 +1239,12 @@ extractChangedFiles appEnv config changedFiles = do
       kept <- pruneMissingIncludes (Map.union (icIncludeFiles changedCtx) (icIncludeFiles saved))
       pure pyCtx { icIncludeRoots = icIncludeRoots saved, icIncludeFiles = kept }
     _ -> pure pyCtx
-  let cacheFp = includeAwareFingerprint (includeContextDigest importCtx)
-                (importAwareFingerprint (importContextDigest importCtx) fingerprint)
+  -- Shell scripts are not written through here ('watchCacheable'), so the
+  -- corpus part of their key is never used in watch mode.
+  let cacheFp = scriptAwareFingerprint (effectiveExtension config) (importContextDigest importCtx)
+                (corpusDigest changedFiles)
+                (includeAwareFingerprint (includeContextDigest importCtx)
+                  (importAwareFingerprint (importContextDigest importCtx) fingerprint))
   let (tsFiles, lspFiles, commandFiles, stubFiles) = partitionByExtractor config changedFiles
 
   tsExtractions <- mapM (\fp -> do
@@ -1175,7 +1256,7 @@ extractChangedFiles appEnv config changedFiles = do
       Nothing -> do
         ext <- isolateFileExtraction lp fp (T.pack (grammarForFile config fp)) $
                  extractViaTreeSitterFFI appEnv importCtx (granularityForFile config fp) (grammarSelectionForFile config fp) fp
-        when (null (extractionErrors ext)) $
+        when (null (extractionErrors ext) && watchCacheable (effectiveExtension config) fp) $
           fspSaveCachedExtraction fsp (cacheFp fp) fp ext (cfgOutputDir config)
         pure ext) tsFiles
   mapM_ (\ext -> epPushExtractionStreaming ep config ext) tsExtractions
@@ -1236,6 +1317,7 @@ extractChangedFiles appEnv config changedFiles = do
       ++ show (rsDropped resolveStats) ++ " placeholder node(s) dropped)"
   logPythonImportCounts lp resolved
   logIncludeCounts lp resolved
+  logShellSourceCounts lp resolved
   logInfo $ T.pack $ "  [watch] Extracted " ++ show (Map.size (extractionNodes resolved)) ++ " nodes, " ++ show (Map.size (extractionEdges resolved)) ++ " edges from " ++ show (length changedFiles) ++ " changed files"
   mapM_ (lpLogWarn lp) (extractionErrorSummaryLines (extractionErrors resolved))
   pure resolved

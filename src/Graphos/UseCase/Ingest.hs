@@ -199,6 +199,7 @@ ingestFile appEnv config filePath = do
              , detectionFiles       = Map.singleton category [filePath]
              , detectionClassification = Map.empty
              , detectionExclusions   = emptyExclusionCounts
+             , detectionScriptExtensions = Map.empty
              }
 
       -- Extract entities from the single file

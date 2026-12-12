@@ -201,7 +201,7 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
   let analysis = analyzeGraph enrichedGraph finalCommMap (scoreAllCohesion enrichedGraph finalCommMap)
   exports <- withHeapGuard lp (cfgActiveBudgetBytes config) "export" $
     UEP.epExportAll ep enrichedGraph (cfgOutputDir configWithStreaming) analysis configWithStreaming
-      (Detection (length changedFiles) 0 True Nothing Map.empty Map.empty emptyExclusionCounts)
+      (Detection (length changedFiles) 0 True Nothing Map.empty Map.empty emptyExclusionCounts Map.empty)
       (extractionErrors extraction) Nothing []
 
   when (cfgNeo4j configWithStreaming && not (cfgNoCluster configWithStreaming)) $ do
@@ -380,6 +380,7 @@ runSingleFilePipeline appEnv config filePath = catch (do
             , detectionFiles = Map.empty
             , detectionClassification = Map.empty
             , detectionExclusions = emptyExclusionCounts
+            , detectionScriptExtensions = Map.empty
             }
       exports <- UEP.epExportAll ep enrichedGraph (cfgOutputDir config) analysis config detection
         (extractionErrors (firExtraction fir)) llmLabels []

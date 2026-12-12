@@ -43,6 +43,7 @@ import Graphos.Domain.Graph (makeStubNode)
 import Graphos.Infrastructure.Wiring (productionFileSystemPort)
 import Graphos.UseCase.Extract.Core
   ( extractionConfigFingerprint, fileCacheFingerprint, partitionByExtractor, callEdgesVersion
+  , scriptAwareFingerprint, shellSourcesVersion, corpusDigest, watchCacheable
   , declarationShapesVersion )
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..))
 
@@ -114,6 +115,32 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     -- The fingerprint of 0.3.2 has no `callEdges=` entry at all.
     fp `shouldSatisfy` T.isInfixOf (T.pack ("callEdges=" ++ callEdgesVersion))
     callEdgesVersion `shouldBe` "4"
+
+  -- shell-script-extraction: the bash grammar, the shell id scheme and the
+  -- source resolution all change the output of unchanged files.
+  it "carries the shell grammar and id scheme, so caches from before shell extraction miss" $ do
+    fp <- fingerprintOf (pipeline defaultGraphosConfig)
+    fp `shouldSatisfy` T.isInfixOf "shellGrammar=bash-a06c2e4"
+    fp `shouldSatisfy` T.isInfixOf "idScheme=5"
+
+  it "keys a shell script on the source resolution and the corpus, and a shebang script on its effective extension" $ do
+    let eff f = if f == "bin/tool" then ".py" else if f == "nvm-exec" then ".sh" else
+                  (if '.' `elem` f then dropWhile (/= '.') f else "")
+        key corpus = scriptAwareFingerprint eff "pyctx" corpus (fileCacheFingerprint "cfg")
+        c1 = corpusDigest ["a.sh", "b.sh"]
+        c2 = corpusDigest ["a.sh", "b.sh", "lib.sh"]
+    corpusDigest ["b.sh", "a.sh"] `shouldBe` c1
+    key c1 "a.sh" `shouldSatisfy` T.isInfixOf (T.pack ("shellSources=" ++ shellSourcesVersion))
+    key c1 "a.sh" `shouldDiffer` key c2 "a.sh"
+    key c1 "nvm-exec" `shouldSatisfy` T.isInfixOf ";as=.sh"
+    key c1 "bin/tool" `shouldSatisfy` T.isInfixOf "pythonContext=pyctx"
+    key c1 "main.py" `shouldBe` key c2 "main.py"
+    key c1 "main.py" `shouldBe` fileCacheFingerprint "cfg" "main.py"
+
+  it "watch mode does not write shell scripts through to the cache (their key needs the corpus)" $ do
+    let eff f = if f == "nvm-exec" then ".sh" else if '.' `elem` f then dropWhile (/= '.') f else ""
+    map (watchCacheable eff) ["a.sh", "b.bash", "c.zsh", "nvm-exec", "main.py", "x.c"]
+      `shouldBe` [False, False, False, False, True, True]
 
   it "carries the declaration-shape version, so caches from before declaration shapes miss (declaration-symbol-shapes 2.3)" $ do
     fp <- fingerprintOf (pipeline defaultGraphosConfig)

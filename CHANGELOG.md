@@ -67,6 +67,27 @@
   Ranking takes about 18 ms for 10,000 nodes × 768 dimensions, excluding the
   embedding request. `select_context` and `query_graph` are unchanged
   (openspec change `semantic-node-search`, #7).
+- **Shell scripts enter the graph; extensionless scripts are detected by
+  their shebang.** `.sh`, `.bash` and `.zsh` are code extensions, parsed with
+  a vendored `tree-sitter-bash` (`v0.25.1`, `parser.c` regenerated at ABI 11
+  with CLI 0.16.9): a module node per script and a `Function` node per
+  `f() { … }` / `function f { … }`. A file with no extension whose first line
+  is a shebang naming `sh`/`bash`/`zsh`/`dash`/`ksh` (directly or through
+  `env`) is detected as shell; `python`, `node`, `ruby` and `perl` shebangs
+  route to those languages' extractors. `source PATH` / `. PATH` with a
+  static path (or the `$(dirname "$0")/`, `${BASH_SOURCE%/*}/` idioms)
+  becomes an `imports` edge to the sourced repository file, else to
+  `external:<path>` (a dynamic path gives none); a command naming a function
+  of the script, or of a file it sources, becomes a `calls` edge. Shell node
+  ids include the extension (`foo.sh` / `foo` do not collide), and a
+  shebang-detected script is keyed on its name followed by a dot (`bin/tool`
+  and `bin/tool.py` do not collide), so the extraction cache is redone once.
+  Some constructs of large scripts still parse as `ERROR` (on `nvm.sh`, 14
+  of 149 functions are lost, `nvm` and `nvm_version` among them); watch mode
+  does not cache shell scripts. On nvm-sh/nvm `5e38bc0c` the graph goes from the
+  318 nodes of #160 (markdown and text only) to 1,757: `nvm.sh` with 135 functions,
+  254 `test/fast` scripts with an `imports` edge to it (openspec change
+  `shell-script-extraction`, #160).
 - **C/C++ table entries are symbols, and module-level constants carry their
   shape.** A C or C++ declaration with an initialiser at file scope (also
   under an include guard, in a namespace, an `extern "C"` block or a

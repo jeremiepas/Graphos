@@ -40,6 +40,7 @@ module Graphos.Domain.Types.Pipeline
 
 import Data.Aeson (ToJSON(..), FromJSON(..), object, (.=), (.:), withObject, withText)
 import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
 import Control.DeepSeq (NFData(..))
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -130,6 +131,8 @@ data PipelineConfig = PipelineConfig
                                                        --   CLI default: True; library default ('defaultConfig'): False.
 , cfgHtmlMode               :: HtmlExportMode          -- ^ --html-mode auto|embedded|remote (progressive-graph-interface §3)
 , cfgHtmlEmbedThreshold     :: Int                     -- ^ --html-embed-threshold: estimated payload bytes above which auto mode emits a remote document
+, cfgScriptExtensions       :: Map FilePath String     -- ^ effective extension of the extensionless files detected by shebang
+                                                       --   (shell-script-extraction D2); set by the extract stage from 'detectionScriptExtensions', not a CLI flag
      } deriving (Eq, Show)
 
 -- | Edge density level for inference
@@ -268,6 +271,7 @@ defaultConfig = PipelineConfig
 , cfgAllowCommandExtractors = False
 , cfgHtmlMode = HtmlModeEmbedded
 , cfgHtmlEmbedThreshold = defaultHtmlEmbedThreshold
+, cfgScriptExtensions = Map.empty
     }
 
 -- | Neo4j streaming push configuration — pushed node-by-node during extraction.
@@ -303,6 +307,9 @@ data Detection = Detection
   , detectionFiles            :: Map FileCategory [FilePath]
   , detectionClassification   :: Map FileClass [FilePath]
   , detectionExclusions       :: ExclusionCounts
+  , detectionScriptExtensions :: Map FilePath String
+    -- ^ effective extension of each extensionless file detected by its
+    -- shebang (@nvm-exec@ -> @.sh@), shell-script-extraction D1
   } deriving (Eq, Show)
 
 -- | Pipeline steps for checkpoint tracking
