@@ -184,6 +184,178 @@ spec = describe "tree-sitter grammars" $ do
     let ids = map nodeId
     filter (`elem` ids b) (ids a) `shouldBe` []
 
+  -- terraform-hcl-extraction 1.1 / 2.2: `.tf` / `.tfvars` (language
+  -- `terraform`) and `.hcl` (language `hcl`) through the hcl grammar
+  it "registers the Terraform and HCL extensions end to end" $ do
+    sequence_
+      [ do Map.lookup ext defaultExtractors `shouldSatisfy`
+             maybe False (\ec -> ecMode ec == ExtractTreeSitter && ecGrammar ec == Just "hcl"
+                                 && ecLanguageId ec == Just lang)
+           fmap liGrammarName (languageForExt ext) `shouldBe` Just "hcl"
+           fecCode defaultFileExtensions `shouldContain` [ext]
+      | (ext, lang) <- [(".tf", "terraform"), (".tfvars", "terraform"), (".hcl", "hcl")] ]
+
+  describe "Terraform blocks (terraform-hcl-extraction)" $ do
+    let mainTf = T.unlines
+          [ "terraform {"
+          , "  required_version = \">= 1.0\""
+          , "}"
+          , "provider \"aws\" {"
+          , "  region = var.region"
+          , "}"
+          , "resource \"aws_vpc\" \"this\" {"
+          , "  count      = local.len"
+          , "  cidr_block = var.cidr"
+          , "  tags       = { Name = \"${var.name}-${count.index}\" }"
+          , "  lifecycle {"
+          , "    create_before_destroy = true"
+          , "  }"
+          , "  dynamic \"ingress\" {"
+          , "    for_each = var.rules"
+          , "    content { from_port = ingress.value }"
+          , "  }"
+          , "}"
+          , "data \"aws_region\" \"current\" {}"
+          , "locals {"
+          , "  len  = 3"
+          , "  zone = data.aws_region.current.name"
+          , "}"
+          , "module \"sub\" {"
+          , "  source = \"./modules/sub\""
+          , "  vpc_id = aws_vpc.this[0].id"
+          , "}"
+          , "variable \"cidr\" {}"
+          , "output \"vpc_id\" {"
+          , "  value = aws_vpc.this[*].id"
+          , "}"
+          , "moved {"
+          , "  from = aws_vpc.old"
+          , "  to   = aws_vpc.this"
+          , "}"
+          , "check \"health\" {"
+          , "  assert {"
+          , "    condition     = each.key != \"\" && path.module != \"\" && self.x"
+          , "    error_message = \"x\""
+          , "  }"
+          , "}"
+          ]
+        tfNodes = extractNodes "hcl" GranularityFunction "infra/main.tf" (TE.encodeUtf8 mainTf)
+        kindOf n = maybe "" toText (nodeKind n)
+        byLabel l ns = [ n | n <- ns, toText (nodeLabel n) == l ]
+        refsOf n = case nodeExtra n of
+          Just (Object o) | Just (Array xs) <- KM.lookup "tf_references" o -> [ t | String t <- foldr (:) [] xs ]
+          _ -> []
+
+    it "names and kinds each top-level block by the block table" $ do
+      ns <- tfNodes
+      let pairs = [ (kindOf n, toText (nodeLabel n)) | n <- ns ]
+      mapM_ (\p -> pairs `shouldContain` [p])
+        [ ("Module", "main.tf"), ("Block", "terraform"), ("Provider", "provider.aws")
+        , ("Resource", "aws_vpc.this"), ("DataSource", "data.aws_region.current")
+        , ("Local", "local.len"), ("Local", "local.zone"), ("ModuleCall", "module.sub")
+        , ("Variable", "var.cidr"), ("Output", "output.vpc_id"), ("Block", "moved")
+        , ("Block", "check.health") ]
+      length ns `shouldBe` 12
+
+    it "emits no node for nested blocks (lifecycle, dynamic, content, assert) nor for a locals block itself" $ do
+      ns <- tfNodes
+      [ toText (nodeLabel n) | n <- ns
+                             , any (`T.isInfixOf` toText (nodeLabel n)) ["lifecycle", "ingress", "content", "assert", "locals"] ]
+        `shouldBe` []
+
+    it "contains every block in the file's module node" $ do
+      ex <- extractAll "hcl" GranularityFunction "infra/main.tf" (TE.encodeUtf8 mainTf)
+      let ns = Map.elems (extractionNodes ex)
+          modIds = [ nodeId n | n <- ns, nodeKind n == Just "Module" ]
+          contained = [ edgeTarget e | e <- Map.elems (extractionEdges ex), edgeRelation e == Contains
+                                     , edgeSource e `elem` modIds ]
+      length modIds `shouldBe` 1
+      length contained `shouldBe` length ns - 1
+
+    -- the addresses are syntactic candidates: the `dynamic` iterator
+    -- (`ingress.value`) is listed, and resolves to no block
+    it "records the addresses a block references, without meta-arguments or itself" $ do
+      ns <- tfNodes
+      map refsOf (byLabel "aws_vpc.this" ns) `shouldBe` [["local.len", "var.cidr", "var.name", "var.rules", "ingress.value"]]
+      map refsOf (byLabel "local.zone" ns) `shouldBe` [["data.aws_region.current"]]
+      map refsOf (byLabel "module.sub" ns) `shouldBe` [["aws_vpc.this"]]
+      map refsOf (byLabel "output.vpc_id" ns) `shouldBe` [["aws_vpc.this"]]
+      map refsOf (byLabel "check.health" ns) `shouldBe` [[]]
+      map refsOf (byLabel "var.cidr" ns) `shouldBe` [[]]
+
+    it "a variable validating itself references nothing" $ do
+      ns <- extractNodes "hcl" GranularityFunction "v.tf"
+              "variable \"n\" {\n  validation {\n    condition = var.n > 0\n    error_message = \"n\"\n  }\n}\n"
+      [ refsOf n | n <- ns, toText (nodeLabel n) == "var.n" ] `shouldBe` [[]]
+
+    -- review of #357: the grammar rejects identifiers outside Latin-1 /
+    -- Latin Extended-A, and its error recovery glued the next block onto
+    -- the broken one (`Block:locals.x.aws_vpc.b`)
+    it "a parse error in one block does not swallow the next block's declaration" $ do
+      ns <- extractNodes "hcl" GranularityFunction "u.tf" $ TE.encodeUtf8
+              "locals {\n  \21517\21069 = \"x\"\n}\nresource \"aws_vpc\" \"b\" {\n  cidr_block = var.cidr\n}\noutput \"o\" {\n  value = 1\n}\n"
+      let pairs = [ (kindOf n, toText (nodeLabel n)) | n <- ns ]
+      pairs `shouldContain` [("Resource", "aws_vpc.b")]
+      pairs `shouldContain` [("Output", "output.o")]
+      [ l | (_, l) <- pairs, "locals" `T.isInfixOf` l || "\"" `T.isInfixOf` l ] `shouldBe` []
+      map refsOf (byLabel "aws_vpc.b" ns) `shouldBe` [["var.cidr"]]
+      map nodeLineStart (byLabel "aws_vpc.b" ns) `shouldBe` [Just 4]
+      [ nodeExtra n | n <- ns, kindOf n == "Module" ]
+        `shouldSatisfy` all (maybe False (\v -> case v of
+                                  Object o -> KM.member "hcl_parse_errors" o
+                                  _ -> False))
+
+    it "a block whose header holds an error it cannot repair yields no node" $ do
+      ns <- extractNodes "hcl" GranularityFunction "w.tf" $ TE.encodeUtf8
+              "resource \"aws_vpc\" \233\20013 {}\nvariable \"ok\" {}\n"
+      [ toText (nodeLabel n) | n <- ns, kindOf n /= "Module" ] `shouldSatisfy` all (\l -> not ("aws_vpc" `T.isInfixOf` l))
+      [ toText (nodeLabel n) | n <- ns ] `shouldContain` ["var.ok"]
+
+    it "a file without parse errors carries no parse-error count" $ do
+      ns <- tfNodes
+      [ nodeExtra n | n <- ns, kindOf n == "Module" ] `shouldBe` [Nothing]
+
+    it "an aliased provider configuration is its own node" $ do
+      ns <- extractNodes "hcl" GranularityFunction "p.tf"
+              "provider \"aws\" {\n  region = \"eu-west-1\"\n}\nprovider \"aws\" {\n  alias  = \"west\"\n  region = \"us-west-2\"\n}\n"
+      [ toText (nodeLabel n) | n <- ns, kindOf n == "Provider" ] `shouldMatchList` ["provider.aws", "provider.aws.west"]
+
+    it "keeps a signature of the block header only" $ do
+      ns <- tfNodes
+      map (fmap toText . nodeSignature) (byLabel "aws_vpc.this" ns)
+        `shouldBe` [Just "resource \"aws_vpc\" \"this\""]
+
+    it "emits only the module node at file granularity" $ do
+      ns <- extract "hcl" GranularityFile "infra/main.tf" (TE.encodeUtf8 mainTf)
+      ns `shouldBe` [("Module", "main.tf")]
+
+    it "keys a repeated block (two moved blocks) apart" $ do
+      ns <- extractNodes "hcl" GranularityFunction "m.tf" "moved {\n  from = a.b\n  to = a.c\n}\nmoved {\n  from = a.d\n  to = a.e\n}\n"
+      let moved = [ nodeId n | n <- ns, toText (nodeLabel n) == "moved" ]
+      length moved `shouldBe` 2
+      length (filter ("#L" `T.isInfixOf`) moved) `shouldBe` 1
+
+    it ".tfvars: one VariableValue var.N per top-level attribute" $ do
+      ns <- extractNodes "hcl" GranularityFunction "infra/terraform.tfvars"
+              "cidr = \"10.0.0.0/16\"\nazs  = [\"a\", \"b\"]\n"
+      [ (kindOf n, toText (nodeLabel n), refsOf n) | n <- ns, kindOf n /= "Module" ]
+        `shouldMatchList` [ ("VariableValue", "var.cidr", ["var.cidr"]), ("VariableValue", "var.azs", ["var.azs"]) ]
+
+    it ".hcl (Terragrunt): top-level blocks are generic Block nodes, attributes are not nodes" $ do
+      ns <- extract "hcl" GranularityFunction "live/terragrunt.hcl" $
+        "include \"root\" {\n  path = find_in_parent_folders()\n}\nterraform {\n  source = \"../modules//vpc\"\n}\ninputs = { cidr = \"10.0.0.0/16\" }\n"
+      ns `shouldMatchList` [("Module", "terragrunt.hcl"), ("Block", "include.root"), ("Block", "terraform")]
+
+    it "main.tf, main.tfvars, main.hcl and main.tf.json in one directory share no node id" $ do
+      a <- extractNodes "hcl" GranularityFunction "d/main.tf" "terraform {}\nvariable \"x\" {}\n"
+      b <- extractNodes "hcl" GranularityFunction "d/main.hcl" "terraform {}\n"
+      c <- extractNodes "hcl" GranularityFunction "d/main.tfvars" "x = 1\n"
+      d <- extractNodes "json" GranularityFile "d/main.tf.json" "{\"variable\": {\"x\": {}}}"
+      let ids = map nodeId
+          allIds = concatMap ids [a, b, c, d]
+      length allIds `shouldBe` 3 + 2 + 2 + 1
+      length (foldr (\x acc -> if x `elem` acc then acc else x : acc) [] allIds) `shouldBe` length allIds
+
   -- `extraction` spec: the default extractor table and the grammar
   -- extension registry agree on the languages added by AVI-1765, and the
   -- file-category defaults actually detect them (a grammar registered for an

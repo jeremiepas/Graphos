@@ -59,6 +59,7 @@ depthIndependentIgnoreDirs =
   , ".cargo"
   , ".idea", ".vscode", ".lsp", ".elixir_ls", ".clj-kondo"
   , ".direnv"
+  , ".terraform"
   , "graphos-out", ".opencode", ".tmp", ".obsidian"
   , ".github", ".DS_Store", ".pdm-build"
   ]

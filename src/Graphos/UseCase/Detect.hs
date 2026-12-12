@@ -500,6 +500,8 @@ depthIndependentIgnoreDirs =
   , ".idea", ".vscode", ".lsp", ".elixir_ls", ".clj-kondo"
   -- Nix
   , ".direnv"
+  -- Terraform: downloaded modules and provider plugins
+  , ".terraform"
   -- Graphos
   , "graphos-out", ".opencode", ".tmp", ".obsidian"
   -- Other

@@ -86,6 +86,7 @@ import Graphos.UseCase.Extract (extractAll, collapseDetectedFiles)
 import Graphos.UseCase.Build (buildGraphFromExtractions, buildGraphFromExtractionsWithStats)
 import Graphos.Infrastructure.Extract.ImportResolution (PathsConfig, loadPathsConfigs, resolveCorpusImports, ResolutionStats(..))
 import Graphos.UseCase.CallResolution (resolvePendingCalls, CallResolutionStats(..))
+import Graphos.UseCase.TerraformReferences (resolveTerraformReferences, terraformReferenceCount)
 import Graphos.UseCase.Cluster
   ( joinCommunitiesToNodes, computeCommunityAggregates, runClustering, partitionQuality
   , clusterAlgorithmFromConfig, isBunchPartition, stepFiveClusteringWith
@@ -160,13 +161,16 @@ withHeapGuard lp mBudget stage action = action `catch` handler
 --     @paths@ import targets against the extracted corpus;
 --   * function-call-graph D2: a call to an imported name ends on the
 --     definition of that name in the imported file, when the corpus holds
---     exactly one; runs after import targets reach their module nodes.
+--     exactly one; runs after import targets reach their module nodes;
+--   * terraform-hcl-extraction D4: a Terraform block's references end on
+--     the blocks declared in the same module directory.
 --
--- Both passes need the whole corpus, not only the files just extracted.
+-- The passes need the whole corpus, not only the files just extracted.
 resolveCorpus :: [PathsConfig] -> Extraction -> (Extraction, ResolutionStats, CallResolutionStats)
 resolveCorpus pathsConfigs ext =
   let (importResolved, resolution) = resolveCorpusImports pathsConfigs ext
-      (resolved, callResolution) = resolvePendingCalls importResolved
+      (callsResolved, callResolution) = resolvePendingCalls importResolved
+      (resolved, _) = resolveTerraformReferences callsResolved
   in (resolved, resolution, callResolution)
 
 -- | Top-level pipeline exception handler: convert any stage exception to a
@@ -651,6 +655,9 @@ runPipelineStages appEnv config = do
         ++ show (crsKept callResolution) ++ " kept on the imported module; "
         ++ show (crsInferred callResolution) ++ " name-matched call edge(s) added, "
         ++ show (crsDropped callResolution) ++ " name-matched record(s) without a single definition"
+      let tfRefs = terraformReferenceCount extraction
+      when (tfRefs > 0) $
+        lpLogInfo lp $ T.pack $ "  Terraform references: " ++ show tfRefs ++ " edge(s) within module directories"
       extractEnd <- getCurrentTime
       collapsedNodes <- if dcMode effectiveDetection == Collapse
             then collapseDetectedFiles appEnv configWithStreaming { cfgScriptExtensions = detectionScriptExtensions detection } (detectionClassification detection)
