@@ -20,9 +20,14 @@
 --
 -- The addresses stay on the nodes, so the incremental pipeline, which
 -- rebuilds the corpus from the retained graph and the changed files, finds
--- them again and re-emits the same edges (their ids are deterministic).
+-- them again. The pass replaces rather than adds: the @references@ edges
+-- leaving a node of a @.tf@ / @.tfvars@ file (the retained graph's, resolved
+-- against the old corpus) are dropped first, so a declaration that appeared
+-- or disappeared in a changed sibling file moves the edge as a full build
+-- would.
 module Graphos.UseCase.TerraformReferences
   ( resolveTerraformReferences
+  , terraformReferenceCount
   , terraformReferencesKey
   , declarationKinds
   ) where
@@ -57,14 +62,21 @@ declarationKinds = ["Resource", "DataSource", "Variable", "Local", "ModuleCall"]
 -- and return how many the corpus holds.
 resolveTerraformReferences :: Extraction -> (Extraction, Int)
 resolveTerraformReferences ext
-  | Map.null refsBySource = (ext, 0)
+  | Map.null refsBySource && Map.null stale = (ext, 0)
   | otherwise =
-      ( ext { extractionEdges = Map.union (extractionEdges ext) newEdges }
+      ( ext { extractionEdges = Map.union (Map.difference (extractionEdges ext) stale) newEdges }
       , Map.size newEdges )
   where
     nodes = Map.elems (extractionNodes ext)
     fileOf n = normaliseFile (T.unpack (toText (nodeSourceFile n)))
     extOf f = map toLower (takeExtension f)
+
+    -- the converter emits no `references` edge from a Terraform node, so
+    -- every such edge is this pass's, possibly from an older corpus
+    stale = Map.filter (\e -> edgeRelation e == References && isTerraformNode (edgeSource e))
+                       (extractionEdges ext)
+    isTerraformNode i = maybe False (\n -> extOf (fileOf n) `elem` [".tf", ".tfvars"])
+                              (Map.lookup i (extractionNodes ext))
 
     -- (directory, address) -> [(in an override file, node id)]
     decls = Map.fromListWith (++)
@@ -91,6 +103,14 @@ resolveTerraformReferences ext
       | ((src, dir), refs) <- Map.toList refsBySource
       , tgt <- nub (mapMaybe (target dir) refs), tgt /= src
       , let e = referencesEdge src tgt ]
+
+-- | The @references@ edges leaving a node of a @.tf@ / @.tfvars@ file.
+terraformReferenceCount :: Extraction -> Int
+terraformReferenceCount ext = Map.size (Map.filter isTf (extractionEdges ext))
+  where
+    isTf e = edgeRelation e == References
+      && maybe False (\n -> map toLower (takeExtension (T.unpack (toText (nodeSourceFile n)))) `elem` [".tf", ".tfvars"])
+               (Map.lookup (edgeSource e) (extractionNodes ext))
 
 -- | The addresses a node's @extra@ lists under 'terraformReferencesKey'.
 referencedAddresses :: Node -> [Text]

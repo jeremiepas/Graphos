@@ -64,6 +64,9 @@ spec = do
     it "rootAnchoredIgnoreDirs contains build, out, target, dist, dist-newstyle, DerivedData, .build" $ do
       all (`elem` rootAnchoredIgnoreDirs) ["build", "out", "target", "dist", "dist-newstyle", "DerivedData", ".build"] `shouldBe` True
 
+    it "depthIndependentIgnoreDirs contains .terraform (downloaded modules, terraform-hcl-extraction)" $
+      depthIndependentIgnoreDirs `shouldContain` [".terraform"]
+
     it "depthIndependentIgnoreDirs contains node_modules, .git, .stack-work, __pycache__" $ do
       all (`elem` depthIndependentIgnoreDirs) ["node_modules", ".git", ".stack-work", "__pycache__"] `shouldBe` True
 

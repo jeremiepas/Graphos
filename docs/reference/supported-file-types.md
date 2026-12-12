@@ -185,7 +185,7 @@ top-level blocks are nodes contained in it:
 | `output "N"` | `output.N` | `Output` |
 | each attribute `N` of a `locals` block | `local.N` | `Local` |
 | `module "N"` | `module.N` | `ModuleCall` |
-| `provider "P"` | `provider.P` | `Provider` |
+| `provider "P"` | `provider.P`, or `provider.P.A` with `alias = "A"` | `Provider` |
 | `terraform`, `moved`, `check "x"`, any other block | block type and labels joined by `.` | `Block` |
 
 Nested blocks (`lifecycle`, `ingress`, `dynamic`, `validation`) are not
@@ -194,7 +194,11 @@ attribute; an `.hcl` file gives its top-level blocks as `Block` nodes
 (`include.root`, `terraform`) and nothing else: Terragrunt `include` /
 `dependency` semantics are not interpreted. A `.tf.json` file is JSON, not
 Terraform. Node ids of these files include the extension, so `main.tf`,
-`main.tfvars` and `main.hcl` in one directory do not collide.
+`main.tfvars` and `main.hcl` in one directory do not collide. `.terraform/`
+directories (downloaded modules, provider plugins) are ignored at any depth.
+The generated `.terraform.lock.hcl` is still detected, like `package-lock.json`:
+its `provider "registry.terraform.io/…"` entries are `Block` nodes; list it in
+`.graphosignore` to drop it.
 
 **Module sources.** A `module` block whose `source` is a string starting with
 `./` or `../` resolves against the declaring file's directory. When that
@@ -204,7 +208,8 @@ module node gets one `imports` edge to each of them, with weight `1/n` and
 the same directory share those edges (`extra.sites`). A local source naming no
 such directory, and every registry, Git, HTTP or S3 source, targets an
 `external:<source>` node, the source kept verbatim (`?ref=` and `//subdir`
-included). An interpolated source gives no edge. Only `.tf` files resolve
+included); the node of an unresolved local source is keyed on the directory it
+names, so `../shared` written in two directories gives two nodes. An interpolated source gives no edge. Only `.tf` files resolve
 module sources. The build prints the counts:
 
 ```text
@@ -223,16 +228,39 @@ override file (`override.tf`, `*_override.tf`) redeclares a block, the edge
 goes to the original declaration; an address declared twice outside override
 files gives no edge. The candidate addresses are kept on the node as
 `extra.tf_references`; they are syntactic, so a `for` or `dynamic` iterator
-(`ingress.value`) can appear there and resolves to nothing.
+(`ingress.value`) or a provider alias (`aws.west`) can appear there and
+resolves to nothing. The edges are recomputed on every build, watch mode
+included, from the addresses of every file, so a declaration added to or
+removed from a sibling file moves them. The build prints their count:
+
+```text
+Terraform references: 2412 edge(s) within module directories
+```
 
 Expressions are not evaluated: `count` / `for_each` expansion, workspaces and
 state are out of scope, and remote modules are never downloaded. A `.tf`
 file's cache entry carries the corpus file list, so adding or removing a file
 re-extracts the `.tf` files; watch mode does not cache them and does not
 re-extract a module caller when a `.tf` file appears in or disappears from the
-module directory; the next full build does. Identifiers outside Latin-1 /
-Latin Extended-A parse as errors (a grammar narrowing, see
-`vendor/README.md`).
+module directory; the next full build does.
+
+**Parse errors.** The vendored grammar accepts identifiers in Latin-1 / Latin
+Extended-A only (see `vendor/README.md`); any other letter (`名前 = "x"` in a
+`locals` block) is a parse error, and the grammar's error recovery glues the
+broken block onto the block that follows it. When the error is followed, on a
+new line, by a block type and well-formed labels, that following block is kept
+(its node, its references, its line); the broken block itself is lost, here
+the whole `locals` block. A block whose header holds any other error yields no
+node, never a label made of error text. Each file with errors carries
+`extra.hcl_parse_errors` (the number of `ERROR` nodes) on its module node, and
+the build warns:
+
+```text
+[extract] hcl: 1 file(s) with parse errors (2 ERROR node(s), extra.hcl_parse_errors on their module node); blocks inside them may be missing
+```
+
+On terraform-aws-modules/terraform-aws-vpc and on the 1,738 `.tf` files of the
+grammar's own example corpus no file has a parse error.
 
 ## C/C++ include roots
 

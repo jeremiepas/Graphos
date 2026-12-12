@@ -288,6 +288,38 @@ spec = describe "tree-sitter grammars" $ do
               "variable \"n\" {\n  validation {\n    condition = var.n > 0\n    error_message = \"n\"\n  }\n}\n"
       [ refsOf n | n <- ns, toText (nodeLabel n) == "var.n" ] `shouldBe` [[]]
 
+    -- review of #357: the grammar rejects identifiers outside Latin-1 /
+    -- Latin Extended-A, and its error recovery glued the next block onto
+    -- the broken one (`Block:locals.x.aws_vpc.b`)
+    it "a parse error in one block does not swallow the next block's declaration" $ do
+      ns <- extractNodes "hcl" GranularityFunction "u.tf" $ TE.encodeUtf8
+              "locals {\n  \21517\21069 = \"x\"\n}\nresource \"aws_vpc\" \"b\" {\n  cidr_block = var.cidr\n}\noutput \"o\" {\n  value = 1\n}\n"
+      let pairs = [ (kindOf n, toText (nodeLabel n)) | n <- ns ]
+      pairs `shouldContain` [("Resource", "aws_vpc.b")]
+      pairs `shouldContain` [("Output", "output.o")]
+      [ l | (_, l) <- pairs, "locals" `T.isInfixOf` l || "\"" `T.isInfixOf` l ] `shouldBe` []
+      map refsOf (byLabel "aws_vpc.b" ns) `shouldBe` [["var.cidr"]]
+      map nodeLineStart (byLabel "aws_vpc.b" ns) `shouldBe` [Just 4]
+      [ nodeExtra n | n <- ns, kindOf n == "Module" ]
+        `shouldSatisfy` all (maybe False (\v -> case v of
+                                  Object o -> KM.member "hcl_parse_errors" o
+                                  _ -> False))
+
+    it "a block whose header holds an error it cannot repair yields no node" $ do
+      ns <- extractNodes "hcl" GranularityFunction "w.tf" $ TE.encodeUtf8
+              "resource \"aws_vpc\" \233\20013 {}\nvariable \"ok\" {}\n"
+      [ toText (nodeLabel n) | n <- ns, kindOf n /= "Module" ] `shouldSatisfy` all (\l -> not ("aws_vpc" `T.isInfixOf` l))
+      [ toText (nodeLabel n) | n <- ns ] `shouldContain` ["var.ok"]
+
+    it "a file without parse errors carries no parse-error count" $ do
+      ns <- tfNodes
+      [ nodeExtra n | n <- ns, kindOf n == "Module" ] `shouldBe` [Nothing]
+
+    it "an aliased provider configuration is its own node" $ do
+      ns <- extractNodes "hcl" GranularityFunction "p.tf"
+              "provider \"aws\" {\n  region = \"eu-west-1\"\n}\nprovider \"aws\" {\n  alias  = \"west\"\n  region = \"us-west-2\"\n}\n"
+      [ toText (nodeLabel n) | n <- ns, kindOf n == "Provider" ] `shouldMatchList` ["provider.aws", "provider.aws.west"]
+
     it "keeps a signature of the block header only" $ do
       ns <- tfNodes
       map (fmap toText . nodeSignature) (byLabel "aws_vpc.this" ns)

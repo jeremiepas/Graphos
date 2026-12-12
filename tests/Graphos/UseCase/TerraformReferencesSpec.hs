@@ -11,6 +11,7 @@ import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (Text)
+import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Text.Short (toText)
 
@@ -18,7 +19,7 @@ import Graphos.Domain.Config (Granularity(..))
 import Graphos.Domain.Graph.Core (mergeExtractions)
 import Graphos.Domain.Graph (gNodes)
 import Graphos.Domain.Types
-  ( Node(..), Edge(..), Extraction(..), Relation(..) )
+  ( Node(..), Edge(..), EdgeId(..), Extraction(..), Relation(..), Confidence(..) )
 import Graphos.Domain.Types.Graph (emptyExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
@@ -117,3 +118,58 @@ spec = describe "Terraform references (terraform-hcl-extraction)" $ do
     ps `shouldContain` [("output.vpc_id", "vpc/outputs.tf", "aws_vpc.this", "vpc/main.tf")]
     ps `shouldContain` [("output.subnets", "vpc/outputs.tf", "local.ids", "vpc/main.tf")]
     [ p | p@("aws_subnet.a", _, _, _) <- ps ] `shouldBe` []
+
+  -- review of #357: the pass replaces the references of Terraform nodes, so
+  -- a watch-mode build ends where a full build does
+  describe "incremental build equals full build" $ do
+    let fullPairs files = do
+          ex <- corpusOf files
+          let (r, _, _) = resolveCorpus [] ex
+          pure (refPairs r)
+        incrementalPairs old (changedPath, newBody) = do
+          ex <- corpusOf old
+          let (r, _, _) = resolveCorpus [] ex
+              g = buildGraphFromExtractions True [r]
+              removed = Set.fromList [ nodeId n | n <- Map.elems (gNodes g)
+                                                , toText (nodeSourceFile n) == T.pack changedPath ]
+          changed <- extractHcl changedPath newBody
+          let (r', _, _) = resolveCorpus [] (incrementalCorpus removed (Just g) changed)
+          pure (refPairs r')
+        sameAsFull old change@(path, body) = do
+          inc <- incrementalPairs old change
+          full <- fullPairs ([ f | f@(p, _) <- old, p /= path ] ++ [(path, body)])
+          inc `shouldBe` full
+          pure inc
+
+    it "a declaration added beside an override declaration moves the edge (override promotion)" $ do
+      inc <- sameAsFull
+        [ ("m/override.tf", "resource \"aws_vpc\" \"b\" {}\n")
+        , ("m/outputs.tf", "output \"o\" {\n  value = aws_vpc.b.id\n}\n")
+        , ("m/main.tf", "variable \"x\" {}\n") ]
+        ("m/main.tf", "variable \"x\" {}\nresource \"aws_vpc\" \"b\" {}\n")
+      inc `shouldBe` [("output.o", "m/outputs.tf", "aws_vpc.b", "m/main.tf")]
+
+    it "a second declaration outside override files drops the edge" $ do
+      inc <- sameAsFull
+        [ ("m/main.tf", "resource \"aws_vpc\" \"b\" {}\n")
+        , ("m/outputs.tf", "output \"o\" {\n  value = aws_vpc.b.id\n}\n")
+        , ("m/other.tf", "variable \"x\" {}\n") ]
+        ("m/other.tf", "variable \"x\" {}\nresource \"aws_vpc\" \"b\" {}\n")
+      inc `shouldBe` []
+
+    it "a removed declaration drops the edge of an unchanged file" $ do
+      inc <- sameAsFull
+        [ ("m/main.tf", "variable \"x\" {}\n")
+        , ("m/outputs.tf", "output \"o\" {\n  value = var.x\n}\n") ]
+        ("m/main.tf", "variable \"y\" {}\n")
+      inc `shouldBe` []
+
+    it "leaves references edges of non-Terraform nodes alone" $ do
+      ex <- corpusOf [("m/main.tf", "variable \"x\" {}\n")]
+      let tgt = case Map.keys (extractionNodes ex) of
+            (i : _) -> i
+            [] -> "none"
+          e = Edge { edgeId = EdgeId "doc->ref:x", edgeSource = "doc", edgeTarget = tgt
+                   , edgeRelation = References, edgeConfidence = Confidence 1, edgeWeight = 1, edgeExtra = Nothing }
+          ex' = ex { extractionEdges = Map.insert (edgeId e) e (extractionEdges ex) }
+      Map.member (edgeId e) (extractionEdges (fst (resolveTerraformReferences ex'))) `shouldBe` True

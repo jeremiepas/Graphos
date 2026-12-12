@@ -1864,7 +1864,7 @@ shellSourceCounts ex = foldl add (0, 0) (Map.elems (extractionNodes ex))
 -- | Where one @module@ block's @source@ leads.
 data TerraformTarget
   = TerraformFiles ![FilePath]   -- ^ the @.tf@ files of a local module directory, sorted
-  | TerraformUnresolved          -- ^ a local path naming no directory with a @.tf@ file
+  | TerraformUnresolved !FilePath -- ^ a local path naming no module directory: the directory it names
   | TerraformExternal            -- ^ a registry, Git, HTTP, S3 … source
   deriving (Eq, Show)
 
@@ -1878,16 +1878,16 @@ resolveTerraformSource :: ImportContext -> FilePath -> Text -> IO TerraformTarge
 resolveTerraformSource ctx file src
   | not (isLocalModuleSource src) = pure TerraformExternal
   | not (insideBounds (icCorpusBounds ctx) (if null dir then "x.tf" else dir </> "x.tf")) =
-      pure TerraformUnresolved
+      pure (TerraformUnresolved dir)
   | otherwise = do
       let listed = if null dir then "." else dir
       isDir <- doesDirectoryExist listed
-      if not isDir then pure TerraformUnresolved else do
+      if not isDir then pure (TerraformUnresolved dir) else do
         entries <- listDirectory listed
         let cands = [ if null dir then e else dir </> e
                     | e <- sort entries, takeExtension e == ".tf" ]
         files <- filterM doesFileExist cands
-        pure (if null files then TerraformUnresolved else TerraformFiles files)
+        pure (if null files then TerraformUnresolved dir else TerraformFiles files)
   where
     dir = terraformModuleDir file src
 
@@ -1938,9 +1938,18 @@ withTerraformEdges modNode outcomes ex =
     targetsOf _ (TerraformFiles fs) =
       let n = length fs
       in [ (pythonModuleId f, T.pack (takeFileName f), T.pack f, "Module", 1 / fromIntegral n, Just n) | f <- fs ]
-    targetsOf s _ =
+    -- an unresolved local source is keyed on the directory it names, so
+    -- `../shared` from two directories gives two placeholders
+    targetsOf s (TerraformUnresolved d) =
+      let p = tmsSource s
+      in [ (terraformExternalId ("local:" <> T.pack (normaliseDir d)), p, "external:" <> p, "External", 1.0, Nothing) ]
+    targetsOf s TerraformExternal =
       let p = tmsSource s
       in [ (terraformExternalId p, p, "external:" <> p, "External", 1.0, Nothing) ]
+    normaliseDir d = case d of
+      '.' : '/' : r -> normaliseDir r
+      "" -> "."
+      _ -> d
     (es, ns) = unzip [ edgeOf tid v | (tid, v) <- Map.toList byTarget ]
     edgeOf tid (label, sf, kind, w, mN, s0, nSites) =
       ( Edge

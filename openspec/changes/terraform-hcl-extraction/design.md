@@ -92,6 +92,18 @@ edges for pairs whose target is declared there.
   references of unchanged files. The pass (`UseCase/TerraformReferences.hs`) runs in
   `resolveCorpus`. An address declared twice in a directory resolves to the declaration outside
   override files (`override.tf`, `*_override.tf`); two declarations outside them give no edge.
+- **Review of #357.** (1) The pass replaces instead of adding: the `references` edges leaving
+  `.tf`/`.tfvars` nodes are dropped before the fresh ones are added, since the incremental corpus
+  keeps the retained graph's edges (override promotion and a second declaration gave a stale
+  edge in watch mode). (2) A non-Latin identifier made the recovery glue the next block onto the
+  broken one (`Block:locals.x.aws_vpc.b`): `repairBlock` keeps the trailing block when the header's
+  last `ERROR` ends, on a new line, with a block type followed by clean labels, and otherwise
+  drops the block; module nodes count `ERROR` nodes (`hcl_parse_errors`) and the build warns.
+  Also: aliased providers are `provider.P.A`; unresolved local sources are keyed on the resolved
+  directory; `.terraform` is a default ignored directory (`.terraform.lock.hcl` stays detected,
+  like `package-lock.json`); the build logs the reference-edge count. The `idScheme=6` and
+  `hclGrammar` tokens are unchanged: they are not on `main` yet, so no cache holds the earlier
+  output of this branch outside development runs.
 - **Measured** on terraform-aws-modules/terraform-aws-vpc `b3abd6df`: 77 `.tf` files, 1,986
   Terraform nodes (block counts equal to a line scan of top-level blocks), 90 `imports` edges (43
   local sources, 4 external), 2,412 `references` edges, no dangling edge.

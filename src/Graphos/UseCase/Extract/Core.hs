@@ -85,6 +85,7 @@ import Graphos.Infrastructure.Extract.Resolve
   , ResolveStats(..), absAgainst )
 import Graphos.Infrastructure.Extract.TreeSitter.Core (extractedSourceFile)
 import Graphos.Infrastructure.Extract.TreeSitter.Imports (pythonImportCounts, saveImportContext, loadImportContext, includeCounts, cFamilyExtensions, shellExtensions, shellSourceCounts, terraformModuleCounts)
+import Graphos.Infrastructure.Extract.TreeSitter.Terraform (hclParseErrorCounts)
 import Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar
   ( QueryKind(..), queryKindFile, resolveRuntimePath )
 import Graphos.UseCase.Extract.Haskell (haskellDeclsVersion)
@@ -1176,12 +1177,17 @@ logIncludeCounts lp ext =
 -- repository file, and literal paths that resolved to none
 -- (import-resolution, "Shell source resolution").
 logTerraformModuleCounts :: LoggingPort -> Extraction -> IO ()
-logTerraformModuleCounts lp ext =
+logTerraformModuleCounts lp ext = do
   let (repo, external, unresolved) = terraformModuleCounts ext
-  in unless (repo + external + unresolved == 0) $
-       lpLogInfo lp $ T.pack $ "  [resolve] terraform module sources: " ++ show repo
-         ++ " to repository directories, " ++ show external ++ " external, "
-         ++ show unresolved ++ " unresolved"
+      (errFiles, errNodes) = hclParseErrorCounts ext
+  unless (repo + external + unresolved == 0) $
+    lpLogInfo lp $ T.pack $ "  [resolve] terraform module sources: " ++ show repo
+      ++ " to repository directories, " ++ show external ++ " external, "
+      ++ show unresolved ++ " unresolved"
+  unless (errFiles == 0) $
+    lpLogWarn lp $ T.pack $ "  [extract] hcl: " ++ show errFiles
+      ++ " file(s) with parse errors (" ++ show errNodes
+      ++ " ERROR node(s), extra.hcl_parse_errors on their module node); blocks inside them may be missing"
 
 logShellSourceCounts :: LoggingPort -> Extraction -> IO ()
 logShellSourceCounts lp ext =

@@ -20,3 +20,9 @@
 - [x] 4.1 Document the Terraform row and the new node kinds in `docs/reference/supported-file-types.md` and `docs/reference/graph-json.md`; verify both pages list `.tf`/`.tfvars`/`.hcl`
 - [x] 4.2 Run the pipeline on terraform-aws-modules/terraform-aws-vpc `b3abd6df` and verify the #161 acceptance (`aws_vpc.this` node; `examples/*/main.tf` → root `.tf` `imports` edges) (`aws_vpc.this` in `./main.tf`; each of the 13 `examples/*/main.tf` has 5 edges to the root `.tf` files at weight 0.2)
 - [x] 4.3 Run `devenv shell -- cabal build --flag dev && devenv shell -- cabal test` and verify both pass (`cabal build all` with the dev flag; graphos-test: 3319 examples, 0 failures, 10 pending)
+
+## 5. Review of #357
+
+- [x] 5.1 `resolveTerraformReferences` replaces the `references` edges of `.tf`/`.tfvars` nodes; verify incremental == full for override promotion, a second non-override declaration and a removed declaration (`TerraformReferencesSpec`)
+- [x] 5.2 Repair or drop a block whose header holds an `ERROR` / missing node; count `ERROR` nodes on the module node and warn; verify `locals { 名前 = "x" }` + `resource "aws_vpc" "b" {}` keeps `Resource aws_vpc.b` (`GrammarsSpec`)
+- [x] 5.3 Lows: `provider.P.A` for aliased providers, unresolved local sources keyed on the resolved directory, `.terraform` ignored, reference-edge count logged

@@ -342,6 +342,21 @@ spec = describe "tree-sitter imports edges (Go, Rust, Ruby, Java, Kotlin)" $ do
       terraformModuleCounts missing `shouldBe` (0, 0, 1)
       terraformModuleCounts empty `shouldBe` (0, 0, 1)
 
+    it "an unresolved local source is keyed on the directory it names" $ \tmp -> do
+      corpus tmp
+      writeTree tmp
+        [ ("a/main.tf", "module \"s\" {\n  source = \"../shared\"\n}\n")
+        , ("a/b/main.tf", "module \"s\" {\n  source = \"../shared\"\n}\n")
+        , ("c/main.tf", "module \"s\" {\n  source = \"../a/shared\"\n}\n") ]
+      a <- extractTf tmp "a/main.tf"
+      ab <- extractTf tmp "a/b/main.tf"
+      c <- extractTf tmp "c/main.tf"
+      let targetIds ex = [ edgeTarget e | e <- Map.elems (extractionEdges ex), edgeRelation e == Imports ]
+      targetFiles a `shouldBe` ["external:../shared"]
+      targetIds a `shouldSatisfy` (/= targetIds ab)
+      -- `../a/shared` from c names the same directory as `../shared` from a/b
+      targetIds c `shouldBe` targetIds ab
+
     it "a local source leaving the corpus is unresolved" $ \tmp -> do
       corpus tmp
       ex <- extractTf tmp "examples/escape/main.tf"

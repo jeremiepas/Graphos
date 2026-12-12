@@ -137,8 +137,13 @@ Serves `.tf`, `.tfvars` and `.hcl` (`getGrammarPtr "hcl"`). Upstream's
 for CLI 0.16.9, which has no Unicode property classes:
 `\p{ID_Start}` → `[a-zA-Z\u00C0-\u024F]`, `\p{ID_Continue}` →
 `[a-zA-Z0-9_\u00C0-\u024F]` (the Elixir narrowing). An identifier outside
-Latin-1 / Latin Extended-A therefore parses as `ERROR`; Terraform names are
-ASCII in practice. The generated grammar is named `hcl` (`tree_sitter_hcl`).
+Latin-1 / Latin Extended-A therefore parses as `ERROR`, and the error recovery
+glues the broken block onto the next one (`locals { 名前 = "x" }` then
+`resource "aws_vpc" "b" {}` is one `block` whose header is `locals`, an
+`ERROR`, `"x"`, an `ERROR` ending in `resource`, `"aws_vpc"`, `"b"`).
+`Terraform.repairBlock` keeps the trailing block in that shape and drops any
+other block with an error in its header; the module node counts the `ERROR`
+nodes (`extra.hcl_parse_errors`). Terraform names are ASCII in practice. The generated grammar is named `hcl` (`tree_sitter_hcl`).
 
 The root is `config_file` → `body` → `attribute` / `block`. A `block` is a
 type `identifier`, labels (`string_lit` or `identifier`), `block_start`, an

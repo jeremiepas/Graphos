@@ -45,7 +45,8 @@
   file is a node named by its Terraform address: `Resource` `aws_vpc.this`,
   `DataSource` `data.T.N`, `Variable` `var.N`, `Output` `output.N`, `Local`
   `local.N` (one per `locals` attribute), `ModuleCall` `module.N`,
-  `Provider` `provider.P`, `Block` for the rest; nested blocks are not nodes.
+  `Provider` `provider.P` (`provider.P.A` when aliased), `Block` for the
+  rest; nested blocks are not nodes.
   `.tfvars` attributes are `VariableValue` `var.N` nodes, `.hcl` (Terragrunt)
   top-level blocks generic `Block` nodes. A `module` block with a local
   `source` (`./…`, `../…`) gets `imports` edges from its file to every `.tf`
@@ -56,6 +57,11 @@
   `data.T.N`, a `.tfvars` assignment) becomes a `references` edge, resolved
   by a corpus pass over the addresses kept in `extra.tf_references`;
   `each`/`count`/`path`/`self`/`terraform` and other directories give none.
+  The references are recomputed on every build, watch mode included, so a
+  declaration added or removed in a sibling file moves them. A non-Latin
+  identifier (the grammar's narrowing) is a parse error: the block after it
+  is kept, the broken one is lost, and the build warns with the count
+  (`extra.hcl_parse_errors`). `.terraform/` directories are ignored.
   Node ids of these files include the extension (`idScheme=6`), so the
   extraction cache is redone once; watch mode does not cache `.tf` files.
   Expressions are not evaluated and Terragrunt semantics are out of scope. On

@@ -40,12 +40,15 @@ module Graphos.Infrastructure.Extract.TreeSitter.Terraform
   , TerraformModuleSource(..)
   , terraformModuleSources
   , isLocalModuleSource
+  , hclParseErrorsKey
+  , hclParseErrorCounts
   ) where
 
-import Data.Aeson (object, (.=))
+import Data.Aeson (Value(..), object, (.=))
+import qualified Data.Aeson.KeyMap as KM
 import qualified Data.Aeson.Key as Key
 import Data.Bits ((.|.))
-import Data.Char (toLower)
+import Data.Char (isAlpha, isAlphaNum, isAscii, isSpace, toLower)
 import Data.List (groupBy, nub, sortBy, sortOn)
 import Data.Maybe (listToMaybe, mapMaybe)
 import Data.Ord (comparing)
@@ -55,8 +58,9 @@ import Data.Text.Short (fromText)
 import System.FilePath (takeExtension, takeFileName)
 
 import Graphos.Domain.Config (Granularity(..))
+import qualified Data.Map.Strict as Map
 import Graphos.Domain.Types
-  ( Node(..), Edge(..), Extraction, extractionFromLists, NodeId, FileType(..)
+  ( Node(..), Edge(..), Extraction(..), extractionFromLists, NodeId, FileType(..)
   , Relation(..), Confidence(..), EdgeId(..)
   , bitNodeKind, bitNodeLineStart, bitNodeLineEnd, bitNodeSignature, bitNodeExtra )
 import Graphos.Infrastructure.Extract.TreeSitter.Core
@@ -117,9 +121,12 @@ hclExtraction sf gran budget roots = case filter ((== "config_file") . tsnType) 
           , nodeKind = Just "Module"
           , nodeDegree = Nothing
           , nodeIsBridge = Nothing
-          , nodeExtra = Nothing
+          , nodeExtra = if nErrors == 0 then Nothing
+                        else Just (object [ Key.fromText hclParseErrorsKey .= nErrors ])
           , nodePresentBits = bitNodeLineStart .|. bitNodeLineEnd .|. bitNodeKind
+                              .|. (if nErrors == 0 then 0 else bitNodeExtra)
           }
+        nErrors = errorCount root
         items | gran == GranularityFile = []
               | otherwise = concatMap (itemsOf (hclFlavour path)) (bodyItems root)
         nodes = withFinalIds [ (makeNodeId sf (hiKind i) (hiLabel i), i) | i <- items ]
@@ -171,9 +178,15 @@ bodyItems root =
   [ c | b <- named root, tsnType b == "body", c <- named b
       , tsnType c `elem` ["attribute", "block"] ]
 
--- | The items one top-level attribute or block yields.
+-- | The items one top-level attribute or block yields. A block whose header
+-- holds a parse error is first repaired ('repairBlock'), or yields nothing.
 itemsOf :: HclFlavour -> TSNodeInfo -> [HclItem]
-itemsOf flavour n = case (flavour, tsnType n) of
+itemsOf flavour n0
+  | tsnType n0 == "block" = maybe [] (itemsOf' flavour) (repairBlock n0)
+  | otherwise = itemsOf' flavour n0
+
+itemsOf' :: HclFlavour -> TSNodeInfo -> [HclItem]
+itemsOf' flavour n = case (flavour, tsnType n) of
   (TfVarsFile, "attribute")
     | Just name <- attributeName n ->
         let label = "var." <> name
@@ -184,7 +197,11 @@ itemsOf flavour n = case (flavour, tsnType n) of
         | b <- named n, tsnType b == "body", a <- named b, tsnType a == "attribute"
         , Just name <- [attributeName a] ]
     | Just (ty, labels) <- blockHeader n ->
-        let (kind, label) = fromMaybe' ("Block", genericLabel ty labels) (blockAddress ty labels)
+        let (kind, label0) = fromMaybe' ("Block", genericLabel ty labels) (blockAddress ty labels)
+            -- an aliased provider configuration is its own node
+            label = case (kind, literalAttribute "alias" n) of
+              ("Provider", Just a) -> label0 <> "." <> a
+              _ -> label0
         in [HclItem kind label n (blockSig n) (expressionReferences n)]
   (GenericHclFile, "block")
     | Just (ty, labels) <- blockHeader n ->
@@ -193,6 +210,62 @@ itemsOf flavour n = case (flavour, tsnType n) of
   where
     fromMaybe' d = maybe d id
     genericLabel ty labels = T.intercalate "." (ty : labels)
+
+-- | A block as the parser left it, or, when its header (the children before
+-- @block_start@) holds an @ERROR@ or a missing (zero-width) node, the block
+-- error recovery merged into it. The grammar rejects an identifier outside
+-- Latin-1 / Latin Extended-A, and the recovery then glues what follows into
+-- one block: @locals { 名前 = "x" }@ followed by
+-- @resource "aws_vpc" "b" {}@ parses as a single block whose header is
+-- @locals@, an @ERROR@, the string @"x"@, an @ERROR@ ending in @resource@,
+-- and the labels of the resource. When the last @ERROR@ of the header ends,
+-- on a new line, with an identifier and only well-formed labels follow it,
+-- that identifier and those labels are the block (the resource is kept, the
+-- broken block before it is lost). Otherwise the block yields no node, never
+-- a label made of error text.
+repairBlock :: TSNodeInfo -> Maybe TSNodeInfo
+repairBlock n
+  | not (any broken header) = Just n
+  | otherwise = case break isErr (reverse header) of
+      (revAfter, err : _)
+        | let after = reverse revAfter
+        , all (\c -> tsnType c `elem` ["identifier", "string_lit"] && not (zeroWidth c)) after
+        , Just (w, row, col) <- trailingKeyword err ->
+            let kw = TSNodeInfo "identifier" Nothing w row col (tsnEndRow err) (tsnEndCol err) True []
+            in Just n { tsnStartRow = row, tsnStartCol = col, tsnChildren = kw : after ++ rest }
+      _ -> Nothing
+  where
+    (header, rest) = break ((== "block_start") . tsnType) (tsnChildren n)
+    isErr c = tsnType c == "ERROR"
+    broken c = isErr c || zeroWidth c
+    zeroWidth c = tsnStartRow c == tsnEndRow c && tsnStartCol c == tsnEndCol c
+    -- the identifier an ERROR ends with, when a line break precedes it
+    trailingKeyword err =
+      let t = tsnText err
+          w = T.takeWhileEnd (\c -> isAscii c && (isAlphaNum c || c == '_' || c == '-')) t
+          before = T.dropEnd (T.length w) t
+      in case T.uncons w of
+           Just (c0, _) | isAlpha c0 || c0 == '_'
+                        , "\n" `T.isSuffixOf` T.dropWhileEnd (\c -> isSpace c && c /= '\n') before ->
+             Just (w, tsnEndRow err, tsnEndCol err - T.length w)
+           _ -> Nothing
+
+-- | The @extra@ key of a module node counting the @ERROR@ nodes of its tree.
+hclParseErrorsKey :: Text
+hclParseErrorsKey = "hcl_parse_errors"
+
+errorCount :: TSNodeInfo -> Int
+errorCount n = (if tsnType n == "ERROR" then 1 else 0) + sum (map errorCount (tsnChildren n))
+
+-- | (files with a parse error, @ERROR@ nodes) over the HCL module nodes of
+-- an extraction.
+hclParseErrorCounts :: Extraction -> (Int, Int)
+hclParseErrorCounts ex = foldl add (0, 0) (Map.elems (extractionNodes ex))
+  where
+    add (f, e) node = case nodeExtra node of
+      Just (Object o) | Just (Number x) <- KM.lookup (Key.fromText hclParseErrorsKey) o ->
+        (f + 1, e + round x)
+      _ -> (f, e)
 
 -- | Kind and Terraform address of a top-level block, by its type and labels
 -- ('Nothing': a generic @Block@).
@@ -276,12 +349,16 @@ terraformModuleSources :: [TSNodeInfo] -> [TerraformModuleSource]
 terraformModuleSources roots =
   [ TerraformModuleSource name src (tsnStartRow b + 1)
   | root <- roots, tsnType root == "config_file", b <- bodyItems root
-  , tsnType b == "block", Just ("module", [name]) <- [blockHeader b]
-  , Just src <- [listToMaybe (mapMaybe sourceOf (blockAttributes b))] ]
+  , tsnType b == "block", Just b' <- [repairBlock b], Just ("module", [name]) <- [blockHeader b']
+  , Just src <- [literalAttribute "source" b'] ]
+
+-- | The value of a block attribute that is a plain, non-empty string literal.
+literalAttribute :: Text -> TSNodeInfo -> Maybe Text
+literalAttribute name b =
+  listToMaybe (mapMaybe valueOf [ a | body <- named b, tsnType body == "body", a <- named body, tsnType a == "attribute" ])
   where
-    blockAttributes b = [ a | body <- named b, tsnType body == "body", a <- named body, tsnType a == "attribute" ]
-    sourceOf a = case named a of
-      (k : e : _) | tsnText k == "source", tsnType e == "expression" -> literal e
+    valueOf a = case named a of
+      (k : e : _) | tsnText k == name, tsnType e == "expression" -> literal e
       _ -> Nothing
     literal e = case named e of
       [lv] | tsnType lv == "literal_value", [s] <- named lv, tsnType s == "string_lit" ->
