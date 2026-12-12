@@ -19,6 +19,7 @@ import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
 import Graphos.Domain.Graph (makeStubNode)
+import Graphos.Domain.Extraction (ImportContext)
 
 -- | Everything the extractor needs to select a tree-sitter grammar for one
 -- file: the grammar name (for the built-in binding table), an optional runtime
@@ -55,14 +56,15 @@ hasRuntimeGrammar config fp = case gsGrammarPath (grammarSelectionForFile config
   Just _  -> True
   Nothing -> False
 
--- | Extract from a single file using tree-sitter FFI bindings via port.
-extractViaTreeSitterFFI :: AppEnv -> Granularity -> GrammarSelection -> FilePath -> IO Extraction
-extractViaTreeSitterFFI appEnv _ selection filePath
+-- | Extract from a single file using tree-sitter FFI bindings via port. The
+-- 'ImportContext' is the build's corpus context for import resolution.
+extractViaTreeSitterFFI :: AppEnv -> ImportContext -> Granularity -> GrammarSelection -> FilePath -> IO Extraction
+extractViaTreeSitterFFI appEnv _ _ selection filePath
   | gsGrammarName selection == "markdown" =
       epExtractDocFile (extractionPort appEnv) filePath
   | gsGrammarName selection == "haskell" =
       epExtractHaskellStub (extractionPort appEnv) filePath
-extractViaTreeSitterFFI appEnv gran selection filePath = do
+extractViaTreeSitterFFI appEnv importCtx gran selection filePath = do
   let ep = extractionPort appEnv
       lp = loggingPort appEnv
       grammar = gsGrammarName selection
@@ -79,7 +81,7 @@ extractViaTreeSitterFFI appEnv gran selection filePath = do
     Left msg -> failed ("could not read file: " <> msg)
     Right content -> do
       parseResult <- tryJust synchronousFailure $
-        epParseWithGrammar ep gran grammar (gsGrammarPath selection) (gsQueriesPath selection) filePath content
+        epParseWithGrammar ep importCtx gran grammar (gsGrammarPath selection) (gsQueriesPath selection) filePath content
       case parseResult of
         Left msg -> failed ("parse failed: " <> msg)
         Right Nothing ->

@@ -523,6 +523,7 @@ test-suite graphos-test
     Graphos.UseCase.CallGraphSpec
     Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec
     Graphos.Infrastructure.Extract.TreeSitter.ImportsSpec
+    Graphos.Infrastructure.Extract.TreeSitter.PythonImportsSpec
     Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammarSpec
     Graphos.Infrastructure.Extract.ImportResolutionSpec
     Graphos.Infrastructure.Extract.ResolveConfigSpec
