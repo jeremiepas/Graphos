@@ -463,6 +463,14 @@ calleesOpts = CalleesCmd
   <*> callDepthP
   <*> commonQueryOptsP
 
+-- | Help sentence on calls recorded on another edge
+-- (anonymous-and-module-level-callers D4).
+absorbedCallsNote :: String
+absorbedCallsNote =
+  "A call that shares its two ends with a contains or imports edge (a module-level call "
+  ++ "to a function of the same file) is kept on that edge as extra.also_relations and "
+  ++ "counts as a call here; tools that read only the relation (Cypher, Neo4j) do not see it."
+
 callDepthP :: Parser Int
 callDepthP = option auto (long "depth" <> metavar "N" <> value 1 <> help "Hops of calls edges to follow (default: 1)")
 
@@ -672,9 +680,9 @@ commandOpts = subparser
       "graphos around mod_Auth --depth 2 --doc-only --json"
   <> cmd "cluster" clusterOpts "One community: composition, members by kind, bridges, code-doc references"
       "graphos cluster 12 --json"
-  <> cmd "callers" callersOpts "List the functions that call a node, through calls edges"
+  <> cmd "callers" callersOpts ("List the functions that call a node, through calls edges. " ++ absorbedCallsNote)
       "graphos callers verdict --depth 2"
-  <> cmd "callees" calleesOpts "List the functions a node calls, through calls edges"
+  <> cmd "callees" calleesOpts ("List the functions a node calls, through calls edges. " ++ absorbedCallsNote)
       "graphos callees verdict --json"
   <> cmd "source" sourceOpts "Print the source lines of a node from disk"
       "graphos source lspInitialize --root . --context 2"

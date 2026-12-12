@@ -8,10 +8,19 @@ module Graphos.Domain.Types.Edge
   , relationToText
   , textToRelation
   , Confidence(..)
+    -- * Relations absorbed by a kept edge (anonymous-and-module-level-callers)
+  , alsoRelations
+  , edgeCarries
+  , absorbEdge
   ) where
 
 import Control.DeepSeq (NFData(..))
-import Data.Aeson (ToJSON(..), FromJSON(..), ToJSONKey, FromJSONKey, Value, object, (.=), (.:), (.:?), withObject, withText, withScientific)
+import Data.Aeson (ToJSON(..), FromJSON(..), ToJSONKey, FromJSONKey, Value(..), object, (.=), (.:), (.:?), withObject, withText, withScientific)
+import qualified Data.Aeson.Key as Key
+import qualified Data.Aeson.KeyMap as KM
+import Data.List (nub, sortOn)
+import Data.Maybe (mapMaybe)
+import qualified Data.Vector as V
 import Data.Text (Text)
 import qualified Data.Text as T
 import GHC.Generics (Generic)
@@ -143,3 +152,45 @@ instance FromJSON Edge where
     <*> v .:  "weight"
     <*> v .:  "confidence"
     <*> v .:? "extra"
+
+-- ───────────────────────────────────────────────
+-- Absorbed relations (anonymous-and-module-level-callers, D4)
+-- ───────────────────────────────────────────────
+
+-- | Key of the 'edgeExtra' object that lists the relations an edge stands
+-- for besides its own: the relations of the edges the built graph dropped in
+-- its favour because they had the same source and target.
+alsoRelationsKey :: Key.Key
+alsoRelationsKey = Key.fromText "also_relations"
+
+-- | The relations recorded under @extra.also_relations@; empty when the key
+-- is absent, and unknown names are ignored.
+alsoRelations :: Edge -> [Relation]
+alsoRelations e = case edgeExtra e of
+  Just (Object km) | Just (Array xs) <- KM.lookup alsoRelationsKey km ->
+    mapMaybe (\v -> case v of String t -> textToRelation t; _ -> Nothing) (V.toList xs)
+  _ -> []
+
+-- | Whether an edge stands for a relation: its own, or one it absorbed.
+edgeCarries :: Relation -> Edge -> Bool
+edgeCarries r e = edgeRelation e == r || r `elem` alsoRelations e
+
+-- | The edge kept for a @(source, target)@ pair, recording the @calls@
+-- relation of a dropped edge (its own or one it had absorbed) when the kept
+-- edge is not itself a @calls@ edge. The kept edge's relation, id, weight and
+-- confidence are unchanged; an edge that absorbs no call is returned as is.
+-- The list stays sorted and without duplicates, so the result does not
+-- depend on the order in which edges are folded. A kept edge whose @extra@
+-- is a non-object JSON value is returned unchanged (no such edge is
+-- produced today).
+absorbEdge :: Edge -> Edge -> Edge
+absorbEdge kept dropped
+  | edgeRelation kept == Calls = kept
+  | not (edgeCarries Calls dropped) = kept
+  | Calls `elem` alsoRelations kept = kept
+  | otherwise = case edgeExtra kept of
+      Nothing          -> kept { edgeExtra = Just (Object (KM.singleton alsoRelationsKey (list [Calls]))) }
+      Just (Object km) -> kept { edgeExtra = Just (Object (KM.insert alsoRelationsKey (list (Calls : alsoRelations kept)) km)) }
+      Just _           -> kept
+  where
+    list rs = toJSON (map relationToText (nub (sortOn relationToText rs)))
