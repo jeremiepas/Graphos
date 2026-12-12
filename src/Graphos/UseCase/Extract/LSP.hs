@@ -24,6 +24,7 @@ import Graphos.UseCase.Port.ExtractionPort
   ( ExtractionPort(..), LSPHandle(..), LSPSessionOptions(..), SymbolResult(..), sessionOptionsFor )
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
 import Graphos.Domain.Graph (makeStubNode)
+import Graphos.Domain.Cobol (normaliseCobolExtension)
 
 -- | A group of files sharing the same LSP server command
 type FileGroup = (String, [FilePath])
@@ -42,7 +43,7 @@ groupByLSPServer langServerCmds files =
       grouped = Map.toList $ Map.fromListWith (++) [(cmd, [fp]) | (cmd, fp) <- fileWithServer]
   in grouped
   where
-    serverCmd cmds fp = case Map.lookup (takeExtension fp) cmds of
+    serverCmd cmds fp = case Map.lookup (normaliseCobolExtension (takeExtension fp)) cmds of
       Just (cmd, _) -> cmd
       Nothing       -> "stub"
 

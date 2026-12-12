@@ -50,6 +50,7 @@ import Graphos.Domain.Config.Extraction (FileExtensionConfig(..), defaultFileExt
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..), AnnotatedPattern(..), IgnorePattern(..))
 import Graphos.Infrastructure.FileSystem.Ignore (matches, matchingPattern, parseGitignoreLine)
 import Graphos.Domain.Shebang (shebangExtension)
+import Graphos.Domain.Cobol (normaliseCobolExtension)
 
 -- | The extensions of a file extension configuration, by category. Every
 -- detection path (the pipeline's config-driven map and the directory-only
@@ -355,7 +356,7 @@ categorizeFilesDetailed files extMap cfg = do
   -- @.py@) stays undetected, like a file with that extension would
   let scripts = Map.filter (`elem` concat (Map.elems extMap)) found
       kept = filter (\f -> not (isExtensionless (takeFileName f)) || Map.member f scripts) files
-      effectiveExt f = Map.findWithDefault (takeExtension f) f scripts
+      effectiveExt f = Map.findWithDefault (normaliseCobolExtension (takeExtension f)) f scripts
   classified <- mapM (\f -> do
         fm <- fileMetaFromPath cfg f
         pure (f, classifyFile cfg fm)
@@ -600,6 +601,7 @@ dirIsAncestorOf patternPath dirPath =
     -- Extract the literal (non-wildcard) prefix of a pattern path
     takeLiteralPrefix = takeWhile (/= '*')
 
--- | Check if a file has a supported extension (using config-driven extensions)
+-- | Check if a file has a supported extension (using config-driven
+-- extensions). A COBOL extension matches without case (@.CBL@).
 isSupportedWith :: String -> Map FileCategory [String] -> Bool
-isSupportedWith f extMap = takeExtension f `elem` concat (Map.elems extMap)
+isSupportedWith f extMap = normaliseCobolExtension (takeExtension f) `elem` concat (Map.elems extMap)

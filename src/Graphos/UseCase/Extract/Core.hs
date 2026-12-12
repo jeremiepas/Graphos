@@ -22,7 +22,8 @@ module Graphos.UseCase.Extract.Core
   , cobolAwareFingerprint
   , cobolContextDigest
   , cobolResolutionVersion
-  , mergeSavedCobolContext
+  , watchCobolCorpus
+  , watchExtractionSet
   , pruneMissingIncludes
   , scriptAwareFingerprint
   , watchCacheable
@@ -68,7 +69,7 @@ import qualified Data.ByteString as BS
 import qualified Data.Text.Encoding as TE
 import Text.Printf (printf)
 import System.Directory (canonicalizePath, doesFileExist)
-import System.FilePath (takeExtension, takeFileName, (</>))
+import System.FilePath (normalise, takeExtension, takeFileName, (</>))
 import Data.Char (toLower)
 import System.Mem (performGC)
 import System.Posix.Files (FileStatus, getFileStatus, fileSize, modificationTime)
@@ -1123,7 +1124,7 @@ pruneMissingIncludes index =
 -- format choice, @COPY@ resolution, call-site records): part of the cache
 -- key of COBOL files (cobol-language-support).
 cobolResolutionVersion :: String
-cobolResolutionVersion = "1"
+cobolResolutionVersion = "2"  -- 2: continuation lines, debugging lines, PROGRAM-ID.NAME.
 
 -- | @base@ plus, for a COBOL file, 'cobolResolutionVersion' and the digest
 -- of the COBOL context: the whole COBOL file set and the format chosen for
@@ -1144,15 +1145,32 @@ cobolContextDigest ctx =
   T.pack $ concatMap (printf "%02x") $ BS.unpack $ SHA256.hash $ TE.encodeUtf8 $ T.pack $
     show (icCobolFiles ctx, Map.toAscList (icCobolFormats ctx))
 
--- | Watch mode: the COBOL files the last full build saw plus the changed
--- ones, minus those deleted since; formats of the changed files win.
-mergeSavedCobolContext :: ImportContext -> ImportContext -> IO ImportContext
-mergeSavedCobolContext saved changed = do
-  kept <- filterM doesFileExist (nub (icCobolFiles changed ++ icCobolFiles saved))
-  pure changed
-    { icCobolFiles = List.sort kept
-    , icCobolFormats = Map.filterWithKey (\f _ -> f `elem` kept)
-        (Map.union (icCobolFormats changed) (icCobolFormats saved)) }
+-- | Watch mode: the COBOL corpus after a change, the COBOL files the last
+-- full build saw ('icCobolFiles' of the saved context) and the changed
+-- ones, minus those deleted since. A path is compared after
+-- 'System.FilePath.normalise'; the changed file's own spelling wins.
+watchCobolCorpus :: Maybe ImportContext -> [FilePath] -> IO [FilePath]
+watchCobolCorpus saved changed =
+  filterM doesFileExist
+    (nubBy (\a b -> normalise a == normalise b)
+       (filter isCobolPath changed ++ maybe [] icCobolFiles saved))
+
+-- | Watch mode: the files to re-extract for a set of changed files. When one
+-- of them is a COBOL file, every COBOL file of the corpus joins the set
+-- ('watchCobolCorpus'): the format majority, @COPY@ and @CALL@ resolution
+-- read the whole COBOL corpus, so a new copybook, a new homonym program or
+-- a new majority can change the edges of a file that did not change. Re-
+-- extracting them all gives the edges a full build gives (cobol-language-
+-- support, import-resolution "Watch mode re-resolves every COBOL file").
+-- Any other change set is returned as it is.
+watchExtractionSet :: PipelineConfig -> [FilePath] -> IO [FilePath]
+watchExtractionSet config changed
+  | not (any isCobolPath changed) = pure changed
+  | otherwise = do
+      saved <- loadImportContext (cfgOutputDir config)
+      corpus <- watchCobolCorpus saved changed
+      let seen = map normalise changed
+      pure (changed ++ [ f | f <- corpus, normalise f `notElem` seen ])
 
 includeResolutionVersion :: String
 includeResolutionVersion = "2"  -- 2: nearest enclosing include/ first, ambiguity counted
@@ -1313,10 +1331,19 @@ extractChangedFiles appEnv config0 changedFiles = do
       kept <- pruneMissingIncludes (Map.union (icIncludeFiles changedCtx) (icIncludeFiles saved))
       pure pyCtx { icIncludeRoots = icIncludeRoots saved, icIncludeFiles = kept }
     _ -> pure pyCtx
-  -- COBOL: COPY resolves against the whole corpus the last full build saw.
-  importCtx <- case savedCtx of
-    Just saved | not (null (icCobolFiles saved)) -> mergeSavedCobolContext saved importCtx0
-    _ -> pure importCtx0
+  -- COBOL: the source format, COPY and CALL resolution read the whole COBOL
+  -- corpus, so its context is computed as the full build computes it, over
+  -- the files the last full build saw plus the changed ones ('source_format'
+  -- and the corpus majority included). The saved context takes the new
+  -- COBOL file set and formats, so the next change sees the files added now.
+  importCtx <- if not (any isCobolPath changedFiles)
+    then pure importCtx0
+    else do
+      corpus <- watchCobolCorpus savedCtx changedFiles
+      cobolCtx <- epImportContext ep config corpus
+      let withCobol c = c { icCobolFiles = icCobolFiles cobolCtx, icCobolFormats = icCobolFormats cobolCtx }
+      forM_ savedCtx (saveImportContext (cfgOutputDir config) . withCobol)
+      pure (withCobol importCtx0)
   -- Shell scripts and .tf files are not written through here
   -- ('watchCacheable'), so the corpus part of their key is never used in
   -- watch mode.

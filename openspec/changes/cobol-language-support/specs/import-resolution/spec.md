@@ -24,6 +24,13 @@ and unresolved `COPY` statements. Adding, removing or renaming a COBOL file of t
 invalidate the cached extraction of every COBOL file, so an unchanged file does not keep an edge
 to a copybook that moved.
 
+In watch mode, a change to a COBOL file (edited, added or deleted) SHALL re-extract every COBOL file
+of the corpus: the files the last full build saw that still exist, plus the changed ones. The
+source format of each SHALL be chosen as a full build chooses it (rules 1–5 of "COBOL source
+format", the majority taken over that whole corpus), and the corpus the next change resolves
+against SHALL include the files added by this one. The `imports`, `calls` and `references` edges of
+the COBOL files SHALL then be the ones a full build over the same tree gives.
+
 #### Scenario: Copybook in a library directory
 - **WHEN** `src/server.cob` holds `COPY DD-CLIENTS.` and the corpus holds `src/_copybooks/dd/DD-CLIENTS.cpy` and no other file named `DD-CLIENTS`
 - **THEN** an `imports` edge goes from the module node of `src/server.cob` to the module node of `src/_copybooks/dd/DD-CLIENTS.cpy`
@@ -51,6 +58,10 @@ to a copybook that moved.
 #### Scenario: Repeated COPY is one edge
 - **WHEN** a test file holds `COPY TEST-ASSERT REPLACING …` forty times
 - **THEN** exactly one `imports` edge goes from that file to `TEST-ASSERT.cpy`
+
+#### Scenario: Watch mode re-resolves every COBOL file
+- **WHEN** a full build of a free-format corpus has `src/a.cob` holding `COPY NEWBOOK.` and `CALL "Helper"` with one `Helper` program in `lib/b.cob`, and watch mode then sees `lib2/c.cob` (a second `Helper`), `copy/NEWBOOK.CPY` and `copy/neutral.cpy` (columns 1–6 blank, `COPY NEWBOOK.` from column 7) added while `src/a.cob` is unchanged
+- **THEN** the watch graph holds the `imports` edges from `src/a.cob` and from `copy/neutral.cpy` to `NEWBOOK.CPY`, no `calls` edge from `A` (the call is now ambiguous), and the same COBOL edges as a full build of the new tree
 
 #### Scenario: A new copybook re-resolves unchanged files
 - **WHEN** a cached build counted `COPY NEW-ITEM.` of `a.cob` as unresolved, `NEW-ITEM.cpy` is then added, and `a.cob` is unchanged

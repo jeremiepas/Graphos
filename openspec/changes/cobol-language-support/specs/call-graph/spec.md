@@ -3,8 +3,10 @@
 ### Requirement: COBOL static calls resolve to programs by name
 
 For a COBOL file, a `CALL` statement whose target is a literal (`CALL "Name" …`) SHALL produce a
-`calls` edge from the node of the program that holds the statement to the `Program` or `Function`
-node named by the literal. A `SET … TO ENTRY "Name"` statement SHALL produce a `references` edge
+`calls` edge from the node of the program that holds the statement to the `Program` node of a
+COBOL file named by the literal. Only `Program` nodes of COBOL files (`.cob`, `.cbl`, `.cpy`,
+compared without case) SHALL be candidates: a function, method or class of another language, and a
+COBOL `FUNCTION-ID`, SHALL never be a target and SHALL never make a name ambiguous. A `SET … TO ENTRY "Name"` statement SHALL produce a `references` edge
 in the same way. A `CALL` whose target is a data name (`CALL WS-PROGRAM-NAME`) SHALL produce no
 edge.
 
@@ -17,7 +19,10 @@ The target SHALL be looked up by name over the built corpus, nearest scope first
 At each step the comparison SHALL be exact first and without case second, and a step that finds
 more than one program SHALL end the lookup with no edge: the call is counted as ambiguous. A
 literal that names no program of the corpus (a runtime routine such as `CBL_OPEN_FILE`, a C
-function, a generated program) SHALL produce no edge and SHALL be counted as external. A call from
+function, a generated program) SHALL produce no edge and SHALL be counted as external. A program whose
+own name the literal names, compared without case (a recursive program calling itself), SHALL
+resolve to itself before any scope is searched: no edge is emitted, the call is counted as
+resolved, and a program of the same name in another file SHALL NOT be its target. A call from
 a statement outside any program (a template fragment) SHALL have the file's module node as its
 source. Repeated calls from one program to one target SHALL produce one edge. Resolution SHALL
 happen when the graph is built, so it sees programs of files extracted from cache. The build log
@@ -41,6 +46,14 @@ definition node.
 #### Scenario: Runtime routine is external
 - **WHEN** a program holds `CALL "CBL_OPEN_FILE" USING …` and no program of the corpus has that name
 - **THEN** no `calls` edge is emitted and the build log counts 1 external call site
+
+#### Scenario: A function of another language is not a candidate
+- **WHEN** a COBOL program holds `CALL "init"` and `CALL "Helper"`, the corpus holds a Python function `init` and a Python function `Helper` in `util.py`, and `helper.cob` declares `PROGRAM-ID. Helper.`
+- **THEN** the graph holds a `calls` edge to the COBOL `Helper` only, `CALL "init"` is counted as external, and no call site is counted as ambiguous
+
+#### Scenario: Recursive self-call
+- **WHEN** `fact.cob` declares `PROGRAM-ID. FACT IS RECURSIVE.` holding `CALL "FACT"`, and `other.cob` also declares `PROGRAM-ID. FACT.`
+- **THEN** no `calls` edge is emitted for the statement, none goes to the `FACT` node of `other.cob`, and the build log counts it as resolved
 
 #### Scenario: Dynamic call is ignored
 - **WHEN** a program holds `CALL CALLBACK-PTR USING …`

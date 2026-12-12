@@ -93,4 +93,25 @@ spec = describe "COBOL call resolution by scope" $ do
   it "never adds a call from a program to itself" $ do
     let (es, st) = run [server] [] [site Calls server "Server"]
     es `shouldBe` []
-    crsScopedExternal st `shouldBe` 1
+    crsScopedResolved st `shouldBe` 1
+
+  it "resolves a recursive self-call to the caller, not to a homonym in another file" $ do
+    let fact = program "src/fact.cob" "FACT"
+        otherFact = program "src/other.cob" "FACT"
+        (es, st) = run [fact, otherFact] [] [site Calls fact "FACT", site Calls fact "fact"]
+    es `shouldBe` []
+    (crsScopedResolved st, crsScopedAmbiguous st, crsScopedExternal st) `shouldBe` (2, 0, 0)
+
+  it "never takes a function of another language, nor a COBOL user-defined function" $ do
+    let helper = program "src/helper.cob" "Helper"
+        pyFn name = (program "src/util.py" name) { nodeKind = Just "Function" }
+        pyInit = pyFn "init"
+        pyHelper = pyFn "Helper"
+        pyProgram = program "src/util.py" "Pad"
+        cobolFn = (program "src/pad.cob" "Pad") { nodeKind = Just "Function" }
+        ns = [server, helper, pyInit, pyHelper, pyProgram, cobolFn]
+        (es, st) = run ns [] [site Calls server "init", site Calls server "Helper", site Calls server "Pad"]
+    -- a Python init does not capture CALL "init", a Python Helper does not
+    -- make the COBOL Helper ambiguous, a FUNCTION-ID is no CALL target
+    es `shouldBe` [("Server", nodeId helper, Calls)]
+    (crsScopedResolved st, crsScopedAmbiguous st, crsScopedExternal st) `shouldBe` (1, 0, 2)
