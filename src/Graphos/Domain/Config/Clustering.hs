@@ -293,6 +293,9 @@ data ClusteringConfig
     , ccSeed                 :: Int                      -- ^ @clustering.seed@ (default 0)
     , ccBunch                :: BunchFileConfig          -- ^ @clustering.bunch.*@
     , ccAgglomerative        :: AgglomerativeFileConfig  -- ^ @clustering.agglomerative.*@
+    , ccCountTarget          :: Maybe Int                -- ^ @clustering.count_target@: community-count target of the shape post-pass ('Nothing' = auto @K(N)@)
+    , ccMergeToTarget        :: Bool                     -- ^ @clustering.merge_to_target@: whether the post-pass merges to the target (default on)
+    , ccSeededRecluster      :: Bool                     -- ^ @clustering.seeded_recluster@: seed the Step 5 Leiden re-cluster of a 100k+ graph from Step 4 (default on)
     } deriving (Eq, Show, Generic)
 
 instance NFData ClusteringConfig
@@ -309,7 +312,11 @@ instance FromJSON ClusteringConfig where
     seed    <- v .:? "seed"                   .!= ccSeed d
     bunch   <- v .:? "bunch"                  .!= ccBunch d
     agg     <- v .:? "agglomerative"          .!= ccAgglomerative d
-    pure $ ClusteringConfig frac enabled algo seed bunch agg
+    target  <- (<|>) <$> v .:? "count_target" <*> v .:? "countTarget"
+    mergeOn <- (<|>) <$> v .:? "merge_to_target" <*> v .:? "mergeToTarget"
+    seeded  <- (<|>) <$> v .:? "seeded_recluster" <*> v .:? "seededRecluster"
+    pure $ ClusteringConfig frac enabled algo seed bunch agg target
+             (maybe (ccMergeToTarget d) id mergeOn) (maybe (ccSeededRecluster d) id seeded)
 
 -- | Default clustering configuration: Leiden, cap any community above 5% of
 -- total nodes, with the cap enabled.
@@ -321,6 +328,9 @@ defaultClusteringConfig = ClusteringConfig
   , ccSeed                 = 0
   , ccBunch                = defaultBunchFileConfig
   , ccAgglomerative        = defaultAgglomerativeFileConfig
+  , ccCountTarget          = Nothing
+  , ccMergeToTarget        = True
+  , ccSeededRecluster      = True
   }
 
 -- | Validating smart constructor: rejects a non-positive fraction (which would
@@ -334,6 +344,8 @@ validClusteringConfig c
       Left $ "ccMaxCommunityFraction must be > 0, got " ++ show (ccMaxCommunityFraction c)
   | ccMaxCommunityFraction c > 1 =
       Left $ "ccMaxCommunityFraction must be <= 1, got " ++ show (ccMaxCommunityFraction c)
+  | Just k <- ccCountTarget c, k < 1 =
+      Left $ "clustering.count_target must be >= 1, got " ++ show k
   | ccSeed c < 0 =
       Left $ "clustering.seed must be >= 0, got " ++ show (ccSeed c)
   | bfPopulation b < 1 =
@@ -398,6 +410,9 @@ mergeClusteringConfig project global =
         , afDivisor  = pickA afDivisor
         , afMaxFiles = pickA afMaxFiles
         }
+    , ccCountTarget          = pick ccCountTarget
+    , ccMergeToTarget        = pick ccMergeToTarget
+    , ccSeededRecluster      = pick ccSeededRecluster
     }
   where
     pick :: Eq a => (ClusteringConfig -> a) -> a

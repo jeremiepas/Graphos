@@ -35,7 +35,8 @@ import Graphos.Domain.Graph (buildGraph, gNodes, gEdges, Graph, gDirected, gComp
 import Graphos.Domain.Graph.Core (mergeExtractions)
 import Graphos.Infrastructure.Extract.ImportResolution (loadPathsConfigs, ResolutionStats(..))
 import Graphos.UseCase.CallResolution (CallResolutionStats(..))
-import Graphos.Domain.Community (Resolution(..), MergeStrategy(..), buildReverseIndex, scoreAllCohesion, computeCompositions, resolutionEcho)
+import Graphos.Domain.Community (Resolution(..), buildReverseIndex, scoreAllCohesion, computeCompositions, resolutionEcho)
+import Graphos.Domain.Community.Shape (resolveResolution, shapeCommunities, ShapeReport(..))
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
 import Graphos.UseCase.Port.ObservabilityPort (ObservabilityPort(..))
@@ -44,7 +45,7 @@ import qualified Graphos.UseCase.Port.ExportPort as UEP
 import Graphos.UseCase.Port.ExportPort (ExportPort(..))
 import Graphos.UseCase.Extract (extractChangedFiles)
 import Graphos.UseCase.Build (buildGraphFromExtractions)
-import Graphos.UseCase.Cluster (clusterGraphWithResolution, clusterSingle)
+import Graphos.UseCase.Cluster (clusterGraphWithResolution, clusterSingle, ShapeSettings(..), shapeSettingsFromConfig, shapeParamsFor, shapeLargeGraph)
 import Graphos.UseCase.Analyze (analyzeGraph)
 import Graphos.UseCase.Infer (inferNonSemanticEdgesWith, inferSemanticEdgesForMode, semanticMode, SemanticMode(..))
 import Graphos.UseCase.Ingest (ingestFile, FileIngestResult(..))
@@ -156,16 +157,25 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
     if cfgNoCluster configWithStreaming
       then pure (graph, Map.empty)
       else do
-        lpLogInfo lp $ T.pack $ resolutionEcho (cfgResolution configWithStreaming)
-        let res = Resolution { resGamma = cfgResolution configWithStreaming
-                             , resMinSize = cfgMinCommSize configWithStreaming
-                             , resMergeInto = MergeToNeighbor
-                             , resMaxIterations = cfgMaxLeidenIterations configWithStreaming }
-            seCfg = (gcSemanticEdges (cfgGraphosConfig configWithStreaming)) { seEnabled = not (cfgNoSemanticEdges configWithStreaming) }
+        let res = resolveResolution (Map.size (gNodes graphWithEmbs))
+                    (cfgResolution configWithStreaming) (cfgMinCommSize configWithStreaming)
+                    (cfgMaxLeidenIterations configWithStreaming)
+            shapeCfg = (shapeSettingsFromConfig (gcClustering (cfgGraphosConfig configWithStreaming)))
+                         { ssCapEnabled  = cfgCommunityCapEnabled configWithStreaming
+                         , ssCapFraction = cfgMaxCommunityFraction configWithStreaming }
+        lpLogInfo lp $ T.pack $ resolutionEcho (resGamma res)
+        let seCfg = (gcSemanticEdges (cfgGraphosConfig configWithStreaming)) { seEnabled = not (cfgNoSemanticEdges configWithStreaming) }
             force = cfgForceSemanticEdges configWithStreaming
             density = cfgEdgeDensity configWithStreaming
             oldG = maybe graphWithEmbs id retained
-            boundedCommMap = boundedDeltaCommunityUpdate res oldG graphWithEmbs retainedOldP (removedR ++ addedA)
+            deltaCommMap = boundedDeltaCommunityUpdate res oldG graphWithEmbs retainedOldP (removedR ++ addedA)
+            -- On a large graph the shape post-pass runs on the incremental
+            -- partition too (community-shape-control D6); it leaves an
+            -- already-shaped carried partition unchanged.
+            (boundedCommMap, shapeRep)
+              | shapeLargeGraph graphWithEmbs =
+                  shapeCommunities graphWithEmbs (shapeParamsFor shapeCfg (Map.size (gNodes graphWithEmbs))) deltaCommMap
+              | otherwise = (deltaCommMap, ShapeReport 0 [] 0 0 True)
             mode = semanticMode seCfg force graphWithEmbs
             semanticEdges = inferSemanticEdgesForMode mode seCfg graphWithEmbs
             allInferred = inferNonSemanticEdgesWith density seCfg Map.empty graphWithEmbs boundedCommMap ++ semanticEdges
@@ -176,6 +186,9 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
                                         (Map.elems (gEdges graphWithEmbs) ++ allInferred)])
                    { gEmbeddings = Nothing }
         logSemanticInference lp seCfg mode semanticEdges
+        when (srMerges shapeRep > 0 || not (null (srOversized shapeRep))) $
+          lpLogInfo lp $ T.pack $ "  Shape: " ++ show (length (srOversized shapeRep)) ++ " oversized split, "
+                               ++ show (srMerges shapeRep) ++ " merges, " ++ show (srFinalCount shapeRep) ++ " communities"
         withHeapGuard lp (cfgActiveBudgetBytes config) "cluster" $ do
           _ <- evaluate (Map.size (gNodes enriched) + Map.size boundedCommMap)
           pure (enriched, boundedCommMap)
@@ -320,13 +333,10 @@ runSingleFilePipeline appEnv config filePath = catch (do
             let nodesMap = extractionNodes (firExtraction fir)
             case Map.elems nodesMap of
               (seedNode: _) -> do
-                lpLogInfo lp $ T.pack $ resolutionEcho (cfgResolution config)
-                let res = Resolution { resGamma = cfgResolution config
-                                     , resMinSize = cfgMinCommSize config
-                                     , resMergeInto = MergeToNeighbor
-                                     , resMaxIterations = cfgMaxLeidenIterations config
-                                     }
-                    (commMap, _cohesion) = clusterSingle graph (nodeId seedNode) 3 res
+                let res = resolveResolution (Map.size (gNodes graph)) (cfgResolution config)
+                            (cfgMinCommSize config) (cfgMaxLeidenIterations config)
+                lpLogInfo lp $ T.pack $ resolutionEcho (resGamma res)
+                let (commMap, _cohesion) = clusterSingle graph (nodeId seedNode) 3 res
                     seCfg = (gcSemanticEdges (cfgGraphosConfig config)) { seEnabled = not (cfgNoSemanticEdges config) }
                     force = cfgForceSemanticEdges config
                     mode = semanticMode seCfg force graph

@@ -37,11 +37,14 @@ and exports to `graphos-out/`.
 | `--granularity LEVEL` | `function` | `fine`, `function`, or `file` |
 | `--threads, -j N` | CPU count | Parallel extraction threads |
 | `--edge-density MODE` | `normal` | `sparse`, `normal`, `dense`, `maximum` |
-| `--resolution FLOAT` | `1.0` | Leiden resolution (higher = more, smaller communities; lower = fewer, larger) |
-| `--min-comm-size N` | `3` | Merge communities smaller than this |
-| `--max-leiden-iterations N` | `50` | Leiden iteration cap |
-| `--max-community-fraction FRAC` | `0.05` (config file) | Post-Leiden community-size cap as a fraction of all nodes |
+| `--resolution FLOAT` | auto: `1.0` / `0.8` / `0.5` / `0.4` | Leiden resolution (higher = more, smaller communities; lower = fewer, larger); auto by graph size (< 1k, < 10k, < 100k, ≥ 100k nodes). No value splits a densely-connected subgraph: the size cap does |
+| `--min-comm-size N` | auto: `3` / `5` / `10` / `15` | Merge communities smaller than this |
+| `--max-leiden-iterations N` | auto: `50` / `30` / `20` / `12` | Leiden iteration cap |
+| `--max-community-fraction FRAC` | `0.05` (config file) | Post-Leiden community-size cap as a fraction of all nodes (`clustering.max_community_fraction`) |
 | `--no-community-cap` | cap on | Keep raw Leiden communities (disable the size cap) |
+| `--community-count-target N` | `N/1000` from 100k nodes, none below | Merge the smallest communities until this many remain, never above the cap (`clustering.count_target`) |
+| `--no-community-merge` | merge on | Skip the merge-to-target half of the community-shape post-pass (`clustering.merge_to_target: false`) |
+| `--no-seeded-recluster` | seeding on | From 100k nodes, re-cluster Step 5 from singletons instead of the Step 4 partition (`clustering.seeded_recluster: false`) |
 | `--cluster-algorithm NAME` | `leiden` | `leiden` or `bunch` |
 | `--bunch-levels N\|auto` | `1` | Bunch: build up to `N` levels of clusters of clusters (level `k+1` is a Bunch search on the graph of the clusters of level `k`); `auto` goes on until a level has at most `--bunch-target-clusters` clusters or no longer coarsens. Config key `clustering.bunch.levels` |
 | `--bunch-target-clusters K` | `8` | Bunch: the stop rule of `--bunch-levels auto`. Config key `clustering.bunch.target_clusters` |
@@ -50,11 +53,25 @@ and exports to `graphos-out/`.
 | `--no-command-extractors` | command extractors on | Disable external `mode: command` extractors declared in `graphos.yaml` |
 | `--verbose, -v`, `--debug` | off | DEBUG / TRACE logging |
 
-`--resolution` is used as given (no automatic tuning by graph size) and is
-logged at INFO before clustering. Lowering it makes the biggest community larger,
-not smaller; raising it can break up a loosely connected giant community, but
-no value splits a densely-connected subgraph. Use the community-size cap
-(`--max-community-fraction`) to break up an oversized community.
+Without the flags, the Leiden parameters are tuned by graph size
+(gamma / minimum community size / maximum iterations):
+
+| Nodes | gamma | min size | max iterations |
+|-------|-------|----------|----------------|
+| < 1k | 1.0 | 3 | 50 |
+| 1k–10k | 0.8 | 5 | 30 |
+| 10k–100k | 0.5 | 10 | 20 |
+| ≥ 100k | 0.4 | 15 | 12 |
+
+Each flag overrides only its own value. The effective gamma is logged at INFO
+before clustering. Higher gamma gives more, smaller communities, and lower gamma
+fewer, larger ones. Lowering gamma makes the biggest community larger, not
+smaller. The lower auto-tuned gamma on larger graphs therefore makes their
+biggest community larger, and the community-size cap splits it when it goes
+above `--max-community-fraction`. Raising gamma can break up a loosely connected
+giant community, but no value splits a densely-connected subgraph. Use the
+community-size cap (`--max-community-fraction`) to break up an oversized
+community.
 
 ## Subcommands
 

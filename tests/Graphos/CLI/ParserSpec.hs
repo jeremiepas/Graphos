@@ -349,6 +349,34 @@ spec = do
       parsePipeline ["--max-community-fraction", "1.5"] `shouldSatisfy` isLeft
       parsePipeline ["--max-community-fraction", "-0.1"] `shouldSatisfy` isLeft
 
+  describe "pipelineOpts community-shape flags (community-shape-control 3.1, 6.2)" $ do
+    it "leaves the resolution flags, the count target and the merge switch unset by default" $
+      fmap (\c -> ( cfgResolution c, cfgMinCommSize c, cfgMaxLeidenIterations c
+                   , cfgCountTargetOverride c, cfgCommunityMergeDisabled c )) (parsePipeline [])
+        `shouldBe` Right (Nothing, Nothing, Nothing, Nothing, False)
+
+    it "records each resolution flag on its own" $
+      fmap (\c -> (cfgResolution c, cfgMinCommSize c, cfgMaxLeidenIterations c))
+           (parsePipeline ["--resolution", "0.8", "--min-comm-size", "5"])
+        `shouldBe` Right (Just 0.8, Just 5, Nothing)
+
+    it "parses --community-count-target and --no-community-merge" $
+      fmap (\c -> (cfgCountTargetOverride c, cfgCommunityMergeDisabled c))
+           (parsePipeline ["--community-count-target", "80", "--no-community-merge"])
+        `shouldBe` Right (Just 80, True)
+
+    it "parses --no-seeded-recluster (unset by default)" $ do
+      fmap cfgSeededReclusterDisabled (parsePipeline []) `shouldBe` Right False
+      fmap cfgSeededReclusterDisabled (parsePipeline ["--no-seeded-recluster"]) `shouldBe` Right True
+
+    it "rejects a count target below 1" $
+      parsePipeline ["--community-count-target", "0"] `shouldSatisfy` isLeft
+
+    it "lists the new flags in --help" $ do
+      let h = renderHelp 200 (parserHelp defaultPrefs (infoParser (info pipelineOpts idm)))
+      h `shouldSatisfy` isInfixOf "--community-count-target"
+      h `shouldSatisfy` isInfixOf "--no-community-merge"
+
   describe "pipelineOpts clustering-algorithm flags (bunch-search-based-modularization 6.1)" $ do
     it "leaves every clustering value unset by default" $
       fmap cfgClusteringOverrides (parsePipeline []) `shouldBe` Right noClusteringOverrides

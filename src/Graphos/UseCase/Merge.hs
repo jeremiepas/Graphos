@@ -15,6 +15,8 @@ import Graphos.Domain.Types
 import Graphos.Domain.Config (SemanticEdgesConfig)
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, mergeGraphs)
 import Graphos.Domain.Community (Resolution(..), detectCommunitiesWithResolution, scoreAllCohesion)
+import Graphos.Domain.Community.Shape (shapeCommunities)
+import Graphos.UseCase.Cluster (defaultShapeSettings, shapeParamsFor, shapeLargeGraph)
 import Graphos.UseCase.Infer (inferEdges)
 import Graphos.UseCase.Analyze (analyzeGraph)
 import Graphos.UseCase.Build (buildGraphFromExtractions)
@@ -65,7 +67,12 @@ mergeGraphsAndAnalyze graphA graphB density res seCfg force =
        , mrAnalysis    = analysis
        }
   where
+    -- On a large merged graph the community-shape post-pass runs with the
+    -- default settings after each clustering (community-shape-control D6).
     clusterGraphWithResolution' g r =
-      let cm = detectCommunitiesWithResolution g r
+      let raw = detectCommunitiesWithResolution g r
+          cm | shapeLargeGraph g =
+                 fst (shapeCommunities g (shapeParamsFor defaultShapeSettings (Map.size (gNodes g))) raw)
+             | otherwise = raw
           co = scoreAllCohesion g cm
       in (cm, co)

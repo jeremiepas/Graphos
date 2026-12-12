@@ -32,11 +32,19 @@ module Graphos.UseCase.Cluster
   , partitionQuality
   , clusterAlgorithmFromConfig
   , capPartition
+    -- * Community-shape post-pass
+  , ShapeSettings(..)
+  , defaultShapeSettings
+  , shapeSettingsFromConfig
+  , shapeParamsFor
+  , shapePartition
+  , shapeLargeGraph
   , bunchPartitionQuality
   , restrictToRelations
   , isBunchPartition
   , autoHierarchyNote
   , stepFiveClustering
+  , stepFiveClusteringWith
   , BunchRunInfo(..)
   , defaultBunchFilesPerRun
   , defaultBunchFileCap
@@ -47,7 +55,7 @@ import qualified Data.Text as T
 import Data.Text.Short (toText)
 import qualified Data.Map.Strict as Map
 import Data.List (sortBy)
-import Data.Maybe (listToMaybe)
+import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Ord (comparing)
 
 import Graphos.Domain.Types (CommunityAggregate(..), CommunityId, CommunityMap, CohesionMap, NodeId, Node(..), Edge(..), ClusterQuality(..), BunchSkip(..), BunchRunInfo(..), HierarchyLevel(..), CommunityHierarchy(..), HierarchyRun(..), Relation(..), relationToText, extractionFromLists)
@@ -63,7 +71,17 @@ import Graphos.Domain.Config.Clustering
   )
 import Graphos.Domain.Graph (Graph(..), buildGraph)
 import Graphos.Domain.Graph.Query (breadthFirstSearch, subgraph)
-import Graphos.Domain.Community (detectCommunitiesWithResolution, Resolution(..), defaultResolution, scoreAllCohesion, undirectedView, modularity, capCommunitySizes)
+import Graphos.Domain.Community (detectCommunitiesWithResolution, detectCommunitiesSeeded, Resolution(..), defaultResolution, scoreAllCohesion, undirectedView, modularity, capCommunitySizes)
+import Graphos.Domain.Community.Shape
+  ( ShapeParams(..)
+  , ShapeReport
+  , shapeCommunities
+  , noShapeReport
+  , capCountFor
+  , largeGraphThreshold
+  , autoCountTarget
+  , feasibleCountTarget
+  )
 import Graphos.Domain.Community.Composition (CommunityComposition(..))
 import Graphos.Domain.Community.MQ (Weighting(..), modularizationQuality, mqValue, mqIntraFraction)
 import Graphos.Domain.Community.Agglomerative
@@ -547,6 +565,54 @@ capPartition q enabled frac g comm
   | enabled           = capCommunitySizes g comm frac
   | otherwise         = comm
 
+-- | Effective settings of the community-shape post-pass
+-- (community-shape-control D7), resolved from @graphos.yaml@ and the CLI.
+data ShapeSettings = ShapeSettings
+  { ssCapEnabled   :: Bool       -- ^ split above the cap (@clustering.cap_enabled@)
+  , ssCapFraction  :: Double     -- ^ cap fraction (@clustering.max_community_fraction@)
+  , ssMergeEnabled :: Bool       -- ^ merge to the count target (@clustering.merge_to_target@)
+  , ssCountTarget  :: Maybe Int  -- ^ explicit target (@clustering.count_target@); 'Nothing' = auto @K(N)@
+  } deriving (Eq, Show)
+
+-- | Cap on at 5 %, merge on, automatic target.
+defaultShapeSettings :: ShapeSettings
+defaultShapeSettings = ShapeSettings True 0.05 True Nothing
+
+-- | The post-pass settings of an effective clustering configuration.
+shapeSettingsFromConfig :: ClusteringConfig -> ShapeSettings
+shapeSettingsFromConfig cc = ShapeSettings
+  { ssCapEnabled   = ccCommunityCapEnabled cc
+  , ssCapFraction  = ccMaxCommunityFraction cc
+  , ssMergeEnabled = ccMergeToTarget cc
+  , ssCountTarget  = ccCountTarget cc
+  }
+
+-- | The post-pass parameters for a graph of @n@ nodes: the cap when enabled,
+-- and the configured or automatic target raised by the feasibility clamp
+-- ('feasibleCountTarget'); @0@ when merging is disabled.
+shapeParamsFor :: ShapeSettings -> Int -> ShapeParams
+shapeParamsFor s n =
+  let cap      = if ssCapEnabled s then Just (ssCapFraction s) else Nothing
+      capCount = maybe n (`capCountFor` n) cap
+      k0       = if ssMergeEnabled s then fromMaybe (autoCountTarget n) (ssCountTarget s) else 0
+  in ShapeParams { spCapFraction = cap, spCountTarget = feasibleCountTarget capCount n k0 }
+
+-- | The community-shape post-pass on a partition of the stage
+-- (community-shape-control D6). A file-level partition (Bunch or
+-- agglomerative) is returned unchanged, as by 'capPartition'.
+shapePartition :: ClusterQuality -> ShapeSettings -> Graph -> CommunityMap
+               -> (CommunityMap, ShapeReport)
+shapePartition q s g comm
+  | isFilePartition q = (comm, noShapeReport comm)
+  | otherwise         = shapeCommunities g (shapeParamsFor s (Map.size (gNodes g))) comm
+
+-- | Whether a graph is in the large band, where the post-pass also runs on the
+-- Step 4, incremental and merge partitions and Step 5 is seeded (design D5,
+-- D6). Below it the stage keeps its historical behaviour: the cap on the
+-- Step 5 partition only.
+shapeLargeGraph :: Graph -> Bool
+shapeLargeGraph g = Map.size (gNodes g) >= largeGraphThreshold
+
 -- | Whether a partition came from the Bunch search (not from Leiden, even when
 -- Bunch was selected and skipped above its hard ceiling).
 isBunchPartition :: ClusterQuality -> Bool
@@ -559,7 +625,9 @@ isFilePartition :: ClusterQuality -> Bool
 isFilePartition q = cqAlgorithm q `elem` ["bunch", "agglomerative"]
 
 -- | Step 5 of the pipeline (spec @pipeline-clustering@, bunch-real-projects
--- D2): Leiden re-clusters the enriched graph; Bunch reuses its Step-4
+-- D2): Leiden re-clusters the enriched graph — on a large graph
+-- ('shapeLargeGraph') starting from the Step-4 partition instead of
+-- singletons (community-shape-control D5); Bunch reuses its Step-4
 -- partition — its MDG excludes every relation edge inference adds, so a
 -- second search would only repeat the first — with cohesion recomputed on the
 -- enriched graph and the quality re-scored there over the MDG relations
@@ -568,7 +636,20 @@ stepFiveClustering :: ClusterAlgorithm -> Resolution
                    -> (CommunityMap, CohesionMap, ClusterQuality)  -- ^ Step-4 result
                    -> Graph                                       -- ^ enriched graph
                    -> (CommunityMap, CohesionMap, ClusterQuality)
-stepFiveClustering algo res (comm4, _, q4) enriched
+stepFiveClustering = stepFiveClusteringWith True
+
+-- | 'stepFiveClustering' with the seeding of a large graph's Leiden
+-- re-cluster switchable (@clustering.seeded_recluster@,
+-- @--no-seeded-recluster@): 'False' always re-clusters from singletons.
+stepFiveClusteringWith :: Bool -> ClusterAlgorithm -> Resolution
+                       -> (CommunityMap, CohesionMap, ClusterQuality)
+                       -> Graph
+                       -> (CommunityMap, CohesionMap, ClusterQuality)
+stepFiveClusteringWith seeded algo res (comm4, _, q4) enriched
+  | seeded && cqAlgorithm q4 == "leiden" && shapeLargeGraph enriched =
+      let comm = detectCommunitiesSeeded enriched res comm4
+      in ( comm, scoreAllCohesion (undirectedView enriched) comm
+         , partitionQuality "leiden" enriched comm (cqSkip q4) )
   | not (isBunchPartition q4) = runClustering algo res enriched
   | otherwise =
     ( comm4

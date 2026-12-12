@@ -1,0 +1,5 @@
+name = "ShapeControl"
+defaultTargets = ["ShapeControl"]
+
+[[lean_lib]]
+name = "ShapeControl"
