@@ -6,6 +6,7 @@ module Graphos.Domain.Config.MCP
   ( MCPConfig(..)
   , defaultMCPConfig
   , mergeMCPConfig
+  , validateMCPConfig
   ) where
 
 import Control.Applicative ((<|>))
@@ -60,6 +61,15 @@ defaultMCPConfig = MCPConfig
   , mcRequestTimeout  = 30
   , mcReclusterAfter  = 50
   }
+
+-- | Reject a negative @recluster_after@ (0 disables re-clustering; a
+-- negative value is a mistake, not another way to say so).
+validateMCPConfig :: MCPConfig -> Either String ()
+validateMCPConfig c
+  | mcReclusterAfter c < 0 =
+      Left ("mcp.recluster_after must be 0 (disabled) or a positive number of mutations, got "
+            ++ show (mcReclusterAfter c))
+  | otherwise = Right ()
 
 -- | Merge two MCPConfig values: project overrides global.
 -- A field in project is considered "explicit" if it differs from the default.

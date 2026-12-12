@@ -7,8 +7,12 @@
 --   weight among its neighbours (edges in both directions), ties to the
 --   lower community id.
 -- * A created node with no neighbour in any code community gets a fresh
---   community, numbered above every existing id; community 0 (the
---   conversation community, 'chatCommunityId') is never assigned.
+--   community, numbered above every existing id and never community 0 (the
+--   conversation community, 'chatCommunityId').
+-- * Only neighbours in the code graph count, so conversation nodes are
+--   never candidates. A pipeline partition numbers code communities from 0,
+--   so community 0 can also hold code nodes: a node whose neighbours are
+--   mostly those joins community 0, like its neighbours.
 -- * A node alone in a community created this way is re-assigned by the same
 --   rule once it has a neighbour in another code community, and its
 --   singleton community disappears.
@@ -19,7 +23,10 @@ module Graphos.Domain.Community.Runtime
   , neighbourCommunity
   , pruneCommunities
   , freshCommunityId
+  , stampCommunities
   ) where
+
+import Data.Bits ((.|.))
 
 import Data.List (sortOn)
 import Data.Map.Strict (Map)
@@ -28,7 +35,8 @@ import Data.Ord (Down(..))
 import Data.Set (Set)
 import qualified Data.Set as Set
 
-import Graphos.Domain.Types (NodeId, CommunityId, CommunityMap, Edge(..))
+import Graphos.Domain.Types (NodeId, CommunityId, CommunityMap, Edge(..), Node(..))
+import Graphos.Domain.Types.Node (bitNodeCommunityId)
 import Graphos.Domain.Graph (Graph(..))
 import Graphos.Domain.Context (chatCommunityId)
 
@@ -60,8 +68,9 @@ freshCommunityId comm = case Map.lookupMax comm of
 
 -- | The community of a node by neighbour majority: summed 'edgeWeight' of
 -- its edges in both directions, per neighbour community, the largest wins
--- and ties go to the lower id. Community 0 and the node's own community
--- (@except@) are not candidates; 'Nothing' when no neighbour has one.
+-- and ties go to the lower id. Neighbours are nodes of the code graph @g@,
+-- so a conversation is never one; the node's own community (@except@) is
+-- not a candidate. 'Nothing' when no neighbour has a community.
 neighbourCommunity :: Graph -> Map NodeId CommunityId -> Maybe CommunityId -> NodeId -> Maybe CommunityId
 neighbourCommunity g nodeComm except n =
   let adj m = Map.findWithDefault Set.empty n m
@@ -72,7 +81,6 @@ neighbourCommunity g nodeComm except n =
         [ (c, weightTo m)
         | m <- Set.toList nbrs
         , Just c <- [Map.lookup m nodeComm]
-        , c /= chatCommunityId
         , Just c /= except ]
   in case sortOn (\(c, w) -> (Down w, c)) (Map.toList perComm) of
        ((c, _) : _) -> Just c
@@ -120,6 +128,20 @@ assignRuntimeNodes g runtime0 created comm0 =
     join st n c = st { stComm = Map.insertWith (flip (++)) c [n] (stComm st)
                      , stNodeComm = Map.insert n c (stNodeComm st)
                      , stAssigned = Map.insert n c (stAssigned st) }
+
+-- | Write each listed node's community into its record ('nodeCommunityId',
+-- read by Cypher's @n.community@, @get_node@ and the exports), leaving
+-- unlisted nodes and ids absent from the graph alone.
+stampCommunities :: Map NodeId CommunityId -> Graph -> Graph
+stampCommunities nodeComm g
+  | Map.null nodeComm = g
+  | otherwise = g { gNodes = Map.mergeWithKey (\_ n c -> Just (stamp c n)) id (const Map.empty)
+                                              (gNodes g) nodeComm }
+  where
+    stamp c n
+      | nodeCommunityId n == Just c = n
+      | otherwise = n { nodeCommunityId = Just c
+                      , nodePresentBits = nodePresentBits n .|. bitNodeCommunityId }
 
 -- | Assignment state: map, node index, runtime ids, placements, fresh ids.
 data St = St

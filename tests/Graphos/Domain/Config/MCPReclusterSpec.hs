@@ -2,14 +2,22 @@
 -- task 2.1).
 module Graphos.Domain.Config.MCPReclusterSpec (spec) where
 
-import Data.Aeson (decode, encode)
+import Data.Aeson (Value, decode, encode)
+import qualified Data.ByteString.Char8 as BC
 import qualified Data.ByteString.Lazy.Char8 as BLC
+import Data.List (isInfixOf)
+import qualified Data.Yaml as Yaml
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 
 import Graphos.Domain.Config
 import Graphos.Infrastructure.Config (loadConfigFrom)
+
+yamlErrors :: String -> [String]
+yamlErrors doc = case Yaml.decodeEither' (BC.pack doc) :: Either Yaml.ParseException Value of
+  Right v  -> configSectionErrors v
+  Left err -> ["unparsable test document: " ++ show err]
 
 loadYaml :: String -> IO GraphosConfig
 loadYaml doc = withSystemTempDirectory "mcp-recluster-config" $ \dir -> do
@@ -41,6 +49,13 @@ spec = describe "Graphos.Domain.Config mcp.recluster_after" $ do
     let global = defaultMCPConfig { mcReclusterAfter = 10 }
     mcReclusterAfter (mergeMCPConfig global defaultMCPConfig) `shouldBe` 10
     mcReclusterAfter (mergeMCPConfig global defaultMCPConfig { mcReclusterAfter = 0 }) `shouldBe` 0
+
+  it "rejects a negative value at load" $ do
+    validateMCPConfig defaultMCPConfig { mcReclusterAfter = -1 }
+      `shouldSatisfy` either ("mcp.recluster_after" `isInfixOf`) (const False)
+    validateMCPConfig defaultMCPConfig { mcReclusterAfter = 0 } `shouldBe` Right ()
+    yamlErrors "mcp:\n  recluster_after: -5\n" `shouldSatisfy` any ("mcp.recluster_after" `isInfixOf`)
+    yamlErrors "mcp:\n  recluster_after: 5\n" `shouldBe` []
 
   it "round-trips through JSON" $
     decode (encode defaultMCPConfig { mcReclusterAfter = 9 })

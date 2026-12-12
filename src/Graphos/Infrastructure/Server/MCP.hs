@@ -858,7 +858,11 @@ planCypherMutate cap g idx args =
          Left err -> Left ("Cypher parse error: " <> err)
          Right st' -> case evaluateStatement (rowBudget cap args) st' g idx of
            Left err -> Left ("Cypher error: " <> err)
-           Right mr -> Right
+           Right mr
+             | Just nid <- communityWritten g (mrGraph mr) -> Left
+                 ("Cypher error: the community property is assigned by the server and cannot be written (node "
+                  <> nid <> "); nodes join a community from their relationships (mcp-graph-mutation-tools)")
+             | otherwise -> Right
              ( mrGraph mr
              , isStructuralMutation (mrSummary mr)
              , KM.fromList
@@ -867,6 +871,19 @@ planCypherMutate cap g idx args =
                  , ("rows",      toJSON (crRows (mrResult mr)))
                  , ("truncated", toJSON (crTruncated (mrResult mr)))
                  ] )
+
+-- | The first node whose @community@ a mutation wrote: an existing node
+-- whose 'nodeCommunityId' changed (@SET@ / @REMOVE n.community@), or a
+-- created node that carries one (@CREATE (n {community: 3})@). The live
+-- community map owns that property (mcp-graph-mutation-tools), so such a
+-- statement is rejected rather than leaving the record and the map apart.
+communityWritten :: Graph -> Graph -> Maybe Text
+communityWritten g g' =
+  case [ nid | (nid, n') <- Map.toList (gNodes g')
+             , let before = nodeCommunityId <$> Map.lookup nid (gNodes g)
+             , maybe (nodeCommunityId n' /= Nothing) (/= nodeCommunityId n') before ] of
+    (nid : _) -> Just nid
+    []        -> Nothing
 
 -- | The effectful half of @cypher_mutate@, run under the write lock and
 -- never under a deadline: rebuild every structure the mutation invalidates
@@ -882,7 +899,7 @@ commitCypherMutate srv st persist (g', structural, fields) = do
   live' <- forceLive (refreshDerived structural g' live)
   backupMsg <- case (persist, mcpGraphPath st) of
     (True, Just path) -> do
-      res <- persistMutatedGraphWith path (mcpLoadResult st) (liveCommunities live') g'
+      res <- persistMutatedGraphWith path (mcpLoadResult st) (liveCommunities live') (lgGraph live')
       case res of
         Left err  -> pure (Just (T.unpack err))
         Right bak -> pure (Just bak)
@@ -923,17 +940,18 @@ noteStructuralMutation srv
   where
     after = rsAfter (msRecluster srv)
 
--- | Whether a re-cluster result was published.
-data ReclusterOutcome = Published | Stale
-
 -- | The background re-cluster (mcp-graph-mutation-tools D4): cluster a
--- snapshot of the code graph outside every lock, then, under the write lock,
--- publish the new partition only if no structural mutation happened
--- meanwhile (community 0 carried over, 'applyPartition') and reset the
--- count. A stale result is dropped and the worker runs again while the count
--- is still at the threshold; the decision to stop and the running flag are
--- one transaction, so a mutation never sees a worker about to stop. A
--- failing clusterer is reported on stderr and stops the worker; the next
+-- snapshot of the code graph outside every lock, then publish under the
+-- write lock. When nothing changed since the snapshot the state prepared
+-- outside the lock is published as is; otherwise the partition is applied
+-- to the current state ('applyPartition': nodes deleted since drop out,
+-- nodes created since are placed by the runtime rule), so a re-cluster
+-- always publishes and a stream of mutations faster than one clustering
+-- cannot starve it. The count restarts at the number of structural
+-- mutations the snapshot missed; the worker runs again while it is at the
+-- threshold. The decision to stop and the running flag are one
+-- transaction, so a mutation never sees a worker about to stop. A failing
+-- clusterer is reported on stderr and stops the worker; the next
 -- structural mutation starts a new one.
 reclusterWorker :: McpServer -> IO ()
 reclusterWorker srv = do
@@ -942,7 +960,7 @@ reclusterWorker srv = do
     Left (e :: SomeException) -> do
       hPutStrLn stderr ("[graphos] re-cluster failed: " ++ displayException e)
       atomically (writeTVar (msReclusterRunning srv) False)
-    Right _ -> do
+    Right () -> do
       again <- atomically $ do
         n <- readTVar (msReclusterCount srv)
         if n >= rsAfter (msRecluster srv)
@@ -957,17 +975,12 @@ reclusterWorker srv = do
       withWriteLock srv $ do
         st <- readMcpState srv
         let cur = mcpLive st
-        if lgStructuralVersion cur /= lgStructuralVersion snapshot
-          then pure Stale
-          else do
-            -- A conversation or a property-only mutation since the snapshot:
-            -- apply the partition to the current state instead
-            next <- if lgVersion cur == lgVersion snapshot
-                      then pure candidate
-                      else forceLive (applyPartition comm coh cur)
-            publishState srv st { mcpLive = next }
-            atomically (writeTVar (msReclusterCount srv) 0)
-            pure Published
+        next <- if lgVersion cur == lgVersion snapshot
+                  then pure candidate
+                  else forceLive (applyPartition comm coh cur)
+        publishState srv st { mcpLive = next }
+        atomically (writeTVar (msReclusterCount srv)
+                      (lgStructuralVersion cur - lgStructuralVersion snapshot))
 
 -- | Extract the MATCH-less query from a read statement (total function
 -- for statements that parsed as read).
@@ -1387,7 +1400,7 @@ allTools :: [(Text, Text, [(Text, Text, Bool)])]
 allTools =
   [ ("query_graph", "Query the knowledge graph using BFS or DFS traversal. Returns verdict, best_score, hash, ranked nodes/edges, and omitted counts. Set edges=semantic (default) to drop AMBIGUOUS/trivia edges; edges=all preserves everything. Set max_nodes to cap returned nodes; set budget (bytes) to cap serialized node size; set max_label_chars to truncate labels. Set path to a source-file glob (e.g. 'src/cli/**') to restrict candidate matches to that scope before traversal, so the budget is spent only on in-scope nodes.", [("question", "The search question", True), ("mode", "bfs or dfs", False), ("budget", "Byte budget for serialized nodes (default: 2000)", False), ("edges", "semantic or all", False), ("max_nodes", "Cap on returned nodes (0 = the server cap, maxRequestNodes; larger values are clamped to it)", False), ("max_label_chars", "Max label length before truncation (0 = default 120)", False), ("path", "Optional source-file glob restricting candidate matches (e.g. 'src/cli/**')", False)])
   , ("cypher_query", "Run a read-only openCypher/GQL query (MATCH/WHERE/RETURN) against the graph. Returns columns, rows, and a truncated flag. Labels map to node kind, relationship types to edge relation, properties to node/edge fields. Write clauses are rejected; use cypher_mutate.", [("query", "The Cypher query", True), ("budget", "Row budget (default: 2000, clamped to maxRequestNodes)", False)])
-  , ("cypher_mutate", "Run an openCypher statement that may mutate the graph (CREATE/MERGE/SET/REMOVE/DELETE, optionally with MATCH); use it to record nodes and relationships you learn. Mutations apply in memory; set persist=true to write graph.json back with the live communities (a timestamped backup is kept; the next extraction run discards mutations). Each created node joins the community of its most-connected neighbours (summed edge weight, ties to the lower id), or a new community when it has none; assigned_communities maps created node ids to their community. After mcp.recluster_after structural mutations the server re-clusters in the background (recluster_scheduled=true); community ids may change once it completes. Returns a mutation summary and any RETURN rows. Evaluation runs under the request timeout (requestTimeoutMs); a timed-out call applies nothing and reports applied=false.", [("query", "The Cypher statement", True), ("budget", "Row budget (default: 2000, clamped to maxRequestNodes)", False), ("persist", "Write the mutated graph back to graph.json (default: false)", False)])
+  , ("cypher_mutate", "Run an openCypher statement that may mutate the graph (CREATE/MERGE/SET/REMOVE/DELETE, optionally with MATCH); use it to record nodes and relationships you learn. Mutations apply in memory; set persist=true to write graph.json back with the live communities (a timestamped backup is kept; the next extraction run discards mutations). Each created node joins the community of its most-connected neighbours (summed edge weight, ties to the lower id), or a new community when it has none; assigned_communities maps created node ids to their community. After mcp.recluster_after structural mutations the server re-clusters in the background (recluster_scheduled=true); community ids may change once it completes. The community property (n.community) reflects the live community and is read-only: writing it is rejected. Returns a mutation summary and any RETURN rows. Evaluation runs under the request timeout (requestTimeoutMs); a timed-out call applies nothing and reports applied=false.", [("query", "The Cypher statement", True), ("budget", "Row budget (default: 2000, clamped to maxRequestNodes)", False), ("persist", "Write the mutated graph back to graph.json (default: false)", False)])
   , ("get_node", "Get details of a specific node", [("node_id", "Node ID to look up", True)])
   , ("get_neighbors", "Get the neighbors of a node (ascending id order). Returns {node_id, neighbors, returned, truncated, omitted}. Bounded per call: maxRequestNodes (default 5000, graphos.yaml mcp.maxRequestNodes) caps nodes, requestTimeoutMs (default 30000, mcp.requestTimeout) caps wall-clock time; both may only be lowered. A capped result sets truncated=true with an omitted count; a timed-out call returns {truncated: true, timed_out: true, partial} instead of an error.", [("node_id", "Node ID", True), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
   , ("get_community", "Get community membership for a node. Returns {community_id, members (full count), member_ids, truncated, omitted, is_bridge}; member_ids lists 20 members unless maxRequestNodes asks for more (up to the server ceiling). Bounded per call: maxRequestNodes (default 5000, graphos.yaml mcp.maxRequestNodes) caps nodes, requestTimeoutMs (default 30000, mcp.requestTimeout) caps wall-clock time; both may only be lowered. A capped result sets truncated=true with an omitted count; a timed-out call returns {truncated: true, timed_out: true, partial} instead of an error.", [("node_id", "Node ID", True), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])

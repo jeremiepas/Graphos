@@ -106,6 +106,7 @@ module Graphos.Domain.Config
   , MCPConfig(..)
   , defaultMCPConfig
   , mergeMCPConfig
+  , validateMCPConfig
 
      -- * Recency weighting (temporal-context-scoring)
   , TemporalConfig(..)

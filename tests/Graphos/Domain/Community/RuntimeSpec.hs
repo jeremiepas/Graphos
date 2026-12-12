@@ -70,11 +70,23 @@ spec = describe "Runtime community assignment (mcp-graph-mutation-tools)" $ do
     raRuntime ra `shouldBe` Set.fromList [13]
     raFresh ra `shouldBe` Set.fromList [13]
 
-  it "never assigns community 0, even when it is the only neighbour community" $ do
+  it "joins code community 0 when its neighbours are there (a pipeline-numbered code community)" $ do
     let comms = Map.fromList [(0, ["conv_1", "z"])]
         g = graph ["z", "n"] [wedge 1 "n" "z"]
         ra = assign g ["n"] comms
-    Map.lookup "n" (raAssigned ra) `shouldBe` Just 1
+    Map.lookup "n" (raAssigned ra) `shouldBe` Just 0
+
+  it "never opens community 0: a node with no code neighbour in a community gets 1 when 0 holds only conversations" $ do
+    let comms = Map.fromList [(0, ["conv_1"])]
+        g = graph ["n"] []
+    Map.lookup "n" (raAssigned (assign g ["n"] comms)) `shouldBe` Just 1
+
+  it "stamps the community into the node records it lists, and only those" $ do
+    let g = graph ("x" : baseNodes) baseEdges
+        g' = stampCommunities (Map.fromList [("x", 7), ("ghost", 3)]) g
+    fmap nodeCommunityId (Map.lookup "x" (gNodes g')) `shouldBe` Just (Just 7)
+    fmap nodeCommunityId (Map.lookup "f1" (gNodes g')) `shouldBe` Just Nothing
+    Map.member "ghost" (gNodes g') `shouldBe` False
 
   it "opens one fresh community for a group of new nodes connected only to each other" $ do
     let g = graph ("a" : "b" : baseNodes) (wedge 1 "a" "b" : baseEdges)

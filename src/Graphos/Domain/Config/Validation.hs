@@ -16,6 +16,7 @@ module Graphos.Domain.Config.Validation
   , temporalSectionErrors
   , historyBoostSectionErrors
   , semanticSearchSectionErrors
+  , mcpSectionErrors
 
     -- * Single-entry validation
   , validateExtractorEntry
@@ -34,6 +35,7 @@ import Graphos.Domain.Config.Extraction
 import Graphos.Domain.Config.Resolve
 import Graphos.Domain.Config.Temporal (TemporalConfig, validateTemporalConfig, HistoryBoostConfig, validateHistoryBoostConfig)
 import Graphos.Domain.Config.SemanticSearch (SemanticSearchConfig, validateSemanticSearchConfig)
+import Graphos.Domain.Config.MCP (MCPConfig, validateMCPConfig)
 
 -- ───────────────────────────────────────────────
 -- Raw section validation
@@ -47,6 +49,7 @@ configSectionErrors (Object o) =
     ++ temporalSectionErrors o
     ++ historyBoostSectionErrors o
     ++ semanticSearchSectionErrors o
+    ++ mcpSectionErrors o
 configSectionErrors _          = []
 
 -- | Validate the @extractors:@ mapping: every entry must decode and satisfy
@@ -110,6 +113,16 @@ semanticSearchSectionErrors o = case KeyMap.lookup "semantic_search" o of
   Just v    -> case (parseEither parseJSON v :: Either String SemanticSearchConfig) of
     Left err  -> ["semantic_search: " ++ oneLine err]
     Right cfg -> either pure (const []) (validateSemanticSearchConfig cfg)
+
+-- | Validate the @mcp:@ section (mcp-graph-mutation-tools): it must decode
+-- and @recluster_after@ must not be negative.
+mcpSectionErrors :: Object -> [String]
+mcpSectionErrors o = case KeyMap.lookup "mcp" o of
+  Nothing   -> []
+  Just Null -> []
+  Just v    -> case (parseEither parseJSON v :: Either String MCPConfig) of
+    Left err  -> ["mcp: " ++ oneLine err]
+    Right cfg -> either pure (const []) (validateMCPConfig cfg)
 
 -- | Decode one section entry and run its typed validator, prefixing decode
 -- failures with @section["extension"]:@ so the message names the entry.

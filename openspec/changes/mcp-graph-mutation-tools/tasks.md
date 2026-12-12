@@ -14,6 +14,15 @@
 - [x] 3.3 Pass the live community map to the persistence (`persistMutatedGraphWith`); check: test for "Persisted runtime node keeps its community"
 - [x] 3.4 Update the `cypher_mutate` tool description (community assignment, ids may change after a re-cluster); check: tools/list description test
 
-## 4. Verification
+## 4. Review fixes (#360)
 
-- [x] 4.1 Run `devenv shell -- cabal test graphos-test` and `openspec validate mcp-graph-mutation-tools --strict`; check: both pass (3401 examples, 0 failures, 10 pending; change valid)
+- [x] 4.1 Keep `n.community` / `get_node` equal to the live community (stamp `nodeCommunityId` in `mkLiveGraph`, `refreshDerived`, `applyPartition`) and reject writes of the property in `cypher_mutate`; check: tests that a created node's `RETURN n.community` equals `assigned_communities`, that `n.community`/`get_node` show the new ids after a re-cluster, and that `SET`/`REMOVE n.community` and `CREATE ... {community: k}` are rejected
+- [x] 4.2 Never starve the re-cluster: publish over the current state, placing nodes created since the snapshot by the runtime rule; check: tests with a gated clusterer overtaken by mutations and a clusterer slower than a stream of mutations
+- [x] 4.3 Count code members of community 0 as neighbour candidates (conversations never are); check: "Node joins its neighbour's code community 0" through the tool and in the pure tests
+- [x] 4.4 Reuse the structure-only analysis in `applyPartition` (`reanalyzeCommunities`); check: the re-cluster tests above
+- [x] 4.5 Tests for a throwing clusterer restarted by a later mutation and for `add_conversation` during a gated re-cluster
+- [x] 4.6 Reject a negative `recluster_after` at configuration load; check: config tests
+
+## 5. Verification
+
+- [x] 5.1 Run `devenv shell -- cabal test graphos-test` and `openspec validate mcp-graph-mutation-tools --strict`; check: both pass (3411 examples, 0 failures, 10 pending; change valid)

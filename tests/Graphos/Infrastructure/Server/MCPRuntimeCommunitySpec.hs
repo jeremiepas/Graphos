@@ -7,14 +7,15 @@
 -- nodes.
 module Graphos.Infrastructure.Server.MCPRuntimeCommunitySpec (spec) where
 
-import Control.Concurrent (forkIO)
+import Control.Concurrent (forkIO, threadDelay)
+import Control.Exception (ErrorCall(..), throwIO)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar, readMVar, tryPutMVar)
 import Control.Monad (forM, forM_, void)
 import Data.Aeson (Value(..), encode, toJSON)
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString.Lazy as BSL
-import Data.IORef (newIORef, readIORef, atomicModifyIORef')
+import Data.IORef (newIORef, readIORef, writeIORef, atomicModifyIORef')
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -165,6 +166,39 @@ assignmentSpec = describe "Community assignment for nodes created at runtime" $ 
     Map.member 13 (lgCommunities lg) `shouldBe` False
     expectPartition lg
 
+  it "Cypher n.community and get_node report the assigned community" $ withServer $ \srv -> do
+    r <- mutate srv "MATCH (a {id: 'f1'}) CREATE (n:Function {id: 'f_new'})-[:Calls]->(a)"
+    assigned r `shouldBe` Just (obj [("f_new", Number 4)])
+    q <- callTool srv "cypher_query" (args [("query", String "MATCH (n) WHERE n.id = 'f_new' RETURN n.community")]) >>= ok
+    field "rows" q `shouldBe` Just (toJSON [[Number 4]])
+    gn <- callTool srv "get_node" (args [("node_id", String "f_new")]) >>= ok
+    field "community_id" gn `shouldBe` Just (Number 4)
+    -- loaded nodes report their community as well
+    q2 <- callTool srv "cypher_query" (args [("query", String "MATCH (n) WHERE n.id = 'g1' RETURN n.community")]) >>= ok
+    field "rows" q2 `shouldBe` Just (toJSON [[Number 12]])
+
+  it "rejects writing the community property, applying nothing" $ withServer $ \srv -> do
+    st0 <- liveOf srv
+    e1 <- mutateErr srv "MATCH (n) WHERE n.id = 'f1' SET n.community = 12"
+    e1 `shouldSatisfy` T.isInfixOf "community"
+    e2 <- mutateErr srv "MATCH (n) WHERE n.id = 'f1' REMOVE n.community"
+    e2 `shouldSatisfy` T.isInfixOf "community"
+    e3 <- mutateErr srv "CREATE (n:Function {id: 'x', community: 4})"
+    e3 `shouldSatisfy` T.isInfixOf "community"
+    st1 <- liveOf srv
+    lgVersion st1 `shouldBe` lgVersion st0
+    lgCommunities st1 `shouldBe` lgCommunities st0
+
+  it "Node joins its neighbour's community when that is code community 0" $
+    withSystemTempDirectory "mcp-runtime-comm" $ \dir -> do
+      srv <- newSessionServer defaultMcpLimits (dir </> "memory") fixture
+               (Map.fromList [(0, ["f1", "f2"]), (12, ["g1"])])
+      r <- mutate srv "MATCH (a {id: 'f1'}) CREATE (n:Function {id: 'f_new'})-[:Calls]->(a)"
+      assigned r `shouldBe` Just (obj [("f_new", Number 0)])
+      communityOf srv "f_new" `shouldReturn` Just (Number 0)
+      i <- mutate srv "CREATE (n:Concept {id: 'c_new'})"
+      assigned i `shouldBe` Just (obj [("c_new", Number 13)])
+
   it "a deleted node leaves its community, and an emptied community is removed" $ withServer $ \srv -> do
     _ <- mutate srv "MATCH (n) WHERE n.id = 'g1' DETACH DELETE n"
     lg <- liveOf srv
@@ -245,6 +279,10 @@ reclusterSpec = describe "Periodic re-clustering after structural mutations" $ d
       Map.lookup chatCommunityId (lgCommunities lg) `shouldBe` zeroBefore
       lgReclusters lg `shouldBe` 1
       lgRuntimeCommunities lg `shouldBe` Set.empty
+      q <- callTool srv "cypher_query" (args [("query", String "MATCH (n) WHERE n.id = 'g1' RETURN n.community")]) >>= ok
+      field "rows" q `shouldBe` Just (toJSON [[Number 1]])
+      gn <- callTool srv "get_node" (args [("node_id", String "f1")]) >>= ok
+      field "community_id" gn `shouldBe` Just (Number 1)
       r4 <- mutate srv (createNear 4)
       field "recluster_scheduled" r4 `shouldBe` Just (Bool False)
       assigned r4 `shouldBe` Just (obj [("helper4", Number 1)])
@@ -284,7 +322,7 @@ reclusterSpec = describe "Periodic re-clustering after structural mutations" $ d
       Map.keys (lgCommunities lg) `shouldBe` [1]
       expectPartition lg
 
-  it "Stale re-cluster discarded, and a new one scheduled" $
+  it "Re-cluster overtaken by a mutation: published over the current graph, then run again" $
     withSystemTempDirectory "mcp-recluster" $ \dir -> do
       started <- newEmptyMVar
       gate <- newEmptyMVar
@@ -303,10 +341,112 @@ reclusterSpec = describe "Periodic re-clustering after structural mutations" $ d
       awaitRecluster srv
       reverse <$> readIORef seen `shouldReturn` [4, 5]
       lg <- liveOf srv
-      -- the published partition is the second run's, over all five nodes
+      -- the first run published with helper2 placed by the runtime rule;
+      -- the second run, over all five nodes, published after it
       Map.toList (lgCommunities lg) `shouldBe` [(1, sort (Map.keys (gNodes (lgGraph lg))))]
-      lgReclusters lg `shouldBe` 1
+      lgReclusters lg `shouldBe` 2
       Map.size (gNodes (lgGraph lg)) `shouldBe` 5
+
+  it "publishes the first run's partition over the current graph, placing nodes created meanwhile" $
+    withSystemTempDirectory "mcp-recluster" $ \dir -> do
+      started <- newEmptyMVar
+      gate <- newEmptyMVar
+      let stub g = do
+            void (tryPutMVar started ())
+            readMVar gate
+            pure (oneCommunity g)
+      srv <- withReclustering (ReclusterSetup 2 stub)
+               <$> newSessionServer defaultMcpLimits (dir </> "memory") fixture fixtureComms
+      _ <- mutate srv (createNear 1)
+      _ <- mutate srv (createNear 2)
+      takeMVar started
+      -- created after the snapshot, next to f1; then a deletion of a snapshot node
+      _ <- mutate srv (createNear 3)
+      _ <- mutate srv "MATCH (n) WHERE n.id = 'g1' DETACH DELETE n"
+      putMVar gate ()
+      -- the snapshot missed two structural mutations: with threshold 2 the
+      -- worker runs again over the current graph
+      awaitRecluster srv
+      lg <- liveOf srv
+      expectPartition lg
+      lgReclusters lg `shouldBe` 2
+      Map.member "g1" (lgNodeComm lg) `shouldBe` False
+      Map.lookup "helper3" (lgNodeComm lg) `shouldBe` Map.lookup "f1" (lgNodeComm lg)
+
+  it "is not starved by a stream of mutations faster than one clustering" $
+    withSystemTempDirectory "mcp-recluster" $ \dir -> do
+      let stub g = threadDelay 100000 >> pure (oneCommunity g)
+      srv <- withReclustering (ReclusterSetup 1 stub)
+               <$> newSessionServer defaultMcpLimits (dir </> "memory") fixture fixtureComms
+      stop <- newIORef False
+      done <- newEmptyMVar
+      void $ forkIO $ do
+        let loop i = do
+              halt <- readIORef stop
+              if halt then putMVar done i else do
+                _ <- callTool srv "cypher_mutate" (args [("query", String (createNear i))])
+                threadDelay 5000
+                loop (i + 1)
+        loop (1 :: Int)
+      -- while mutations keep arriving (every ~5 ms, a clustering takes 100 ms)
+      let waitFor k = do
+            lg <- liveOf srv
+            if lgReclusters lg >= k then pure True else threadDelay 20000 >> waitFor k
+      published <- timeout 20000000 (waitFor 3)
+      writeIORef stop True
+      n <- takeMVar done
+      published `shouldBe` Just True
+      n `shouldSatisfy` (> 3)
+      awaitRecluster srv
+      liveOf srv >>= expectPartition
+
+  it "restarts after a clusterer that throws, on the next structural mutation" $
+    withSystemTempDirectory "mcp-recluster" $ \dir -> do
+      calls <- newIORef (0 :: Int)
+      let stub g = do
+            n <- atomicModifyIORef' calls (\k -> (k + 1, k))
+            if n == 0 then throwIO (ErrorCall "clusterer exploded") else pure (oneCommunity g)
+      srv <- withReclustering (ReclusterSetup 1 stub)
+               <$> newSessionServer defaultMcpLimits (dir </> "memory") fixture fixtureComms
+      _ <- mutate srv (createNear 1)
+      awaitRecluster srv
+      readIORef calls `shouldReturn` 1
+      lgReclusters <$> liveOf srv `shouldReturn` 0
+      communityOf srv "helper1" `shouldReturn` Just (Number 4)
+      r <- mutate srv (createNear 2)
+      field "recluster_scheduled" r `shouldBe` Just (Bool True)
+      awaitRecluster srv
+      readIORef calls `shouldReturn` 2
+      lg <- liveOf srv
+      lgReclusters lg `shouldBe` 1
+      expectPartition lg
+
+  it "keeps a conversation recorded during a re-cluster in community 0, selectable with history" $
+    withSystemTempDirectory "mcp-recluster" $ \dir -> do
+      started <- newEmptyMVar
+      gate <- newEmptyMVar
+      let stub g = do
+            void (tryPutMVar started ())
+            readMVar gate
+            pure (oneCommunity g)
+      srv <- withReclustering (ReclusterSetup 1 stub)
+               <$> newSessionServer defaultMcpLimits (dir </> "memory") fixture fixtureComms
+      _ <- mutate srv (createNear 1)
+      takeMVar started
+      c <- callTool srv "add_conversation"
+             (args [("question", String "zanzibar retries"), ("source_nodes", toJSON ["f1" :: T.Text])]) >>= ok
+      let convId' = case field "conversation_id" c of
+            Just (String i) -> i
+            _ -> ""
+      putMVar gate ()
+      awaitRecluster srv
+      lg <- liveOf srv
+      lgReclusters lg `shouldBe` 1
+      Map.lookup chatCommunityId (lgCommunities lg) `shouldBe` Just [convId']
+      expectPartition lg
+      sc <- callTool srv "select_context"
+              (args [("question", String "zanzibar"), ("include_history", Bool True), ("verbose", Bool True)]) >>= ok
+      show (field "node_metadata" sc) `shouldContain` T.unpack convId'
 
 persistenceSpec :: Spec
 persistenceSpec = describe "Persistence carries live communities" $ do
