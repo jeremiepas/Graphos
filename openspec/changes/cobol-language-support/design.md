@@ -10,7 +10,7 @@ Facts measured on CobolCraft `e8c420df7a901b51b10c70bc08b56af7310d00f2` (2026-12
 |---|---|
 | COBOL files | 268: 206 `.cob` (28 of them `codegen/templates/**/*.tpl.cob`), 62 `.cpy`; 30,329 lines |
 | Source format | free (`cobc -free`); 268 of 268 files have a non-digit, non-space character in columns 1–6 within their first 50 non-blank lines; 2,975 lines in 214 files run past column 72 |
-| Programs | 632 `PROGRAM-ID.` lines, 590 distinct names; 183 `.cob` files declare a program, 97 declare more than one; 13 names are declared more than once (`Callback-Use` 13 times), all nested callbacks |
+| Programs | 632 `PROGRAM-ID.` lines, one of them the template placeholder `$progid$`, so 631 programs and 590 distinct names; 183 `.cob` files declare a program, 97 declare more than one; 13 names are declared more than once (`Callback-Use` 13 times), all nested callbacks |
 | `COPY` | 1,611 statements, 62 distinct names, 62 copybooks, no two copybooks share a base name; 1,044 statements carry `REPLACING` |
 | `CALL` | 2,619 literal call sites, 541 distinct names; 2,536 sites name a program of the corpus, 2 of them a duplicated name; 83 sites use 27 names outside it (7 `CBL_*` runtime routines and 20 C++ functions of `cpp/`); 34 dynamic calls |
 | `ENTRY` | 85 `SET … TO ENTRY "Name"` statements |
@@ -55,7 +55,7 @@ Constraints that shape the design:
 |---|---|
 | Vendor `yutaro-sakamoto/tree-sitter-cobol`, `parser.c` regenerated from `grammar.js` with tree-sitter CLI 0.16.9 | **Chosen**: the house recipe (`sql`, `elixir`, `bash`); COBOL works with no configuration |
 | Runtime grammar (`grammar_path` to a `.so`, `runtime-tree-sitter-grammar`) | Rejected as default: needs a per-user build and config, and its `.scm` queries cannot express source format or program scoping. It stays available to users |
-| Line scanner written in Haskell, no grammar | Rejected: the request is tree-sitter, and program nesting, `END PROGRAM` and `fine` granularity need a parse tree. It is the fallback named in Risks |
+| Line scanner written in Haskell, no grammar | Rejected for program structure: the request is tree-sitter, and program spans and `fine` granularity need a parse tree. **Adopted for `COPY`, `CALL` and `ENTRY` sites** after gate 1.3 (see "Hybrid extraction" below) |
 | `BloopAI/tree-sitter-cobol`, `Spantree/tree-sitter-cobol-enterprise` | Rejected: a stale fork of the same grammar, and an IBM Enterprise COBOL grammar; neither targets GnuCOBOL free format |
 
 The parser source is about 30 MB. Task 1.2 measures the regenerated size, `gcc` compile time and
@@ -63,6 +63,32 @@ peak memory, and the growth of the stripped binary, and records them in `vendor/
 grammar is compiled at the optimisation level the other vendored parsers use; if peak memory
 endangers the GitHub runner (7 GB), `parser.c` alone is compiled at `-O1` through per-file
 `cc-options`.
+
+**Hybrid extraction (decided after gate 1.3, `README.md`).** With the free scanner the grammar
+finds all 631 programs of CobolCraft, but `COPY … REPLACING ==pseudo-text==`, GnuCOBOL usages
+(`FLOAT-SHORT`, `BINARY-LONG-LONG`, …), nested `LINKAGE SECTION` and template files leave 600
+error regions that swallow 66 % of the `COPY` and 29 % of the `CALL` statements. The split is
+therefore:
+
+| Fact | Source |
+|---|---|
+| Program and function nodes, their names and line spans; sections and paragraphs at `fine` | tree-sitter parse tree |
+| `COPY` sites (name, line) | lexical scanner over the file |
+| `CALL "…"` and `SET … TO ENTRY "…"` sites (literal, line) | lexical scanner over the file |
+| Which program a site belongs to | the innermost program span that holds the site's line |
+
+The lexical scanner is a pure function in Domain over the file text and its chosen source format:
+it drops the sequence area, the indicator column and text past column 72 in fixed format, drops
+`*>` comments and whole comment lines in both formats, skips `>>` directive lines, and ignores
+`COPY` and `CALL` inside string literals. It reads `COPY name` / `COPY "name"` and
+`CALL "literal"` / `ENTRY "literal"` tokens, case-insensitively. A dynamic `CALL identifier`
+produces no site.
+
+| Option | Verdict |
+|---|---|
+| Hybrid: tree-sitter for structure, lexical sites | **Chosen** (the person, 2026-12-12): meets the thresholds independently of grammar gaps; one small pure scanner |
+| Patch `grammar.js` for pseudo-text, GnuCOBOL usages and nested linkage | Rejected for now: each regeneration takes more than 20 minutes with CLI 0.16.9, and coverage after the fixes is unproven. It stays a follow-up that would improve `fine` granularity |
+| Lexical scanner for everything, no grammar | Rejected: program recall is already 1.00 from the grammar, and the request is tree-sitter |
 
 ### D2. Two scanners over one parse table for fixed and free format (Infrastructure)
 
@@ -93,8 +119,12 @@ variables such as `GCVERSION`), or dropping the `>>ELSE` branch (rejected: silen
 ### D3. Program nodes and ids in `Convert.hs` (Infrastructure)
 
 `program_definition` (and the function equivalent) map to kinds `Program` and `Function`; the label
-comes from the program-name field, never from the declaration text. Nested programs are transparent
-containers for containment but emit their own node. Sections and paragraphs are added to the
+comes from the `program_name` of the `identification_division`, never from the declaration text.
+The grammar parses a file as a flat sequence of `program_definition` nodes (`start` is a repeat),
+so nesting is rebuilt: a program's span runs from its `IDENTIFICATION DIVISION` to the
+`END PROGRAM <name>` that names it (or, with no such marker, to the line before the next program
+at the same level), and a program is contained in the innermost other program whose span holds
+its first line. Those spans are what D4 and D5 use to attribute sites. Sections and paragraphs are added to the
 `fine` type list only. COBOL joins the languages whose node ids are keyed on the full file name
 (`idScheme` 4, as C/C++), because `x.cob` and `x.cpy` are a normal pair.
 
@@ -111,7 +141,8 @@ unsupported statement would hide every program of the file).
 | Read include paths from the build (`cobc -I`, `Makefile`, `COBCPY`) | Rejected: build files are free-form; the name lookup already gives one answer when names are unique |
 | A `resolve:` entry listing copybook directories | Deferred: only useful when rule 3 (tied candidates) occurs; the ambiguous count shows when it is needed |
 
-`Imports.hs` gains a COBOL site reader (`copy_statement` name, `REPLACING` ignored) and a resolver
+The `COPY` sites come from the lexical scanner of D1 (name and line, `REPLACING` ignored).
+`Imports.hs` gains a resolver
 over a `Map` from lower-cased base name to candidate paths, built in the extract use case from the
 detected files. The digest of that map is folded into the cache key of COBOL files. This is the
 whole file set, not top-level names only: the review of `python-import-resolution` (#343) found
@@ -120,8 +151,9 @@ that a digest of top-level names leaves stale edges when a nested file is added.
 ### D5. `CALL` and `ENTRY` resolution at build time (UseCase)
 
 COBOL has no import that binds a callee, so the import-binding path of `PendingCall` does not
-apply. Extraction records, per call site, the calling program's node id, the literal and the kind
-(`calls` or `references`). `UseCase/CallResolution` gains a pass that indexes `Program` and
+apply. The call sites come from the lexical scanner of D1; extraction records, per site, the node
+id of the program whose span holds the line (the file's module node when no program does), the
+literal and the kind (`calls` or `references`). `UseCase/CallResolution` gains a pass that indexes `Program` and
 `Function` nodes by name with their file and their enclosing program, and applies the scope order
 of the spec.
 
@@ -143,15 +175,20 @@ The pending record type is extended, not duplicated: one constructor for "name b
 | No default, example `lsp:` entry only | Rejected: every other language Graphos parses has a row in the server map |
 
 `examples/cobol/graphos.lsp.yaml` sets `mode: lsp` for the three extensions and one `lsp:` entry
-with `initialization_options` for the free source format, `call_hierarchy: off` (the server has
-none) and an explicit `timeout_seconds`. The option names SuperBOL reads at `initialize` are
-confirmed in task 1.4 before the example is written; if the server only reads a `superbol.toml` in
-the project, the CI step writes that file into the corpus checkout and the tutorial says so.
+with `call_hierarchy: off` (the server has none) and an explicit `timeout_seconds`. Task 1.4
+found that SuperBOL takes the dialect, the source format and the copybook directories from a
+`superbol.toml` at the project root, not from `initializationOptions`, and that it needs
+`COB_CONFIG_DIR` pointing at the GnuCOBOL dialect files shipped in the VSIX
+(`extension/gnucobol-config`); without them every program is named `_`. So
+`examples/cobol/superbol.toml` holds the CobolCraft project file, the CI step copies it into the
+corpus checkout and sets `COB_CONFIG_DIR`, and the tutorial does the same.
 
-CI obtains the server from a pinned SuperBOL VSIX (version and SHA-256 recorded next to
-`corpus.lock`), unpacks the Linux x64 binary and puts it on `PATH`. Alternative: building from
-source with opam or the project's Nix files (rejected for the job: an OCaml toolchain build of
-more than ten minutes; kept as the fallback if the VSIX holds no standalone binary).
+CI obtains the server from the pinned Open VSX VSIX `OCamlPro.SuperBOL@linux-x64`
+`1.1.2026111914` (SHA-256 recorded next to `corpus.lock`), unpacks `extension/_dist/superbol-linux-x64`
+and `extension/gnucobol-config`, and puts the binary on `PATH` as `superbol-free`, the name the
+server map uses. Alternative: building from source with opam or the project's Nix files (rejected
+for the job: an OCaml toolchain build of more than ten minutes). The server is AGPL; Graphos only
+starts it as an external process and never ships it.
 
 ### D7. One CI job, three runs, an Hspec oracle (Infrastructure, CI)
 
@@ -197,7 +234,8 @@ a COBOL system has).
 - **The grammar may not regenerate at ABI 11.** CLI 0.16.9 rejects some newer `grammar.js`
   features. → Task 1.2 runs first. If no revision of the grammar generates, stop and amend the
   specs before any other work.
-- **The grammar may not parse CobolCraft well enough.** It targets COBOL85 as opensource-cobol
+- **The grammar may not parse CobolCraft well enough.** (Happened: gate 1.3 failed for `COPY` and
+  `CALL`; the hybrid of D1 was chosen.) It targets COBOL85 as opensource-cobol
   reads it; CobolCraft uses GnuCOBOL 3 (`BINARY-LONG`, level 78, `PROGRAM-POINTER`, `>>IF`). →
   Task 1.3 measures, with the free scanner, the share of the 632 programs, 1,611 `COPY` and 2,536
   resolvable `CALL` sites found in the parse trees. The gate is the spec thresholds (0.99, 0.99,

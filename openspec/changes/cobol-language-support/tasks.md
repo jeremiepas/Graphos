@@ -1,9 +1,11 @@
 ## 1. Baseline and gates (before any code)
 
-- [ ] 1.1 Create `README.md` in this change with the baseline: fetch CobolCraft `e8c420df7a901b51b10c70bc08b56af7310d00f2`, run `graphos` from `main` on it, and record the node count, the number of COBOL files in `graph.json` (expected 0) and the line-scan counts of design Context with the commands that produce them. Check: the table matches design Context, or states each difference.
+- [x] 1.1 Create `README.md` in this change with the baseline: fetch CobolCraft `e8c420df7a901b51b10c70bc08b56af7310d00f2`, run `graphos` from `main` on it, and record the node count, the number of COBOL files in `graph.json` (expected 0) and the line-scan counts of design Context with the commands that produce them. Check: the table matches design Context, or states each difference.
 - [ ] 1.2 In a scratch directory, regenerate `parser.c` of `yutaro-sakamoto/tree-sitter-cobol` (newest revision that generates) with tree-sitter CLI 0.16.9. Record in `README.md`: revision, `LANGUAGE_VERSION` (must be 11 or lower), `parser.c` size, `gcc` compile time and peak memory at the optimisation level of the other vendored parsers and at `-O1`. Check: the file compiles and the ABI line is quoted. **Stop rule:** if no revision generates, stop and amend the specs (design Risks).
-- [ ] 1.3 Write the free-format scanner entry points in the scratch copy (design D2) and parse the 268 corpus files with the CLI. Record in `README.md` the number of files without an `ERROR` node and the share of the 632 programs, 1,611 `COPY` statements and 2,536 resolvable `CALL` sites present as nodes of the parse trees. Check: shares are at least 0.99, 0.99 and 0.95. **Stop rule:** below a threshold, stop and bring the options of design Risks to the person.
-- [ ] 1.4 Obtain the pinned SuperBOL VSIX, record its version and SHA-256 in `README.md`, and confirm it holds a standalone Linux x64 `superbol-free`. Run `initialize` and `textDocument/documentSymbol` on three corpus files by hand; record the capabilities, the symbol kinds returned for a program, and the option that selects free format (`initializationOptions` key or `superbol.toml`). Check: the transcript excerpt is in `README.md`. **Stop rule:** if the server returns no symbol for a program, stop and amend the LSP check of `cobol-corpus-validation`.
+- [x] 1.3 Write the free-format scanner entry points in the scratch copy (design D2) and parse the 268 corpus files with the CLI. Record in `README.md` the number of files without an `ERROR` node and the share of the 631 programs, 1,611 `COPY` statements and 2,619 literal `CALL` sites present as nodes of the parse trees. Check: shares are at least 0.99, 0.99 and 0.95. **Stop rule:** below a threshold, stop and bring the options of design Risks to the person.
+  - Measured: programs 1.000, `COPY` 0.343, `CALL` 0.715 (README §1.3). Stopped; the person chose the hybrid of design D1 on 2026-12-12.
+- [x] 1.4 Obtain the pinned SuperBOL VSIX, record its version and SHA-256 in `README.md`, and confirm it holds a standalone Linux x64 `superbol-free`. Run `initialize` and `textDocument/documentSymbol` on three corpus files by hand; record the capabilities, the symbol kinds returned for a program, and the option that selects free format (`initializationOptions` key or `superbol.toml`). Check: the transcript excerpt is in `README.md`. **Stop rule:** if the server returns no symbol for a program, stop and amend the LSP check of `cobol-corpus-validation`.
+  - Passed with `COB_CONFIG_DIR` and a `superbol.toml` (README §1.4); design D6 amended.
 
 ## 2. Tests first (check criteria)
 
@@ -23,31 +25,31 @@
 
 ## 4. Program nodes
 
-- [ ] 4.1 Map COBOL program and function definitions to `Program` / `Function` nodes with name-field labels, nested containment and line spans; key COBOL node ids on the full file name. Check: the program, nesting, label, copybook and same-stem cases of 2.2 pass.
+- [ ] 4.1 Map COBOL program and function definitions to `Program` / `Function` nodes with name-field labels, nesting rebuilt from `END PROGRAM` (design D3) and line spans; key COBOL node ids on the full file name. Check: the program, nesting, label, copybook and same-stem cases of 2.2 pass.
 - [ ] 4.2 Add `Section` and `Paragraph` to the `fine` type list. Check: the `fine` case of 2.2 passes and the `function` extraction of the fixture has no paragraph node.
 - [ ] 4.3 Carry the per-file error-region count to the extract stage and log the INFO line. Check: the error-tolerance case of 2.2 passes and a clean run of the fixture logs no parse-error line.
 
 ## 5. COPY resolution
 
-- [ ] 5.1 Read `COPY` sites (name or literal, `REPLACING` and library ignored) for the `cobol` grammar. Check: a unit test lists the sites of `main.cob`, including one inside the nested program.
+- [ ] 5.1 Implement the pure lexical site scanner of design D1 (fixed and free format, comments, `>>` lines and string literals skipped) returning `COPY`, `CALL "…"` and `ENTRY "…"` sites with their lines, and attribute each site to the innermost program span. Check: a unit test lists the sites of `main.cob` (one `COPY` inside the nested program, one `COPY … REPLACING ==A== BY ==B==`, a `CALL` in a comment and one in a string that are not sites, a dynamic `CALL` that is not a site), and on CobolCraft the scanner finds 1,611 `COPY` and 2,619 `CALL` sites.
 - [ ] 5.2 Build the COBOL import context (base name to candidate paths) from the detected files and resolve sites per the spec order, with resolved, ambiguous and unresolved counts in the extraction report. Check: the first seven 2.4 cases pass.
 - [ ] 5.3 Fold the digest of the context (file set and corpus format majority) into the cache key of COBOL files. Check: the "new copybook" case of 2.4 passes, and a second run with no change re-extracts no COBOL file.
 
 ## 6. CALL and ENTRY resolution
 
-- [ ] 6.1 Record a pending record per static `CALL` and `SET … TO ENTRY` site (calling program id, literal, relation); extend the pending-record type with the scope-resolved constructor and bump the cache schema version. Check: a unit test lists the records of `main.cob`; the dynamic call yields none; the cache round-trip spec passes.
+- [ ] 6.1 Record a pending record per lexical `CALL "…"` and `SET … TO ENTRY "…"` site of 5.1 (attributed program id, literal, relation); extend the pending-record type with the scope-resolved constructor and bump the cache schema version. Check: a unit test lists the records of `main.cob`; the dynamic call yields none; the cache round-trip spec passes.
 - [ ] 6.2 Resolve the records at build time over the program index, in the scope order of the spec, with resolved, ambiguous and external counts in the build log; wire the pass into the full and the incremental pipeline. Check: all 2.5 cases pass, including the cached-callee case.
 
 ## 7. Language server and examples
 
 - [ ] 7.1 Add the three COBOL rows to the server map and to `languageIdFromExt`. Check: the server-map test of 2.6 passes.
-- [ ] 7.2 Write `examples/cobol/graphos.yaml`, `examples/cobol/graphos.lsp.yaml` (options from 1.4), `examples/cobol/corpus.lock` and the SuperBOL version and checksum file. Check: the example-loading test of 2.6 passes.
+- [ ] 7.2 Write `examples/cobol/graphos.yaml`, `examples/cobol/graphos.lsp.yaml`, `examples/cobol/superbol.toml` (the CobolCraft project file of README §1.4), `examples/cobol/corpus.lock` and the SuperBOL version and checksum file. Check: the example-loading test of 2.6 passes.
 
 ## 8. Corpus oracle and CI
 
 - [ ] 8.1 Write `tests/Graphos/Fidelity/CobolCorpusSpec.hs`: the line-scan ground truth, the four measures with thresholds, missing and extra listings, pending without the environment variables; add it to `tests/Spec.hs` and the `graphos-test` modules. Check: `cabal test` reports it pending; with the variables set on the fixture it passes; with a graph from which one program node was removed by hand it fails and names the program.
 - [ ] 8.2 Add the Bunch check and the LSP check to the same module (report line, no lone connected COBOL file, MQ above 0, same-seed equality; capability line, symbol coverage, no `lsp` error). Check: each passes on a good graph and fails on a hand-made bad one (report naming `leiden`; a file with an `lsp` extraction error).
-- [ ] 8.3 Add `scripts/fetch-cobol-corpus.sh` (fetch by SHA from `corpus.lock`, three retries, `HEAD` verification) and `scripts/fetch-superbol.sh` (download, SHA-256 verification, unpack). Check: each exits non-zero on a wrong SHA or checksum, and `shellcheck` is clean.
+- [ ] 8.3 Add `scripts/fetch-cobol-corpus.sh` (fetch by SHA from `corpus.lock`, three retries, `HEAD` verification) and `scripts/fetch-superbol.sh` (download, SHA-256 verification, unpack the binary as `superbol-free` and `gnucobol-config`, print the `COB_CONFIG_DIR` to export). Check: each exits non-zero on a wrong SHA or checksum, and `shellcheck` is clean.
 - [ ] 8.4 Add the `cobolcraft` job to `.github/workflows/haskell.yml` (design D7): products from `build`, the two scripts, the three runs, the oracle through the test executable with `--match`, the job summary, the `graphos-cobolcraft` artifact uploaded with `if: always()`. Check: `scripts/check-workflow-pinning.sh` passes and the job is green on the pull request.
 - [ ] 8.5 Prove the gate: on a scratch commit that breaks `COPY` resolution (not merged), confirm the `cobolcraft` job fails and uploads its artifact; record the run URL in `README.md`. Check: the URL shows a red job with the precision or recall line.
 

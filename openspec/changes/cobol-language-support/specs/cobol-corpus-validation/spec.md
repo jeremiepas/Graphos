@@ -32,7 +32,7 @@ with a `graph.json` built from the same corpus:
 | Measure | Ground truth (line scan) | Graph | Threshold |
 |---|---|---|---|
 | COBOL files | files ending in `.cob`, `.cbl`, `.cpy` | module nodes of those files with at least one structural node or no program on disk | all present, none stubbed |
-| Programs | `(file, name)` of each `PROGRAM-ID.` line | `(file, label)` of each `Program` node | recall ≥ 0.99, precision ≥ 0.99 |
+| Programs | `(file, name)` of each `PROGRAM-ID.` line whose name is a COBOL word (letters, digits, `-`, `_`; a template placeholder such as `$progid$` is not a program) | `(file, label)` of each `Program` node | recall ≥ 0.99, precision ≥ 0.99 |
 | `COPY` pairs | `(file, copybook file)` for each `COPY` name that names one corpus file | `imports` edges between COBOL files | recall ≥ 0.99, precision ≥ 0.99 |
 | Call pairs | `(file, file of the program)` for each `CALL "Name"` whose name is declared once in the corpus, self pairs dropped | `calls` edges between `Program` nodes, folded to file pairs, self pairs dropped | recall ≥ 0.95, precision ≥ 0.99 |
 
@@ -43,11 +43,11 @@ are unset, so `cabal test` stays offline.
 
 #### Scenario: Reference corpus passes
 - **WHEN** the spec runs on CobolCraft at the pinned commit and the graph built from it by tree-sitter
-- **THEN** it reports 268 COBOL files and 632 ground-truth programs, every measure meets its threshold, and the spec passes
+- **THEN** it reports 268 COBOL files and 631 ground-truth programs, every measure meets its threshold, and the spec passes
 
 #### Scenario: Lost programs fail the gate
-- **WHEN** the graph holds `Program` nodes for 600 of 632 ground-truth programs
-- **THEN** the spec reports recall 0.949 for programs, lists the 32 missing `(file, name)` pairs, and fails
+- **WHEN** the graph holds `Program` nodes for 600 of 631 ground-truth programs
+- **THEN** the spec reports recall 0.951 for programs, lists the 31 missing `(file, name)` pairs, and fails
 
 #### Scenario: An edge to the wrong copybook fails the gate
 - **WHEN** 30 of 1,000 `imports` edges between COBOL files have no ground-truth `COPY` pair

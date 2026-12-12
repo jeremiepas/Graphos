@@ -5,7 +5,7 @@ grammar is linked, and the LSP server map has no COBOL entry. On
 [meyfa/CobolCraft](https://github.com/meyfa/CobolCraft) at `e8c420d` (a Minecraft server in
 free-format GnuCOBOL, MIT) the extension lists let Graphos detect 2 of the 270 code files, the C++
 helper and its header (task 1.1 records the measured baseline).
-The 206 `.cob` and 62 `.cpy` files hold 632 programs, 1,611 `COPY` statements and 2,619 static
+The 206 `.cob` and 62 `.cpy` files hold 631 programs, 1,611 `COPY` statements and 2,619 static
 `CALL` statements, none of which become nodes or edges, so no clustering algorithm has anything to
 work on. The custom-extractors change (AVI-1766) named COBOL as a language users must plug in
 themselves; nobody did, and no example shows how.
