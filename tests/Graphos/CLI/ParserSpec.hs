@@ -226,11 +226,11 @@ spec = do
   describe "cypherOpts --write (opencypher-write-mutations)" $ do
     it "parses --write" $ do
       parseWith cypherOpts ["MERGE (n)", "--write"] `shouldBe`
-        Right (CypherCmd "MERGE (n)" True defaultCommonQueryOpts)
+        Right (CypherCmd "MERGE (n)" True Nothing defaultCommonQueryOpts)
 
     it "defaults to read-only" $ do
       parseWith cypherOpts ["MATCH (n) RETURN n"] `shouldBe`
-        Right (CypherCmd "MATCH (n) RETURN n" False defaultCommonQueryOpts)
+        Right (CypherCmd "MATCH (n) RETURN n" False Nothing defaultCommonQueryOpts)
 
   describe "serveOpts" $ do
     it "parses default serve command" $ do

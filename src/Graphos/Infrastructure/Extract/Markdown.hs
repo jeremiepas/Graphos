@@ -5,6 +5,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 module Graphos.Infrastructure.Extract.Markdown
   ( extractDocFile
+  , extractDocText
   , docFileNode
   , mkHeaderNode
   , mkTagNode
@@ -19,6 +20,7 @@ import Data.List (nub)
 import Data.Bits ((.|.))
 import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.Key as Key
+import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import Data.Text.Short (fromText)
 import System.IO (withFile, IOMode(ReadMode), hGetContents')
@@ -40,13 +42,22 @@ extractDocFile env filePath = catch (do
     raw <- hGetContents' h
     _ <- evaluate (length raw)  -- force full read before closing handle
     pure (T.pack raw)
-  let allNodes = docNodes filePath content
-      allEdges = docEdges filePath content allNodes
-  logDebug env $ T.pack $ "  [doc] " ++ filePath ++ " → " ++ show (length allNodes) ++ " nodes, " ++ show (length allEdges) ++ " edges"
-  pure (extractionFromLists allNodes allEdges)
+  let extraction = extractDocText filePath content
+  logDebug env $ T.pack $ "  [doc] " ++ filePath ++ " → " ++ show (Map.size (extractionNodes extraction)) ++ " nodes, " ++ show (Map.size (extractionEdges extraction)) ++ " edges"
+  pure extraction
   ) $ \(_ :: SomeException) -> do
   logDebug env $ T.pack $ "  [doc] " ++ filePath ++ " → stub (read error)"
   pure (extractionFromLists [makeStubNode filePath] [])
+
+-- | Extract concepts and relationships from document text already in memory.
+-- Pure: node ids and @source_file@ derive from @filePath@ only, so a caller
+-- holding converted text (office documents) keys the nodes on the original
+-- file without writing a temporary one.
+extractDocText :: FilePath -> T.Text -> Extraction
+extractDocText filePath content =
+  let allNodes = docNodes filePath content
+      allEdges = docEdges filePath content allNodes
+  in extractionFromLists allNodes allEdges
 
 -- | Attach a document body to a doc file node's @nodeExtra@ (key @doc_body@).
 -- Pure so it is testable; used by 'docNodes'.

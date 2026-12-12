@@ -66,7 +66,20 @@ budget. Flags: `--dfs`, `--budget N` (default 2000), `--graph FILE`, `--json`,
 
 `graphos cypher QUERY [--write]` — run an openCypher/GQL statement. Reads with
 `MATCH`/`WHERE`/`RETURN`; mutations (`CREATE`/`MERGE`/`SET`/`REMOVE`/`DELETE`)
-require `--write`. Flags: `--graph FILE`, `--budget N`, `--json`.
+require `--write`. Flags: `--graph FILE`, `--budget N`, `--json`,
+`--format text|json|csv|tsv`.
+
+Output: `text` (default) is the historical human table (summary line,
+two-space columns, JSON-quoted values, `--budget` output truncation);
+`--format json` (or `--json`) prints one JSON document (`columns`, `rows`,
+`truncated`, plus the mutation `summary`); `--format csv` prints RFC 4180 CSV
+(header record, CRLF line breaks, fields with `,`/`"`/newlines quoted);
+`--format tsv` prints a header line and one line per row of tab-joined plain
+values (strings raw, null empty, other values compact JSON; `\`, tab, LF and
+CR escaped as `\\`, `\t`, `\n`, `\r`), with no summary line. `--json` with a different
+`--format` is rejected. In every format the result is the only stdout content:
+errors, the truncation warning and `--write` persistence notes go to stderr,
+and errors exit non-zero.
 
 ### `path`
 
@@ -197,9 +210,51 @@ optionally with embeddings. Flags: `--embed`, `--no-embed`, `--output, -o DIR`.
 
 ### `subgraph`
 
-`graphos subgraph` — extract a path/taxonomy-driven subgraph from an existing
-graph. Flags: `--graph FILE`, `--config CONFIG`, `--seeds FILE`, `--hops N`,
-`--out, -o FILE`, `--boundary-hops N`, `--no-derive`.
+`graphos subgraph [PATTERN...]` — extract a sub-graph from an existing graph.
+
+Seed mode: seeds are the nodes whose `source_file` matches a pattern given as
+arguments or `--path PATTERN` (repeatable), listed in `--seeds FILE` (one per
+line, `#` comments ignored; `--seeds -` reads the same list from stdin, which
+is read only then). Patterns
+are case-insensitive globs: `*` stays within a path segment, `**` crosses
+segments, a relative pattern matches at any depth (graphs often store absolute
+paths), a leading `/` anchors it, and a plain directory selects everything
+under it. The seeds grow by `--hops N` (default 1) undirected hops over every
+edge; the output keeps those nodes and their induced edges.
+
+Subsystem mode: `--config CONFIG` (named subsystems of path patterns), with
+`--boundary-hops N` over imports edges and `--no-derive`.
+
+Output: a contract-shaped `graph.json` at `--out, -o FILE` (default
+`graphos-out/subgraph.json`, loadable with `--graph` by every command);
+`--graphml` adds the same sub-graph as GraphML next to it; `--canvas FILE`
+adds an Obsidian canvas (one node per file, colored by category). The last
+stdout line is the summary: nodes, edges, output path and the percentage of
+source nodes retained. The run is refused when two outputs (`-o`, the
+`--graphml` file, `--canvas`) resolve to the same path.
+
+```bash
+graphos subgraph --path "src/domain/design/*" --hops 1 -o plan-sub.json --canvas plan.canvas
+echo "src/domain/design/plan-runner.ts" | graphos subgraph --seeds - --hops 1
+```
+
+### `diff`
+
+`graphos diff OLD NEW` — compare two graph.json files: added, removed and
+changed symbols (same id, different label, kind, signature or line span),
+plus added/removed edges, rolled up per source file. Flags: `--scope PATTERN`
+(repeatable, same glob syntax as `subgraph --path`; an edge is kept when
+either endpoint is in scope), `--json` (one document: `summary`, `files`,
+`edges`), `--canvas FILE` (the changed files, colored green added / red
+removed / yellow changed), `--max-rows N` (markdown rows per file before an
+"and N more" line; 0 = no cap; default 50). The default output is a markdown
+report. Unreadable or non-contract inputs exit 1 with the error on stderr and
+nothing on stdout. Both graphs are held in memory (two 25k-node / 48 MB graphs
+peak at about 250 MB residency).
+
+```bash
+graphos diff main-out/graph.json branch-out/graph.json --scope "src/domain/**" --json
+```
 
 ### `migrate-graph`
 

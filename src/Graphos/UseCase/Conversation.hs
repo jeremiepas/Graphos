@@ -8,6 +8,13 @@ module Graphos.UseCase.Conversation
   , queryConversationsFromCommunity
   , summarizeConversation
   , matchConversationScore
+    -- * In-session conversation overlay (mcp-mutable-graph-state)
+  , ConversationOverlay(..)
+  , emptyOverlay
+  , overlayIds
+  , addConversationToState
+  , historyView
+  , withOverlaySummaries
   ) where
 
 import Data.List (sortOn)
@@ -17,9 +24,11 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Text.Short (toText)
 
-import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Confidence(..), FileType(..), CommunityMap, EdgeId(..))
-import Graphos.Domain.Graph (Graph, gNodes, gEdges)
-import Graphos.Domain.Context (ConversationNode(..), chatCommunityId)
+import qualified Data.Set as Set
+
+import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Confidence(..), FileType(..), CommunityMap, EdgeId(..), NodeId)
+import Graphos.Domain.Graph (Graph, gNodes, gEdges, addEdges)
+import Graphos.Domain.Context (ConversationNode(..), chatCommunityId, chatEdgesForConversation, conversationNodeToNode)
 import Graphos.Domain.Types.Node (nodeExtraCapturedAt)
 
 -- ───────────────────────────────────────────────
@@ -41,6 +50,61 @@ conversationEdges conv =
     }
   | codeNodeId <- convRelevantNodes conv
   ]
+
+-- ───────────────────────────────────────────────
+-- In-session overlay (pure)
+-- ───────────────────────────────────────────────
+
+-- | The conversations recorded during a server session, kept apart from the
+-- code graph (mcp-mutable-graph-state D2): code-structure tools never see
+-- them, so code node degrees, god nodes, bridges and Cypher rows over code
+-- are unchanged by a conversation. History-aware reads use 'historyView'.
+data ConversationOverlay = ConversationOverlay
+  { coConversations :: Map.Map NodeId ConversationNode  -- ^ Session conversations by id
+  , coNodes         :: Map.Map NodeId Node              -- ^ Their graph nodes
+  , coEdges         :: [Edge]                            -- ^ Their one-way conversation → code edges
+  } deriving (Eq, Show)
+
+emptyOverlay :: ConversationOverlay
+emptyOverlay = ConversationOverlay Map.empty Map.empty []
+
+-- | Ids of the overlay's conversation nodes.
+overlayIds :: ConversationOverlay -> Set.Set NodeId
+overlayIds = Map.keysSet . coNodes
+
+-- | Record a conversation in the overlay and in the chat community
+-- (community 0). The code graph is not an input: it cannot change. Adding a
+-- conversation whose id is already recorded replaces it (its edges too) and
+-- does not list it twice in community 0.
+addConversationToState :: ConversationNode -> ConversationOverlay -> CommunityMap
+                       -> (ConversationOverlay, CommunityMap)
+addConversationToState conv overlay commMap =
+  let cid = convId conv
+      overlay' = ConversationOverlay
+        { coConversations = Map.insert cid conv (coConversations overlay)
+        , coNodes         = Map.insert cid (conversationNodeToNode conv) (coNodes overlay)
+        , coEdges         = filter ((/= cid) . edgeSource) (coEdges overlay)
+                              ++ chatEdgesForConversation conv
+        }
+      members = Map.findWithDefault [] chatCommunityId commMap
+      commMap' = if cid `elem` members
+                   then commMap
+                   else Map.insert chatCommunityId (members ++ [cid]) commMap
+  in (overlay', commMap')
+
+-- | The code graph plus the overlay: conversation nodes and their one-way
+-- edges. Edges to code nodes absent from the graph are dropped. Without
+-- conversations it is the code graph itself.
+historyView :: Graph -> ConversationOverlay -> Graph
+historyView g overlay
+  | Map.null (coNodes overlay) = g
+  | otherwise = addEdges (g { gNodes = Map.union (gNodes g) (coNodes overlay) }) (coEdges overlay)
+
+-- | Replace conversations rebuilt from graph nodes (which lose the answer
+-- summary) by the overlay's full records when the overlay holds them.
+withOverlaySummaries :: ConversationOverlay -> [ConversationNode] -> [ConversationNode]
+withOverlaySummaries overlay =
+  map (\c -> Map.findWithDefault c (convId c) (coConversations overlay))
 
 -- ───────────────────────────────────────────────
 -- Conversation queries (pure)

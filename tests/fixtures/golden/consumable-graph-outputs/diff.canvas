@@ -1,0 +1,12 @@
+{
+"nodes":[
+	{"height":120,"id":"legend","text":"**Changed files** (3)\n\ngreen: added · red: removed · yellow: changed","type":"text","width":880,"x":0,"y":-180},
+	{"color":"3","height":120,"id":"file:src/domain/design/plan.ts","text":"**plan.ts**\n\n`src/domain/design/`\n\n_changed_","type":"text","width":400,"x":0,"y":0},
+	{"color":"4","height":120,"id":"file:src/extra/fresh.ts","text":"**fresh.ts**\n\n`src/extra/`\n\n_added_","type":"text","width":400,"x":480,"y":0},
+	{"color":"3","height":120,"id":"file:src/other/util.ts","text":"**util.ts**\n\n`src/other/`\n\n_changed_","type":"text","width":400,"x":0,"y":180}
+],
+"edges":[
+	{"fromNode":"file:src/domain/design/plan.ts","id":"edge:src/domain/design/plan.ts->src/other/util.ts","label":"2","toEnd":"arrow","toNode":"file:src/other/util.ts"},
+	{"fromNode":"file:src/extra/fresh.ts","id":"edge:src/extra/fresh.ts->src/domain/design/plan.ts","toEnd":"arrow","toNode":"file:src/domain/design/plan.ts"}
+]
+}

@@ -15,6 +15,14 @@ module Graphos.UseCase.Query.Render
   , renderExplainResultJSON
   , renderCypherResultText
   , renderCypherResultJSON
+  , renderCypherResultCSV
+  , renderCypherResultTSV
+  , tsvField
+  , csvField
+    -- * Cypher output format (consumable-graph-outputs)
+  , CypherFormat(..)
+  , parseCypherFormat
+  , resolveCypherFormat
   , renderMutationResultText
   , renderMutationResultJSON
   , renderAmbiguousText
@@ -246,6 +254,69 @@ renderCypherResultJSON cr = encodeText $ object
   , "rows"      .= crRows cr
   , "truncated" .= crTruncated cr
   ]
+
+-- | Render a CypherResult as RFC 4180 CSV: a header record of the column
+-- names, then one record per row, CRLF line breaks. String values are
+-- written raw, @null@ as an empty field, every other value as compact JSON;
+-- fields containing a comma, a double quote, CR or LF are quoted with inner
+-- quotes doubled.
+renderCypherResultCSV :: CypherResult -> Text
+renderCypherResultCSV cr =
+  T.concat [ record r <> "\r\n" | r <- map csvField (crColumns cr) : map (map (csvField . cellText)) (crRows cr) ]
+  where
+    record = T.intercalate ","
+    cellText v = case v of
+      String t -> t
+      Null     -> ""
+      _        -> encodeText v
+
+-- | Quote one CSV field per RFC 4180 when it needs quoting.
+csvField :: Text -> Text
+csvField t
+  | T.any (`elem` (",\"\r\n" :: String)) t = "\"" <> T.replace "\"" "\"\"" t <> "\""
+  | otherwise = t
+
+-- | Render a CypherResult as tab-separated values: a header line of the
+-- column names, then one line per row, LF line breaks, no summary line and
+-- no budget truncation. Values are written like CSV cells (strings raw,
+-- @null@ empty, everything else compact JSON) with backslash, tab, LF and
+-- CR escaped as @\\@, @\t@, @\n@, @\r@, so every record is one line.
+renderCypherResultTSV :: CypherResult -> Text
+renderCypherResultTSV cr =
+  T.concat [ T.intercalate "\t" r <> "\n" | r <- map tsvField (crColumns cr) : map (map (tsvField . cellText)) (crRows cr) ]
+  where
+    cellText v = case v of
+      String t -> t
+      Null     -> ""
+      _        -> encodeText v
+
+-- | Escape one TSV field (backslash first, then tab, LF, CR).
+tsvField :: Text -> Text
+tsvField = T.replace "\r" "\\r" . T.replace "\n" "\\n" . T.replace "\t" "\\t" . T.replace "\\" "\\\\"
+
+-- | Output format of @graphos cypher@: the human text table (the default,
+-- unchanged), one JSON document, RFC 4180 CSV, or plain tab-separated values.
+data CypherFormat = CypherText | CypherJSON | CypherCSV | CypherTSV
+  deriving (Eq, Show, Enum, Bounded)
+
+parseCypherFormat :: String -> Either String CypherFormat
+parseCypherFormat s = case s of
+  "text" -> Right CypherText
+  "json" -> Right CypherJSON
+  "csv"  -> Right CypherCSV
+  "tsv"  -> Right CypherTSV
+  other  -> Left ("Unknown --format " ++ show other ++ ": expected text, json, csv or tsv")
+
+-- | Combine @--json@ and @--format@: @--json@ is @--format json@; both given
+-- with different values is an error; neither means the text table.
+resolveCypherFormat :: Bool -> Maybe CypherFormat -> Either Text CypherFormat
+resolveCypherFormat json mFmt = case (json, mFmt) of
+  (False, Nothing)         -> Right CypherText
+  (False, Just f)          -> Right f
+  (True,  Nothing)         -> Right CypherJSON
+  (True,  Just CypherJSON) -> Right CypherJSON
+  (True,  Just f)          -> Left ("--json conflicts with --format " <> T.toLower (T.drop 6 (T.pack (show f)))
+                                    <> ": pass one of them")
 
 -- | Render a MutationResult as human-readable text: a summary line of
 -- non-zero counts, then any RETURN rows.
