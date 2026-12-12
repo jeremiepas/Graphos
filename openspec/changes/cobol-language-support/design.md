@@ -163,8 +163,12 @@ of the spec.
 | Resolve during extraction from a corpus-wide program index | Rejected: the index needs every file parsed first, and would make every COBOL file's cache key depend on every program name |
 | Emit an `External` node per unresolved literal | Rejected: the 27 runtime and C++ names would become hubs; the existing rule drops unresolved callees and counts them |
 
-The pending record type is extended, not duplicated: one constructor for "name bound by an import"
-(today), one for "name resolved by scope". The cache schema version is bumped once for it.
+The pending record type is extended, not duplicated. Implemented as an optional field rather
+than a second constructor: `pcRelation = Nothing` is the import-bound record of today, and
+`Just Calls` / `Just References` is a COBOL site resolved by scope. A field keeps every existing
+construction and the JSON of cached records valid (an absent `relation` key decodes as `Nothing`),
+where a constructor would have changed every pattern match on the type. The cache schema version is
+bumped once for it.
 
 ### D6. SuperBOL as the default COBOL server (Infrastructure)
 
