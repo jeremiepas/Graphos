@@ -29,6 +29,7 @@ module Graphos.Infrastructure.Server.MCP
   , McpServer
   , newMcpServer
   , newSessionServer
+  , withTemporal
   , readMcpState
   , callTool
   -- * Request limits and the request loop (mcp-request-resilience)
@@ -83,7 +84,7 @@ import Graphos.UseCase.LiveGraph (LiveGraph(..), mkLiveGraph, refreshDerived, ad
 import Graphos.UseCase.Query (queryGraphWithIndexScoredScoped, pathQueryWithIndexCached, QueryResponse(..))
 import Graphos.UseCase.Query.Budget (BudgetCtl(..), defaultBudgetCtl, boundedNodes, boundedEdges, nodeJsonBytes, capLabel)
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
-import Graphos.UseCase.SelectContext (selectContextBoundedAt, Recency(..), classifyComplexity, analysisBridges)
+import Graphos.UseCase.SelectContext (selectContextBoundedAt, Recency(..), classifyComplexity)
 import Graphos.UseCase.FormatContext (formatContextForLLMBudgeted, countContextTokens
                                       , EdgeMode(..), filterAndRankEdges
                                       , formatExpansionHintsBudgeted)

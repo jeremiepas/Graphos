@@ -44,4 +44,4 @@ None.
 - `src/Graphos/Infrastructure/Server/MCP.hs`: reads the clock once per
   `select_context` call and passes it in.
 - Used by `conversation-reverse-index` for its discussed-node boost.
-- **No runtime effect on its own.** On `main` nothing calls `conversationNodeToNode` in production: the MCP server loads disk conversations into community 0 but never inserts them as graph nodes, and selection drops ids that are missing from the graph. Until conversations become graph nodes (`mcp-mutable-graph-state`), every node selected at runtime is undated and gets a factor of 1.0. This change ships the scoring, the config and the wiring, and it takes effect once dated nodes exist in the loaded graph.
+- **Scope.** Recency weighting applies to this session's conversations through the history view of `mcp-mutable-graph-state` (`select_context` with `include_history=true`). Conversations from earlier sessions are loaded from disk into community 0 but are not yet graph nodes, so they are not weighted (follow-up).

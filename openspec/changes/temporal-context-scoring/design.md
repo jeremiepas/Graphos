@@ -69,7 +69,7 @@ The relevance-weighted BFS strategy reports `scMatchScore` as the sum of its top
 
 ## Risks / Trade-offs
 
-- [No runtime effect until conversations are graph nodes] → on `main` the MCP server never inserts disk conversations into the graph (`conversationNodeToNode` has no production caller), so every node selected at runtime is undated and gets a factor of 1.0. The weighting starts to matter after `mcp-mutable-graph-state` inserts conversations as nodes.
+- [Only this session's conversations are dated graph nodes] → since `mcp-mutable-graph-state`, conversations recorded with `add_conversation` are nodes of the history view, which `select_context` reads with `include_history=true`, so they are weighted. Conversations from earlier sessions are loaded from disk into community 0 but are not graph nodes yet, so they are not weighted (follow-up).
 
 - [Compact and ISO timestamps coexist on disk] → the parser accepts both; a
   property test generates both forms.

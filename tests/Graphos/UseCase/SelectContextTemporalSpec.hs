@@ -10,7 +10,10 @@ import Data.Aeson (Value(..))
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import Data.Text.Short (fromText)
-import Data.Time (UTCTime(..), addUTCTime, fromGregorian, secondsToDiffTime, formatTime, defaultTimeLocale)
+import Data.Time (UTCTime(..), addUTCTime, fromGregorian, secondsToDiffTime, formatTime, defaultTimeLocale
+                 , getCurrentTime)
+import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
 import qualified Data.Vector as V
 import System.Directory (doesFileExist, getFileSize)
 import Test.Hspec
@@ -24,7 +27,11 @@ import Graphos.Domain.Context ( ConversationNode(..), SelectedContext(..), Query
 import Graphos.Domain.Graph (Graph, buildGraph)
 import Graphos.Domain.Types ( Node(..), Edge(..), EdgeId(..), FileType(..), Relation(..)
                             , Confidence(..), CommunityMap, extractionFromLists )
-import Graphos.Infrastructure.Server.MCP (handleSelectContextAt, handleSelectContextWith)
+import Graphos.Infrastructure.Server.MCP ( handleSelectContextAt, handleSelectContextWith
+                                         , McpState(..), McpServer, ToolOutcome(..), callTool
+                                         , newMcpServer, newSessionServer, readMcpState
+                                         , withTemporal, defaultMcpLimits )
+import Graphos.UseCase.LiveGraph (addConversationLive)
 import Graphos.UseCase.Load (loadGraphFromFile, lrGraph, lrCommunities, lrCohesion)
 import Graphos.UseCase.SelectContext ( Recency(..), selectContextBounded, selectContextBoundedAt
                                      , selectContextWithHistory, selectContextWithHistoryAt
@@ -89,6 +96,46 @@ selectedIds = map fst . scNodes
 -- | Position of a node in a ranking (length when absent).
 rankOf :: T.Text -> [T.Text] -> Int
 rankOf x xs = length (takeWhile (/= x) xs)
+
+-- ───────────────────────────────────────────────
+-- End to end through the live MCP server (mcp-mutable-graph-state)
+-- ───────────────────────────────────────────────
+
+-- | A session server over one code node whose conversation overlay holds two
+-- conversations captured 60 days and 1 day before the real current time
+-- (add_conversation would stamp both with "now", so the overlay is built
+-- directly). The server reads the clock itself on every select_context.
+historyServer :: FilePath -> IO McpServer
+historyServer dir = do
+  now <- getCurrentTime
+  let ago days = T.pack (formatTime defaultTimeLocale "%Y-%m-%dT%H%M%SZ"
+                           (addUTCTime (realToFrac (negate days * 86400 :: Double)) now))
+      conv cid days = ConversationNode
+        { convId = cid, convQuestion = "how is relevance scoring weighted"
+        , convSummary = "summary", convTimestamp = ago days
+        , convRelevantNodes = ["code_scoring"], convTokensUsed = 0 }
+      g = buildGraph False (extractionFromLists [codeNode "code_scoring" "relevanceScore"] [])
+      memDir = dir </> "memory"
+  srv0 <- newSessionServer defaultMcpLimits memDir g (Map.fromList [(1, ["code_scoring"])])
+  st <- readMcpState srv0
+  let live = foldl (flip addConversationLive) (mcpLive st)
+               [conv "conv_a_old" 60, conv "conv_b_new" 1]
+  newMcpServer defaultMcpLimits memDir st { mcpLive = live }
+
+-- | The ids select_context returned, in selection order (verbose node_metadata).
+selectContextIds :: McpServer -> Bool -> IO [T.Text]
+selectContextIds srv includeHistory = do
+  out <- callTool srv "select_context" (KM.fromList
+           [ ("question", String "scoring"), ("include_history", Bool includeHistory)
+           , ("verbose", Bool True) ])
+  case out of
+    ToolDone (Right (Object o)) | Just (Array xs) <- KM.lookup "node_metadata" o ->
+      pure [ t | Object m <- V.toList xs, Just (String t) <- [KM.lookup "id" m] ]
+    other -> expectationFailure ("unexpected select_context outcome: " ++ showOutcome other) >> pure []
+  where
+    showOutcome (ToolDone r) = "ToolDone " ++ show r
+    showOutcome (ToolFailed m) = "ToolFailed " ++ show m
+    showOutcome (ToolTimedOut p) = "ToolTimedOut " ++ show p
 
 -- ───────────────────────────────────────────────
 -- Random undated graphs (code-only selection unchanged)
@@ -215,6 +262,27 @@ spec = describe "SelectContext recency weighting" $ do
           let ids = [ t | String t <- V.toList xs ]
           rankOf "conv_b_new" ids `shouldSatisfy` (< rankOf "conv_a_old" ids)
         other -> expectationFailure ("unexpected published value: " ++ show other)
+
+  describe "End to end through the MCP server (callTool select_context)" $ do
+    it "ranks this session's recent conversation above the old one with include_history=true" $
+      withSystemTempDirectory "temporal-e2e" $ \dir -> do
+        ids <- historyServer dir >>= \srv -> selectContextIds srv True
+        ids `shouldContain` ["conv_b_new"]
+        ids `shouldContain` ["conv_a_old"]
+        rankOf "conv_b_new" ids `shouldSatisfy` (< rankOf "conv_a_old" ids)
+
+    it "keeps id order when the boost is flat (min_boost = max_boost = 1: no recency effect)" $
+      withSystemTempDirectory "temporal-e2e" $ \dir -> do
+        srv <- withTemporal (TemporalConfig 7 1 1) <$> historyServer dir
+        ids <- selectContextIds srv True
+        ids `shouldContain` ["conv_a_old"]
+        rankOf "conv_a_old" ids `shouldSatisfy` (< rankOf "conv_b_new" ids)
+
+    it "selects no conversation with include_history=false" $
+      withSystemTempDirectory "temporal-e2e" $ \dir -> do
+        ids <- historyServer dir >>= \srv -> selectContextIds srv False
+        ids `shouldNotContain` ["conv_a_old"]
+        ids `shouldNotContain` ["conv_b_new"]
 
   describe "Code-only selection unchanged" $ do
     it "selects the same nodes in the same order on any undated graph, at any reference time" $
