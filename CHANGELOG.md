@@ -8,6 +8,11 @@
   questions) returned nothing when its best match was listed in no
   community, for example a node created by `cypher_mutate`; it now selects
   that node alone (openspec change `conversation-reverse-index`).
+- **Embedding requests no longer swallow a caller's timeout.** The
+  embedding client turned every exception into a provider error, including
+  asynchronous ones (timeouts, cancellation, heap-budget overflow), so a
+  deadline around an embedding request could not interrupt it. Asynchronous
+  exceptions now propagate (openspec change `semantic-node-search`).
 - **MCP conversations from earlier sessions come back as graph memory.**
   At startup the MCP server now restores every conversation stored in its
   memory directory into the live state, as community 0 conversation nodes
@@ -59,6 +64,71 @@
   timestamp does not parse counts 1.0). History-excluded selection is
   unchanged. `openMcpServerFromFile` takes the boost configuration
   (openspec change `conversation-reverse-index`, #11).
+- **MCP `search_semantic`: find nodes by meaning, not only by substring.**
+  The new tool ranks the live code graph's nodes against a free-text query
+  with a hybrid score: `text_score` (share of query terms found in the
+  label), `embedding_score` (cosine between the query, embedded with the
+  configured `embedding:` model and `queryPrefix`, and the node vectors of
+  the `embeddings.json` sidecar, clamped at 0) and `community_score` (shares
+  a community with one of the top five hits), weighted `1.0 / 0.7 / 0.3`.
+  So "how does authentication work" finds `LoginService` on a graph built
+  with `--embed`. `mode` is `hybrid` (default), `embedding` or `text`; each
+  result carries its component scores. Without vectors, without a query
+  embedder, on a provider error or a dimension mismatch the call answers with
+  text-ranked results, `mode_used: "text"` and a `fallback_reason`
+  (`no_embeddings`, `embeddings_disabled`, `provider_error`,
+  `dimension_mismatch`), never an error; a graph without vectors sends no
+  request; a call that outlives `requestTimeoutMs` while the query is being
+  embedded returns the text ranking as `partial` (`embedding_timeout`). New
+  `graphos.yaml` section `semantic_search:` (`text_weight`,
+  `embedding_weight`, `community_weight`, each `>= 0` and not all 0, and
+  `embed_queries`, default `true`; `false` never sends query text to the
+  provider), validated at load. The text score is substring matching over
+  query terms longer than two characters.
+  Ranking takes about 18 ms for 10,000 nodes × 768 dimensions, excluding the
+  embedding request. `select_context` and `query_graph` are unchanged
+  (openspec change `semantic-node-search`, #7).
+- **Shell scripts enter the graph; extensionless scripts are detected by
+  their shebang.** `.sh`, `.bash` and `.zsh` are code extensions, parsed with
+  a vendored `tree-sitter-bash` (`v0.25.1`, `parser.c` regenerated at ABI 11
+  with CLI 0.16.9): a module node per script and a `Function` node per
+  `f() { … }` / `function f { … }`. A file with no extension whose first line
+  is a shebang naming `sh`/`bash`/`zsh`/`dash`/`ksh` (directly or through
+  `env`) is detected as shell; `python`, `node`, `ruby` and `perl` shebangs
+  route to those languages' extractors. `source PATH` / `. PATH` with a
+  static path (or the `$(dirname "$0")/`, `${BASH_SOURCE%/*}/` idioms)
+  becomes an `imports` edge to the sourced repository file, else to
+  `external:<path>` (a dynamic path gives none); a command naming a function
+  of the script, or of a file it sources, becomes a `calls` edge. Shell node
+  ids include the extension (`foo.sh` / `foo` do not collide), and a
+  shebang-detected script is keyed on its name followed by a dot (`bin/tool`
+  and `bin/tool.py` do not collide), so the extraction cache is redone once.
+  Some constructs of large scripts still parse as `ERROR` (on `nvm.sh`, 14
+  of 149 functions are lost, `nvm` and `nvm_version` among them); watch mode
+  does not cache shell scripts. On nvm-sh/nvm `5e38bc0c` the graph goes from the
+  318 nodes of #160 (markdown and text only) to 1,757: `nvm.sh` with 135 functions,
+  254 `test/fast` scripts with an `imports` edge to it (openspec change
+  `shell-script-extraction`, #160).
+- **C/C++ table entries are symbols, and module-level constants carry their
+  shape.** A C or C++ declaration with an initialiser at file scope (also
+  under an include guard, in a namespace, an `extern "C"` block or a
+  template) gives one node per initialised declarator, named through its
+  declarator chain (`int &ref = x` is `ref`, `void (*cb)(int) = 0` is
+  `cb`), `Constant` when the declaration is `const`/`constexpr` or the
+  pointer nearest the name is `*const`, `Variable` otherwise; prototypes,
+  `extern` declarations, tentative definitions, locals, class members and
+  declarations the parser misreads around a macro stay out, and nothing
+  changes at `file` granularity. Module-level
+  `Constant`/`Variable` nodes of C, C++, TypeScript, JavaScript, Go and
+  Rust carry `extra.declared_type` (the written type) and
+  `extra.initializer_kind` (`aggregate`, `array`, `string`, `number`,
+  `boolean`, `function`, `call`, `reference`, `other`), next to their
+  existing `extra` keys. On tmux every `const struct cmd_entry
+  cmd_<name>_entry` of the 61 `cmd-*.c` command files is a node, so a
+  `jq` query over `graph.json` groups the command family
+  (`docs/reference/graph-json.md`). The extraction fingerprint gains
+  `declShapes=2`, so cached extractions are redone once
+  (openspec change `declaration-symbol-shapes`, #164 section 3).
 - **C, Scala, Elixir, Svelte and Vue are parsed; C/C++ `#include` becomes
   an `imports` edge.** `tree-sitter-c` (ABI 11, `99151b1`) is compiled in, so
   `.c` files stop logging `No grammar for c` and give functions, structs,

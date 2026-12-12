@@ -13,9 +13,10 @@ module Graphos.Infrastructure.LLM.Embedding
   , prepareEmbed
   , cosineSimilarity
   , cosineSimilarityU
+  , catchProviderErrors
   ) where
 
-import Control.Exception (catch, SomeException)
+import Control.Exception (catch, SomeException, SomeAsyncException, fromException, throwIO)
 import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.ByteString.Lazy as BSL
@@ -97,9 +98,10 @@ embeddingsRequest cfg nTexts body = do
 
 -- | POST a JSON payload to the embeddings endpoint.
 -- Returns the decoded JSON body on 2xx, otherwise a 'Left' error carrying
--- the HTTP status or transport failure.
+-- the HTTP status or transport failure. Asynchronous exceptions (a caller's
+-- timeout or cancellation) are re-thrown, never turned into a 'Left'.
 postEmbeddings :: EmbeddingConfig -> Int -> Aeson.Value -> IO (Either Text Aeson.Value)
-postEmbeddings cfg nTexts payload = catch (do
+postEmbeddings cfg nTexts payload = catchProviderErrors (do
   req <- embeddingsRequest cfg nTexts (Aeson.encode payload)
   res <- httpLbs req embeddingManager
   let st   = responseStatus res
@@ -111,7 +113,17 @@ postEmbeddings cfg nTexts payload = catch (do
            Right v  -> Right v
     else pure $ Left $ T.pack $
       "Embedding API call failed (HTTP " ++ show (statusCode st) ++ "): " ++ take 200 (BSL8.unpack body)
-  ) $ \(e :: SomeException) -> pure $ Left $ T.pack $ "Embedding API error: " ++ show e
+  )
+
+-- | Turn a synchronous exception of a provider call (connection refused,
+-- malformed URL, ...) into a 'Left'. Asynchronous exceptions — a caller's
+-- timeout such as the MCP request deadline, or a cancellation — are
+-- re-thrown: they are not provider failures, and swallowing them would let
+-- the call run past its deadline.
+catchProviderErrors :: IO (Either Text a) -> IO (Either Text a)
+catchProviderErrors act = act `catch` \(e :: SomeException) -> case fromException e of
+  Just (_ :: SomeAsyncException) -> throwIO e
+  Nothing -> pure $ Left $ T.pack $ "Embedding API error: " ++ show e
 
 -- | Generate an embedding vector for a single text input using Ollama.
 -- Equivalent to a batch of one ('generateEmbeddings' with a singleton list,

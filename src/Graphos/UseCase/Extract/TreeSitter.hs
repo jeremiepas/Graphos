@@ -5,6 +5,7 @@ module Graphos.UseCase.Extract.TreeSitter
   , grammarSelectionForFile
   , grammarForFile
   , hasRuntimeGrammar
+  , effectiveExtension
   ) where
 
 import Control.Exception (SomeAsyncException, SomeException, displayException, fromException, tryJust)
@@ -33,17 +34,28 @@ data GrammarSelection = GrammarSelection
 -- | Resolve the grammar selection for a file from per-extension config.
 grammarSelectionForFile :: PipelineConfig -> FilePath -> GrammarSelection
 grammarSelectionForFile config fp =
-  case Map.lookup (takeExtension fp) (gcExtractors (cfgGraphosConfig config)) of
+  case Map.lookup ext (gcExtractors (cfgGraphosConfig config)) of
     Just ec -> GrammarSelection
-      { gsGrammarName = maybe (drop 1 (takeExtension fp)) id (ecGrammar ec)
+      { gsGrammarName = maybe (drop 1 ext) id (ecGrammar ec)
       , gsGrammarPath = ecGrammarPath ec
       , gsQueriesPath = ecQueries ec
       }
     Nothing -> GrammarSelection
-      { gsGrammarName = drop 1 (takeExtension fp)
+      { gsGrammarName = drop 1 ext
       , gsGrammarPath = Nothing
       , gsQueriesPath = Nothing
       }
+  where ext = effectiveExtension config fp
+
+-- | The extension that selects a file's extractor (shell-script-extraction
+-- D2): its own, or, for an extensionless file detected by its shebang, the
+-- one detection recorded (@nvm-exec@ -> @.sh@). Every per-file dispatch
+-- decision (extractor mode, grammar, granularity, command group, cache key)
+-- goes through it, so an @extractors@ entry for @.sh@ applies to shebang
+-- scripts too.
+effectiveExtension :: PipelineConfig -> FilePath -> String
+effectiveExtension config fp =
+  Map.findWithDefault (takeExtension fp) fp (cfgScriptExtensions config)
 
 -- | Get the tree-sitter grammar name for a file from config.
 grammarForFile :: PipelineConfig -> FilePath -> String

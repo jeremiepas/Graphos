@@ -116,6 +116,10 @@ module Graphos.Domain.Config
   , HistoryBoostConfig(..)
   , defaultHistoryBoostConfig
   , validateHistoryBoostConfig
+     -- * Hybrid node search weights (semantic-node-search)
+  , SemanticSearchConfig(..)
+  , defaultSemanticSearchConfig
+  , validateSemanticSearchConfig
 
      -- * Declarative import resolution
   , ResolveKind(..)
@@ -148,4 +152,5 @@ import Graphos.Domain.Config.Resolve
 import Graphos.Domain.Config.Validation
 import Graphos.Domain.Config.Source
 import Graphos.Domain.Config.Temporal
+import Graphos.Domain.Config.SemanticSearch
 import Graphos.Domain.Config.Vision

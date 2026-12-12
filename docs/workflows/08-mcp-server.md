@@ -71,7 +71,7 @@ A conversation whose timestamp does not parse counts 1.0 in the sum.
 
 ---
 
-## Tool Inventory (11 Tools)
+## Tool Inventory (12 Tools)
 
 | # | Tool | Purpose | Key Params |
 |---|------|---------|------------|
@@ -86,6 +86,7 @@ A conversation whose timestamp does not parse counts 1.0 in the sum.
 | 9 | `select_context` | LLM context selection | question, budget, include_history, verbose |
 | 10 | `add_conversation` | Persist exchange memory | question, answer_summary, source_nodes |
 | 11 | `conversation_history` | Search past exchanges, or the ones that discussed a node | query, node_id, limit |
+| 12 | `search_semantic` | Hybrid text + embedding node search, text fallback | query, mode, limit |
 
 ---
 
@@ -93,9 +94,9 @@ A conversation whose timestamp does not parse counts 1.0 in the sum.
 
 ### Read-Only Graph Navigation
 
-`query_graph`, `get_node`, `get_neighbors`, `get_community`, `god_nodes`, `graph_stats`, `shortest_path`, `bridge_nodes`
+`query_graph`, `get_node`, `get_neighbors`, `get_community`, `god_nodes`, `graph_stats`, `shortest_path`, `bridge_nodes`, `search_semantic`
 
-These tools are safe, idempotent, and never modify the graph.
+These tools are safe, idempotent, and never modify the graph. `search_semantic` sends one request to the configured embedding endpoint per call in `hybrid` or `embedding` mode when the graph has embeddings; see [the reference](../reference/mcp-tools.md#14-search_semantic).
 
 ### Context Selection
 

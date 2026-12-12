@@ -72,6 +72,72 @@ open it, and Graphos-specific data lives under `graph.metadata.graphos`.
   }
   ```
 
+### Declaration shapes in node `extra`
+
+A `Constant` or `Variable` node declared at module or namespace level in C,
+C++, TypeScript, JavaScript, Go or Rust carries two keys in its
+`metadata.extra` object, next to the keys it already has (`exported`,
+`annotations`):
+
+| Key | Value |
+|---|---|
+| `declared_type` | The type the declaration writes, whitespace-normalised: `struct cmd_entry`, `Record<string, Handler>`, `[u8; 4]`. Absent when no type is written (`const x = f()`, Go `var x = T{}`). In C/C++ it is the type specifier; pointer and array parts belong to the declarator (`static const char *usage` gives `char`), and a specifier with a body is written up to its body (`struct pt { int x; } origin` gives `struct pt`, an anonymous `struct { … } t` gives `struct <anonymous>`). |
+| `initializer_kind` | The kind of the initialiser, from the table below. Absent when there is no initialiser. |
+
+| `initializer_kind` | Initialiser |
+|---|---|
+| `aggregate` | C/C++ brace list or compound literal, TS/JS object literal, Go composite literal, Rust struct or tuple expression |
+| `array` | TS/JS array literal, Rust array expression (a C/C++ brace list is `aggregate`) |
+| `string` | string literal, template string, raw string |
+| `number` | numeric literal, also signed (`-1`) |
+| `boolean` | `true` / `false` |
+| `function` | function or arrow function, C++ lambda, Go func literal, Rust closure |
+| `call` | call or `new` expression, C++ constructor call (`Foo x(1, 2)`), Go conversion |
+| `reference` | a bare identifier or member path (`a.b`, `ns::x`, `&x`) |
+| `other` | anything else (character literal, `nil`, an operator expression, a macro invocation) |
+
+Parentheses, TS `as` / `!`, Rust `&` and Go `&` are looked through:
+`{ … } as const` and Go `&Config{}` are `aggregate`. TS `satisfies` is not:
+the pinned TypeScript grammars predate it and do not parse it as one
+expression, so `{ … } satisfies T` is not an `aggregate`. A TS/JS binding is
+module-level at the top of the file, under `export` / `declare`, or in a
+namespace body; one in a block (`if (c) { const x = 1 }`, a bare `{ … }`)
+carries no shape. A Go node is the whole `var` / `const` declaration, so a
+grouped or multi-name one (`var ( a = 1; b = 2 )`) carries no shape. The keys
+never change a node's id, label or kind.
+
+In C and C++, a declaration with an initialiser at file scope, inside a
+namespace, an `extern "C"` block, a template or a preprocessor conditional
+(include guards) is a node: one per initialised declarator, named by its own
+identifier (`int &ref = x` gives `ref`, `void (*cb)(int) = 0` gives `cb`,
+`int Query::mode_ = 0` gives `mode_`). It is a `Constant` when the
+declaration's specifiers are `const` or `constexpr` — this includes a pointer
+to const, `const char *p`, although `p` itself can be reassigned — or when the
+pointer nearest the name is `*const` (`char *const q`); otherwise it is a
+`Variable`. Prototypes, `extern` declarations, tentative definitions
+(`int n;`), locals and class members are not nodes. A declaration produced by
+a macro (`CMD_ENTRY(x)`) is not visible to the parser, and one the parser
+misreads around a macro (a parse error in its specifiers or declarators, such
+as `FMT_END_NAMESPACE struct x {};` or `static TAILQ_HEAD(, w) l = …`, or a
+"declarator" named by a keyword such as `static_assert`) is left out; a parse
+error inside the initialiser does not count.
+
+Grouping a symbol family is a query over `graph.json`. tmux defines one command
+per `cmd-*.c` file as a `const struct cmd_entry cmd_<name>_entry = { … }`; every
+command file is listed with:
+
+```bash
+jq -r '.graph.nodes[]
+       | select(.metadata.kind == "Constant"
+                and .metadata.extra.declared_type == "struct cmd_entry"
+                and (.label | test("^cmd_.*_entry$")))
+       | .metadata.source_file' graphos-out/graph.json | sort | uniq -c
+```
+
+On tmux 264e749 this lists the 61 command files with their 92 entries (a file
+such as `cmd-select-window.c` defines four commands). The label test leaves out
+the `cmd_table` array of `cmd.c`, also a `const struct cmd_entry`.
+
 The full normative contract is
 [`openspec/specs/graph-json-contract/spec.md`](../../openspec/specs/graph-json-contract/spec.md).
 

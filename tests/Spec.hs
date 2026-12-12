@@ -22,6 +22,7 @@ import qualified Graphos.Domain.Config.SourceSpec
 import qualified Graphos.Domain.Config.CacheSpec
 import qualified Graphos.Domain.Config.TemporalSpec
 import qualified Graphos.Domain.Config.HistoryBoostSpec
+import qualified Graphos.Domain.Config.SemanticSearchSpec
 import qualified Graphos.Domain.Config.MemorySpec
 import qualified Graphos.Infrastructure.System.MemorySpec
 import qualified Graphos.Domain.Types.IngestSpec
@@ -69,6 +70,7 @@ import qualified Graphos.UseCase.SelectContextNoiseSpec
 import qualified Graphos.UseCase.SelectContextTemporalSpec
 import qualified Graphos.UseCase.SelectContextEquivalenceSpec
 import qualified Graphos.UseCase.TemporalSpec
+import qualified Graphos.UseCase.SemanticSearchSpec
 import qualified Graphos.UseCase.FormatContextSpec
 import qualified Graphos.UseCase.FormatContextBudgetSpec
 import qualified Graphos.UseCase.FormatContextHintsSpec
@@ -102,6 +104,7 @@ import qualified Graphos.Domain.Query.Cypher.ParserSpec
 import qualified Graphos.Domain.Query.Cypher.EvalSpec
 import qualified Graphos.Infrastructure.Extract.TreeSitter.ConvertSpec
 import qualified Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec
+import qualified Graphos.Infrastructure.Extract.TreeSitter.ShapeSpec
 import qualified Graphos.Infrastructure.Extract.TreeSitter.ImportsSpec
 import qualified Graphos.Infrastructure.Extract.TreeSitter.ComponentSpec
 import qualified Graphos.Infrastructure.Extract.TreeSitter.PythonImportsSpec
@@ -119,6 +122,7 @@ import qualified Graphos.Infrastructure.Observability.SDKSpec
 import qualified Graphos.Infrastructure.Server.MCPQuerySpec
 import qualified Graphos.Infrastructure.Server.MCPResilienceSpec
 import qualified Graphos.Infrastructure.Server.MCPStateSpec
+import qualified Graphos.Infrastructure.Server.MCPSemanticSearchSpec
 import qualified Graphos.Infrastructure.Server.MCPConversationPersistenceSpec
 import qualified Graphos.Infrastructure.Server.MCPConversationReverseIndexSpec
 import qualified Graphos.Infrastructure.Server.QueryAPISpec
@@ -156,6 +160,7 @@ import qualified Graphos.CLI.ResearchSpec
 import qualified Graphos.Infrastructure.Server.ResearchAPISpec
 import qualified Graphos.Domain.Query.ResearchSpec
 import qualified Graphos.UseCase.DetectSpec
+import qualified Graphos.Domain.ShebangSpec
 import qualified Graphos.UseCase.DetectClassificationSpec
 import qualified Graphos.Fidelity.ImportEdgesSpec
 import qualified Graphos.Fidelity.GraphCoverageSpec
@@ -186,6 +191,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.Config.CacheSpec.spec
   Graphos.Domain.Config.TemporalSpec.spec
   Graphos.Domain.Config.HistoryBoostSpec.spec
+  Graphos.Domain.Config.SemanticSearchSpec.spec
   Graphos.Domain.Config.MemorySpec.spec
   Graphos.Infrastructure.System.MemorySpec.spec
   Graphos.Domain.Types.IngestSpec.spec
@@ -233,6 +239,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.SelectContextTemporalSpec.spec
   Graphos.UseCase.SelectContextEquivalenceSpec.spec
   Graphos.UseCase.TemporalSpec.spec
+  Graphos.UseCase.SemanticSearchSpec.spec
   Graphos.UseCase.FormatContextSpec.spec
   Graphos.UseCase.FormatContextBudgetSpec.spec
   Graphos.UseCase.FormatContextHintsSpec.spec
@@ -266,6 +273,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.Query.Cypher.EvalSpec.spec
   Graphos.Infrastructure.Extract.TreeSitter.ConvertSpec.spec
   Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec.spec
+  Graphos.Infrastructure.Extract.TreeSitter.ShapeSpec.spec
   Graphos.Infrastructure.Extract.TreeSitter.ImportsSpec.spec
   Graphos.Infrastructure.Extract.TreeSitter.ComponentSpec.spec
   Graphos.Infrastructure.Extract.TreeSitter.PythonImportsSpec.spec
@@ -283,6 +291,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.Server.MCPQuerySpec.spec
   Graphos.Infrastructure.Server.MCPResilienceSpec.spec
   Graphos.Infrastructure.Server.MCPStateSpec.spec
+  Graphos.Infrastructure.Server.MCPSemanticSearchSpec.spec
   Graphos.Infrastructure.Server.MCPConversationPersistenceSpec.spec
   Graphos.Infrastructure.Server.MCPConversationReverseIndexSpec.spec
   Graphos.Infrastructure.Server.QueryAPISpec.spec
@@ -320,6 +329,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.Server.ResearchAPISpec.spec
   Graphos.Domain.Query.ResearchSpec.spec
   Graphos.UseCase.DetectSpec.spec
+  Graphos.Domain.ShebangSpec.spec
   Graphos.UseCase.DetectClassificationSpec.spec
   Graphos.Fidelity.ImportEdgesSpec.spec
   Graphos.Fidelity.GraphCoverageSpec.spec

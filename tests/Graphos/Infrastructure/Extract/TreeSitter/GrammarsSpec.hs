@@ -15,13 +15,16 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Text.Short (toText)
+import Data.Aeson (Value(..))
+import qualified Data.Aeson.Key as Key
+import qualified Data.Aeson.KeyMap as KM
 
 import Graphos.Domain.Config
   ( Granularity(..), ExtractorConfig(..), ExtractorMode(..), defaultExtractors
   , FileExtensionConfig(..), defaultFileExtensions, builtInExtractorGrammars )
 import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Extraction)
 import Graphos.Domain.Types.Graph (extractionNodes, extractionEdges, extractionFromLists)
-import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
+import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Grammar (LanguageInfo(..), languageForExt)
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
@@ -37,7 +40,7 @@ extract grammar gran path src =
         Nothing -> expectationFailure ("parse failed for " ++ grammar) >> pure []
         Just ts -> pure
           [ (maybe "" toText (nodeKind n), toText (nodeLabel n))
-          | n <- Map.elems (extractionNodes (tsNodesToExtraction (mkSourceFile path "") gran defaultTruncationBudget ts)) ]
+          | n <- Map.elems (extractionNodes (tsNodesToExtraction (extractedSourceFile path) gran defaultTruncationBudget ts)) ]
 
 -- | Parse @src@ with @grammar@ and return the full 'Extraction' (nodes and
 -- edges), for real-grammar checks that need to see `calls`/`references`
@@ -50,7 +53,7 @@ extractAll grammar gran path src =
       parsed <- parseWithGrammar lang src
       case parsed of
         Nothing -> expectationFailure ("parse failed for " ++ grammar) >> pure (extractionFromLists [] [])
-        Just ts -> pure (tsNodesToExtraction (mkSourceFile path "") gran defaultTruncationBudget ts)
+        Just ts -> pure (tsNodesToExtraction (extractedSourceFile path) gran defaultTruncationBudget ts)
 
 -- | Parse @src@ with @grammar@ and return the full node list.
 extractNodes :: String -> Granularity -> FilePath -> ByteString -> IO [Node]
@@ -62,7 +65,7 @@ extractNodes grammar gran path src =
       case parsed of
         Nothing -> expectationFailure ("parse failed for " ++ grammar) >> pure []
         Just ts -> pure (Map.elems (extractionNodes
-                     (tsNodesToExtraction (mkSourceFile path "") gran defaultTruncationBudget ts)))
+                     (tsNodesToExtraction (extractedSourceFile path) gran defaultTruncationBudget ts)))
 
 -- | Assert that some node has @kind@ and a label containing @needle@.
 hasNode :: [(Text, Text)] -> Text -> Text -> Expectation
@@ -91,6 +94,26 @@ readFixture path =
 noNodeWithLabel :: [(Text, Text)] -> Text -> Expectation
 noNodeWithLabel nodes needle =
   nodes `shouldNotSatisfy` any (\(_, l) -> l == needle)
+
+-- | A string value of the node's @extra@ object.
+extraText :: Text -> Node -> Maybe Text
+extraText key n = case nodeExtra n of
+  Just (Object o) | Just (String v) <- KM.lookup (Key.fromText key) o -> Just v
+  _ -> Nothing
+
+-- | The node with this kind and exact label (a failure when absent).
+nodeNamed :: [Node] -> Text -> Text -> IO Node
+nodeNamed ns kind label =
+  case [ n | n <- ns, fmap toText (nodeKind n) == Just kind, toText (nodeLabel n) == label ] of
+    (n : _) -> pure n
+    [] -> do
+      expectationFailure ("no " ++ T.unpack kind ++ " node " ++ T.unpack label ++ " among "
+                          ++ show [ (fmap toText (nodeKind m), toText (nodeLabel m)) | m <- ns ])
+      fail "unreachable"
+
+-- | (declared_type, initializer_kind) of a node's @extra@.
+shapeOf :: Node -> (Maybe Text, Maybe Text)
+shapeOf n = (extraText "declared_type" n, extraText "initializer_kind" n)
 
 spec :: Spec
 spec = describe "tree-sitter grammars" $ do
@@ -122,6 +145,44 @@ spec = describe "tree-sitter grammars" $ do
            fmap liGrammarName (languageForExt ext) `shouldBe` Just g
            fecCode defaultFileExtensions `shouldContain` [ext]
       | (ext, g) <- expected ]
+
+  -- shell-script-extraction 3.2: `.sh`, `.bash`, `.zsh` through the bash grammar
+  it "registers the shell extensions end to end" $ do
+    sequence_
+      [ do Map.lookup ext defaultExtractors `shouldSatisfy`
+             maybe False (\ec -> ecMode ec == ExtractTreeSitter && ecGrammar ec == Just "bash"
+                                 && ecLanguageId ec == Just "shellscript")
+           fmap liGrammarName (languageForExt ext) `shouldBe` Just "bash"
+           fecCode defaultFileExtensions `shouldContain` [ext]
+      | ext <- [".sh", ".bash", ".zsh"] ]
+
+  it "Shell: module node and functions in both definition forms" $ do
+    ns <- extract "bash" GranularityFunction "install.sh" $
+      "#!/usr/bin/env bash\nnvm_echo() {\n  printf '%s' \"$*\"\n}\nfunction nvm_install {\n  nvm_echo x\n}\nfunction nvm_ls() (\n  ls\n)\n"
+    hasNode ns "Module" "install.sh"
+    hasNode ns "Function" "nvm_echo"
+    hasNode ns "Function" "nvm_install"
+    hasNode ns "Function" "nvm_ls"
+    countKind "Function" ns `shouldBe` 3
+
+  it "Shell: zsh-only syntax keeps the module node and the functions" $ do
+    ns <- extract "bash" GranularityFunction "prompt.zsh" $
+      "setopt prompt_subst\nprecmd() {\n  print -P \"%F{green}${(%):-%n}%f\"\n}\nfor f (*.zsh) source $f\n"
+    hasNode ns "Module" "prompt.zsh"
+    hasNode ns "Function" "precmd"
+
+  it "an extensionless python script and its same-stem .py sibling do not share ids" $ do
+    a <- extractNodes "python" GranularityFunction "bin/pyt" "def pyfun():\n    pass\n"
+    b <- extractNodes "python" GranularityFunction "bin/pyt.py" "def pyfun():\n    pass\n"
+    let ids = map nodeId
+    filter (`elem` ids b) (ids a) `shouldBe` []
+    length (filter ((== "pyfun") . toText . nodeLabel) (a ++ b)) `shouldBe` 2
+
+  it "Shell: foo.sh and an extensionless foo in one directory do not share ids" $ do
+    a <- extractNodes "bash" GranularityFunction "bin/foo.sh" "run() { :; }\n"
+    b <- extractNodes "bash" GranularityFunction "bin/foo" "run() { :; }\n"
+    let ids = map nodeId
+    filter (`elem` ids b) (ids a) `shouldBe` []
 
   -- `extraction` spec: the default extractor table and the grammar
   -- extension registry agree on the languages added by AVI-1765, and the
@@ -396,6 +457,197 @@ spec = describe "tree-sitter grammars" $ do
     hasNode ns "Module" "A.kt"
     hasNode ns "Class" "Cart"
     hasNode ns "Import" "foo.Bar"
+
+  -- ── declaration-symbol-shapes: top-level C/C++ declarations with an
+  -- initialiser are symbols; module-level constants carry their shape ──
+  describe "declaration-symbol-shapes" $ do
+    let tmuxEntry = "#include \"tmux.h\"\n\nconst struct cmd_entry cmd_attach_session_entry = {\n\t.name = \"attach-session\",\n\t.exec = cmd_attach_session_exec\n};\n\nstatic enum cmd_retval\ncmd_attach_session_exec(struct cmd *self, struct cmdq_item *item)\n{\n\tint n = 0;\n\treturn (n);\n}\n"
+
+    it "C: a tmux command table entry is a Constant contained in its module" $ do
+      ex <- extractAll "c" GranularityFunction "cmd-attach-session.c" tmuxEntry
+      let ns = Map.elems (extractionNodes ex)
+      entry <- nodeNamed ns "Constant" "cmd_attach_session_entry"
+      [ m | m <- ns, fmap toText (nodeKind m) == Just "Module" ] `shouldSatisfy` (not . null)
+      let moduleIds = [ nodeId m | m <- ns, fmap toText (nodeKind m) == Just "Module" ]
+          containedIn = [ edgeSource e | e <- Map.elems (extractionEdges ex)
+                                       , edgeRelation e == Contains, edgeTarget e == nodeId entry ]
+      containedIn `shouldSatisfy` (\cs -> not (null cs) && all (`elem` moduleIds) cs)
+
+    it "C: the local variable of a function body is no node at function granularity" $ do
+      ns <- extract "c" GranularityFunction "cmd-attach-session.c" tmuxEntry
+      noNodeWithLabel ns "n"
+
+    it "C: the local variable of a function body is no node at fine granularity either" $ do
+      ns <- extract "c" GranularityFine "cmd-attach-session.c" tmuxEntry
+      noNodeWithLabel ns "n"
+      hasNode ns "Constant" "cmd_attach_session_entry"
+
+    it "C: nothing of the kind at file granularity" $ do
+      ns <- extract "c" GranularityFile "cmd-attach-session.c" tmuxEntry
+      kinds ns `shouldBe` ["Module"]
+
+    it "C: of several declarators only the initialised ones are symbols" $ do
+      ns <- extract "c" GranularityFunction "a.c" "static int a = 1, b;\n"
+      hasNode ns "Variable" "a"
+      noNodeWithLabel ns "b"
+
+    it "C: pointer and array declarators are unwrapped to their identifier" $ do
+      ns <- extract "c" GranularityFunction "opts.c" $
+        "static const char *usage = \"x\";\nstruct option long_opts[] = { { \"help\", 0, 0, 'h' }, { 0 } };\n"
+      hasNode ns "Constant" "usage"
+      hasNode ns "Variable" "long_opts"
+
+    it ".h through cpp: prototypes and extern declarations are no symbols" $ do
+      ns <- extract "cpp" GranularityFunction "tmux.h" $
+        "#ifndef TMUX_H\n#define TMUX_H\nint cmd_find_target(struct cmd_find_state *, int);\nextern const struct cmd_entry cmd_attach_session_entry;\nint tentative;\n#endif\n"
+      [ l | (k, l) <- ns, k `elem` ["Constant", "Variable"] ] `shouldBe` []
+      noNodeWithLabel ns "cmd_find_target"
+      noNodeWithLabel ns "cmd_attach_session_entry"
+
+    it ".h through cpp: an initialised constant under an include guard or in a namespace is a symbol" $ do
+      ns <- extract "cpp" GranularityFunction "limits.h" $
+        "#ifndef LIMITS_H\n#define LIMITS_H\nstatic const int max_depth = 64;\nnamespace fmt { constexpr int width = 8; template <typename T> constexpr bool is_ok = true; }\nextern \"C\" { int counter = 0; }\n#endif\n"
+      hasNode ns "Constant" "max_depth"
+      hasNode ns "Constant" "width"
+      hasNode ns "Constant" "is_ok"
+      hasNode ns "Variable" "counter"
+
+    it "C++: a reference declarator is named by its own identifier, not by its value" $ do
+      ns <- extract "cpp" GranularityFunction "ref.cpp" "int x = 3;\nint &ref = x;\n"
+      [ l | (k, l) <- ns, k `elem` ["Constant", "Variable"] ] `shouldMatchList` ["x", "ref"]
+
+    it "C: function-pointer globals are named through the parenthesised declarator" $ do
+      ex <- extractAll "c" GranularityFunction "cb.c" "void (*cb)(int) = 0;\nint (*other)(void) = 0;\n"
+      let vs = [ n | n <- Map.elems (extractionNodes ex), fmap toText (nodeKind n) == Just "Variable" ]
+      map (toText . nodeLabel) vs `shouldMatchList` ["cb", "other"]
+      length (Map.keys (Map.fromList [ (nodeId n, ()) | n <- vs ])) `shouldBe` 2
+
+    it "C: `*const` on the pointer nearest the name makes a Constant, like a const specifier" $ do
+      ns <- extract "c" GranularityFunction "k.c" "char *const q = 0;\nconst char *p = 0;\nchar *const *pp = 0;\n"
+      hasNode ns "Constant" "q"
+      hasNode ns "Constant" "p"
+      hasNode ns "Variable" "pp"
+
+    it "C: a parse error inside the initialiser keeps the entry (tmux usage macro)" $ do
+      ns <- extract "c" GranularityFunction "cmd-new-window.c"
+        "const struct cmd_entry cmd_new_window_entry = {\n\t.name = \"new-window\",\n\t.usage = \"[-abd] \" CMD_TARGET_WINDOW_USAGE,\n};\n"
+      hasNode ns "Constant" "cmd_new_window_entry"
+
+    it "C++: an out-of-class static member definition is named by its member name" $ do
+      ns <- extract "cpp" GranularityFunction "q.cpp" "int Query::mode_ = 0;\n"
+      hasNode ns "Variable" "mode_"
+
+    it "C++: declarations the parser misreads around a macro are no symbols" $ do
+      let cases =
+            [ "};\nFMT_END_NAMESPACE\n\n// c\nstruct test_result {};\n"
+            , "FMT_BEGIN_NAMESPACE\n\ntemplate <bool B, typename T = void>\nusing enable_if_t = typename std::enable_if<B, T>::type;\n"
+            , "};\nFMT_END_NAMESPACE\n\nstatic_assert(!std::is_copy_constructible<bigint>::value, \"\");\n" ]
+      mapM_ (\src -> do
+               ns <- extract "cpp" GranularityFunction "m.h" src
+               [ l | (k, l) <- ns, k `elem` ["Constant", "Variable"] ] `shouldBe` [])
+            cases
+
+    it "C: a specifier with a body gives its header as declared_type" $ do
+      ns <- extractNodes "c" GranularityFunction "pt.c"
+        "struct pt { int x; } origin = {1};\nstruct { int y; } anon = {2};\n"
+      o <- nodeNamed ns "Variable" "origin"
+      shapeOf o `shouldBe` (Just "struct pt", Just "aggregate")
+      a <- nodeNamed ns "Variable" "anon"
+      shapeOf a `shouldBe` (Just "struct <anonymous>", Just "aggregate")
+      _ <- nodeNamed ns "Struct" "pt"
+      pure ()
+
+    it "TypeScript: a binding in a top-level block has no shape; one in a namespace has" $ do
+      ns <- extractNodes "typescript" GranularityFunction "blk.ts"
+        "if (c) { const x = 1; }\nnamespace N { export const a = 1; }\n{ const y = 2; }\nconst t = 1;\n"
+      [ (toText (nodeLabel n), shapeOf n) | n <- ns, fmap toText (nodeKind n) == Just "Variable" ]
+        `shouldMatchList`
+          [ ("x", (Nothing, Nothing)), ("a", (Nothing, Just "number"))
+          , ("y", (Nothing, Nothing)), ("t", (Nothing, Just "number")) ]
+
+    it "Go: `&T{…}` is looked through like Rust `&`" $ do
+      ns <- extractNodes "go" GranularityFunction "ptr.go" "package p\n\nvar D = &Config{}\n"
+      d <- nodeNamed ns "Variable" "var D = &Config{}"
+      shapeOf d `shouldBe` (Nothing, Just "aggregate")
+
+    it "C++: members of a class and locals of a method are not module-level symbols" $ do
+      ns <- extract "cpp" GranularityFine "c.cpp" $
+        "class C { static const int k = 1; int f() { int local = 2; return local; } };\n"
+      [ l | (k, l) <- ns, k `elem` ["Constant", "Variable"] ] `shouldBe` []
+
+    it "C: the table entry carries declared_type and initializer_kind" $ do
+      ns <- extractNodes "c" GranularityFunction "cmd-attach-session.c" tmuxEntry
+      entry <- nodeNamed ns "Constant" "cmd_attach_session_entry"
+      shapeOf entry `shouldBe` (Just "struct cmd_entry", Just "aggregate")
+
+    it "C: string and number initialisers" $ do
+      ns <- extractNodes "c" GranularityFunction "v.c" "static const char *usage = \"x\";\nint limit = 10;\n"
+      usage <- nodeNamed ns "Constant" "usage"
+      shapeOf usage `shouldBe` (Just "char", Just "string")
+      limit <- nodeNamed ns "Variable" "limit"
+      shapeOf limit `shouldBe` (Just "int", Just "number")
+
+    it "TypeScript: a handler map keeps its type, its shape and its export marker" $ do
+      ns <- extractNodes "typescript" GranularityFunction "handlers.ts"
+        "export const handlers: Record<string, Handler> = { list, add };\n"
+      h <- nodeNamed ns "Variable" "handlers"
+      shapeOf h `shouldBe` (Just "Record<string, Handler>", Just "aggregate")
+      case nodeExtra h of
+        Just (Object o) -> KM.lookup "exported" o `shouldBe` Just (Bool True)
+        other -> expectationFailure ("no extra object: " ++ show other)
+
+    it "TypeScript: an untyped call initialiser has no declared_type" $ do
+      ns <- extractNodes "typescript" GranularityFunction "app.ts" "const app = express();\n"
+      a <- nodeNamed ns "Variable" "app"
+      shapeOf a `shouldBe` (Nothing, Just "call")
+
+    it "JavaScript: an arrow function constant" $ do
+      ns <- extractNodes "javascript" GranularityFunction "run.js" "const run = () => 0;\n"
+      r <- nodeNamed ns "Variable" "run"
+      snd (shapeOf r) `shouldBe` Just "function"
+
+    -- Go emits a whole `var` / `const` declaration as one node, labelled
+    -- with its text (no change here).
+    it "Go: a composite literal variable has no declared_type" $ do
+      ns <- extractNodes "go" GranularityFunction "config.go"
+        "package config\n\nvar Default = Config{Port: 80}\n"
+      d <- nodeNamed ns "Variable" "var Default = Config{Port: 80}"
+      shapeOf d `shouldBe` (Nothing, Just "aggregate")
+
+    it "Go: a typed constant" $ do
+      ns <- extractNodes "go" GranularityFunction "names.go"
+        "package names\n\nconst Name string = \"x\"\n"
+      n <- nodeNamed ns "Constant" "const Name string = \"x\""
+      shapeOf n `shouldBe` (Just "string", Just "string")
+
+    it "Go: a grouped declaration has no single shape" $ do
+      ns <- extractNodes "go" GranularityFunction "group.go"
+        "package group\n\nvar (\n\ta = 1\n\tb = \"x\"\n)\n"
+      [ shapeOf n | n <- ns, fmap toText (nodeKind n) == Just "Variable" ]
+        `shouldBe` [(Nothing, Nothing)]
+
+    it "Rust: a static string" $ do
+      ns <- extractNodes "rust" GranularityFunction "lib.rs" "static NAME: &str = \"x\";\nconst SIZES: [u8; 4] = [1, 2, 3, 4];\n"
+      n <- nodeNamed ns "Constant" "NAME"
+      shapeOf n `shouldBe` (Just "&str", Just "string")
+      s <- nodeNamed ns "Constant" "SIZES"
+      shapeOf s `shouldBe` (Just "[u8; 4]", Just "array")
+
+    it "a local binding inside a function carries no shape at fine granularity" $ do
+      ns <- extractNodes "typescript" GranularityFine "f.ts" "function f() { const x = 1; return x; }\n"
+      [ shapeOf n | n <- ns, toText (nodeLabel n) == "x" ] `shouldSatisfy` all (== (Nothing, Nothing))
+
+    it "a C symbol family is one node per file" $ do
+      let entryOf x = TE.encodeUtf8 ("const struct cmd_entry cmd_" <> x <> "_entry = { .name = \"" <> x <> "\" };\n")
+      a <- extractNodes "c" GranularityFunction "cmd-a.c" (entryOf "a")
+      b <- extractNodes "c" GranularityFunction "cmd-b.c" (entryOf "b")
+      let family = [ (toText (nodeSourceFile n), toText (nodeLabel n))
+                   | n <- a ++ b
+                   , fmap toText (nodeKind n) == Just "Constant"
+                   , extraText "declared_type" n == Just "struct cmd_entry"
+                   , let l = toText (nodeLabel n)
+                   , "cmd_" `T.isPrefixOf` l, "_entry" `T.isSuffixOf` l ]
+      family `shouldBe` [("cmd-a.c", "cmd_a_entry"), ("cmd-b.c", "cmd_b_entry")]
 
   -- extraction-semantic-enrichment: the ConvertSpec.hs unit tests pin down
   -- individual field-based behaviors against hand-built TSNodeInfo literals

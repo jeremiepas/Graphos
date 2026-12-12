@@ -80,7 +80,8 @@ conv cid q nodes = ConversationNode
 -- | Open a server on the fixture graph and a memory directory.
 openServer :: FilePath -> FilePath -> IO (McpServer, RestoreReport)
 openServer graphPath memDir = do
-  r <- openMcpServerFromFile defaultMcpLimits defaultTemporalConfig defaultHistoryBoostConfig memDir graphPath
+  r <- openMcpServerFromFile defaultMcpLimits defaultTemporalConfig defaultHistoryBoostConfig
+         defaultSemanticSearchSetup memDir graphPath
   either (\e -> fail ("graph did not load: " ++ T.unpack e)) pure r
 
 -- | The file content exactly as the writer before mcp-conversation-persistence

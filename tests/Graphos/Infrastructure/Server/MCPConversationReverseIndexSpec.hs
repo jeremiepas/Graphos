@@ -59,7 +59,8 @@ writeGraphFile dir = do
 
 openServer :: FilePath -> FilePath -> IO McpServer
 openServer graphPath memDir = do
-  r <- openMcpServerFromFile defaultMcpLimits defaultTemporalConfig defaultHistoryBoostConfig memDir graphPath
+  r <- openMcpServerFromFile defaultMcpLimits defaultTemporalConfig defaultHistoryBoostConfig
+         defaultSemanticSearchSetup memDir graphPath
   either (\e -> fail ("graph did not load: " ++ T.unpack e)) (pure . fst) r
 
 args :: [(T.Text, Value)] -> KM.KeyMap Value

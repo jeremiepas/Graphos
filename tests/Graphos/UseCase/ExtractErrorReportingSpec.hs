@@ -139,7 +139,7 @@ spec = do
           errs = [ ExtractionError "a.pl" "command" "exited with code 3"
                  , ExtractionError "b.pl" "command" "malformed JSON"
                  ]
-          detection = Detection 0 0 True Nothing Map.empty Map.empty emptyExclusionCounts
+          detection = Detection 0 0 True Nothing Map.empty Map.empty emptyExclusionCounts Map.empty
           report = generateReport g analysis0 defaultConfig detection errs Nothing
       report `shouldSatisfy` T.isInfixOf "## Extraction Errors"
       report `shouldSatisfy` T.isInfixOf "Files with extraction errors: 2 (command 2)"
@@ -147,7 +147,7 @@ spec = do
 
     it "says so when every extractor succeeded" $ do
       let g = buildGraph False (stubExtraction "a.pl")
-          detection = Detection 0 0 True Nothing Map.empty Map.empty emptyExclusionCounts
+          detection = Detection 0 0 True Nothing Map.empty Map.empty emptyExclusionCounts Map.empty
           report = generateReport g analysis0 defaultConfig detection [] Nothing
       report `shouldSatisfy` T.isInfixOf "## Extraction Errors"
       report `shouldSatisfy` T.isInfixOf "No extraction errors recorded."
@@ -189,6 +189,7 @@ spec = do
               , detectionFiles = Map.singleton CodeFiles [goodFile, badFile]
               , detectionClassification = Map.empty
               , detectionExclusions = emptyExclusionCounts
+              , detectionScriptExtensions = Map.empty
               }
         obsEnv <- initObservability LogError defaultOtelConfig Nothing (root </> "traces")
         let appEnv = productionAppEnvWithConfig (otelLogEnv obsEnv) obsEnv gcfg

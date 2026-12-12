@@ -3,7 +3,7 @@
 -- Implements JSON-RPC over stdio (line-delimited).
 -- Exposes tools: query_graph, cypher_query, cypher_mutate, get_node, get_neighbors,
 --   get_community, god_nodes, graph_stats, shortest_path, bridge_nodes,
---   select_context, add_conversation, conversation_history
+--   select_context, add_conversation, conversation_history, search_semantic
 module Graphos.Infrastructure.Server.MCP
   ( allTools
   , startMCPServerFromFile
@@ -36,6 +36,10 @@ module Graphos.Infrastructure.Server.MCP
   , newSessionServer
   , withTemporal
   , withHistoryBoost
+    -- * Hybrid node search (semantic-node-search)
+  , SemanticSearchSetup(..)
+  , defaultSemanticSearchSetup
+  , withSemanticSearch
   , readMcpState
   , callTool
   -- * Request limits and the request loop (mcp-request-resilience)
@@ -80,7 +84,8 @@ import Data.Time (getCurrentTime, formatTime, defaultTimeLocale)
  
 import Graphos.Domain.Config (defaultOutputDirName, MCPConfig(..), defaultMCPConfig
                              , TemporalConfig, defaultTemporalConfig
-                             , HistoryBoostConfig, defaultHistoryBoostConfig)
+                             , HistoryBoostConfig, defaultHistoryBoostConfig
+                             , SemanticSearchConfig(..), defaultSemanticSearchConfig)
 import Graphos.Domain.Types
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, godNodes, degree)
 import Graphos.Domain.Graph.Bounded (Capped(..), cappedTruncated, boundedNeighbors, boundedCommunityMembers)
@@ -100,6 +105,11 @@ import Graphos.UseCase.FormatContext (formatContextForLLMBudgeted, countContextT
                                       , formatExpansionHintsBudgeted)
 import Graphos.UseCase.Conversation (queryConversationsFromCommunity, summarizeConversation, withOverlaySummaries
                                     , conversationsForNode, matchConversationScore)
+import Graphos.UseCase.Port.LLMPort (LLMPort(..))
+import Graphos.UseCase.SemanticSearch
+  ( SearchMode(..), parseSearchMode, searchModeName, fallbackReasonName, QueryEmbedding(..)
+  , needsQueryEmbedding, queryEmbeddingInput, semanticSearch, SearchHit(..), SearchResult(..) )
+import qualified Data.Text.Short as TS
 import Graphos.Domain.Graph.Index (GraphIndex, buildIndex)
 import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
 import Graphos.Domain.Query.Cypher.Parser (parseStatement)
@@ -138,26 +148,32 @@ startMCPServerFromFile = startMCPServerFromFileIn defaultMCPMemoryDir
 -- thread can write into the protocol channel.
 startMCPServerFromFileOn :: Handle -> FilePath -> IO ()
 startMCPServerFromFileOn =
-  startMCPServerFromFileWith defaultMCPConfig defaultTemporalConfig defaultHistoryBoostConfig defaultMCPMemoryDir
+  startMCPServerFromFileWith defaultMCPConfig defaultTemporalConfig defaultHistoryBoostConfig
+                             defaultSemanticSearchSetup defaultMCPMemoryDir
 
 -- | 'startMCPServerFromFileOn' under the graphos.yaml @mcp:@ request limits,
 -- @temporal:@ recency weighting and @history_boost:@ discussed-node boost of
--- @select_context@, with the conversation memory in @memDir@ (@graphos
--- --mcp@ passes the effective output directory's 'mcpMemoryDir').
-startMCPServerFromFileWith :: MCPConfig -> TemporalConfig -> HistoryBoostConfig -> FilePath -> Handle -> FilePath -> IO ()
-startMCPServerFromFileWith mcpCfg temporal hboost memDir out =
-  startFromFile (mcpLimitsFromConfig mcpCfg) temporal hboost out memDir
+-- @select_context@, and the @search_semantic@ setup (@semantic_search:@
+-- weights, @embedding:@ config and the port that embeds queries), with the
+-- conversation memory in @memDir@ (@graphos --mcp@ passes the effective
+-- output directory's 'mcpMemoryDir').
+startMCPServerFromFileWith :: MCPConfig -> TemporalConfig -> HistoryBoostConfig -> SemanticSearchSetup
+                           -> FilePath -> Handle -> FilePath -> IO ()
+startMCPServerFromFileWith mcpCfg temporal hboost semantic memDir out =
+  startFromFile (mcpLimitsFromConfig mcpCfg) temporal hboost semantic out memDir
 
 -- | Start an MCP server from a graph file with an explicit conversation-memory
 -- directory (multi-source-graphs 2.2): callers resolve the effective output
 -- directory and pass @<outDir>/memory@ so a configured @output:@ relocates the
 -- conversations with the rest of the artifacts.
 startMCPServerFromFileIn :: FilePath -> FilePath -> IO ()
-startMCPServerFromFileIn = startFromFile defaultMcpLimits defaultTemporalConfig defaultHistoryBoostConfig stdout
+startMCPServerFromFileIn =
+  startFromFile defaultMcpLimits defaultTemporalConfig defaultHistoryBoostConfig defaultSemanticSearchSetup stdout
 
-startFromFile :: McpLimits -> TemporalConfig -> HistoryBoostConfig -> Handle -> FilePath -> FilePath -> IO ()
-startFromFile limits temporal hboost out memDir path = do
-  opened <- openMcpServerFromFile limits temporal hboost memDir path
+startFromFile :: McpLimits -> TemporalConfig -> HistoryBoostConfig -> SemanticSearchSetup -> Handle -> FilePath
+              -> FilePath -> IO ()
+startFromFile limits temporal hboost semantic out memDir path = do
+  opened <- openMcpServerFromFile limits temporal hboost semantic memDir path
   case opened of
     Left err -> hPutStrLn stderr $ "Error loading graph: " ++ T.unpack err
     Right (srv, report) -> do
@@ -190,10 +206,11 @@ restoreReportLines r =
 -- edges, before the first request. Edges to node ids absent from the graph
 -- are dropped and counted; unreadable files are skipped and named. The
 -- server applies the given recency weighting and discussed-node boost
--- (graphos.yaml @temporal:@ and @history_boost:@) to @select_context@.
-openMcpServerFromFile :: McpLimits -> TemporalConfig -> HistoryBoostConfig -> FilePath -> FilePath
-                      -> IO (Either Text (McpServer, RestoreReport))
-openMcpServerFromFile limits temporal hboost memDir path = do
+-- (graphos.yaml @temporal:@ and @history_boost:@) to @select_context@ and
+-- the given setup to @search_semantic@.
+openMcpServerFromFile :: McpLimits -> TemporalConfig -> HistoryBoostConfig -> SemanticSearchSetup
+                      -> FilePath -> FilePath -> IO (Either Text (McpServer, RestoreReport))
+openMcpServerFromFile limits temporal hboost semantic memDir path = do
   result <- loadGraphFromFile path
   case result of
     Left err -> pure (Left err)
@@ -205,7 +222,8 @@ openMcpServerFromFile limits temporal hboost memDir path = do
                               (lrCommunityLabels loaded) cohesion (analyze g commMap cohesion)
       stored <- loadConversationsFromDir memDir
       let (live, summary) = restoreConversations (lcConversations stored) live0
-      srv <- withHistoryBoost hboost . withTemporal temporal <$> newMcpServer limits memDir (McpState loaded (Just path) live)
+      srv <- withSemanticSearch semantic . withHistoryBoost hboost . withTemporal temporal
+               <$> newMcpServer limits memDir (McpState loaded (Just path) live)
       pure (Right (srv, RestoreReport
         { rrMemoryDir = memDir
         , rrRestored = rsRestored summary
@@ -314,7 +332,29 @@ data McpServer = McpServer
   , msTemporal  :: TemporalConfig  -- ^ Recency weighting of select_context (temporal-context-scoring)
   , msHistoryBoost :: HistoryBoostConfig
     -- ^ Discussed-node boost of history-aware select_context (conversation-reverse-index)
+  , msSemantic  :: SemanticSearchSetup  -- ^ search_semantic weights and query embedder (semantic-node-search)
   }
+
+-- | What @search_semantic@ needs beyond the graph (semantic-node-search D4):
+-- the @semantic_search:@ section (weights, @embed_queries@), the embedding
+-- configuration the sidecar was built with (model, endpoint, @queryPrefix@)
+-- and the port that embeds the query. Without a port, or with
+-- @embed_queries: false@, searches that need embeddings fall back to text
+-- with @fallback_reason = "embeddings_disabled"@ and send nothing.
+data SemanticSearchSetup = SemanticSearchSetup
+  { sssConfig    :: SemanticSearchConfig
+  , sssEmbedding :: EmbeddingConfig
+  , sssPort      :: Maybe LLMPort
+  }
+
+-- | Default weights, default embedding config, no query embedder.
+defaultSemanticSearchSetup :: SemanticSearchSetup
+defaultSemanticSearchSetup =
+  SemanticSearchSetup defaultSemanticSearchConfig defaultEmbeddingConfig Nothing
+
+-- | Set what @search_semantic@ ranks and embeds with.
+withSemanticSearch :: SemanticSearchSetup -> McpServer -> McpServer
+withSemanticSearch s srv = srv { msSemantic = s }
 
 -- | A server over an initial state. The derived structures (node →
 -- community map, bridge set, analysis) are forced here, before the first
@@ -325,7 +365,8 @@ newMcpServer limits memDir st = do
   stVar <- newTVarIO st { mcpLive = live }
   lock <- newMVar ()
   pure McpServer { msState = stVar, msWriteLock = lock, msMemDir = memDir, msLimits = limits
-                   , msTemporal = defaultTemporalConfig, msHistoryBoost = defaultHistoryBoostConfig }
+                   , msTemporal = defaultTemporalConfig, msHistoryBoost = defaultHistoryBoostConfig
+                   , msSemantic = defaultSemanticSearchSetup }
 
 -- | Set the recency weighting @select_context@ applies (graphos.yaml @temporal:@).
 withTemporal :: TemporalConfig -> McpServer -> McpServer
@@ -610,7 +651,9 @@ callTool srv toolName args =
     _ -> do
       live <- mcpLive <$> readMcpState srv
       runToolBounded deadline $ \publish ->
-        readTool cap publish (msTemporal srv) (msHistoryBoost srv) live toolName args
+        if toolName == "search_semantic"
+          then handleSearchSemantic cap publish (msSemantic srv) live args
+          else readTool cap publish (msTemporal srv) (msHistoryBoost srv) live toolName args
   where
     limits = msLimits srv
     cap = requestNodeCap limits args
@@ -1081,6 +1124,75 @@ handleConversationHistory cap live args =
          , "from_disk" .= ([] :: [Text])
          ])
 
+-- | Hybrid node search (semantic-node-search): rank the code graph's nodes
+-- against @query@ by text match, embedding similarity and community
+-- proximity. The query is embedded (one request, with the configured
+-- @queryPrefix@) only when the mode uses embeddings and the graph carries
+-- vectors; every degraded case answers with text-mode results and a
+-- @fallback_reason@, never an error. Before the embedding request the
+-- text-mode ranking is published, so a timed-out call still returns it.
+handleSearchSemantic :: Int -> (Value -> IO ()) -> SemanticSearchSetup -> LiveGraph -> KM.KeyMap Value
+                     -> IO (Either Text Value)
+handleSearchSemantic cap publish setup live args =
+  case modeArg of
+    _ | T.null (T.strip query) -> pure (Left "Missing required argument: query")
+    Left err -> pure (Left err)
+    Right mode -> do
+      let g = lgGraph live
+          cfg = sssConfig setup
+          run qe = semanticSearch cfg (lgNodeComm live) g mode qe query limit
+      qe <- if not (needsQueryEmbedding mode g)
+        then pure QueryNotEmbedded
+        else case sssPort setup of
+          Just port | sscEmbedQueries cfg -> do
+            -- Seen only if the deadline passes during the request
+            -- (fallback_reason = "embedding_timeout")
+            publish (searchResultJSON mode (run QueryEmbeddingPending))
+            let (embCfg, text) = queryEmbeddingInput (sssEmbedding setup) query
+            r <- tryEmbedding (lpGenerateEmbedding port embCfg text)
+            pure (either QueryEmbeddingFailed QueryVector r)
+          _ -> pure QueryEmbeddingDisabled
+      pure (Right (searchResultJSON mode (run qe)))
+  where
+    query = textArg args "query"
+    limit = max 0 (min cap (fromMaybe 10 (intArgMaybe args "limit")))
+    modeArg = case KM.lookup "mode" args of
+      Nothing -> Right HybridMode
+      Just Null -> Right HybridMode
+      Just (String m) | Just md <- parseSearchMode m -> Right md
+      Just other -> Left ("Invalid argument mode: " <> TE.decodeUtf8 (BSL.toStrict (encode other))
+                          <> " (accepted values: hybrid, text, embedding)")
+    -- A synchronous exception from the port is a provider error, not a
+    -- failed call; asynchronous ones (the request deadline) propagate.
+    tryEmbedding act = do
+      r <- try act
+      case r of
+        Right x -> pure x
+        Left e
+          | Just (_ :: SomeAsyncException) <- fromException e -> throwIO e
+          | otherwise -> pure (Left (T.pack (displayException (e :: SomeException))))
+
+-- | The @search_semantic@ response.
+searchResultJSON :: SearchMode -> SearchResult -> Value
+searchResultJSON requested r = object $
+  [ "mode_requested" .= searchModeName requested
+  , "mode_used"      .= searchModeName (srModeUsed r)
+  , "returned"       .= length (srHits r)
+  , "results"        .= map hitJSON (srHits r)
+  ] ++ [ "fallback_reason" .= fallbackReasonName why | Just why <- [srFallback r] ]
+  where
+    hitJSON h = let n = shNode h in object
+      [ "id"              .= nodeId n
+      , "label"           .= TS.toText (nodeLabel n)
+      , "kind"            .= fmap TS.toText (nodeKind n)
+      , "source_file"     .= TS.toText (nodeSourceFile n)
+      , "community_id"    .= shCommunity h
+      , "score"           .= shScore h
+      , "text_score"      .= shTextScore h
+      , "embedding_score" .= shEmbeddingScore h
+      , "community_score" .= shCommunityScore h
+      ]
+
 -- ───────────────────────────────────────────────
 -- JSON-RPC protocol types
 -- ───────────────────────────────────────────────
@@ -1148,6 +1260,7 @@ allTools =
   , ("bridge_nodes", "Find articulation points (bridge nodes) whose removal disconnects the graph", [])
   , ("select_context", "Select relevant context from the graph for an LLM query. Returns compact markdown with key nodes, edges, communities, and bridge nodes, capped to the requested budget. Set include_history=true to include past conversation history; code nodes past conversations discussed are then boosted by min(cap, 1 + weight * sum of their conversations' recency boosts) (graphos.yaml history_boost, defaults 0.25 and 2.0). Set verbose=true for per-node metadata. Set edges=semantic (default) to drop AMBIGUOUS/trivia edges; edges=all preserves everything. Set max_hint_community_size to hide mega-communities (default 50). Candidate expansion is capped: truncated=true and expansion_omitted report a cut. Bounded per call: maxRequestNodes (default 5000, graphos.yaml mcp.maxRequestNodes) caps nodes, requestTimeoutMs (default 30000, mcp.requestTimeout) caps wall-clock time; both may only be lowered. A capped result sets truncated=true with an omitted count; a timed-out call returns {truncated: true, timed_out: true, partial} instead of an error.", [("question", "The query to select context for", True), ("budget", "Token budget (default: 3000)", False), ("include_history", "Include chat history in context (default: false)", False), ("verbose", "Include per-node metadata (default: false)", False), ("edges", "semantic or all", False), ("max_hint_community_size", "Max community size to suggest (default: 50)", False), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
   , ("add_conversation", "Store a conversation exchange in the graph for persistent cross-session memory. Saves to the output directory's memory/ folder (graphos-out/memory/ by default); the next server started on that directory restores it as a graph node.", [("question", "The user's question", True), ("answer_summary", "Short summary of the answer", False), ("source_nodes", "List of code node IDs referenced", False)])
+  , ("search_semantic", "Rank code-graph nodes against a free-text query by hybrid score: text_score (share of query terms longer than 2 characters found as substrings of the label), embedding_score (cosine between the query, embedded with the configured embedding model and queryPrefix, and the node vector from the embeddings sidecar, clamped at 0) and community_score (1 when the node shares a community with one of the top 5 hits). score = 1.0*text + 0.7*embedding + 0.3*community by default (graphos.yaml semantic_search). Finds nodes whose labels share no word with the query when the graph was built with --embed. mode=hybrid (default) uses all three, embedding drops the text score, text uses only the text score. Without vectors, embedder or a reachable provider, or on a dimension mismatch, or with graphos.yaml semantic_search.embed_queries=false (no request sent), results are text-ranked and mode_used=text with fallback_reason (no_embeddings, embeddings_disabled, provider_error, dimension_mismatch); a call timing out during the embedding request returns the text ranking as partial (embedding_timeout). Returns {mode_requested, mode_used, fallback_reason?, returned, results: [{id, label, kind, source_file, community_id, score, text_score, embedding_score, community_score}]}, ties broken by id.", [("query", "Free-text query", True), ("mode", "hybrid (default), text or embedding", False), ("limit", "Max results (default: 10, clamped to maxRequestNodes)", False), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
   , ("conversation_history", "Search past conversation exchanges matching a query, or list the conversations that discussed a node (node_id): those restored from the memory directory at startup and those recorded this session. With node_id the conversations referencing that node are returned newest first, filtered by query when one is given; give query, node_id or both. conversation_ids lists the returned ids. from_disk is always empty (kept for one release; earlier sessions are in in_memory)", [("query", "Search terms (required unless node_id is given)", False), ("node_id", "Return the conversations whose source nodes include this node id, newest first", False), ("limit", "Max results (default: 10, clamped to maxRequestNodes)", False)])
   ]
 

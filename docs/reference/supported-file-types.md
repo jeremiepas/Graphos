@@ -19,6 +19,7 @@ and the LSP notes in the [README](../../README.md)).
 | File-level only | `.xml` | One `File` node per file (`pom.xml`, Android layouts, manifests), no element structure. Counted as a detected file, never as a stubbed one, so it does not raise the stub-coverage warning. Drop `.xml` from `file_extensions.code` to stop detecting it. Node ids use a 16-bit hash of the directory, so two same-named XML files in directories whose hashes collide merge into one node |
 | C/C++ family + resolved `#include` | `.c` `.h` `.cpp` `.hpp` `.cc` `.cxx` `.hh` `.hxx` `.inl` `.ipp` `.tpp` | `.c` uses the `c` grammar, `.h` and the C++ extensions the `cpp` grammar (which also reads C headers): functions, structs, unions and enums with a body, typedefs, classes and namespaces. Every `#include` becomes an `imports` edge, see [C/C++ include roots](#cc-include-roots) |
 | Symbols + resolved `imports` | `.scala` `.sbt` `.ex` `.exs` | Scala: classes, objects, traits, functions; Elixir: `defmodule` (a `Module` node named after the module), `def`/`defp`/`defmacro` functions. A Scala `import` resolves like a Java one (`.scala`, then `.java`, under `src/main/scala` and the other JVM roots); an Elixir `alias`/`import`/`require`/`use` resolves to the `defmodule` node in `lib/<underscored path>.ex` under the nearest `mix.exs`; anything else becomes `external:<name>`. The grammars are old ABI-11 revisions: Scala 3 indentation syntax and recent Elixir syntax may parse partially |
+| Shell: functions + resolved `source` + `calls` | `.sh` `.bash` `.zsh`, and extensionless scripts with a shell shebang | Parsed with the `bash` grammar (zsh-only syntax yields `ERROR` subtrees; its functions still parse): a `Function` node per `f() { … }` and `function f { … }`. `source PATH` / `. PATH` becomes an `imports` edge, see [Shell sources](#shell-sources). A command named after a function of the same file, or of a file it sources, becomes a `calls` edge; `curl`, `grep` and other programs give none |
 | Script blocks | `.vue` `.svelte` | Each `<script>` block is parsed with the TypeScript grammar (`lang="ts"`) or the TSX grammar (JavaScript), its line numbers counted in the component file. The component is the module node holding every script symbol; its imports resolve like TypeScript ones. `<template>` and `<style>` are not read; a component without a script block is one module node |
 | Grammar missing → stub only | `.nix` | One empty node per file, and a startup warning naming the missing grammar ([#158](https://github.com/jeremiepas/Graphos/issues/158)) |
 | No default extractor → stub unless you configure LSP | `.mjs` `.cjs` `.swift` `.lua` `.zig` `.m` `.mm` `.jl` `.dart` `.ps1` | Empty stub node unless you set `mode: lsp` for the extension in `graphos.yaml` and install the matching server |
@@ -106,6 +107,67 @@ so a module below an ignored directory can still be a target; and a cached
 importer keeps its edges when a module deeper in a package appears or
 disappears, until the importer itself changes. Watch mode resolves changed
 files against the roots the last full build saved.
+
+## Extensionless scripts (shebang)
+
+A file with no extension is detected when its first line is a shebang naming a
+known interpreter, directly (`#!/bin/bash`) or through `env`
+(`#!/usr/bin/env bash`, `#!/usr/bin/env -S bash -e`; the values of `env -u`,
+`-C`, `-P`, `--unset` and `--chdir` are skipped). The interpreter's base
+name, trailing version digits removed, selects the extractor of an extension:
+
+| Interpreter | Extracted as |
+|---|---|
+| `sh` `bash` `zsh` `dash` `ksh` | `.sh` (shell) |
+| `python` `python2` `python3` (`python3.12`, …) | `.py` |
+| `node` `nodejs` | `.js` |
+| `ruby` | `.rb` |
+| `perl` | `.pl` |
+
+An `extractors` entry for that extension applies to the script too. Any other
+extensionless file (`LICENSE`, `Makefile`, a `#!/usr/bin/env fish` script) is
+not detected. A file with an extension is never read for a shebang: `run.py`
+starting with `#!/bin/sh` is Python. Ignore rules and the
+generated/vendored/minified classification apply as to any file. Only the
+first 512 bytes of an extensionless file are read for this. The node ids of
+such a script are keyed on its name followed by a dot (`bin/tool.`), so
+`bin/tool` and a `bin/tool.py` next to it do not share ids.
+
+## Shell sources
+
+`source PATH` and `. PATH` (with or without the `\.` alias-bypass) give one
+`imports` edge from the script's module node when the path is static: a
+literal word or a quoted string without expansion. The path resolves, first
+hit winning, against the script's directory, then the repository root; a hit
+inside the repository targets that file's module node, anything else
+`external:<path>` (counted as unresolved). Three script-directory idioms are
+read as the script's own directory, and resolve there only:
+`"$(dirname "$0")/lib.sh"`, `"${BASH_SOURCE%/*}/lib.sh"` and
+`"$(dirname "${BASH_SOURCE[0]}")/lib.sh"`. A path with any other expansion,
+command substitution or glob (`. "$NVM_DIR/nvm.sh"`) gives no edge. The build
+prints the counts:
+
+```text
+[resolve] shell sources: 466 to repository files, 0 unresolved
+```
+
+A command naming a function the script does not define, in a script that
+sources repository files, ends on that function when exactly one of the
+sourced files defines it (the cross-file call pass); a function defined in the
+script itself wins over a sourced one. Node ids of `.sh`/`.bash`/`.zsh` files
+include the extension, so `install.sh` and an `install` wrapper in one
+directory do not collide. A script's cache entry carries the corpus file list,
+so adding or removing a file re-extracts the shell scripts. Watch mode does
+not cache shell scripts and does not re-extract the scripts that source a file
+when that file appears or disappears; the next full build does.
+
+Known limits: the vendored grammar (ABI 11) still parses some constructs of
+very large scripts as `ERROR`, and the functions inside are lost. On nvm's
+`nvm.sh`, 14 of 149 functions are missing, among them `nvm` itself and
+`nvm_version`; the first error is the case pattern `--only=*' '*)`. zsh-only
+syntax parses to `ERROR` subtrees. A first-column backslash is blanked before
+parsing only for the alias-bypass idiom (`\.`, `\command`), a grammar
+workaround that leaves escapes inside strings alone.
 
 ## C/C++ include roots
 

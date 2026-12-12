@@ -19,7 +19,7 @@ spec = do
     let members = ["a", "b", "c"]
         ext = extractionFromLists (map testNode members) [testEdge "a" "b", testEdge "b" "c"]
         g = buildGraph False ext
-        detection = Detection 0 0 True Nothing Map.empty Map.empty emptyExclusionCounts
+        detection = Detection 0 0 True Nothing Map.empty Map.empty emptyExclusionCounts Map.empty
         baseAnalysis = Analysis
           { analysisCommunities  = Map.fromList [(0, members)]
           , analysisNullModel    = DefaultNullModel
@@ -135,7 +135,7 @@ spec = do
 
   describe "generateReport Extraction Coverage section" $ do
     let detectionWithCode codeFiles =
-          Detection 0 0 True Nothing (Map.fromList [(CodeFiles, codeFiles)]) Map.empty emptyExclusionCounts
+          Detection 0 0 True Nothing (Map.fromList [(CodeFiles, codeFiles)]) Map.empty emptyExclusionCounts Map.empty
         members = ["a"]
         ext = extractionFromLists (map testNode members) []
         g = buildGraph False ext

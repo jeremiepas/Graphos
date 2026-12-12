@@ -7,6 +7,9 @@ module Graphos.UseCase.Detect
   , categorizeFiles
   , categorizeFilesWith
   , categorizeFilesWithConfig
+  , categorizeFilesDetailed
+  , scriptExtensionsOf
+  , readFirstLine
   , classifyFile
   , fileMetaFromPath
   , allSupportedExtensions
@@ -31,7 +34,11 @@ import qualified Data.Text as T
 import Control.Exception (try, IOException)
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory, canonicalizePath)
 import System.IO (withFile, IOMode(..), hGetLine)
-import System.FilePath (takeExtension, (</>))
+import System.FilePath (takeExtension, takeFileName, (</>))
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as BC
+import qualified Data.Text.Encoding as TE
+import qualified Data.Text.Encoding.Error as TEE
 
 import Graphos.Domain.Types
 import Graphos.Domain.Types.Pipeline
@@ -42,6 +49,7 @@ import Graphos.Domain.Config.Source (SourceConfig(..))
 import Graphos.Domain.Config.Extraction (FileExtensionConfig(..), defaultFileExtensions)
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..), AnnotatedPattern(..), IgnorePattern(..))
 import Graphos.Infrastructure.FileSystem.Ignore (matches, matchingPattern, parseGitignoreLine)
+import Graphos.Domain.Shebang (shebangExtension)
 
 -- | The extensions of a file extension configuration, by category. Every
 -- detection path (the pipeline's config-driven map and the directory-only
@@ -76,10 +84,11 @@ detectFiles cfg root = do
       , detectionFiles        = Map.empty
       , detectionClassification = Map.empty
       , detectionExclusions   = emptyExclusionCounts
+      , detectionScriptExtensions = Map.empty
       }
     else do
       files <- findAllFiles root
-      (categorized, classification) <- categorizeFilesWithConfig files allSupportedExtensions cfg
+      (categorized, classification, scripts) <- categorizeFilesDetailed files allSupportedExtensions cfg
       let totalFiles = sum (length <$> Map.elems categorized)
       pure Detection
         { detectionTotalFiles       = totalFiles
@@ -91,6 +100,7 @@ detectFiles cfg root = do
         , detectionFiles            = categorized
         , detectionClassification   = classification
         , detectionExclusions       = emptyExclusionCounts
+        , detectionScriptExtensions = scripts
         }
 
 -- | Detect files in a directory using config-driven extension categories.
@@ -119,10 +129,11 @@ detectFilesWithExtensionsAndIgnore' fsp cfg root extMap ignorePatterns logDebug 
       , detectionFiles        = Map.empty
       , detectionClassification = Map.empty
       , detectionExclusions   = emptyExclusionCounts
+      , detectionScriptExtensions = Map.empty
       }
     else do
       (files, excs) <- findAllFilesWithExclusions root root (fspShouldIgnore fsp) extMap ignorePatterns logDebug
-      (categorized, classification) <- categorizeFilesWithConfig files extMap cfg
+      (categorized, classification, scripts) <- categorizeFilesDetailed files extMap cfg
       let totalFiles = sum (length <$> Map.elems categorized)
       pure Detection
         { detectionTotalFiles       = totalFiles
@@ -134,6 +145,7 @@ detectFilesWithExtensionsAndIgnore' fsp cfg root extMap ignorePatterns logDebug 
         , detectionFiles            = categorized
         , detectionClassification   = classification
         , detectionExclusions       = excs
+        , detectionScriptExtensions = scripts
         }
 
 -- | Multi-source union-walk. Walks each configured source root, unions the
@@ -155,7 +167,7 @@ detectMultiSources fsp cfg extMap sources logDebug = do
   let sorted = sortBy (comparing (negate . length . sourceRoot)) canon
   (claimed, excs, provenance) <- foldM walk (Map.empty, emptyExclusionCounts, Map.empty) sorted
   let files = Map.keys claimed
-  (categorized, classification) <- categorizeFilesWithConfig files extMap cfg
+  (categorized, classification, scripts) <- categorizeFilesDetailed files extMap cfg
   let totalFiles = sum (length <$> Map.elems categorized)
       detection = Detection
         { detectionTotalFiles       = totalFiles
@@ -167,6 +179,7 @@ detectMultiSources fsp cfg extMap sources logDebug = do
         , detectionFiles            = categorized
         , detectionClassification   = classification
         , detectionExclusions       = excs
+        , detectionScriptExtensions = scripts
         }
   pure (detection, if null sources then Nothing else Just provenance)
   where
@@ -241,7 +254,13 @@ findAllFilesWithExclusions scanRoot dir shouldIgnoreFn extMap ignorePatterns log
                       logIgnoredFile scanRoot ignorePatterns path logDebug
                       pure ([], emptyExclusionCounts { excIgnoredFiles = 1 })
                     else pure ([path], emptyExclusionCounts)
-             else pure ([], emptyExclusionCounts)
+             -- An extensionless file is a shebang candidate: kept unless
+             -- ignored, and categorisation keeps it only when its first
+             -- line names a known interpreter (shell-script-extraction D1).
+             -- An ignored candidate is not counted: most are not scripts.
+             else if isExtensionless entry && not (shouldIgnoreFn scanRoot ignorePatterns path)
+               then pure ([path], emptyExclusionCounts)
+               else pure ([], emptyExclusionCounts)
     ) entries
   let (files, excs) = unzip results
       totalExc = foldr addExclusionCounts emptyExclusionCounts excs
@@ -314,20 +333,70 @@ categorizeFilesWithConfig
   -> DetectionConfig
   -> IO (Map FileCategory [FilePath], Map FileClass [FilePath])
 categorizeFilesWithConfig files extMap cfg = do
+  (categorized, byClass, _) <- categorizeFilesDetailed files extMap cfg
+  pure (categorized, byClass)
+
+-- | 'categorizeFilesWithConfig' plus the effective extension of every
+-- extensionless file kept for its shebang (shell-script-extraction D1). An
+-- extensionless file whose first line names no known interpreter is dropped
+-- before classification, as if it had never been listed; one that names one
+-- is categorised and classified under its effective extension (@.sh@,
+-- @.py@, @.js@, @.rb@, @.pl@). A file with an extension is never read for a
+-- shebang: its extension decides.
+categorizeFilesDetailed
+  :: [FilePath]
+  -> Map FileCategory [String]
+  -> DetectionConfig
+  -> IO (Map FileCategory [FilePath], Map FileClass [FilePath], Map FilePath String)
+categorizeFilesDetailed files extMap cfg = do
+  let bare = filter (isExtensionless . takeFileName) files
+  found <- scriptExtensionsOf bare
+  -- a script whose effective extension no category lists (a config without
+  -- @.py@) stays undetected, like a file with that extension would
+  let scripts = Map.filter (`elem` concat (Map.elems extMap)) found
+      kept = filter (\f -> not (isExtensionless (takeFileName f)) || Map.member f scripts) files
+      effectiveExt f = Map.findWithDefault (takeExtension f) f scripts
   classified <- mapM (\f -> do
         fm <- fileMetaFromPath cfg f
         pure (f, classifyFile cfg fm)
-      ) files
+      ) kept
   let eligibleFiles =
         case dcMode cfg of
           Off -> [ f | (f, _) <- classified ]
           _   -> [ f | (f, c) <- classified, isSourceClass c ]
       byClass = Map.fromListWith (++ ) (reverse [ (c, [f]) | (f, c) <- classified ])
       categorized = Map.fromList
-        [ (cat, filter (\f -> takeExtension f `elem` exts) eligibleFiles)
+        [ (cat, filter (\f -> effectiveExt f `elem` exts) eligibleFiles)
         | (cat, exts) <- Map.toList extMap
         ]
-  pure (categorized, byClass)
+  pure (categorized, byClass, scripts)
+
+-- | Effective extension of each given file whose first line is a shebang
+-- naming a known interpreter ('shebangExtension'). Reads at most the first
+-- 512 bytes of each file; an unreadable file is skipped.
+scriptExtensionsOf :: [FilePath] -> IO (Map FilePath String)
+scriptExtensionsOf files = do
+  found <- mapM (\f -> do
+    l <- readFirstLine f
+    pure [ (f, e) | Just line <- [l], Just e <- [shebangExtension line] ]) files
+  pure (Map.fromList (concat found))
+
+-- | The first line of a file, read from its first 512 bytes, when they start
+-- with @#!@. 'Nothing' for a missing or unreadable file and for any other
+-- content, so a binary blob is never decoded.
+readFirstLine :: FilePath -> IO (Maybe Text)
+readFirstLine path = do
+  r <- try (withFile path ReadMode (\h -> BS.hGet h 512)) :: IO (Either IOException BS.ByteString)
+  pure $ case r of
+    Right bytes
+      | "#!" `BS.isPrefixOf` bytes ->
+          Just (TE.decodeUtf8With TEE.lenientDecode (BC.takeWhile (\c -> c /= '\n' && c /= '\r') bytes))
+    _ -> Nothing
+
+-- | A file name with no extension (@nvm-exec@, @Makefile@). Dot files
+-- (@.bashrc@) have an extension for 'takeExtension' and are not candidates.
+isExtensionless :: FilePath -> Bool
+isExtensionless name = not (null name) && null (takeExtension name)
 
 -- | Classify a single file by provenance using three heuristics. Pure and
 -- side-effect free: it consumes only the 'FileMeta' view, so it is trivially

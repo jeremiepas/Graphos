@@ -70,6 +70,7 @@ import Graphos.Domain.Config ( PdfExtractionMode(..)
                                , MCPConfig(..)
                                , TemporalConfig(..)
                                , HistoryBoostConfig(..)
+                               , SemanticSearchConfig(..)
                                , validateEmbeddingConfig
    , defaultGraphosConfig
    , mergeGraphosConfig
@@ -109,6 +110,7 @@ data ConfigFile = ConfigFile
    , cfMcp               :: Maybe MCPConfig
    , cfTemporal          :: Maybe TemporalConfig
    , cfHistoryBoost      :: Maybe HistoryBoostConfig
+   , cfSemanticSearch    :: Maybe SemanticSearchConfig
    } deriving (Eq, Show)
 
 instance FromJSON ConfigFile where
@@ -137,6 +139,7 @@ instance FromJSON ConfigFile where
      <*> v .:? "mcp"
      <*> v .:? "temporal"
      <*> v .:? "history_boost"
+     <*> v .:? "semantic_search"
 
 -- ───────────────────────────────────────────────
 -- Loading
@@ -199,6 +202,7 @@ loadConfigWithGlobal' verbose projectPath = do
 --   * an invalid @temporal:@ section (@half_life_days <= 0@, a negative
 --     @min_boost@, or @min_boost > max_boost@);
 --   * an invalid @history_boost:@ section (a negative @weight@, or @cap < 1@).
+--   * an invalid @semantic_search:@ section (a negative or non-finite weight).
 --
 -- Validation runs on the raw parsed document ('configSectionErrors') so a
 -- mistyped extractor/resolve entry is never silently dropped in favour of the
@@ -340,6 +344,9 @@ mergeConfig cfgFile defaults = GraphosConfig
   , gcHistoryBoost = case cfHistoryBoost cfgFile of
       Just h  -> h
       Nothing -> gcHistoryBoost defaults
+  , gcSemanticSearch = case cfSemanticSearch cfgFile of
+      Just s  -> s
+      Nothing -> gcSemanticSearch defaults
   }
 
 -- ───────────────────────────────────────────────
