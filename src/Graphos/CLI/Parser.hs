@@ -469,7 +469,9 @@ absorbedCallsNote :: String
 absorbedCallsNote =
   "A call that shares its two ends with a contains or imports edge (a module-level call "
   ++ "to a function of the same file) is kept on that edge as extra.also_relations and "
-  ++ "counts as a call here; tools that read only the relation (Cypher, Neo4j) do not see it."
+  ++ "counts as a call here. Consumers that read only the edge relation (the Neo4j push, "
+  ++ "impact analysis, Bunch clustering, report counts) do not count it; in Cypher, read "
+  ++ "it from r.also_relations."
 
 callDepthP :: Parser Int
 callDepthP = option auto (long "depth" <> metavar "N" <> value 1 <> help "Hops of calls edges to follow (default: 1)")

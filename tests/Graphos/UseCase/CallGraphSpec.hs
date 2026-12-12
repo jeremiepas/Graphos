@@ -13,7 +13,7 @@ module Graphos.UseCase.CallGraphSpec (spec) where
 
 import Test.Hspec
 import qualified Data.ByteString as BS
-import Data.List (sort)
+import Data.List (permutations, sort, subsequences)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -25,14 +25,14 @@ import System.IO.Temp (withSystemTempDirectory)
 
 import Graphos.Domain.Config (Granularity(..))
 import Graphos.Domain.Graph (Graph, gNodes, gEdges)
-import Graphos.Domain.Graph.Core (mergeExtractions, buildGraphWithStats, makeStubNode)
+import Graphos.Domain.Graph.Core (mergeExtractions, mergeGraphs, buildGraphWithStats, makeStubNode)
 import Data.Aeson (Value(..), object, toJSON, (.=))
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
 import Graphos.Domain.Graph.Index (buildIndex)
 import Graphos.Domain.Types
   ( Node(..), Edge(..), EdgeId(..), Relation(..), Confidence(..), Extraction(..), PendingCall(..)
-  , NodeId, emptyExtraction, extractionFromLists, alsoRelations )
+  , NodeId, emptyExtraction, extractionFromLists, alsoRelations, edgeCarries )
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
@@ -411,6 +411,30 @@ spec = describe "function-call-graph" $ do
           Right lr -> fmap alsoRelations (Map.lookup (modId, fnId) (gEdges (lrGraph lr)))
                         `shouldBe` Just [Calls]
 
+    it "keeps contains and records calls whatever the order of contains, imports and calls" $ do
+      let importsE = edge "m->v:imports" Imports 1.0
+          families = [ fam | k <- [1 .. 3], fam <- subsequencesOf k [containsE, importsE, callsE] ]
+      sequence_
+        [ do let (g, (_, dups)) = build order
+                 hasCalls = any ((== Calls) . edgeRelation) order
+                 strongest = minimum (map (rank . edgeRelation) order)
+             fmap (rank . edgeRelation) (keptEdge g) `shouldBe` Just strongest
+             fmap alsoRelations (keptEdge g)
+               `shouldBe` Just [ Calls | hasCalls, strongest /= rank Calls ]
+             dups `shouldBe` length order - 1
+        | fam <- families, order <- permutations fam ]
+
+    it "mergeGraphs keeps the old edge and records a call, in every order" $ do
+      let importsE = edge "m->v:imports" Imports 1.0
+          single e = fst (build [e])
+      sequence_
+        [ do let merged = foldl1 mergeGraphs (map single order)
+                 kept = Map.lookup (modId, fnId) (gEdges merged)
+                 hasCalls = any ((== Calls) . edgeRelation) order
+             map edgeRelation (maybe [] pure kept) `shouldBe` map edgeRelation (take 1 order)
+             fmap (edgeCarries Calls) kept `shouldBe` Just hasCalls
+        | order <- permutations [containsE, importsE, callsE] ++ permutations [containsE, callsE] ]
+
   describe "callers over module-level and binding callers (GH #304)" $ do
     it "lists the module of a same-file module-level call, over the kept contains edge" $ do
       ex <- extractSource "typescript" GranularityFunction "src/a.ts"
@@ -468,6 +492,16 @@ twoFile = T.unlines
   , "export const handler = async () => { verdict(3); };"
   , "[1].forEach(function (y) { verdict(y); });"
   ]
+
+-- | The k-element subsequences of a list.
+subsequencesOf :: Int -> [a] -> [[a]]
+subsequencesOf k xs = filter ((== k) . length) (subsequences xs)
+
+-- | 'relationPrecedence' order of the three relations under test (lower wins).
+rank :: Relation -> Int
+rank Contains = 0
+rank Imports  = 1
+rank _        = 4
 
 toJSONList :: [Text] -> Value
 toJSONList = toJSON

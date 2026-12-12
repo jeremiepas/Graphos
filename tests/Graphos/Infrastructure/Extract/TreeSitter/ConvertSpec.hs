@@ -691,6 +691,26 @@ spec = do
                callKindPairs ex `shouldBe` [(("Module", "svc.py"), verdictN)])
             both
 
+    -- PR #347 review: a source is resolved per instance, so two same-named
+    -- local bindings in two functions stay two callers.
+    it "same-named local bindings in two functions keep their own calls at fine" $ do
+      let src = T.unlines
+            [ "function x() { return 1; }"
+            , "function y() { return 2; }"
+            , "function a() { const cb = () => x(); return cb; }"
+            , "function b() { const cb = () => y(); return cb; }" ]
+      fine <- parsed "typescript" GranularityFine "src/a.ts" src
+      let label nid = maybe nid (toText . nodeLabel) (Map.lookup nid (extractionNodes fine))
+          parentOf nid = [ label (edgeSource c) | c <- Map.elems (extractionEdges fine)
+                                                , edgeRelation c == Contains, edgeTarget c == nid ]
+          callsTo t = [ edgeSource e | e <- Map.elems (extractionEdges fine)
+                                     , edgeRelation e == Calls, label (edgeTarget e) == t ]
+      [ (label s', parentOf s') | s' <- callsTo "x" ] `shouldBe` [("cb", ["a"])]
+      [ (label s', parentOf s') | s' <- callsTo "y" ] `shouldBe` [("cb", ["b"])]
+      fn <- parsed "typescript" GranularityFunction "src/a.ts" src
+      [ (s', t) | ((_, s'), (_, t)) <- callKindPairs fn, t `elem` ["x", "y"] ]
+        `shouldBe` [("a", "x"), ("b", "y")]
+
     it "Perl: an anonymous sub is never a caller" $ do
       ex <- parsed "perl" GranularityFine "lib/Svc.pm"
               "sub helper { return 1; }\nmy $h = sub { return helper(); };\n"
