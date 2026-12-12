@@ -116,3 +116,75 @@ reverting the change; no stored format changes.
 `4ed3535`, scala-play-realworld `4dffcb6`, elixir-phoenix-realworld `8620fb2`, sveltejs/realworld
 `df79670`, nuxt/movies `4d05739`: zero `No grammar for` lines and the stub-coverage section of
 `GRAPH_REPORT.md` lists none of the touched extensions.
+
+## Implementation notes (deviations found while applying)
+
+- **Elixir revision (D1).** No published revision of `tree-sitter-elixir` is
+  at ABI 11 (elixir-lang starts at 13, the older ananthakumaran grammar at
+  12), so the D1 fallback applies: `parser.c` is regenerated from upstream
+  `549a016` with CLI 0.16.9. CLI 0.16.9 rejects Unicode property classes
+  (`\p{ID_Start}`, `\p{ID_Continue}`, `\p{Ll}…`), so three regular expressions
+  of `grammar.js` are narrowed to Latin ranges (recorded in
+  `vendor/README.md`, the patched `grammar.js` is vendored). Identifiers
+  outside those ranges parse as `ERROR`. C is `99151b1` and Scala `211bb72`,
+  the last upstream revisions at ABI 11.
+- **Elixir and C specifiers through one pre-pass.** The type-driven tables of
+  `Convert.hs` cannot tell `def` from any other `call`, nor a struct
+  definition from a reference, so `Convert.normalizeTree` renames the nodes
+  before the walk: Elixir `call`s whose `target` is a definition macro become
+  synthetic types with a leading `name` child, and a C/C++
+  `struct`/`union`/`enum` specifier without a `body` becomes
+  `<type>_reference`. The latter also applies to C++ files: a body-less
+  `struct x` there stops being a `Struct` node. Elixir's root `source` is a
+  module type.
+- **Include context (D3).** The include roots and the C/C++ file index are
+  two new `ImportContext` fields (read back as empty from a context saved
+  before them), so resolution is a pure lookup in the detected file list
+  rather than a disk probe. Because a new header can change where an
+  unchanged file's include resolves, the cache key of every C/C++ file
+  carries a digest of that context: adding or removing a C/C++ file
+  re-extracts the C/C++ files. Watch mode resolves against the context of the
+  last full build. The resolution statistics are a `c_includes` count on each
+  module node, summed into a `[resolve] c/c++ includes` build log line.
+- **Components (D4).** The block locator is `Graphos.Domain.ComponentScript`;
+  `Infrastructure.Extract.TreeSitter.Component` gathers the shifted top-level
+  nodes of every block under one synthetic `program` root, so the component
+  has a single module node. `.svelte`/`.vue` are `tree-sitter` entries with
+  grammar `svelte`/`vue`, served by the port like `markdown`
+  (`builtInExtractorGrammars`); they are also listed in `knownExtensions`.
+  Imports keep the TypeScript shape and are bound to `store.ts` by the
+  existing corpus pass (`ImportResolution`, which already treats `.vue` and
+  `.svelte` as importers).
+
+### Review of PR #351 (second round)
+
+- **C/C++ node ids include the extension.** `Core.sourceStem` keeps the full
+  file name for the C/C++ family, so `foo.c` / `foo.h` (and `foo.cpp` /
+  `foo.h`) in one directory no longer share node ids; other languages keep the
+  extension-less stem, so their ids are unchanged. The fingerprint token
+  `idScheme` moves to 4.
+- **Include lookup order.** The including file's nearest enclosing `include/`
+  directories are searched right after its own directory (step 2), then the
+  repository root and `src/`; the remaining `include/` directories are
+  searched together, and two or more hits make the include *ambiguous*: it is
+  counted (`c_includes.ambiguous`, the `[resolve] c/c++ includes` log line)
+  and points to `external:<path>` instead of a guessed header
+  (`IncludeResolution`). `includeResolutionVersion` is 2.
+- **External header ids carry the language** (`External:c:<path>`); the
+  `external:<path>` label and `source_file` are unchanged. Python's ids are
+  untouched.
+- **Scala and Elixir imports get edges** (import-resolution, "Cross-file
+  connectivity"). Scala joins the JVM resolver (`LangScala`: `.scala` then
+  `.java`, `src/main/scala` roots), with selector and `_` wildcard expansion.
+  Elixir resolves a module name by the Mix convention to the `defmodule` node
+  of `lib/<underscored>.ex` (or `test/support`) under the nearest `mix.exs`,
+  else `external:<module>` with an `elixir:`-qualified id. Like the Go, Ruby
+  and JVM resolvers, these look on disk.
+- **Forward declarations.** `class_specifier` joins the body-less rule, so
+  `class Fwd;` and `struct fwd;` behave alike.
+- **Watch mode** prunes the C/C++ files deleted since the last full build
+  from the saved include index.
+- `.inl`, `.ipp`, `.tpp` are C++ files (cpp grammar, include targets).
+- Not done: the extra empty `Module` node of a Scala `package` clause (shared
+  with Go's `package_clause`), and keeping every directive's `via` on a merged
+  edge (the first one is kept).

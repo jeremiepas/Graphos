@@ -17,9 +17,11 @@ and the LSP notes in the [README](../../README.md)).
 | Full symbols, Haskell's own import resolver, no `calls` | `.hs` `.lhs` | Module-qualified imports resolved via Haskell-specific logic, not the generic tree-sitter import path |
 | Structure/data only | `.json` `.yaml` `.yml` `.sql` `.md` `.rst` `.adoc` | File- or document-level nodes, no symbols, no edges beyond containment. `.json`/`.yaml`/`.yml` collapse to one node per file; `.json` is in the default `file_extensions.code` list since #163 (before, pipeline runs did not detect it); a `.json` file above 10 MiB is not parsed and gets a stub node, with an INFO log line naming it |
 | File-level only | `.xml` | One `File` node per file (`pom.xml`, Android layouts, manifests), no element structure. Counted as a detected file, never as a stubbed one, so it does not raise the stub-coverage warning. Drop `.xml` from `file_extensions.code` to stop detecting it. Node ids use a 16-bit hash of the directory, so two same-named XML files in directories whose hashes collide merge into one node |
-| C/C++ family | `.cpp` `.hpp` `.cc` `.cxx` `.hh` `.hxx` | Full symbols via the `cpp` grammar; `#include` becomes an `Import` node but isn't resolved to a verified file |
-| Grammar missing → stub only | `.c` `.h` `.nix` | One empty node per file ([#158](https://github.com/jeremiepas/Graphos/issues/158)) |
-| No default extractor → stub unless you configure LSP | `.mjs` `.cjs` `.scala` `.swift` `.lua` `.zig` `.ex` `.exs` `.m` `.mm` `.jl` `.vue` `.svelte` `.dart` `.ps1` | Empty stub node unless you set `mode: lsp` for the extension in `graphos.yaml` and install the matching server |
+| C/C++ family + resolved `#include` | `.c` `.h` `.cpp` `.hpp` `.cc` `.cxx` `.hh` `.hxx` `.inl` `.ipp` `.tpp` | `.c` uses the `c` grammar, `.h` and the C++ extensions the `cpp` grammar (which also reads C headers): functions, structs, unions and enums with a body, typedefs, classes and namespaces. Every `#include` becomes an `imports` edge, see [C/C++ include roots](#cc-include-roots) |
+| Symbols + resolved `imports` | `.scala` `.sbt` `.ex` `.exs` | Scala: classes, objects, traits, functions; Elixir: `defmodule` (a `Module` node named after the module), `def`/`defp`/`defmacro` functions. A Scala `import` resolves like a Java one (`.scala`, then `.java`, under `src/main/scala` and the other JVM roots); an Elixir `alias`/`import`/`require`/`use` resolves to the `defmodule` node in `lib/<underscored path>.ex` under the nearest `mix.exs`; anything else becomes `external:<name>`. The grammars are old ABI-11 revisions: Scala 3 indentation syntax and recent Elixir syntax may parse partially |
+| Script blocks | `.vue` `.svelte` | Each `<script>` block is parsed with the TypeScript grammar (`lang="ts"`) or the TSX grammar (JavaScript), its line numbers counted in the component file. The component is the module node holding every script symbol; its imports resolve like TypeScript ones. `<template>` and `<style>` are not read; a component without a script block is one module node |
+| Grammar missing → stub only | `.nix` | One empty node per file, and a startup warning naming the missing grammar ([#158](https://github.com/jeremiepas/Graphos/issues/158)) |
+| No default extractor → stub unless you configure LSP | `.mjs` `.cjs` `.swift` `.lua` `.zig` `.m` `.mm` `.jl` `.dart` `.ps1` | Empty stub node unless you set `mode: lsp` for the extension in `graphos.yaml` and install the matching server |
 
 `calls` edges are syntactic, name-based matching against a fixed pair of AST node
 names — not a semantic call graph, and currently only triggers for the four
@@ -104,6 +106,32 @@ so a module below an ignored directory can still be a target; and a cached
 importer keeps its edges when a module deeper in a package appears or
 disappears, until the importer itself changes. Watch mode resolves changed
 files against the roots the last full build saved.
+
+## C/C++ include roots
+
+An include is looked up, first hit winning: (1) for a quoted include
+(`#include "x.h"`) only, in the directory of the including file; (2) in the
+including file's nearest enclosing `include/` directories, walking up its
+ancestors, so a library's own headers win; (3) in the repository root and its
+`src/` directory; (4) in the other `include/` directories of the corpus —
+when two or more of them hold the path, the include is counted as ambiguous
+and points to `external:<path>` instead of a guessed file. The directories
+are discovered from the detected files — no `compile_commands.json`, CMake or
+Makefile is read. The edge targets the module node of the file found. An
+include that resolves nowhere targets `external:<path>` (`external:stdio.h`,
+`external:vector`, a node id of its own, never merged with a Python module of
+the same name); a quoted one is also counted as unresolved. `#include CONFIG_HEADER` (a macro)
+gives no edge. One edge per including file and target, with `sites` in its
+metadata; the build prints the counts:
+
+```text
+[resolve] c/c++ includes: 412 to repository files, 96 to external headers, 3 unresolved, 0 ambiguous
+```
+
+Adding or removing a C/C++ file re-extracts the C/C++ files on the next
+build, since their includes may now resolve elsewhere; watch mode drops the
+headers deleted since the last full build. Node ids of C/C++ files include
+the extension, so `foo.c` and `foo.h` in one directory never share an id.
 
 ## Non-code
 

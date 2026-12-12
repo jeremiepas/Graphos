@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
--- | @imports@ edges for Go, Rust, Ruby, Java, Kotlin and Python (tree-sitter
--- mode).
+-- | @imports@ edges for Go, Rust, Ruby, Java, Kotlin, Python, C and C++
+-- (tree-sitter mode).
 --
 -- TypeScript import edges are derived purely from the specifier text
 -- ('Graphos.Infrastructure.Extract.TreeSitter.Resolver'). The languages here
@@ -29,6 +29,10 @@
 -- ('discoverPythonRoots', python-import-resolution D2) and handed to the
 -- per-file step in an 'ImportContext'; see 'resolvePythonSites'.
 --
+-- C and C++ @#include@ directives resolve against the including directory
+-- and the include roots discovered once per build ('includeContext'), held in
+-- the same 'ImportContext'; see 'resolveIncludeSite'.
+--
 -- Go imports a /package/ (a directory). An internal package import becomes
 -- one edge per non-test @.go@ file of the package directory, each with
 -- weight @1/n@ and @package_files = n@ in the edge metadata, so that every
@@ -51,6 +55,12 @@ module Graphos.Infrastructure.Extract.TreeSitter.Imports
   , saveImportContext
   , loadImportContext
   , pythonImportCounts
+  , includeContext
+  , IncludeResolution(..)
+  , resolveIncludeSite
+  , elixirModulePath
+  , includeCounts
+  , cFamilyExtensions
     -- * Edges (pure)
   , importEdgesFor
   , withImportEdges
@@ -67,7 +77,7 @@ import Control.Monad (filterM, guard)
 import Data.Aeson (Value(..), decode, encode, object, (.=))
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.Aeson.KeyMap as KM
-import Data.Char (isAlphaNum, isSpace, isAlpha)
+import Data.Char (isAlphaNum, isSpace, isAlpha, toLower)
 import Data.List (isPrefixOf, isSuffixOf, nub, partition, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes, fromMaybe, listToMaybe, mapMaybe)
@@ -87,15 +97,17 @@ import Graphos.Domain.Types
 import Graphos.Domain.Extraction (ImportContext(..), RootNames(..))
 import Graphos.Domain.Config (Granularity(..))
 import Graphos.Infrastructure.Extract.TreeSitter.Core (TSNodeInfo(..), childByField)
-import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId, tsNodesToExtraction)
-import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile, defaultTruncationBudget, truncateText)
+import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId, tsNodesToExtraction, normalizeTree)
+import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile, defaultTruncationBudget, truncateText, cFamilyExtensions)
 import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveDots)
+import Graphos.Infrastructure.Extract.ImportResolution (normalisePath)
 
 -- ───────────────────────────────────────────────
 -- Import sites
 -- ───────────────────────────────────────────────
 
-data ImportLang = LangGo | LangRust | LangRuby | LangJava | LangKotlin | LangPython
+data ImportLang = LangGo | LangRust | LangRuby | LangJava | LangKotlin | LangPython | LangC
+  | LangScala | LangElixir
   deriving (Eq, Show)
 
 -- | Languages handled here, by tree-sitter grammar name. Kotlin is parsed by
@@ -109,15 +121,20 @@ importLangForGrammar "ruby"   = Just LangRuby
 importLangForGrammar "java"   = Just LangJava
 importLangForGrammar "kotlin" = Just LangKotlin
 importLangForGrammar "python" = Just LangPython
+importLangForGrammar "c"      = Just LangC
+importLangForGrammar "cpp"    = Just LangC
+importLangForGrammar "scala"  = Just LangScala
+importLangForGrammar "elixir" = Just LangElixir
 importLangForGrammar _        = Nothing
 
 -- | True for the JVM languages resolved by 'resolveJvm'.
 isJvmLang :: ImportLang -> Bool
-isJvmLang l = l == LangJava || l == LangKotlin
+isJvmLang l = l == LangJava || l == LangKotlin || l == LangScala
 
 -- | Source-file extensions a JVM import may resolve to, in preference order.
 jvmExtensions :: ImportLang -> [String]
 jvmExtensions LangKotlin = [".kt", ".java"]
+jvmExtensions LangScala  = [".scala", ".java"]
 jvmExtensions _          = [".java"]
 
 -- | Conventional source-root suffixes of a JVM project, nearest-first.
@@ -126,6 +143,7 @@ jvmRootSuffixes l =
   [ "src" </> "main" </> d | d <- dirs ] ++ [ "src" </> "test" </> d | d <- dirs ]
   where dirs = case l of
           LangKotlin -> ["kotlin", "java"]
+          LangScala  -> ["scala", "java"]
           _          -> ["java"]
 
 -- | One import statement (Go: one @import_spec@; Python: one module of an
@@ -151,6 +169,8 @@ plainSite lang via spec alias line mods = ImportSite lang via spec alias line mo
 -- | Read the import sites of one file's AST.
 collectImportSites :: ImportLang -> [TSNodeInfo] -> [ImportSite]
 collectImportSites LangPython = concatMap (pythonSites False)
+collectImportSites LangC = concatMap includeSites
+collectImportSites LangElixir = elixirSites
 collectImportSites lang = concatMap (go [])
   where
     go mods n = case (lang, tsnType n) of
@@ -161,6 +181,7 @@ collectImportSites lang = concatMap (go [])
       (LangRuby, t)
         | t `elem` ["call", "method_call"], Just s <- rubySite n ->
             s : concatMap (go mods) (tsnChildren n)
+      (LangScala, "import_declaration") -> scalaSites n
       (lang', "import_declaration") | isJvmLang lang' ->
         case jvmSite n of
           Just s  -> s : concatMap (go mods) (tsnChildren n)
@@ -576,7 +597,7 @@ discoverPythonContext bounds files = do
 -- every script directory (see 'pythonRootsFor'), read off @files@.
 pythonContext :: [FilePath] -> Bool -> [FilePath] -> [FilePath] -> ImportContext
 pythonContext bounds configured roots files =
-  ImportContext roots configured names (map dropTrailingPathSeparator bounds)
+  ImportContext roots configured names (map dropTrailingPathSeparator bounds) [] Map.empty
   where
     pyFiles = filter isPythonFile files
     initDirs = Set.fromList [ takeDirectory f | f <- pyFiles, takeFileName f == "__init__.py" ]
@@ -1185,6 +1206,9 @@ importEdgesFor src rs = unzip (concatMap edgesOf rs)
     langName LangJava = "java"
     langName LangKotlin = "kotlin"
     langName LangPython = "python"
+    langName LangC = "c"
+    langName LangScala = "scala"
+    langName LangElixir = "elixir"
 
 -- | Python edges (python-import-resolution D4): one @imports@ edge per
 -- importing file and target, whatever the number of sites that reach it. Its
@@ -1277,6 +1301,13 @@ withImportEdges ctx grammar file roots ex = case (importLangForGrammar grammar, 
   (Just LangPython, Just modNode) -> do
     outcomes <- resolvePythonSites ctx file (collectImportSites LangPython roots)
     pure (withPythonEdges modNode outcomes ex)
+  (Just LangC, Just modNode) ->
+    let sites = collectImportSites LangC roots
+        outcomes = [ (site, resolveIncludeSite ctx file site) | site <- sites ]
+    in pure (withIncludeEdges grammar modNode outcomes ex)
+  (Just LangElixir, Just modNode) -> do
+    outcomes <- resolveElixirSites file (collectImportSites LangElixir roots)
+    pure (withElixirEdges modNode outcomes ex)
   (Just lang, Just modNode) -> do
     let sites = collectImportSites lang roots
     resolved <- resolveImportSites file sites
@@ -1330,3 +1361,307 @@ fileModuleNode file roots =
                                                roots)) of
     (n : _) -> Just n
     []      -> Nothing
+
+
+-- ───────────────────────────────────────────────
+-- C / C++ includes (tree-sitter-missing-grammars)
+-- ───────────────────────────────────────────────
+
+isCFamily :: FilePath -> Bool
+isCFamily f = map toLower (takeExtension f) `elem` cFamilyExtensions
+
+-- | The import sites of a C/C++ AST: one per @preproc_include@ whose @path@
+-- is a literal. A quoted path (@string_literal@) is a site with 'siteVia'
+-- @include@, an angle path (@system_lib_string@) one with @include <>@. A
+-- macro path (@#include CONFIG_H@, an @identifier@) yields no site.
+includeSites :: TSNodeInfo -> [ImportSite]
+includeSites n = case tsnType n of
+  "preproc_include" -> maybe [] pure site
+  _ -> concatMap includeSites (tsnChildren n)
+  where
+    site = do
+      p <- childByField "path" n
+      (via, spec) <- case tsnType p of
+        "string_literal"    -> Just ("include", unquote (T.strip (tsnText p)))
+        "system_lib_string" -> Just ("include <>", T.strip (stripAngles (T.strip (tsnText p))))
+        _                   -> Nothing
+      guard (validSpec spec)
+      pure (plainSite LangC via spec Nothing (tsnStartRow n + 1) [])
+    stripAngles t = fromMaybe t (T.stripPrefix "<" t >>= T.stripSuffix ">")
+
+-- | Include roots and the C/C++ file index of a corpus. @repoRoots@ are the
+-- repository roots in the path form of @files@. The roots are, in order,
+-- each repository root, its @src@ directory when it holds C/C++ files, then
+-- every directory named @include@ above a C/C++ file within a repository
+-- root (sorted). The index maps the normalised path of every C/C++ file to
+-- the path as given. No build-system file is read.
+includeContext :: [FilePath] -> [FilePath] -> ([FilePath], Map.Map FilePath FilePath)
+includeContext repoRoots files = (roots, index)
+  where
+    index = Map.fromListWith (\_ old -> old) [ (normalisePath f, f) | f <- files, isCFamily f ]
+    normRoots = nub (map normalisePath repoRoots)
+    dirs = Set.fromList [ d | f <- Map.keys index, d <- dirAncestors (takeDirectory f) ]
+    within d = any (\r -> null r || d == r || (r ++ "/") `isPrefixOf` d) normRoots
+    roots = nub $
+      concat [ r : [ joinRel r "src" | Set.member (joinRel r "src") dirs ] | r <- normRoots ]
+      ++ sort [ d | d <- Set.toList dirs, takeFileName d == "include", within d ]
+
+-- | @d@ and its ancestors, normalised, without the empty (current) directory.
+dirAncestors :: FilePath -> [FilePath]
+dirAncestors d0 = go (normalisePath d0)
+  where
+    go d | null d || d == "." || d == "/" = []
+         | otherwise = d : go (normalisePath (takeDirectory d))
+
+-- | @p@ under the normalised directory @r@ (the empty directory is the
+-- current one), normalised.
+joinRel :: FilePath -> FilePath -> FilePath
+joinRel r p = normalisePath (if null r then p else r </> p)
+
+-- | Where one include resolves.
+data IncludeResolution
+  = IncludeFile !FilePath          -- ^ a repository file, in the path form of the corpus
+  | IncludeAmbiguous ![FilePath]   -- ^ several unrelated include roots hold the path
+  | IncludeExternal                -- ^ no repository file: @external:<path>@
+  deriving (Eq, Show)
+
+-- | Resolve one include site of @file@ (import-resolution, "C and C++
+-- include resolution"). In order, the first hit wins:
+--
+--   1. a quoted path, against the including file's directory;
+--   2. the including file's nearest enclosing @include@ directories
+--      (@<ancestor>/include@, walking up from its directory), so a library's
+--      own headers win over a same-named header of another library;
+--   3. the repository root(s) and their @src@ directory;
+--   4. the other @include@ directories of the corpus: one hit resolves, two
+--      or more are 'IncludeAmbiguous' — counted, never guessed.
+--
+-- An angle path skips step 1. A path no step finds is 'IncludeExternal'.
+resolveIncludeSite :: ImportContext -> FilePath -> ImportSite -> IncludeResolution
+resolveIncludeSite ctx file site =
+  case concat [ [ f | quoted, Just f <- [hit (joinRel dir path)] ]
+              , mapMaybe hit [ joinRel (joinRel a "include") path | a <- dirAncestors dir ++ [""] ]
+              , mapMaybe hit [ joinRel r path | r <- roots, not (isIncludeDir r) ] ] of
+    (f : _) -> IncludeFile f
+    [] -> case nub (mapMaybe hit [ joinRel r path | r <- roots, isIncludeDir r ]) of
+      [f] -> IncludeFile f
+      []  -> IncludeExternal
+      fs  -> IncludeAmbiguous fs
+  where
+    path = T.unpack (siteSpec site)
+    quoted = siteVia site == "include"
+    dir = normalisePath (takeDirectory file)
+    hit c = Map.lookup c (icIncludeFiles ctx)
+    roots = icIncludeRoots ctx
+    isIncludeDir r = takeFileName r == "include"
+
+-- | Id of the placeholder of a header outside the corpus. The @c:@ prefix
+-- keeps @#include <string>@ apart from a Python or Elixir module of the same
+-- name; the label and @source_file@ stay @<path>@ / @external:<path>@.
+cExternalId :: Text -> NodeId
+cExternalId name = makeNodeId (mkSourceFile "external" "") "External" ("c:" <> name)
+
+-- | A resolved import target: node id, label, @source_file@, kind.
+type NamedTarget = (NodeId, Text, Text, Text)
+
+-- | One @imports@ edge per target from @src@, whatever the number of sites
+-- reaching it (@sites@ in the metadata), and the target placeholders.
+namedEdgesFor :: Text -> NodeId -> [(ImportSite, NamedTarget)] -> ([Edge], [Node])
+namedEdgesFor lang src outcomes = unzip [ edgeOf t agg | (t, agg) <- Map.toList byTarget ]
+  where
+    byTarget = Map.fromListWith (\(_, n) (s0, m) -> (s0, n + m))
+      [ (t, (s, 1 :: Int)) | (s, t) <- outcomes ]
+    edgeOf (tid, label, sf, kind) (s0, nSites) =
+      ( Edge
+          { edgeId = EdgeId (src <> "->" <> tid <> ":imports")
+          , edgeSource = src
+          , edgeTarget = tid
+          , edgeRelation = Imports
+          , edgeConfidence = Confidence 1.0
+          , edgeWeight = 1.0
+          , edgeExtra = Just $ object
+              [ "lang" .= lang
+              , "via" .= siteVia s0
+              , "specifier" .= siteSpec s0
+              , "sites" .= nSites
+              ]
+          }
+      , Node
+          { nodeId = tid
+          , nodeLabel = fromText label
+          , nodeFileType = CodeFile
+          , nodeSourceFile = fromText sf
+          , nodeSource = Nothing
+          , nodeLineStart = Nothing
+          , nodeLineEnd = Nothing
+          , nodeSignature = Nothing
+          , nodeCommunityId = Nothing
+          , nodeKind = Just (fromText kind)
+          , nodeDegree = Nothing
+          , nodeIsBridge = Nothing
+          , nodeExtra = Nothing
+          , nodePresentBits = bitNodeKind
+          }
+      )
+
+-- | Drop the @Import@ nodes (matched by 'isSiteNode') whose line holds no
+-- site, with their edges, so no @Import@ node is left without an edge.
+dropDeadImports :: (Node -> Bool) -> [ImportSite] -> Extraction -> Extraction
+dropDeadImports isSiteNode sites ex =
+  ex { extractionNodes = Map.withoutKeys (extractionNodes ex) dead
+     , extractionEdges = Map.filter (\e -> not (Set.member (edgeSource e) dead
+                                              || Set.member (edgeTarget e) dead))
+                                    (extractionEdges ex) }
+  where
+    siteLines = Set.fromList (map siteLine sites)
+    dead = Set.fromList
+      [ nodeId n | n <- Map.elems (extractionNodes ex)
+                 , fmap toText (nodeKind n) == Just "Import", isSiteNode n
+                 , Just l <- [nodeLineStart n], not (l `Set.member` siteLines) ]
+
+-- | The include edges of one file: one @imports@ edge per target. A
+-- repository target is keyed by the module-node id the extraction of that
+-- file emits; any other is the @external:<path>@ placeholder ('cExternalId').
+-- The @Import@ node of a directive with a macro path (no site) is removed.
+-- The module node carries the counts (@c_includes@: to a repository file, to
+-- an external header, unresolved quoted includes, ambiguous includes).
+withIncludeEdges :: String -> Node -> [(ImportSite, IncludeResolution)] -> Extraction -> Extraction
+withIncludeEdges grammar modNode outcomes ex
+  | null outcomes && kept == ex = ex
+  | otherwise =
+      added { extractionNodes = Map.adjust withCounts (nodeId modNode) (extractionNodes added) }
+  where
+    (es, ns0) = namedEdgesFor (T.pack grammar) (nodeId modNode) [ (s, targetOf s r) | (s, r) <- outcomes ]
+    targetOf _ (IncludeFile f) = (pythonModuleId f, T.pack (takeFileName f), T.pack f, "Module")
+    targetOf s _ = let name = siteSpec s in (cExternalId name, name, "external:" <> name, "External")
+    isIncludeNode n =
+      any (("#include" `T.isPrefixOf`) . T.stripStart)
+          (toText (nodeLabel n) : maybe [] (pure . toText) (nodeSignature n))
+    kept = dropDeadImports isIncludeNode (map fst outcomes) ex
+    added = addImportParts modNode es ns0 kept
+    nRepo = length [ () | (_, IncludeFile _) <- outcomes ]
+    nAmb = length [ () | (_, IncludeAmbiguous _) <- outcomes ]
+    nUnres = length [ () | (s, IncludeExternal) <- outcomes, siteVia s == "include" ]
+    nExt = length outcomes - nRepo - nAmb - nUnres
+    counts = object [ "repository" .= nRepo, "external" .= nExt
+                    , "unresolved" .= nUnres, "ambiguous" .= nAmb ]
+    withCounts n = n
+      { nodeExtra = Just $ case nodeExtra n of
+          Just (Object o) -> Object (KM.insert "c_includes" counts o)
+          _               -> object [ "c_includes" .= counts ]
+      , nodePresentBits = setFieldPresent (nodePresentBits n) bitNodeExtra }
+
+-- | Sum of the per-file include counts an extraction carries on its module
+-- nodes (@c_includes@): (to a repository file, to an external header,
+-- unresolved quoted includes, ambiguous includes).
+includeCounts :: Extraction -> (Int, Int, Int, Int)
+includeCounts ex = foldl add (0, 0, 0, 0) (Map.elems (extractionNodes ex))
+  where
+    add (a, b, c, d) n = case nodeExtra n of
+      Just (Object o) | Just (Object v) <- KM.lookup "c_includes" o ->
+        (a + num "repository" v, b + num "external" v, c + num "unresolved" v, d + num "ambiguous" v)
+      _ -> (a, b, c, d)
+    num k v = case KM.lookup k v of
+      Just (Number x) -> round x
+      _ -> 0
+
+-- ───────────────────────────────────────────────
+-- Scala imports (tree-sitter-missing-grammars)
+-- ───────────────────────────────────────────────
+
+-- | The sites of one Scala @import@: @import a.b.C@, @import a.b._@
+-- (wildcard, as @a.b.*@), @import a.b.{C, D => E, _}@ (one site per
+-- selector, a rename keeping its imported name) and the comma form
+-- @import a.B, c.D@. They resolve like Java imports ('resolveJvm').
+scalaSites :: TSNodeInfo -> [ImportSite]
+scalaSites n =
+  [ plainSite LangScala "import" spec Nothing (tsnStartRow n + 1) []
+  | clause <- splitTop (T.strip (fromMaybe raw (T.stripPrefix "import" raw)))
+  , spec <- expand (T.filter (not . isSpace) clause)
+  , validSpec (T.filter (/= '*') spec) ]
+  where
+    raw = T.strip (tsnText n)
+    -- split on commas outside braces
+    splitTop t = map T.pack (go (0 :: Int) "" (T.unpack t))
+      where
+        go _ acc [] = [reverse acc | not (null acc)]
+        go d acc (c : cs)
+          | c == '{' = go (d + 1) (c : acc) cs
+          | c == '}' = go (d - 1) (c : acc) cs
+          | c == ',' && d == 0 = reverse acc : go d "" cs
+          | otherwise = go d (c : acc) cs
+    expand c = case T.breakOn "{" c of
+      (prefix, sels) | not (T.null sels) ->
+        [ wild (prefix <> sel)
+        | s <- T.splitOn "," (T.dropAround (`elem` ("{}" :: String)) sels)
+        , let sel = fst (T.breakOn "=>" s), not (T.null sel) ]
+      _ -> [wild c]
+    wild s = case T.stripSuffix "._" s of
+      Just p  -> p <> ".*"
+      Nothing -> s
+
+-- ───────────────────────────────────────────────
+-- Elixir aliases (tree-sitter-missing-grammars)
+-- ───────────────────────────────────────────────
+
+-- | The sites of an Elixir AST: one per @alias@ / @import@ / @require@ /
+-- @use@ call that 'normalizeTree' turns into an @Import@ node, with the
+-- module name as specifier (an atom such as @:lists@ keeps its colon).
+elixirSites :: [TSNodeInfo] -> [ImportSite]
+elixirSites = concatMap (go . normalizeTree)
+  where
+    go n
+      | tsnType n == "elixir_import"
+      , (name : _) <- [ c | c <- tsnChildren n, tsnFieldName c == Just "name" ]
+      , let via = maybe "alias" tsnText (childByField "target" n)
+      , let spec = T.strip (tsnText name), validSpec spec =
+          [plainSite LangElixir via spec Nothing (tsnStartRow n + 1) []]
+      | otherwise = concatMap go (tsnChildren n)
+
+-- | @Shop.CartItem@ → @shop/cart_item.ex@ (Elixir's @Macro.underscore@).
+elixirModulePath :: Text -> Maybe FilePath
+elixirModulePath name
+  | T.null name || ":" `T.isPrefixOf` name = Nothing
+  | otherwise = Just (intercalatePath (map (underscore . T.unpack) (T.splitOn "." name)) ++ ".ex")
+  where
+    intercalatePath = foldr1 (</>)
+    underscore s = map toLower (go s)
+      where
+        go (a : b : rest)
+          | isLowerOrDigit a && isUpperC b = a : '_' : go (b : rest)
+        go (a : b : c : rest)
+          | isUpperC a && isUpperC b && isLowerC c = a : '_' : go (b : c : rest)
+        go (a : rest) = a : go rest
+        go [] = []
+    isUpperC c = c >= 'A' && c <= 'Z'
+    isLowerC c = c >= 'a' && c <= 'z'
+    isLowerOrDigit c = isLowerC c || (c >= '0' && c <= '9')
+
+-- | Resolve the Elixir sites of @file@: a module name resolves, by the
+-- Mix convention, to @<root>/lib/<underscored path>.ex@ (or @test/support@)
+-- under the nearest @mix.exs@ root, and the edge targets the @defmodule@
+-- node of that name in the file. Anything else (@GenServer@, @Ecto.Schema@,
+-- an Erlang atom) targets @external:<name>@.
+resolveElixirSites :: FilePath -> [ImportSite] -> IO [(ImportSite, NamedTarget)]
+resolveElixirSites _ [] = pure []
+resolveElixirSites file sites = do
+  root <- firstExisting [ d </> "mix.exs" | d <- ancestorsIncl (takeDirectory file) ]
+  mapM (resolveOne (fmap takeDirectory root)) sites
+  where
+    ancestorsIncl d = d : ancestors d
+    resolveOne mRoot s = do
+      let name = siteSpec s
+      found <- case (mRoot, elixirModulePath name) of
+        (Just r, Just rel) -> firstExisting [ r </> sub </> rel | sub <- ["lib", "test" </> "support"] ]
+        _ -> pure Nothing
+      pure (s, case found of
+        Just f ->
+          (makeNodeId (mkSourceFile f "") "Module" (truncateText defaultTruncationBudget name), name, T.pack f, "Module")
+        _ -> let ext = T.dropWhile (== ':') name
+             in (makeNodeId (mkSourceFile "external" "") "External" ("elixir:" <> ext), ext, "external:" <> ext, "External"))
+
+-- | The Elixir edges of one file and its sites' counts.
+withElixirEdges :: Node -> [(ImportSite, NamedTarget)] -> Extraction -> Extraction
+withElixirEdges modNode outcomes ex =
+  let (es, ns0) = namedEdgesFor "elixir" (nodeId modNode) outcomes
+  in if null outcomes then ex else addImportParts modNode es ns0 ex

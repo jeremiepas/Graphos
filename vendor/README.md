@@ -15,6 +15,9 @@ FFI symbols are bound in `Graphos.Infrastructure.Extract.TreeSitter.Vendored`.
 | `tree-sitter-c-sharp` | <https://github.com/tree-sitter/tree-sitter-c-sharp> | vendored 2026-10-31 (AVI-1716) | 11 | MIT | revision predates C# 9 records; `record_declaration` is not a node at this ABI |
 | `tree-sitter-perl` | <https://github.com/tree-sitter/tree-sitter-perl> | vendored 2026-10-31 (AVI-1716) | 11 | MIT | see the Perl node-type note below |
 | `tree-sitter-tsx` | <https://github.com/tree-sitter/tree-sitter-typescript> (`tsx/`, `common/`) | `aa950f5` (2020-01-27) | 11 | MIT | the revision whose `typescript/src/parser.c` is byte-identical to Hackage `tree-sitter-typescript 0.5.0.3`, so `.ts` and `.tsx` share node types; `#include <tree_sitter/parser.h>` in `tsx/src/parser.c` and `common/scanner.h` patched to a relative include of the grammar's own (older) header |
+| `tree-sitter-c` | <https://github.com/tree-sitter/tree-sitter-c> | `99151b1` (2020-05-14) | 11 | MIT | last upstream revision at ABI 11; upstream `src/` copied as-is |
+| `tree-sitter-scala` | <https://github.com/tree-sitter/tree-sitter-scala> | `211bb72` (2020-07-13) | 11 | MIT | last upstream revision at ABI 11; Scala 2 syntax (no Scala 3 indentation); upstream `src/` copied as-is |
+| `tree-sitter-elixir` | <https://github.com/elixir-lang/tree-sitter-elixir> | `549a016` (2026-11-27) | 11 | Apache-2.0 | no upstream revision is below ABI 13: `parser.c` regenerated from `grammar.js` with tree-sitter CLI **0.16.9**, after narrowing the Unicode property classes CLI 0.16.9 rejects (see the Elixir note below); `scanner.c` copied as-is |
 
 `getGrammarPtr "tsx"` and `"javascript"` (`.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`) use `tree-sitter-tsx`: with the plain TypeScript grammar, JSX parsed to an `ERROR` root and the file had no module node. Hackage `tree-sitter-tsx 0.1.0.0` requires `tree-sitter < 0.3` and does not build here.
 
@@ -57,6 +60,48 @@ differ from what the grammar's symbol table suggests:
 Only the bareword `require` form is claimed; the quoted form is unsupported at
 this ABI.
 
+## C, C++ and `.h` note
+
+`.c` files use `tree-sitter-c`; `.h` files use `tree-sitter-cpp`, which reads
+C declarations too and is the only one of the two that parses the templates,
+namespaces and classes of header-only C++ libraries. Both grammars name a
+type reference (`struct item *p`) and a definition with the same
+`struct_specifier` / `union_specifier` / `enum_specifier` / `class_specifier`
+node; only the form with a `body` field becomes a node
+(`Convert.normalizeTree`), so a forward declaration is no node either. Node
+ids of C/C++ files are keyed on the full file name (`foo.c` / `foo.h` do not
+collide, `Core.sourceStem`).
+
+## Scala note
+
+Root `compilation_unit`; `object_definition` (kind `Object`),
+`class_definition`, `trait_definition`, `function_definition`,
+`import_declaration` (`import a.b.C`, label `a.b.C`), resolved like a Java
+import against `.scala` then `.java` files (`Imports.hs`, `LangScala`). The revision predates
+Scala 3: its indentation-based bodies and `enum` are not part of this grammar
+revision, so such code parses partially (`ERROR` subtrees).
+
+## Elixir note
+
+The grammar (`grammar.js` kept next to `src/`) is upstream `549a016` with
+three regular expressions narrowed for CLI 0.16.9, which has no Unicode
+property classes: `\p{ID_Start}` → `a-zA-Z\u00C0-\u024F`, `\p{ID_Continue}`
+→ `a-zA-Z0-9_\u00C0-\u024F`, and the lower-case class of `identifier`
+(`\p{Ll}\p{Lm}\p{Lo}\p{Nl}…`) → `a-z\u00DF-\u00FF`. Identifiers and atoms
+outside Latin-1/Latin Extended-A therefore parse as `ERROR`, and the error
+recovery can swallow more than the token: in `def b, do: %{clé: 1}` followed
+by `def c, do: 2`, the `def b` call is lost (no `Function` node `b`), not only
+the `é`.
+
+The root is `source`. Every definition is a `call` whose `target` field is the
+macro name, so `Convert.normalizeTree` renames the calls to `defmodule` /
+`defprotocol` / `defimpl` (kind `Module`, named after the module alias),
+`def` / `defp` / `defmacro` / `defmacrop` / `defguard` / `defguardp` /
+`defdelegate` (kind `Function`) and `alias` / `import` / `require` / `use`
+(kind `Import`). The `Import` nodes get `imports` edges in `Imports.hs`: a
+module name resolves to the `defmodule` node of `lib/<underscored path>.ex`
+under the nearest `mix.exs`, else to `external:<module>`.
+
 ## Kotlin note
 
 No `tree-sitter-kotlin` package exists at ABI 9–11. `getGrammarPtr "kotlin"` is
@@ -64,7 +109,7 @@ an intentional alias for `tree-sitter-java` (see `Wiring.hs:335`) and is
 documented as Java-alias-only.
 
 Every vendored grammar ships a byte-identical `src/tree_sitter/parser.h`, so a single
-`include-dirs` entry serves all grammars.
+`include-dirs` entry serves all grammars (tsx excepted, see its row).
 
 ## Upgrading
 

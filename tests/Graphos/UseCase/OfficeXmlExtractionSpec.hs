@@ -89,16 +89,16 @@ spec = do
       toText (nodeSourceFile n) `shouldBe` "repo/pom.xml"
 
     it "XML files count as detected but not as stubbed" $ do
-      let sc = stubCoverage (replicate 2 "a.kt") (["pom.xml", "b.scala"])
+      let sc = stubCoverage (replicate 2 "a.kt") (["pom.xml", "b.swift"])
       scDetected sc `shouldBe` 4
       scStructural sc `shouldBe` 2
       scFileLevel sc `shouldBe` 1
-      scStubbedByExt sc `shouldBe` [(".scala", 1)]
+      scStubbedByExt sc `shouldBe` [(".swift", 1)]
 
     it "XML files do not dilute the stub-dominance share (50 xml, 40 stubbed, 10 structural)" $ do
-      let sc = stubCoverage (replicate 10 "a.java") (replicate 50 "pom.xml" ++ replicate 40 "a.scala")
+      let sc = stubCoverage (replicate 10 "a.java") (replicate 50 "pom.xml" ++ replicate 40 "a.swift")
       stubCoverageWarning sc `shouldSatisfy`
-        maybe False ("under-represents this corpus; dominant stubbed type: .scala" `isInfixOf`)
+        maybe False ("under-represents this corpus; dominant stubbed type: .swift" `isInfixOf`)
 
     it "JSON files above the data-file cap are flagged, others are not" $ do
       exceedsDataFileCap "big/dump.json" (maxDataFileBytes + 1) `shouldBe` True

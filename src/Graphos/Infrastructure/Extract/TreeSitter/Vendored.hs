@@ -12,6 +12,9 @@ module Graphos.Infrastructure.Extract.TreeSitter.Vendored
   , tree_sitter_perl
   , tree_sitter_c_sharp
   , tree_sitter_tsx
+  , tree_sitter_c
+  , tree_sitter_scala
+  , tree_sitter_elixir
   ) where
 
 import Foreign.Ptr (Ptr)
@@ -36,3 +39,16 @@ foreign import ccall unsafe "vendor/tree-sitter-c-sharp/src/parser.c tree_sitter
 -- @tree-sitter-typescript 0.5.0.3@ grammar, so node types match.
 foreign import ccall unsafe "vendor/tree-sitter-tsx/tsx/src/parser.c tree_sitter_tsx"
   tree_sitter_tsx :: Ptr Language
+
+-- | C, at upstream revision @99151b1@ (2020-05-14, ABI 11).
+foreign import ccall unsafe "vendor/tree-sitter-c/src/parser.c tree_sitter_c"
+  tree_sitter_c :: Ptr Language
+
+-- | Scala 2, at upstream revision @211bb72@ (2020-07-13, ABI 11).
+foreign import ccall unsafe "vendor/tree-sitter-scala/src/parser.c tree_sitter_scala"
+  tree_sitter_scala :: Ptr Language
+
+-- | Elixir, @parser.c@ regenerated at ABI 11 with tree-sitter CLI 0.16.9 from
+-- upstream @549a016@ (Unicode property classes narrowed, see vendor/README.md).
+foreign import ccall unsafe "vendor/tree-sitter-elixir/src/parser.c tree_sitter_elixir"
+  tree_sitter_elixir :: Ptr Language

@@ -27,6 +27,7 @@ module Graphos.Infrastructure.Extract.TreeSitter.Convert
   , importExportTypes
   , implementationDetailTypes
   , functionBoundaryTypes
+  , normalizeTree
     ) where
 
 import Data.Char (isAlpha)
@@ -66,7 +67,8 @@ import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveImport)
 structureTypes :: [String]
 structureTypes =
   [ "module", "program", "source_file", "translation_unit"
-  , "compilation_unit"      -- C#
+  , "compilation_unit"      -- C#, Scala
+  , "source"                -- Elixir
   , "package_clause"        -- Go
   , "mod_item"              -- Rust
   , "document"              -- JSON
@@ -142,7 +144,13 @@ apiSurfaceTypes =
   , "use_parent_statement"        -- Perl: use parent 'Base'; (parser.c: "use_parent_statement")
   , "require_statement"           -- Perl: require Foo::Bar; (a quoted `require 'x'`
                                   --       does not parse at this ABI)
-  ]
+     -- C / C++ (tree-sitter-missing-grammars): a specifier with a body; the
+     -- body-less reference (`struct item *p`) is renamed by 'normalizeTree'
+  , "enum_specifier", "union_specifier"
+     -- Scala (vendored tree-sitter-scala 211bb72, node-types.json)
+  , "object_definition", "trait_definition"
+     -- Elixir: `call` nodes renamed by 'normalizeTree'
+  ] ++ elixirDefinitionTypes
 
 importExportTypes :: [String]
 importExportTypes =
@@ -189,6 +197,7 @@ functionBoundaryTypes =
   , "use_parent_statement"        -- Perl
   , "require_statement"           -- Perl
   , "constructor_declaration"     -- C#
+  , elixirFunctionType            -- Elixir: def / defp / defmacro (see 'normalizeTree')
   , "method", "singleton_method"  -- Ruby (node-types.json: distinct from
                                   -- "method_declaration"/"method_definition";
                                   -- omitted here made every Ruby call's
@@ -232,6 +241,7 @@ moduleTypes :: [String]
 moduleTypes =
   [ "module", "program", "source_file", "translation_unit"
   , "compilation_unit"
+  , "source"            -- Elixir
   , "package_clause", "mod_item"
   -- A YAML/JSON `document` *is* its file, so it names itself after the file
   -- like any other root. Without this it has no identifier child, so every
@@ -538,8 +548,9 @@ type Acc = ([RawNode], [ContainEdge], [((NodeId, Int), ImportTarget)])
 -- node ids — disambiguated per (base id, line) so overloaded siblings each
 -- keep their own edge instead of one silently shadowing the other.
 tsNodesToExtraction :: SourceFile -> Granularity -> Int -> [TSNodeInfo] -> Extraction
-tsNodesToExtraction sf gran budget nodes =
-  let (raws, contains, imports) =
+tsNodesToExtraction sf gran budget rawRoots =
+  let nodes = map normalizeTree rawRoots
+      (raws, contains, imports) =
         foldr (\n (r, c, i) ->
           let (ns, ces, ies) = traverseNode sf gran budget Nothing False n
           in (r ++ ns, c ++ ces, i ++ ies)) ([], [], []) nodes
@@ -1535,6 +1546,7 @@ tsTypeToKind t = case t of
   "program" -> "Module"
   "source_file" -> "Module"
   "compilation_unit" -> "Module"
+  "source" -> "Module"   -- Elixir
   "document" -> "Document"
   "object" -> "Object"
   "array" -> "Array"
@@ -1559,4 +1571,101 @@ tsTypeToKind t = case t of
   "require_expression" -> "Import"
   "require_once_expression" -> "Import"
   "namespace_use_declaration" -> "Import"
+  -- C / C++ (tree-sitter-missing-grammars)
+  "enum_specifier" -> "Enum"
+  "union_specifier" -> "Union"
+  -- Scala
+  "object_definition" -> "Object"
+  "trait_definition" -> "Trait"
+  -- Elixir (synthetic types, see 'normalizeTree')
+  "elixir_defmodule" -> "Module"
+  "elixir_def" -> "Function"
+  "elixir_import" -> "Import"
   _ -> t
+
+-- ───────────────────────────────────────────────
+-- Grammar-specific tree reshaping (tree-sitter-missing-grammars)
+-- ───────────────────────────────────────────────
+
+-- | Synthetic node type of an Elixir @defmodule@ / @defprotocol@ /
+-- @defimpl@ call.
+elixirModuleType :: String
+elixirModuleType = "elixir_defmodule"
+
+-- | Synthetic node type of an Elixir @def@ / @defp@ / @defmacro@ /
+-- @defmacrop@ / @defguard@ / @defdelegate@ call.
+elixirFunctionType :: String
+elixirFunctionType = "elixir_def"
+
+-- | Synthetic node type of an Elixir @alias@ / @import@ / @require@ / @use@
+-- call.
+elixirImportType :: String
+elixirImportType = "elixir_import"
+
+elixirDefinitionTypes :: [String]
+elixirDefinitionTypes = [elixirModuleType, elixirFunctionType, elixirImportType]
+
+-- | C/C++ specifiers that declare a type only when they carry a body.
+bodiedSpecifierTypes :: [String]
+bodiedSpecifierTypes = ["struct_specifier", "union_specifier", "enum_specifier", "class_specifier"]
+
+-- | Reshape a parsed tree before the whitelist walk, for the grammars whose
+-- definitions are not told apart by node type alone:
+--
+--   * Elixir writes every definition as a @call@ whose @target@ field is the
+--     macro name (@defmodule Shop.Cart do … end@, @def total(c), do: 0@,
+--     @alias Shop.Item@). Such a call is renamed to a synthetic type
+--     ('elixirModuleType', 'elixirFunctionType', 'elixirImportType') and gets
+--     a leading @name@-field child holding the defined name, so the
+--     type-driven tables (kind, identifier, function boundary) apply. Only
+--     the Elixir grammar has a @call@ with a @target@ field.
+--   * C and C++ write a type reference (@struct item *p@) and a forward
+--     declaration (@struct fwd;@, @class Fwd;@) with the same specifier node
+--     as the definition; a @struct@ / @union@ / @enum@ / @class@ specifier
+--     without a @body@ field is renamed @<type>_reference@ so only
+--     definitions are emitted.
+normalizeTree :: TSNodeInfo -> TSNodeInfo
+normalizeTree n =
+  case elixirDefinition n of
+    Just n' -> n' { tsnChildren = map normalizeTree (tsnChildren n') }
+    Nothing
+      | tsnType n `elem` bodiedSpecifierTypes, isNothing (childByField "body" n) ->
+          n { tsnType = tsnType n ++ "_reference", tsnChildren = map normalizeTree (tsnChildren n) }
+      | otherwise -> n { tsnChildren = map normalizeTree (tsnChildren n) }
+
+-- | The renamed node of an Elixir definition call, if @n@ is one.
+elixirDefinition :: TSNodeInfo -> Maybe TSNodeInfo
+elixirDefinition n
+  | tsnType n /= "call" = Nothing
+  | otherwise = do
+      target <- childByField "target" n
+      guard' (tsnType target == "identifier")
+      newType <- lookup (tsnText target) elixirMacros
+      let args = [ a | c <- tsnChildren n, tsnType c == "arguments", a <- filter tsnIsNamed (tsnChildren c) ]
+      nameNode <- case args of
+        (a : _) -> definedName a
+        []      -> Nothing
+      pure n { tsnType = newType
+             , tsnChildren = nameNode { tsnFieldName = Just "name", tsnChildren = [] }
+                             : tsnChildren n }
+  where
+    guard' b = if b then Just () else Nothing
+    elixirMacros =
+      [ ("defmodule", elixirModuleType), ("defprotocol", elixirModuleType)
+      , ("defimpl", elixirModuleType)
+      , ("def", elixirFunctionType), ("defp", elixirFunctionType)
+      , ("defmacro", elixirFunctionType), ("defmacrop", elixirFunctionType)
+      , ("defguard", elixirFunctionType), ("defguardp", elixirFunctionType)
+      , ("defdelegate", elixirFunctionType)
+      , ("alias", elixirImportType), ("import", elixirImportType)
+      , ("require", elixirImportType), ("use", elixirImportType)
+      ]
+    -- `Shop.Cart` (alias), `helper` (identifier), `total(c)` (call whose
+    -- target is the name), `total(c) when c > 0` (binary operator whose left
+    -- operand is the head).
+    definedName a = case tsnType a of
+      t | t `elem` ["alias", "identifier", "atom"] -> Just a
+      "call" -> childByField "target" a >>= \t ->
+                  if tsnType t `elem` ["identifier", "alias"] then Just t else Nothing
+      "binary_operator" -> childByField "left" a >>= definedName
+      _ -> Nothing

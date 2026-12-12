@@ -6,6 +6,7 @@ module Graphos.Domain.Config
     ExtractorMode(..)
   , ExtractorConfig(..)
   , defaultExtractors
+  , builtInExtractorGrammars
 
     -- * Extraction granularity
   , Granularity(..)

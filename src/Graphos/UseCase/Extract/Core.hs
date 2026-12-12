@@ -15,6 +15,10 @@ module Graphos.UseCase.Extract.Core
   , importAwareFingerprint
   , importContextDigest
   , pythonImportsVersion
+  , includeAwareFingerprint
+  , includeContextDigest
+  , includeResolutionVersion
+  , pruneMissingIncludes
   , isStubExtraction
   , stubRouteExtraction
   , StubCoverage(..)
@@ -37,7 +41,7 @@ module Graphos.UseCase.Extract.Core
 import Control.Concurrent (newQSemN, waitQSemN, signalQSemN)
 import Control.Concurrent.Async (concurrently, mapConcurrently, mapConcurrently_)
 import Control.Exception (IOException, SomeAsyncException, SomeException, bracket_, displayException, evaluate, fromException, try, tryJust)
-import Control.Monad (forM, forM_, unless, void, when)
+import Control.Monad (filterM, forM, forM_, unless, void, when)
 import Data.List (nub, nubBy, sortBy, intercalate, maximumBy)
 import Data.Ord (comparing)
 import Data.Bits ((.|.))
@@ -68,13 +72,13 @@ import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..), AnnotatedPattern
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..), CommandGate(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
 import Graphos.Domain.Graph (makeStubNode, makeFileLevelNode)
-import Graphos.Domain.Config.Extraction (isFileLevelFile, exceedsDataFileCap, maxDataFileBytes)
+import Graphos.Domain.Config.Extraction (isFileLevelFile, exceedsDataFileCap, maxDataFileBytes, builtInExtractorGrammars)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId)
 import Graphos.Infrastructure.Extract.Resolve
   ( resolveExtraction, resolveOverrideWarnings, resolveTotal
   , ResolveStats(..), absAgainst )
 import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile)
-import Graphos.Infrastructure.Extract.TreeSitter.Imports (pythonImportCounts, saveImportContext, loadImportContext)
+import Graphos.Infrastructure.Extract.TreeSitter.Imports (pythonImportCounts, saveImportContext, loadImportContext, includeCounts, cFamilyExtensions)
 import Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar
   ( QueryKind(..), queryKindFile, resolveRuntimePath )
 import Graphos.UseCase.Extract.Haskell (haskellDeclsVersion)
@@ -136,7 +140,8 @@ extractAll appEnv config detection mProvenance = do
   importCtx <- epImportContext ep config codeFiles
   logImportContext lp importCtx
   saveImportContext (cfgOutputDir config) importCtx
-  let cacheFp = importAwareFingerprint (importContextDigest importCtx) fingerprint
+  let cacheFp = includeAwareFingerprint (includeContextDigest importCtx)
+                (importAwareFingerprint (importContextDigest importCtx) fingerprint)
   let consultCache :: [FilePath] -> IO (Maybe ([(FilePath, Extraction)], [FilePath]))
       consultCache files
         | not cacheEnabled = pure Nothing
@@ -155,7 +160,7 @@ extractAll appEnv config detection mProvenance = do
       (cachedCmdHits, commandFiles') = case cachedCmd of
         Just (hits, misses) -> (hits, misses)
         Nothing             -> ([], commandFiles)
-  let hasSpecialHandler g = g == "markdown" || g == "haskell"
+  let hasSpecialHandler g = g `elem` builtInExtractorGrammars || g == "haskell"
       grammarAvailable g fp = hasSpecialHandler g || hasRuntimeGrammar config fp
         || epHasTreeSitterGrammar ep g
       missingGrammars = nubBy (\(g1, _) (g2, _) -> g1 == g2)
@@ -511,6 +516,7 @@ extractAll appEnv config detection mProvenance = do
       ++ ", path-prefix " ++ show (rsPathPrefix resolveStats) ++ "; "
       ++ show (rsDropped resolveStats) ++ " placeholder node(s) dropped)"
   logPythonImportCounts lp resolved
+  logIncludeCounts lp resolved
 
   -- Cache hit/miss report (wire-incremental-update 4.3): how much of the code
   -- stage was served from the persistent extraction cache.
@@ -881,10 +887,14 @@ extractionConfigFingerprint config = do
         , "pdf=" ++ pdfLevelName (gcPdfExtraction gcfg)
           -- bump when tree-sitter extraction output changes for unchanged files
         , "treesitter-imports=go,rust,ruby:1"
+          -- vendored C / Scala / Elixir grammars and the single-file
+          -- component script extractor (tree-sitter-missing-grammars)
+        , "grammars=c-99151b1,scala-211bb72,elixir-549a016;components=1"
         , "jsxGrammar=tsx-aa950f5"  -- .tsx/.js/.jsx/.mjs/.cjs parsed with the vendored TSX grammar
           -- bump when tree-sitter node ids/labels/sig scheme changes (AVI-1452)
         , "nodeIdentity=av1452-bounded-ids"
-        , "idScheme=3"  -- 3: nameless definitions keyed `anonymous`, nameless const/var lists not emitted
+        , "idScheme=4"  -- 3: nameless definitions keyed `anonymous`, nameless const/var lists not emitted;
+                        -- 4: C/C++ ids keyed on the full file name (foo.c / foo.h no longer collide)
           -- Haskell declarations carry line range and signature (function-source-access)
         , "haskellDecls=" ++ haskellDeclsVersion
           -- tree-sitter call edges inside function bodies and pending call
@@ -992,6 +1002,38 @@ importAwareFingerprint ctxDigest configFp fp
         <> ";pythonContext=" <> ctxDigest
   | otherwise = fileCacheFingerprint configFp fp
 
+-- | The entries of a saved C/C++ file index whose file still exists, so a
+-- header deleted since the last full build is no include target in watch
+-- mode.
+pruneMissingIncludes :: Map.Map FilePath FilePath -> IO (Map.Map FilePath FilePath)
+pruneMissingIncludes index =
+  Map.fromList <$> filterM (doesFileExist . snd) (Map.toList index)
+
+-- | Version of the C/C++ @#include@ resolution, part of the cache key of
+-- every C/C++ file ('includeAwareFingerprint'). @1@: include @imports@ edges
+-- (tree-sitter-missing-grammars).
+includeResolutionVersion :: String
+includeResolutionVersion = "2"  -- 2: nearest enclosing include/ first, ambiguity counted
+
+-- | @base@ plus, for a C/C++ file, the include resolver version and the
+-- digest of the include roots and C/C++ file set its edges were resolved
+-- against: adding or removing a header can change where an unchanged
+-- file's @#include@ resolves, so it re-extracts the C/C++ files, and only
+-- them. Other files keep their key unchanged.
+includeAwareFingerprint :: Text -> (FilePath -> Text) -> FilePath -> Text
+includeAwareFingerprint ctxDigest base fp
+  | map toLower (takeExtension fp) `elem` cFamilyExtensions =
+      base fp <> ";cIncludes=" <> T.pack includeResolutionVersion
+              <> ";includeContext=" <> ctxDigest
+  | otherwise = base fp
+
+-- | SHA-256 (hex) of what the C/C++ include resolution depends on: the
+-- include roots in order and the normalised C/C++ file set.
+includeContextDigest :: ImportContext -> Text
+includeContextDigest ctx =
+  T.pack $ concatMap (printf "%02x") $ BS.unpack $ SHA256.hash $ TE.encodeUtf8 $ T.pack $
+    show (icIncludeRoots ctx, Map.keys (icIncludeFiles ctx))
+
 -- | SHA-256 (hex) of what the Python resolution depends on: whether the
 -- roots are configured, the roots in order, and the top-level names of every
 -- root and script directory, in key order.
@@ -1018,6 +1060,17 @@ logPythonImportCounts lp ext =
        lpLogInfo lp $ T.pack $ "  [resolve] python imports: " ++ show repo
          ++ " to repository files, " ++ show external ++ " to external modules, "
          ++ show unresolved ++ " unresolved"
+
+-- | The C/C++ include counts of an extraction: includes resolved to a
+-- repository file, to an external header, quoted includes that resolved
+-- nowhere, and includes several unrelated include roots answer (import-resolution, "C and C++ include resolution").
+logIncludeCounts :: LoggingPort -> Extraction -> IO ()
+logIncludeCounts lp ext =
+  let (repo, external, unresolved, ambiguous) = includeCounts ext
+  in unless (repo + external + unresolved + ambiguous == 0) $
+       lpLogInfo lp $ T.pack $ "  [resolve] c/c++ includes: " ++ show repo
+         ++ " to repository files, " ++ show external ++ " to external headers, "
+         ++ show unresolved ++ " unresolved, " ++ show ambiguous ++ " ambiguous"
 
 -- | Size+mtime stamp of a runtime input file (grammar library, @.scm@ query,
 -- resolve source-of-truth index). A missing file fingerprints as @missing@, so
@@ -1082,10 +1135,18 @@ extractChangedFiles appEnv config changedFiles = do
   -- changed files alone, within the corpus.
   changedCtx <- epImportContext ep config changedFiles
   savedCtx <- loadImportContext (cfgOutputDir config)
-  let importCtx
+  let pyCtx
         | icPythonRootsConfigured changedCtx = changedCtx
         | otherwise = fromMaybe changedCtx savedCtx
-  let cacheFp = importAwareFingerprint (importContextDigest importCtx) fingerprint
+  -- C/C++ includes resolve against the whole corpus the last full build
+  -- saw, not the changed files alone, minus the files deleted since.
+  importCtx <- case savedCtx of
+    Just saved | not (Map.null (icIncludeFiles saved)) -> do
+      kept <- pruneMissingIncludes (Map.union (icIncludeFiles changedCtx) (icIncludeFiles saved))
+      pure pyCtx { icIncludeRoots = icIncludeRoots saved, icIncludeFiles = kept }
+    _ -> pure pyCtx
+  let cacheFp = includeAwareFingerprint (includeContextDigest importCtx)
+                (importAwareFingerprint (importContextDigest importCtx) fingerprint)
   let (tsFiles, lspFiles, commandFiles, stubFiles) = partitionByExtractor config changedFiles
 
   tsExtractions <- mapM (\fp -> do
@@ -1157,6 +1218,7 @@ extractChangedFiles appEnv config changedFiles = do
       ++ ", path-prefix " ++ show (rsPathPrefix resolveStats) ++ "; "
       ++ show (rsDropped resolveStats) ++ " placeholder node(s) dropped)"
   logPythonImportCounts lp resolved
+  logIncludeCounts lp resolved
   logInfo $ T.pack $ "  [watch] Extracted " ++ show (Map.size (extractionNodes resolved)) ++ " nodes, " ++ show (Map.size (extractionEdges resolved)) ++ " edges from " ++ show (length changedFiles) ++ " changed files"
   mapM_ (lpLogWarn lp) (extractionErrorSummaryLines (extractionErrors resolved))
   pure resolved

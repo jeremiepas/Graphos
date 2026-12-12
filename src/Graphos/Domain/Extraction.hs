@@ -22,7 +22,7 @@ module Graphos.Domain.Extraction
   , LSPCallHierarchyItem(..)
   ) where
 
-import Data.Aeson (FromJSON, ToJSON)
+import Data.Aeson (FromJSON(..), ToJSON, withObject, (.:), (.:?), (.!=))
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import GHC.Generics (Generic)
@@ -66,15 +66,31 @@ data CommandOutcome
 -- top-level names of every root and script directory, read off the Python
 -- files of the corpus (so a data directory offers no name).
 -- 'icCorpusBounds' are the directories discovery stays within.
+--
+-- 'icIncludeRoots' and 'icIncludeFiles' serve the C/C++ @#include@ resolver
+-- (tree-sitter-missing-grammars): the include roots, in lookup order, and
+-- every C/C++ file of the corpus keyed by its normalised path (no leading
+-- @./@, no @..@), mapped to the path as extracted. Both are in normalised
+-- form; a context saved before they existed reads back with both empty.
 data ImportContext = ImportContext
   { icPythonRoots           :: ![FilePath]
   , icPythonRootsConfigured :: !Bool
   , icPythonNames           :: !(Map.Map FilePath RootNames)
   , icCorpusBounds          :: ![FilePath]
+  , icIncludeRoots          :: ![FilePath]
+  , icIncludeFiles          :: !(Map.Map FilePath FilePath)
   } deriving (Eq, Show, Generic)
 
 instance ToJSON ImportContext
-instance FromJSON ImportContext
+
+instance FromJSON ImportContext where
+  parseJSON = withObject "ImportContext" $ \o -> ImportContext
+    <$> o .: "icPythonRoots"
+    <*> o .: "icPythonRootsConfigured"
+    <*> o .: "icPythonNames"
+    <*> o .: "icCorpusBounds"
+    <*> o .:? "icIncludeRoots" .!= []
+    <*> o .:? "icIncludeFiles" .!= Map.empty
 
 -- | The top-level names a directory offers to an absolute import: module
 -- files (@x.py@) and packages (a directory holding Python files, with or
@@ -90,7 +106,7 @@ instance FromJSON RootNames
 -- | No corpus knowledge: the Python resolver then discovers the roots of the
 -- importing file alone.
 emptyImportContext :: ImportContext
-emptyImportContext = ImportContext [] False Map.empty []
+emptyImportContext = ImportContext [] False Map.empty [] [] Map.empty
 
 validateExtraction :: Extraction -> Either [Text] Extraction
 validateExtraction ext =

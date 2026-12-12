@@ -386,7 +386,7 @@ Graph {
 
 | Category | Extensions |
 |----------|-----------|
-| code | `.py`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.go`, `.rs`, `.java`, `.c`, `.cpp`, `.h`, `.hpp`, `.rb`, `.cs`, `.kt`, `.kts`, `.scala`, `.php`, `.swift`, `.lua`, `.zig`, `.hs`, `.lhs`, `.ex`, `.exs`, `.m`, `.mm`, `.jl`, `.vue`, `.svelte`, `.dart`, `.ps1`, `.nix`, `.cc`, `.cxx`, `.hh`, `.hxx`, `.yaml`, `.yml`, `.sql`, `.pl`, `.pm`, `.psgi` |
+| code | `.py`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.go`, `.rs`, `.java`, `.c`, `.cpp`, `.h`, `.hpp`, `.rb`, `.cs`, `.kt`, `.kts`, `.scala`, `.php`, `.swift`, `.lua`, `.zig`, `.hs`, `.lhs`, `.ex`, `.exs`, `.m`, `.mm`, `.jl`, `.vue`, `.svelte`, `.dart`, `.ps1`, `.nix`, `.cc`, `.cxx`, `.hh`, `.hxx`, `.yaml`, `.yml`, `.sql`, `.pl`, `.pm`, `.psgi`, `.sbt` |
 | doc | `.md`, `.txt`, `.rst`, `.adoc`, `.org` |
 | paper | `.pdf` |
 | image | `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif` |
