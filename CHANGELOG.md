@@ -38,6 +38,25 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **MCP `search_semantic`: find nodes by meaning, not only by substring.**
+  The new tool ranks the live code graph's nodes against a free-text query
+  with a hybrid score: `text_score` (share of query terms found in the
+  label), `embedding_score` (cosine between the query, embedded with the
+  configured `embedding:` model and `queryPrefix`, and the node vectors of
+  the `embeddings.json` sidecar, clamped at 0) and `community_score` (shares
+  a community with one of the top five hits), weighted `1.0 / 0.7 / 0.3`.
+  So "how does authentication work" finds `LoginService` on a graph built
+  with `--embed`. `mode` is `hybrid` (default), `embedding` or `text`; each
+  result carries its component scores. Without vectors, without a query
+  embedder, on a provider error or a dimension mismatch the call answers with
+  text-ranked results, `mode_used: "text"` and a `fallback_reason`
+  (`no_embeddings`, `embeddings_disabled`, `provider_error`,
+  `dimension_mismatch`), never an error; a graph without vectors sends no
+  request. New `graphos.yaml` section `semantic_search:` (`text_weight`,
+  `embedding_weight`, `community_weight`, each `>= 0`, validated at load).
+  Ranking takes about 18 ms for 10,000 nodes × 768 dimensions, excluding the
+  embedding request. `select_context` and `query_graph` are unchanged
+  (openspec change `semantic-node-search`, #7).
 - **C, Scala, Elixir, Svelte and Vue are parsed; C/C++ `#include` becomes
   an `imports` edge.** `tree-sitter-c` (ABI 11, `99151b1`) is compiled in, so
   `.c` files stop logging `No grammar for c` and give functions, structs,

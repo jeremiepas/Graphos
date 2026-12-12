@@ -12,6 +12,18 @@ See proposal.md for the motivation. What `main` already provides:
 What is missing: the MCP server is started from a path only and never sees an
 `EmbeddingConfig` or an `LLMPort`; no pure ranking function exists.
 
+Found while implementing: the embedding client (`generateEmbeddings`)
+prepares every text it sends with `Domain.Embedding.prepare`, which prepends
+`embDocPrefix`. A query sent through `lpGenerateEmbedding` unchanged would get
+the document prefix in front of the query prefix, so the query side clears
+`embDocPrefix` and prepends `embQueryPrefix` itself
+(`UseCase.SemanticSearch.queryEmbeddingInput`); truncation still applies.
+
+Since this design was written, `main` gained a live server state
+(mcp-mutable-graph-state, #346: `McpServer`, `LiveGraph`, `refreshDerived`),
+conversation restore at startup (#349), recency weighting (#344) and a
+prepared `SelectionContext` for `select_context` (#352). See D6.
+
 Agent memory is also handled by the separate mnemo tool; this search stays in
 Graphos' MCP server because it ranks the code graph's own nodes with the vectors
 Graphos' pipeline produced, which mnemo neither has nor indexes.
@@ -54,24 +66,64 @@ implementation" rule and makes tests need a fake HTTP server.
 ### D3 — Fallback is a result, not an error
 
 Every degraded case (no vectors, provider disabled, provider error, dimension
-mismatch) yields a text-mode result with `mode_used` and `fallback_reason`.
-Alternative: a JSON-RPC error — rejected, an agent would then need two tools to
-get any result. A node with no vector simply scores 0 on that component, since
-the pipeline embeds only some node kinds.
+mismatch) yields a text-mode result with `mode_used` and `fallback_reason`
+(`no_embeddings`, `embeddings_disabled`, `provider_error`,
+`dimension_mismatch`, checked in that order). Alternative: a JSON-RPC error —
+rejected, an agent would then need two tools to get any result. A node with no
+vector simply scores 0 on that component, since the pipeline embeds only some
+node kinds. The stored dimension is that of the first non-empty vector by node
+id; a node whose vector has another length scores 0 on the embedding
+component.
+
+"Provider disabled" means the server has no query embedder (`sssPort =
+Nothing`: the library entry points other than `graphos --mcp`), not
+`embedding.enabled: false`. The build embeds nodes when `--embed` is passed and
+does not read `embedding.enabled`, so keying the fallback on that flag would
+make every graph built with `--embed` fall back under the default config. When
+the graph has no vectors no request is sent at all; a port exception counts as
+`provider_error`.
 
 ### D4 — Configuration threading (Infrastructure)
 
 `app/Main.hs` already loads `graphos.yaml`; it passes the `EmbeddingConfig`, the
 new `SemanticSearchConfig` (three weights) and the production `LLMPort` to the
-MCP entry point. The weights live in a new `semantic_search` section next to
-`embedding` in `Domain.Config`. Alternative: read the config inside the MCP
-module — rejected, config loading belongs to the CLI wiring.
+MCP entry point. The weights live in a new `semantic_search` section
+(`text_weight`, `embedding_weight`, `community_weight`, each a finite number
+`>= 0`, validated at load) in a new module `Domain.Config.SemanticSearch`,
+following the `temporal:` section's pattern. Alternative: read the config
+inside the MCP module — rejected, config loading belongs to the CLI wiring.
+
+As implemented: the three values travel in one record, `SemanticSearchSetup
+{ sssWeights, sssEmbedding, sssPort :: Maybe LLMPort }`, stored on `McpServer`
+(`msSemantic`, set with `withSemanticSearch`, like `withTemporal`).
+`startMCPServerFromFileWith` takes it; the other entry points use
+`defaultSemanticSearchSetup` (default weights, no port).
 
 ### D5 — Community proximity from the top five
 
 The community bonus applies to nodes sharing a community with any of the top 5
 nodes by text-plus-embedding score. Five keeps the bonus local; the number is a
 constant, not configuration, until someone needs to tune it.
+
+### D6 — Reads the live state; no new derived structure
+
+`search_semantic` is a read-only tool: it takes one `LiveGraph` snapshot and
+ranks `lgGraph` (the code graph, conversations excluded) with `lgNodeComm`
+(node → community). Both are kept current by every producer of a `LiveGraph`
+(`mkLiveGraph`, `refreshDerived`, `addConversationLive`,
+`restoreConversations`), and node vectors ride along in `gEmbeddings` through
+Cypher mutations (record updates), so a `cypher_mutate` rename is searchable at
+once. The ranking adds no field to `LiveGraph`: lower-casing labels and
+computing node norms per call fits the latency target (BENCHMARK.md), and it
+keeps the live-state producers untouched. `select_context` and its prepared
+`SelectionContext` are unchanged (non-goal), so its equivalence spec against
+the frozen reference is unaffected.
+
+### D7 — Timeout keeps the text ranking
+
+The call runs under the read-tool deadline (`requestTimeoutMs`). Before the
+embedding request the handler publishes the text-mode ranking, so a call that
+times out while the provider is slow still returns that ranking as `partial`.
 
 ## Risks / Trade-offs
 
@@ -86,7 +138,11 @@ constant, not configuration, until someone needs to tune it.
 
 ## Verification
 
-`devenv shell -- cabal build --flag dev`; `devenv shell -- cabal test
-graphos-test` with ranking unit tests over a hand-built graph with fixed
-vectors; latency checked by the `select-context-timing` benchmark from
-`context-selection-performance` (or a local criterion run until it lands).
+`devenv shell -- cabal build all` (dev flag, `-Werror`); `devenv shell -- cabal
+test graphos-test` with ranking unit tests over a hand-built graph with fixed
+vectors (`Graphos.UseCase.SemanticSearchSpec`), config parsing
+(`Graphos.Domain.Config.SemanticSearchSpec`) and the tool end to end through
+`newSessionServer`/`callTool` with a stub port
+(`Graphos.Infrastructure.Server.MCPSemanticSearchSpec`); latency checked by the
+`select-context-timing` benchmark from `context-selection-performance`, which
+now times `semanticSearch` too (results in BENCHMARK.md).
