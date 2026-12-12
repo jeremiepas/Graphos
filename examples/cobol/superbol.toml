@@ -1,0 +1,31 @@
+# SuperBOL project file for CobolCraft (cobol-language-support, design D6).
+# Copy it to the corpus root: SuperBOL reads the dialect, the source format
+# and the copybook directories from here, not from initializationOptions.
+# The copybook list mirrors CobolCraft's Makefile (`-I` per _copybooks dir).
+[cobol]
+dialect = "gnucobol"
+source-format = "Free"
+
+[[cobol.copybook]]
+dir = "codegen/_copybooks"
+
+[[cobol.copybook]]
+dir = "src/_copybooks/assert"
+
+[[cobol.copybook]]
+dir = "src/_copybooks/callbacks"
+
+[[cobol.copybook]]
+dir = "src/_copybooks/constants"
+
+[[cobol.copybook]]
+dir = "src/_copybooks/procedures"
+
+[[cobol.copybook]]
+dir = "src/_copybooks/state"
+
+[[cobol.copybook]]
+dir = "src/_copybooks/structs"
+
+[[cobol.copybook]]
+dir = "tests/_copybooks"

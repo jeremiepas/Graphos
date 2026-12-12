@@ -1,0 +1,31 @@
+# COBOL with tree-sitter and Bunch clustering (cobol-language-support).
+# Used by docs/tutorials/cobol.md and by the `cobolcraft` CI job.
+#
+# graphos reads ./graphos.yaml, so copy this file to the root of the COBOL
+# project as graphos.yaml and run `graphos .` there.
+#
+# .cob, .cbl and .cpy are parsed by tree-sitter by default; the entries are
+# written out so the source format can be pinned. `source_format: auto`
+# detects free or fixed format per file (spec rules in docs/tutorials/cobol.md).
+extractors:
+  ".cob":
+    mode: tree-sitter
+    grammar: cobol
+    language_id: cobol
+    source_format: auto
+  ".cbl":
+    mode: tree-sitter
+    grammar: cobol
+    language_id: cobol
+    source_format: auto
+  ".cpy":
+    mode: tree-sitter
+    grammar: cobol
+    language_id: cobol
+    source_format: auto
+
+# Bunch clusters files by their COPY (imports), CALL (calls) and ENTRY
+# (references) edges. A fixed seed makes the modules reproducible.
+clustering:
+  algorithm: bunch
+  seed: 1
