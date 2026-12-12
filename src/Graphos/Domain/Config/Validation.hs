@@ -13,6 +13,7 @@ module Graphos.Domain.Config.Validation
   , extractorSectionErrors
   , resolveSectionErrors
   , lspSectionErrors
+  , temporalSectionErrors
 
     -- * Single-entry validation
   , validateExtractorEntry
@@ -29,6 +30,7 @@ import qualified Data.Text as T
 
 import Graphos.Domain.Config.Extraction
 import Graphos.Domain.Config.Resolve
+import Graphos.Domain.Config.Temporal (TemporalConfig, validateTemporalConfig)
 
 -- ───────────────────────────────────────────────
 -- Raw section validation
@@ -39,6 +41,7 @@ import Graphos.Domain.Config.Resolve
 configSectionErrors :: Value -> [String]
 configSectionErrors (Object o) =
   extractorSectionErrors o ++ resolveSectionErrors o ++ lspSectionErrors o
+    ++ temporalSectionErrors o
 configSectionErrors _          = []
 
 -- | Validate the @extractors:@ mapping: every entry must decode and satisfy
@@ -73,6 +76,16 @@ lspSectionErrors o = case KeyMap.lookup "lsp" o of
                                 (validateLSPServerEntry (keyText k)) v)
               (KeyMap.toList entries)
   Just _ -> ["\"lsp\" must be a mapping of file extensions to server entries"]
+
+-- | Validate the @temporal:@ section (temporal-context-scoring): it must
+-- decode and satisfy @half_life_days > 0@ and @0 <= min_boost <= max_boost@.
+temporalSectionErrors :: Object -> [String]
+temporalSectionErrors o = case KeyMap.lookup "temporal" o of
+  Nothing   -> []
+  Just Null -> []
+  Just v    -> case (parseEither parseJSON v :: Either String TemporalConfig) of
+    Left err  -> ["temporal: " ++ oneLine err]
+    Right cfg -> either pure (const []) (validateTemporalConfig cfg)
 
 -- | Decode one section entry and run its typed validator, prefixing decode
 -- failures with @section["extension"]:@ so the message names the entry.

@@ -179,6 +179,27 @@ Exchange 3: Topic shifted to community C
 
 Context selection excludes the synthetic chat community (community 0) by default. This prevents conversation memory from polluting code structure context. Opt in with `include_history=true` to include past conversation nodes.
 
+### Recency weighting
+
+`select_context` multiplies the relevance of every node that carries a capture timestamp (conversation nodes) by a recency boost:
+
+```text
+boost = max(min_boost, max_boost * exp(-ln 2 * age_hours / (half_life_days * 24)))
+```
+
+`age_hours` runs from the capture time to the moment of the call (a future timestamp counts as age 0, so it gets `max_boost`). Nodes without a timestamp, which today means every code node, keep a factor of exactly 1.0, so code-only selection is unchanged. Timestamps are read in ISO 8601 (`2026-04-17T18:00:00Z`) and in the compact form `add_conversation` writes (`2026-04-17T180000Z`); a timestamp that does not parse counts as undated.
+
+With the defaults the boost is 2.0 at capture, about 1.81 after a day, 1.0 after a week, about 0.10 after 30 days and 0.1 (the floor) beyond that. Tune it in `graphos.yaml`:
+
+```yaml
+temporal:
+  half_life_days: 7   # must be > 0
+  max_boost: 2.0      # boost at age 0
+  min_boost: 0.1      # floor; 0 <= min_boost <= max_boost
+```
+
+An invalid `temporal:` section fails config loading.
+
 ---
 
 ## Prerequisite

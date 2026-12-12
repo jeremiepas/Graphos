@@ -19,6 +19,7 @@ module Graphos.Infrastructure.Server.MCP
   , handleCypherQuery
   , handleCypherMutate
   , handleSelectContextWith
+  , handleSelectContextAt
   , handleGetNeighbors
   , handleGetCommunity
   , McpState(..)
@@ -62,7 +63,8 @@ import System.FilePath ((</>))
 import System.IO (Handle, hFlush, hPutStrLn, hSetBinaryMode, stdin, stdout, stderr)
 import Data.Time (getCurrentTime, formatTime, defaultTimeLocale)
  
-import Graphos.Domain.Config (defaultOutputDirName, MCPConfig(..), defaultMCPConfig)
+import Graphos.Domain.Config (defaultOutputDirName, MCPConfig(..), defaultMCPConfig
+                             , TemporalConfig, defaultTemporalConfig)
 import Graphos.Domain.Types
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, gHash, godNodes, degree)
 import Graphos.Domain.Graph.Bounded (Capped(..), cappedTruncated, boundedNeighbors, boundedCommunityMembers)
@@ -72,7 +74,7 @@ import Graphos.Domain.Context (QueryComplexity(..), ConversationNode(..), budget
 import Graphos.UseCase.Query (queryGraphWithIndexScoredScoped, pathQueryWithIndexCached, QueryResponse(..))
 import Graphos.UseCase.Query.Budget (BudgetCtl(..), defaultBudgetCtl, boundedNodes, boundedEdges, nodeJsonBytes, capLabel)
 import Graphos.UseCase.Load (loadGraphFromFile, lrGraph, lrCommunities, lrCohesion, lrIndex, lrCachedFGL, LoadResult(..))
-import Graphos.UseCase.SelectContext (selectContextBounded, classifyComplexity, analysisBridges)
+import Graphos.UseCase.SelectContext (selectContextBoundedAt, Recency(..), classifyComplexity, analysisBridges)
 import Graphos.UseCase.FormatContext (formatContextForLLMBudgeted, countContextTokens
                                       , EdgeMode(..), filterAndRankEdges
                                       , formatExpansionHintsBudgeted)
@@ -106,22 +108,23 @@ startMCPServerFromFile = startMCPServerFromFileIn defaultMCPMemoryDir
 -- points stdout itself at stderr, so no log line, banner or background
 -- thread can write into the protocol channel.
 startMCPServerFromFileOn :: Handle -> FilePath -> IO ()
-startMCPServerFromFileOn = startMCPServerFromFileWith defaultMCPConfig
+startMCPServerFromFileOn = startMCPServerFromFileWith defaultMCPConfig defaultTemporalConfig
 
--- | 'startMCPServerFromFileOn' under the graphos.yaml @mcp:@ request limits.
-startMCPServerFromFileWith :: MCPConfig -> Handle -> FilePath -> IO ()
-startMCPServerFromFileWith mcpCfg out =
-  startFromFile (mcpLimitsFromConfig mcpCfg) out defaultMCPMemoryDir
+-- | 'startMCPServerFromFileOn' under the graphos.yaml @mcp:@ request limits
+-- and @temporal:@ recency weighting of @select_context@.
+startMCPServerFromFileWith :: MCPConfig -> TemporalConfig -> Handle -> FilePath -> IO ()
+startMCPServerFromFileWith mcpCfg temporal out =
+  startFromFile (mcpLimitsFromConfig mcpCfg) temporal out defaultMCPMemoryDir
 
 -- | Start an MCP server from a graph file with an explicit conversation-memory
 -- directory (multi-source-graphs 2.2): callers resolve the effective output
 -- directory and pass @<outDir>/memory@ so a configured @output:@ relocates the
 -- conversations with the rest of the artifacts.
 startMCPServerFromFileIn :: FilePath -> FilePath -> IO ()
-startMCPServerFromFileIn = startFromFile defaultMcpLimits stdout
+startMCPServerFromFileIn = startFromFile defaultMcpLimits defaultTemporalConfig stdout
 
-startFromFile :: McpLimits -> Handle -> FilePath -> FilePath -> IO ()
-startFromFile limits out memDir path = do
+startFromFile :: McpLimits -> TemporalConfig -> Handle -> FilePath -> FilePath -> IO ()
+startFromFile limits temporal out memDir path = do
   result <- loadGraphFromFile path
   case result of
     Left err -> hPutStrLn stderr $ "Error loading graph: " ++ T.unpack err
@@ -135,13 +138,13 @@ startFromFile limits out memDir path = do
       let enrichedCommMap = enrichWithChatHistory (lrCommunities loaded) diskConvs
           analysis = analyze g enrichedCommMap cohesion
       ref <- newIORef (McpState loaded g (Just path))
-      serve =<< newServerEnv ref memDir g idx cfg enrichedCommMap analysis limits stdin out
+      serve =<< newServerEnv ref memDir g idx cfg enrichedCommMap analysis limits temporal stdin out
 
 -- | Start an MCP stdio server with a pre-loaded graph, community data, and analysis
 startMCPServer :: Graph -> GraphIndex -> CachedFGL -> CommunityMap -> Analysis -> IO ()
 startMCPServer g idx cfg commMap analysis = do
   ref <- newIORef (McpState (emptyLoadResult g idx cfg) g Nothing)
-  serve =<< newServerEnv ref defaultMCPMemoryDir g idx cfg commMap analysis defaultMcpLimits stdin stdout
+  serve =<< newServerEnv ref defaultMCPMemoryDir g idx cfg commMap analysis defaultMcpLimits defaultTemporalConfig stdin stdout
 
 -- | An empty LoadResult wrapping the given warm graph state, for callers
 -- that did not load from a file (persistence unavailable).
@@ -223,6 +226,7 @@ data ServerEnv = ServerEnv
   , seCommMap  :: CommunityMap
   , seAnalysis :: Analysis
   , seLimits   :: McpLimits
+  , seTemporal :: TemporalConfig                -- ^ Recency weighting of select_context (temporal-context-scoring)
   , seIn       :: Handle
   , seOut      :: Handle
   , seGraphHash :: Text                          -- ^ Hash of the graph 'seIdx'/'seCfg' were built from
@@ -235,8 +239,8 @@ data ServerEnv = ServerEnv
 -- O(graph) pass for them (mcp-request-resilience). They are forced here,
 -- before the first request, never inside a request deadline.
 newServerEnv :: IORef McpState -> FilePath -> Graph -> GraphIndex -> CachedFGL -> CommunityMap
-             -> Analysis -> McpLimits -> Handle -> Handle -> IO ServerEnv
-newServerEnv ref memDir g idx cfg commMap analysis limits inH outH = do
+             -> Analysis -> McpLimits -> TemporalConfig -> Handle -> Handle -> IO ServerEnv
+newServerEnv ref memDir g idx cfg commMap analysis limits temporal inH outH = do
   -- lowest community id wins when a node is listed twice
   nodeComm <- E.evaluate (force (Map.fromListWith min
                 [ (nid, cid) | (cid, nids) <- Map.toList commMap, nid <- nids ]))
@@ -244,6 +248,7 @@ newServerEnv ref memDir g idx cfg commMap analysis limits inH outH = do
   pure ServerEnv
     { seState = ref, seMemDir = memDir, seIdx = idx, seCfg = cfg
     , seCommMap = commMap, seAnalysis = analysis, seLimits = limits
+    , seTemporal = temporal
     , seIn = inH, seOut = outH, seGraphHash = gHash g
     , seNodeComm = nodeComm, seBridges = bridges }
 
@@ -255,7 +260,7 @@ runMCPSession limits memDir g commMap inH outH = do
   let idx = buildIndex g Map.empty
       cfg = toCachedFGL g
       analysis = analyze g commMap Map.empty
-  serve =<< newServerEnv ref memDir g idx cfg commMap analysis limits inH outH
+  serve =<< newServerEnv ref memDir g idx cfg commMap analysis limits defaultTemporalConfig inH outH
 
 -- | Read one message per line until end of input. Every message gets exactly
 -- one JSON-RPC response (none for notifications); a malformed, oversized or
@@ -466,7 +471,10 @@ handleToolCall env reqId params = do
               "graph_stats"        -> handleGraphStats g args
               "shortest_path"      -> handleShortestPath g idx cfgLive args
               "bridge_nodes"       -> handleBridgeNodes (seAnalysis env)
-              "select_context"     -> handleSelectContextWith cap publish g commMap (seAnalysis env) args
+              "select_context"     -> do
+                -- one clock read per call; selection itself stays pure
+                now <- getCurrentTime
+                handleSelectContextAt (RecencyAt (seTemporal env) now) cap publish g commMap (seAnalysis env) args
               "add_conversation"   -> handleAddConversation (seMemDir env) g commMap args
               "conversation_history" -> handleConversationHistory cap (seMemDir env) g commMap args
               _ -> pure (Left ("Unknown tool: " <> toolName))
@@ -750,7 +758,15 @@ handleSelectContext = handleSelectContextWith (mlMaxRequestNodes defaultMcpLimit
 -- publishing the selection (node ids) before formatting it, so a timeout
 -- still returns what was selected (mcp-request-resilience).
 handleSelectContextWith :: Int -> (Value -> IO ()) -> Graph -> CommunityMap -> Analysis -> KM.KeyMap Value -> IO (Either Text Value)
-handleSelectContextWith cap publish g commMap analysis args = do
+handleSelectContextWith = handleSelectContextAt NoRecency
+
+-- | 'handleSelectContextWith' with recency weighting (temporal-context-scoring):
+-- dated nodes' relevance is multiplied by their recency boost at the
+-- reference time carried by the 'Recency'. The request loop reads the clock
+-- once per call and passes 'RecencyAt'.
+handleSelectContextAt :: Recency -> Int -> (Value -> IO ()) -> Graph -> CommunityMap -> Analysis -> KM.KeyMap Value
+                      -> IO (Either Text Value)
+handleSelectContextAt recency cap publish g commMap analysis args = do
   let question = textArg args "question"
       budget = fromMaybe 3000 (intArgMaybe args "budget")
       includeHistory = fromMaybe False (boolArgMaybe args "include_history")
@@ -763,7 +779,7 @@ handleSelectContextWith cap publish g commMap analysis args = do
       let complexity = classifyComplexity question g
           ctxBudget = budgetForComplexity complexity budget
           (selectedCtx, expansionOmitted) =
-            selectContextBounded cap includeHistory g commMap analysis question ctxBudget
+            selectContextBoundedAt recency cap includeHistory g commMap analysis question ctxBudget
       publish (object
         [ "complexity"        .= showComplexity complexity
         , "node_ids"          .= map fst (scNodes selectedCtx)

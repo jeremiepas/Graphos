@@ -20,6 +20,7 @@ import qualified Graphos.Domain.EmbeddingSpec
 import qualified Graphos.Domain.Config.IngestSpec
 import qualified Graphos.Domain.Config.SourceSpec
 import qualified Graphos.Domain.Config.CacheSpec
+import qualified Graphos.Domain.Config.TemporalSpec
 import qualified Graphos.Domain.Config.MemorySpec
 import qualified Graphos.Infrastructure.System.MemorySpec
 import qualified Graphos.Domain.Types.IngestSpec
@@ -62,6 +63,8 @@ import qualified Graphos.UseCase.Query.ExplorerSpec
 import qualified Graphos.UseCase.Query.RenderSpec
 import qualified Graphos.UseCase.SelectContextSpec
 import qualified Graphos.UseCase.SelectContextNoiseSpec
+import qualified Graphos.UseCase.SelectContextTemporalSpec
+import qualified Graphos.UseCase.TemporalSpec
 import qualified Graphos.UseCase.FormatContextSpec
 import qualified Graphos.UseCase.FormatContextBudgetSpec
 import qualified Graphos.UseCase.FormatContextHintsSpec
@@ -168,6 +171,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.Config.IngestSpec.spec
   Graphos.Domain.Config.SourceSpec.spec
   Graphos.Domain.Config.CacheSpec.spec
+  Graphos.Domain.Config.TemporalSpec.spec
   Graphos.Domain.Config.MemorySpec.spec
   Graphos.Infrastructure.System.MemorySpec.spec
   Graphos.Domain.Types.IngestSpec.spec
@@ -210,6 +214,8 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.Query.RenderSpec.spec
   Graphos.UseCase.SelectContextSpec.spec
   Graphos.UseCase.SelectContextNoiseSpec.spec
+  Graphos.UseCase.SelectContextTemporalSpec.spec
+  Graphos.UseCase.TemporalSpec.spec
   Graphos.UseCase.FormatContextSpec.spec
   Graphos.UseCase.FormatContextBudgetSpec.spec
   Graphos.UseCase.FormatContextHintsSpec.spec

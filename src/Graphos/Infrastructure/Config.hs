@@ -68,6 +68,7 @@ import Graphos.Domain.Config ( PdfExtractionMode(..)
                                , configSectionErrors
                                , CacheConfig(..)
                                , MCPConfig(..)
+                               , TemporalConfig(..)
                                , validateEmbeddingConfig
    , defaultGraphosConfig
    , mergeGraphosConfig
@@ -105,6 +106,7 @@ data ConfigFile = ConfigFile
    , cfOutput            :: Maybe FilePath
    , cfCache             :: Maybe CacheConfig
    , cfMcp               :: Maybe MCPConfig
+   , cfTemporal          :: Maybe TemporalConfig
    } deriving (Eq, Show)
 
 instance FromJSON ConfigFile where
@@ -131,6 +133,7 @@ instance FromJSON ConfigFile where
      <*> v .:? "output"
      <*> v .:? "cache"
      <*> v .:? "mcp"
+     <*> v .:? "temporal"
 
 -- ───────────────────────────────────────────────
 -- Loading
@@ -189,7 +192,9 @@ loadConfigWithGlobal' verbose projectPath = do
 --   * an inconsistent @extractors:@ entry (e.g. @mode: command@ without a
 --     @command@ argv, @mode: tree-sitter@ without a grammar, or a field that
 --     belongs to another mode);
---   * an inconsistent or unknown @resolve:@ entry (e.g. @kind: frobnicate@).
+--   * an inconsistent or unknown @resolve:@ entry (e.g. @kind: frobnicate@);
+--   * an invalid @temporal:@ section (@half_life_days <= 0@, a negative
+--     @min_boost@, or @min_boost > max_boost@).
 --
 -- Validation runs on the raw parsed document ('configSectionErrors') so a
 -- mistyped extractor/resolve entry is never silently dropped in favour of the
@@ -223,7 +228,7 @@ loadConfigFrom path = do
             errs -> do
               mapM_ (\msg -> hPutStrLn stderr $ "[config] " ++ path ++ ": " ++ msg) errs
               hPutStrLn stderr $ "[config] " ++ path
-                ++ ": extractor/resolve entries rejected before build"
+                ++ ": config entries rejected before build"
               exitWith (ExitFailure 1)
   where
     cfEmbeddingOrDefault cfgFile = maybe defaultEmbeddingConfig id (cfEmbedding cfgFile)
@@ -325,6 +330,9 @@ mergeConfig cfgFile defaults = GraphosConfig
   , gcMcp = case cfMcp cfgFile of
       Just m  -> m
       Nothing -> gcMcp defaults
+  , gcTemporal = case cfTemporal cfgFile of
+      Just t  -> t
+      Nothing -> gcTemporal defaults
   }
 
 -- ───────────────────────────────────────────────
