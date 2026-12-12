@@ -28,6 +28,9 @@ module Graphos.CLI.Parser
   , mergeOpts
   , ingestOpts
   , subgraphOpts
+  , SubgraphArgs(..)
+  , diffOpts
+  , DiffArgs(..)
   , migrateGraphOpts
   , commandOpts
   , subcommandNames
@@ -52,7 +55,7 @@ import Graphos.UseCase.Query.Refine (EdgeMode(..), ExplorerFilter, ExplorerFilte
 import System.Exit (exitWith, ExitCode(..))
 import System.IO (hPutStrLn, stderr)
 import Graphos.Domain.Types (FileType)
-import Graphos.UseCase.Query.Render (CommonQueryOpts(..))
+import Graphos.UseCase.Query.Render (CommonQueryOpts(..), CypherFormat(..), parseCypherFormat)
 import Graphos.UseCase.Scaffold (InstallSkillTarget(..))
 import Graphos.Domain.Config (Granularity(..), defaultGraphosConfig, defaultIngestConfig)
 import Graphos.Domain.Config.Detection (DetectionMode(..))
@@ -72,7 +75,7 @@ import Graphos.Infrastructure.FileSystem.Ignore (AnnotatedPattern(..), parsePatt
 data Command
   = Run PipelineConfig
   | QueryCmd Text Text CommonQueryOpts ExplorerFilterOpts
-  | CypherCmd Text Bool CommonQueryOpts
+  | CypherCmd Text Bool (Maybe CypherFormat) CommonQueryOpts
   | ResearchCmd ResearchArgs CommonQueryOpts
   | PathCmd Text Text CommonQueryOpts ExplorerFilterOpts
   | ExplainCmd Text CommonQueryOpts ExplorerFilterOpts
@@ -87,7 +90,8 @@ data Command
   | PushMemgraphCmd FilePath String String String MemgraphPushMode Int
   | MergeCmd FilePath FilePath FilePath EdgeDensity Double Int Int Bool Bool
    | IngestCmd FilePath (Maybe Bool) FilePath Bool
-  | SubgraphCmd FilePath (Maybe FilePath) FilePath Int Bool
+  | SubgraphCmd SubgraphArgs
+  | DiffCmd DiffArgs
   | SpeccheckCmd FilePath Bool Bool [Text] Bool (Maybe FilePath) Bool
   | IntentcheckCmd FilePath FilePath [Text] Bool
   | ImpactCmd FilePath FilePath [Text] (Maybe Text) (Maybe Text) Bool Bool
@@ -381,6 +385,9 @@ cypherOpts :: Parser Command
 cypherOpts = CypherCmd
   <$> argument str (metavar "QUERY")
   <*> writeFlag
+  <*> optional (option (eitherReader parseCypherFormat)
+        ( long "format" <> metavar "text|json|csv|tsv"
+       <> help "Output format: text (the human table: summary line, two-space columns, JSON-quoted values, --budget truncation; default), json (one document: columns, rows, truncated, summary), csv (RFC 4180) or tsv (header + tab-separated plain values, \\ \\t \\n \\r escaped). --json is --format json" ))
   <*> commonQueryOptsP
   where
     writeFlag = switch
@@ -456,6 +463,16 @@ calleesOpts = CalleesCmd
   <*> callDepthP
   <*> commonQueryOptsP
 
+-- | Help sentence on calls recorded on another edge
+-- (anonymous-and-module-level-callers D4).
+absorbedCallsNote :: String
+absorbedCallsNote =
+  "A call that shares its two ends with a contains or imports edge (a module-level call "
+  ++ "to a function of the same file) is kept on that edge as extra.also_relations and "
+  ++ "counts as a call here. Consumers that read only the edge relation (the Neo4j push, "
+  ++ "impact analysis, Bunch clustering, report counts) do not count it; in Cypher, read "
+  ++ "it from r.also_relations."
+
 callDepthP :: Parser Int
 callDepthP = option auto (long "depth" <> metavar "N" <> value 1 <> help "Hops of calls edges to follow (default: 1)")
 
@@ -529,13 +546,53 @@ ingestOpts = IngestCmd
   <*> strOption (long "output" <> short 'o' <> value "graphos-out" <> help "Output directory")
   <*> switch (long "label" <> help "Use LLM to label communities (requires graphos.yaml labeling config)")
 
+-- | Arguments of @graphos subgraph@: seed mode (@--path@ / @--seeds@ /
+-- @--seeds -@ for stdin, @--hops@) or the original @--config@ subsystem mode.
+data SubgraphArgs = SubgraphArgs
+  { sgGraph        :: FilePath
+  , sgConfig       :: Maybe FilePath   -- ^ subsystem mode
+  , sgOut          :: FilePath
+  , sgBoundaryHops :: Int              -- ^ subsystem mode: hops over imports edges
+  , sgNoDerive     :: Bool             -- ^ subsystem mode
+  , sgPaths        :: [Text]           -- ^ seed mode: positional patterns ++ repeatable --path
+  , sgSeedsFile    :: Maybe FilePath   -- ^ seed mode: --seeds FILE
+  , sgHops         :: Int              -- ^ seed mode: undirected hops
+  , sgGraphML      :: Bool             -- ^ also write OUT with a .graphml extension
+  , sgCanvas       :: Maybe FilePath   -- ^ also write an Obsidian canvas
+  } deriving (Show, Eq)
+
 subgraphOpts :: Parser Command
-subgraphOpts = SubgraphCmd
-  <$> strOption (long "graph" <> value "graphos-out/graph.json" <> help "Path to source graph.json file")
-  <*> optional (strOption (long "config" <> metavar "CONFIG" <> help "JSON config: named subsystems with path patterns (required)"))
-  <*> strOption (long "out" <> short 'o' <> value "graphos-out/subgraph.json" <> help "Output graph.json path (default: graphos-out/subgraph.json)")
-  <*> option auto (long "boundary-hops" <> value 1 <> help "Boundary expansion hops over imports edges (default: 1)")
-  <*> switch (long "no-derive" <> help "Disable deriving imports edges from Import nodes")
+subgraphOpts = fmap SubgraphCmd $ SubgraphArgs
+  <$> strOption (long "graph" <> metavar "FILE" <> value "graphos-out/graph.json" <> help "Source graph.json (default: graphos-out/graph.json)")
+  <*> optional (strOption (long "config" <> metavar "CONFIG" <> help "Subsystem mode: JSON config of named subsystems with path patterns (alternative to the seed forms)"))
+  <*> strOption (long "out" <> short 'o' <> metavar "FILE" <> value "graphos-out/subgraph.json" <> help "Output graph.json path (default: graphos-out/subgraph.json)")
+  <*> option auto (long "boundary-hops" <> metavar "N" <> value 1 <> help "Subsystem mode: boundary expansion hops over imports edges (default: 1)")
+  <*> switch (long "no-derive" <> help "Subsystem mode: disable deriving imports edges from Import nodes")
+  <*> ((++) <$> many (argument str (metavar "PATTERN..." <> help "Seed patterns, same as --path"))
+           <*> many (strOption (long "path" <> metavar "PATTERN" <> help "Seed: glob over node source_file (* within a segment, ** across segments, case-insensitive; relative patterns match at any depth, a leading / anchors at the root; a plain directory selects everything under it). Repeatable")))
+  <*> optional (strOption (long "seeds" <> metavar "FILE" <> help "Seed: file of patterns, one per line, # comments ignored; - reads them from stdin"))
+  <*> option auto (long "hops" <> metavar "N" <> value 1 <> help "Seed mode: expand the seeds by N undirected hops over every edge (default: 1; 0 = seeds only)")
+  <*> switch (long "graphml" <> help "Also write the sub-graph as GraphML next to --out (.graphml)")
+  <*> optional (strOption (long "canvas" <> metavar "FILE" <> help "Also write an Obsidian .canvas: one node per file, colored by category"))
+
+-- | Arguments of @graphos diff OLD NEW@.
+data DiffArgs = DiffArgs
+  { dfOld     :: FilePath
+  , dfNew     :: FilePath
+  , dfScope   :: [Text]
+  , dfJson    :: Bool
+  , dfCanvas  :: Maybe FilePath
+  , dfMaxRows :: Int
+  } deriving (Show, Eq)
+
+diffOpts :: Parser Command
+diffOpts = fmap DiffCmd $ DiffArgs
+  <$> argument str (metavar "OLD" <> help "Old graph.json")
+  <*> argument str (metavar "NEW" <> help "New graph.json")
+  <*> many (strOption (long "scope" <> metavar "PATTERN" <> help "Restrict to nodes whose source_file matches this glob (same syntax as subgraph --path). Repeatable"))
+  <*> switch (long "json" <> help "Emit one JSON document (summary, per-file symbols, added/removed edges) instead of markdown")
+  <*> optional (strOption (long "canvas" <> metavar "FILE" <> help "Also write an Obsidian .canvas of the changed files, colored by status"))
+  <*> option auto (long "max-rows" <> metavar "N" <> value 50 <> help "Markdown: symbol rows per file before an \"and N more\" line; 0 = no cap (default: 50)")
 
 speccheckOpts :: Parser Command
 speccheckOpts = SpeccheckCmd
@@ -567,7 +624,7 @@ impactOpts = ImpactCmd
   <*> switch (long "gate" <> help "Exit non-zero unless the change is admissible and all specs hold")
 
 viewOpts :: Parser Command
-viewOpts = subparser
+viewOpts = hsubparser
   ( command "changes" (info (fmap ViewCmd viewChangesOpts) (progDesc "List changes and their task status"))
   <> command "artifacts" (info (fmap ViewCmd viewArtifactsOpts) (progDesc "Show artifacts for a single change"))
   <> command "diff" (info (fmap ViewCmd viewDiffOpts) (progDesc "Diff two spec files (delta and main)"))
@@ -602,42 +659,76 @@ migrateGraphOpts = MigrateGraphCmd
 subcommandNames :: [Text]
 subcommandNames =
   [ "query", "cypher", "path", "explain", "symbols", "neighbors", "around", "cluster", "callers", "callees", "source"
-  , "push", "push-memgraph", "merge", "ingest", "subgraph", "migrate-graph"
+  , "push", "push-memgraph", "merge", "ingest", "subgraph", "diff", "migrate-graph"
   , "speccheck", "intentcheck", "impact", "view", "clustereval", "lservers"
   , "serve", "init", "install-skill", "research"
   ]
 
 commandOpts :: Parser Command
 commandOpts = subparser
-  ( command "query" (info (queryOpts <**> helper) (progDesc "Query the knowledge graph"))
-  <> command "cypher" (info (cypherOpts <**> helper) (progDesc "Run an openCypher/GQL query (read-only unless --write)" <> footer "Example: graphos cypher --json \"MATCH (n) RETURN n\""))
-  <> command "path"  (info (pathOpts <**> helper) (progDesc "Find shortest path between two nodes"))
-  <> command "explain" (info (explainOpts <**> helper) (progDesc "Explain a node"))
-  <> command "symbols" (info (symbolsOpts <**> helper) (progDesc "Look up an exact symbol by name"))
-  <> command "neighbors" (info (neighborsOpts <**> helper) (progDesc "Expand neighborhood around a node"))
-  <> command "around" (info (aroundOpts <**> helper) (progDesc "A node's in/out edges, community and bridges in one document" <> footer "Example: graphos around mod_Auth --depth 2 --doc-only --json"))
-  <> command "cluster" (info (clusterOpts <**> helper) (progDesc "One community: composition, members by kind, bridges, code-doc references" <> footer "Example: graphos cluster 12 --json"))
-  <> command "callers" (info (callersOpts <**> helper) (progDesc "List the functions that call a node, through calls edges" <> footer "Example: graphos callers verdict --depth 2"))
-  <> command "callees" (info (calleesOpts <**> helper) (progDesc "List the functions a node calls, through calls edges" <> footer "Example: graphos callees verdict --json"))
-  <> command "source" (info (sourceOpts <**> helper) (progDesc "Print the source lines of a node from disk" <> footer "Example: graphos source lspInitialize --root . --context 2"))
-  <> command "push"  (info (pushOpts <**> helper) (progDesc "Push graph.json to Neo4j (no extraction needed)"))
-  <> command "push-memgraph" (info (pushMemgraphOpts <**> helper) (progDesc "Push graph.json to Memgraph (no extraction needed)"))
-  <> command "merge" (info (mergeOpts <**> helper) (progDesc "Merge two graph.json files into one"))
-  <> command "ingest" (info (ingestOpts <**> helper) (progDesc "Ingest a single file into the knowledge graph (optionally with embeddings)"))
-  <> command "subgraph" (info (subgraphOpts <**> helper) (progDesc "Extract a path/taxonomy-driven subgraph from a graph.json" <> footer "Example: graphos subgraph --seeds nodes.txt --hops 2"))
-  <> command "migrate-graph" (info migrateGraphOpts (progDesc "Upgrade a legacy graph.json to the JGF envelope format (in place unless --output)" <> footer "Example: graphos migrate-graph graphos-out/graph.json"))
-  <> command "speccheck" (info (speccheckOpts <**> helper) (progDesc "Verify spec artifacts: dependency cycles, contradiction candidates, coverage, stale ADRs" <> footer "Example: graphos speccheck --specs openspec --json"))
-  <> command "intentcheck" (info (intentcheckOpts <**> helper) (progDesc "Verify intent specs against a graph: violated spec -> non-zero exit, all pass -> zero" <> footer "Example: graphos intentcheck --specs specs.json --graph graphos-out/graph.json"))
-  <> command "impact" (info (impactOpts <**> helper) (progDesc "Analyze change impact obligations: per-node discharge status, --gate exits non-zero unless admissible" <> footer "Example: graphos impact --before before.json --after after.json --gate"))
-  <> command "view" (info (viewOpts <**> helper) (progDesc "View OpenSpec changes, artifacts, diffs, and dashboard"))
-  <> command "clustereval" (info (clusterEvalOpts <**> helper) (progDesc "Evaluate clustering: search landscape of the Bunch modularization"))
-  <> command "lservers" (info (pure LServers) (progDesc "List available LSP servers"))
-  <> command "serve" (info (serveOpts <**> helper) (progDesc "Serve HTML graph output via HTTP"))
-    <> command "init" (info (initOpts <**> helper) (progDesc "Generate a graphos.yaml config file"))
-    <> command "install-skill" (info (installSkillOpts <**> helper) (progDesc "Install user-level AI assistant skills (e.g., opencode)"))
-    <> command "research" (info (researchOpts <**> helper) (progDesc "Multi-query knowledge research with subgraph extraction"))
-    )
+  ( cmd "query" queryOpts "Query the knowledge graph"
+      "graphos query \"how does auth work\" --budget 1500 --json"
+  <> cmd "cypher" cypherOpts "Run an openCypher/GQL query (read-only unless --write)"
+      "graphos cypher \"MATCH (n:Function) RETURN n.name LIMIT 5\" --format csv"
+  <> cmd "path" pathOpts "Find shortest path between two nodes"
+      "graphos path parseConfig runPipeline --json"
+  <> cmd "explain" explainOpts "Explain a node"
+      "graphos explain runPipeline"
+  <> cmd "symbols" symbolsOpts "Look up an exact symbol by name"
+      "graphos symbols runPipeline --json"
+  <> cmd "neighbors" neighborsOpts "Expand neighborhood around a node"
+      "graphos neighbors runPipeline --depth 2"
+  <> cmd "around" aroundOpts "A node's in/out edges, community and bridges in one document"
+      "graphos around mod_Auth --depth 2 --doc-only --json"
+  <> cmd "cluster" clusterOpts "One community: composition, members by kind, bridges, code-doc references"
+      "graphos cluster 12 --json"
+  <> cmd "callers" callersOpts ("List the functions that call a node, through calls edges. " ++ absorbedCallsNote)
+      "graphos callers verdict --depth 2"
+  <> cmd "callees" calleesOpts ("List the functions a node calls, through calls edges. " ++ absorbedCallsNote)
+      "graphos callees verdict --json"
+  <> cmd "source" sourceOpts "Print the source lines of a node from disk"
+      "graphos source lspInitialize --root . --context 2"
+  <> cmd "push" pushOpts "Push graph.json to Neo4j (no extraction needed)"
+      "graphos push --graph graphos-out/graph.json --uri http://localhost:7474"
+  <> cmd "push-memgraph" pushMemgraphOpts "Push graph.json to Memgraph (no extraction needed)"
+      "graphos push-memgraph --graph graphos-out/graph.json --uri bolt://localhost:7688"
+  <> cmd "merge" mergeOpts "Merge two graph.json files into one"
+      "graphos merge a/graph.json b/graph.json -o merged-out"
+  <> cmd "ingest" ingestOpts "Ingest a single file into the knowledge graph (optionally with embeddings)"
+      "graphos ingest docs/notes.md --no-embed"
+  <> cmd "subgraph" subgraphOpts "Extract a sub-graph from a graph.json: seeds (--path, --seeds FILE, or --seeds - for stdin) expanded by --hops, or --config subsystems"
+      "graphos subgraph --path \"src/domain/design/*\" --hops 1 -o plan-sub.json --canvas plan.canvas"
+  <> cmd "diff" diffOpts "Compare two graph.json files: added, removed and changed symbols per file (markdown, --json or --canvas)"
+      "graphos diff main/graph.json branch/graph.json --scope \"src/domain/**\" --json"
+  <> cmd "migrate-graph" migrateGraphOpts "Upgrade a legacy graph.json to the JGF envelope format (in place unless --output)"
+      "graphos migrate-graph graphos-out/graph.json"
+  <> cmd "speccheck" speccheckOpts "Verify spec artifacts: dependency cycles, contradiction candidates, coverage, stale ADRs"
+      "graphos speccheck --specs openspec --json"
+  <> cmd "intentcheck" intentcheckOpts "Verify intent specs against a graph: violated spec -> non-zero exit, all pass -> zero"
+      "graphos intentcheck --specs specs.json --graph graphos-out/graph.json"
+  <> cmd "impact" impactOpts "Analyze change impact obligations: per-node discharge status, --gate exits non-zero unless admissible"
+      "graphos impact --before before.json --after after.json --gate"
+  <> cmd "view" viewOpts "View OpenSpec changes, artifacts, diffs, and dashboard"
+      "graphos view dashboard"
+  <> cmd "clustereval" clusterEvalOpts "Evaluate clustering: search landscape of the Bunch modularization"
+      "graphos clustereval score --graph graphos-out/graph.json --json"
+  <> cmd "lservers" (pure LServers) "List available LSP servers"
+      "graphos lservers"
+  <> cmd "serve" serveOpts "Serve HTML graph output via HTTP"
+      "graphos serve --dir graphos-out --port 8080"
+  <> cmd "init" initOpts "Generate a graphos.yaml config file"
+      "graphos init --agents auto"
+  <> cmd "install-skill" installSkillOpts "Install user-level AI assistant skills (e.g., opencode)"
+      "graphos install-skill --target opencode"
+  <> cmd "research" researchOpts "Multi-query knowledge research with subgraph extraction"
+      "graphos research auth session --subgraph login --json"
+  )
   <|> Run <$> pipelineOpts
+  where
+    -- Every subcommand is registered through 'cmd', so each one answers
+    -- --help with its own flags and a worked example (cli-subcommand-help).
+    cmd name p desc example =
+      command name (info (p <**> helper) (progDesc desc <> footer ("Example: " ++ example)))
 
 initOpts :: Parser Command
 initOpts = Init <$> optional (strOption (long "agents" <> metavar "TARGETS" <> help "Scaffold agent integration files. Comma-separated targets: opencode,claude,generic. Use 'auto' to auto-detect from .opencode/ and .claude/ dirs."))
@@ -687,7 +778,7 @@ renderCommandReference = unlines $
     , "  --max-nodes N / --max-label-chars N / --path GLOB"
     , ""
   , "graphos cypher QUERY [--write]  openCypher/GQL query; --write permits/persists mutations"
-  , "  --graph FILE / --budget N / --json"
+  , "  --graph FILE / --budget N / --json / --format text|json|csv|tsv"
   , ""
   , "graphos path FROM TO             Shortest path between two nodes (exact resolution)"
   , "  --graph FILE / --budget N / --json"
@@ -708,9 +799,9 @@ renderCommandReference = unlines $
   , "graphos ingest FILE             Ingest single file"
   , "  --embed / --no-embed / --output, -o DIR"
   , ""
-  , "graphos subgraph                Extract a path-driven subgraph"
-  , "  --graph FILE / --config CONFIG / --out, -o FILE"
-  , "  --boundary-hops N / --no-derive"
+  , "graphos subgraph [PATTERN]      Sub-graph: --path GLOB / --seeds FILE|- , --hops N, -o FILE"
+  , "  --graphml / --canvas FILE / --config CONFIG / --boundary-hops N / --no-derive"
+  , "graphos diff OLD NEW            Per-file symbol diff: --scope GLOB / --json / --canvas FILE"
   , ""
   , "graphos migrate-graph GRAPH      Upgrade a legacy graph.json to the JGF format"
   , "  --output, -o PATH              (default: overwrite in place)"

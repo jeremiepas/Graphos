@@ -1,0 +1,18 @@
+{
+"nodes":[
+	{"height":120,"id":"legend","text":"**Sub-graph files** (6)\n\ncyan: source · green: test · purple: doc · yellow: config","type":"text","width":1360,"x":0,"y":-180},
+	{"color":"3","height":120,"id":"file:config/app.yaml","text":"**app.yaml**\n\n`config/`\n\n_config_","type":"text","width":400,"x":0,"y":0},
+	{"color":"6","height":120,"id":"file:docs/plan.md","text":"**plan.md**\n\n`docs/`\n\n_doc_","type":"text","width":400,"x":480,"y":0},
+	{"color":"5","height":120,"id":"file:src/domain/design/plan.ts","text":"**plan.ts**\n\n`src/domain/design/`\n\n_source_","type":"text","width":400,"x":960,"y":0},
+	{"color":"5","height":120,"id":"file:src/extra/fresh.ts","text":"**fresh.ts**\n\n`src/extra/`\n\n_source_","type":"text","width":400,"x":0,"y":180},
+	{"color":"5","height":120,"id":"file:src/other/util.ts","text":"**util.ts**\n\n`src/other/`\n\n_source_","type":"text","width":400,"x":480,"y":180},
+	{"color":"4","height":120,"id":"file:tests/planSpec.ts","text":"**planSpec.ts**\n\n`tests/`\n\n_test_","type":"text","width":400,"x":960,"y":180}
+],
+"edges":[
+	{"fromNode":"file:config/app.yaml","id":"edge:config/app.yaml->src/other/util.ts","toEnd":"arrow","toNode":"file:src/other/util.ts"},
+	{"fromNode":"file:docs/plan.md","id":"edge:docs/plan.md->src/domain/design/plan.ts","toEnd":"arrow","toNode":"file:src/domain/design/plan.ts"},
+	{"fromNode":"file:src/domain/design/plan.ts","id":"edge:src/domain/design/plan.ts->src/other/util.ts","label":"2","toEnd":"arrow","toNode":"file:src/other/util.ts"},
+	{"fromNode":"file:src/extra/fresh.ts","id":"edge:src/extra/fresh.ts->src/domain/design/plan.ts","toEnd":"arrow","toNode":"file:src/domain/design/plan.ts"},
+	{"fromNode":"file:tests/planSpec.ts","id":"edge:tests/planSpec.ts->src/domain/design/plan.ts","toEnd":"arrow","toNode":"file:src/domain/design/plan.ts"}
+]
+}

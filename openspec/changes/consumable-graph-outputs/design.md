@@ -46,8 +46,9 @@ rejected, that is the viewer-duplication mistake this repo already paid for once
 ## Decision 4 — Wire the existing cypher JSON renderer; add `--format`
 
 `renderCypherResultJSON` is implemented and unit-tested; the bug is a missing dispatch in
-the success path. `--format json|csv|tsv` becomes the general surface with `--json` kept
-as an alias, TSV stays the default. Output discipline follows `query-cli-contract`: one
+the success path. `--format text|json|csv|tsv` becomes the general surface with `--json` kept
+as an alias; the human text table (`text`) stays the default and `tsv` is real
+tab-separated values. Output discipline follows `query-cli-contract`: one
 document on stdout, errors on stderr.
 
 Alternative considered: making JSON the default — rejected for backward compatibility

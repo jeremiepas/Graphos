@@ -1,163 +1,258 @@
--- | Focused canvas export for sub-graph and diff results.
--- Extracts the vault canvas writer and adds file aggregation,
--- category classification, change-status coloring, and deterministic layout.
+{-# LANGUAGE OverloadedStrings #-}
+-- | The one canvas writer (consumable-graph-outputs, canvas-export).
+--
+-- Two renderings share this module:
+--
+-- * 'writeVaultCanvas' — the @graph.canvas@ of the @--obsidian@ vault export,
+--   moved here unchanged from "Graphos.Infrastructure.Export.Obsidian" (same
+--   bytes as before the extraction).
+-- * 'subgraphCanvas' / 'diffCanvas' — focused Obsidian JSON Canvas documents
+--   for @subgraph --canvas@ and @diff --canvas@: one text node per source
+--   file, colored by category (sub-graph) or change status (diff), one edge
+--   per pair of files with cross-file relations, and a deterministic grid
+--   layout so the same input yields byte-identical output.
 module Graphos.Infrastructure.Export.Canvas
-  ( writeCanvasFile
-  , CanvasStyle(..)
-  , canvasNode
-  , canvasEdge
+  ( -- * Vault canvas
+    writeVaultCanvas
+  , renderVaultCanvas
+    -- * File categories
+  , PathCategory(..)
+  , fileCategory
+  , categoryName
+  , categoryColor
+  , statusColor
+    -- * Focused canvas
+  , CanvasFile(..)
+  , CanvasLink(..)
+  , fileLinks
+  , renderCanvas
+  , subgraphCanvas
+  , diffCanvas
+  , writeCanvas
   ) where
 
-import Data.Text (Text)
-import qualified Data.Text as T
-import Data.Map.Strict (Map)
+import Data.Aeson (Value, object, (.=), encode)
+import Data.Char (toLower)
+import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
-import Data.Maybe (fromMaybe)
+import Data.Text (Text)
+import qualified Data.Text as T
+import qualified Data.Text.Lazy as TL
+import qualified Data.Text.Lazy.Encoding as TLE
+import qualified Data.Text.Encoding as TE
+import Data.Text.Short (toText)
+import System.FilePath (takeExtension, takeFileName, takeDirectory)
 
 import Graphos.Domain.Types
 import Graphos.Domain.Graph (Graph, gNodes, gEdges)
-import Graphos.Domain.Types.Node (Node(..), NodeFileType(..))
-import Graphos.Infrastructure.FileSystem.AtomicWrite (writeStringFileAtomic)
+import Graphos.Infrastructure.FileSystem.AtomicWrite (writeStringFileAtomic, writeFileAtomic)
+import Graphos.UseCase.Diff (FileStatus(..), fileStatusName)
+import qualified Data.ByteString.Lazy as BL
 
--- | Style of canvas rendering: category or status coloring
-data CanvasStyle = ByCategory | ByChangeStatus deriving (Show, Eq)
+-- ───────────────────────────────────────────────
+-- Vault canvas (the --obsidian graph.canvas, unchanged)
+-- ───────────────────────────────────────────────
 
--- | Determine the category of a file based on its path convention
-fileCategory :: FilePath -> String
+-- | Write @graph.canvas@ into an Obsidian vault directory.
+writeVaultCanvas :: Graph -> FilePath -> CommunityMap -> IO ()
+writeVaultCanvas g dir commMap =
+  writeStringFileAtomic (dir ++ "/graph.canvas") (renderVaultCanvas g commMap)
+
+-- | The vault canvas body (members per community, then every edge).
+renderVaultCanvas :: Graph -> CommunityMap -> String
+renderVaultCanvas g commMap =
+  let nodesSection = concatMap (uncurry formatCanvasNodesInCommunity) (Map.toList commMap)
+      edgesSection = [formatCanvasEdge src tgt | ((src, tgt), _) <- Map.toList (gEdges g)]
+  in unlines (["---", "nodes:"] ++ nodesSection ++ ["edges:"] ++ edgesSection)
+
+formatCanvasNodesInCommunity :: CommunityId -> [NodeId] -> [String]
+formatCanvasNodesInCommunity cid members =
+  [ "  - id: " ++ show (cid * 1000 + idx) ++ "\n    node: " ++ T.unpack nid ++ "\n    community: " ++ show cid
+  | (idx, nid) <- zip [0..] members
+  ]
+
+formatCanvasEdge :: NodeId -> NodeId -> String
+formatCanvasEdge src tgt =
+  "  - from: " ++ T.unpack src ++ "\n    to: " ++ T.unpack tgt
+
+-- ───────────────────────────────────────────────
+-- File categories
+-- ───────────────────────────────────────────────
+
+-- | Path-convention category of a source file.
+data PathCategory = SourceCategory | TestCategory | DocCategory | ConfigCategory
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+categoryName :: PathCategory -> Text
+categoryName SourceCategory = "source"
+categoryName TestCategory   = "test"
+categoryName DocCategory    = "doc"
+categoryName ConfigCategory = "config"
+
+-- | Classify a path: test (test directories, @*Spec@/@*_test@/@*.test.*@
+-- files), then doc (docs directories, prose extensions), then config
+-- (configuration/manifest extensions and well-known build files), otherwise
+-- source.
+fileCategory :: Text -> PathCategory
 fileCategory path
-  | "/test/" `T.unpack` (T.pack path) = "test"
-  | "/config/" `T.unpack` (T.pack path) = "config"
-  | `/doc/` `T.unpack` (T.pack path) = "doc"
-  | otherwise = "source"
-
--- | Determine the change status of a node
-nodeChangeStatus :: Maybe Text -> Maybe Text -> Maybe Text -> String
-nodeChangeStatus mOldLabel mNewLabel mOldStatus
-  | justChanged = "changed"
-  | justAdded   = "added"
-  | justRemoved = "removed"
-  | otherwise = "unchanged"
+  | any (`elem` testDirs) dirs || isTestName = TestCategory
+  | any (`elem` docDirs) dirs || ext `elem` docExts = DocCategory
+  | ext `elem` configExts || base `elem` configNames = ConfigCategory
+  | otherwise = SourceCategory
   where
-    justAdded = isJust mNewLabel && isNothing mOldLabel
-    justRemoved = isJust mOldLabel && isNothing mNewLabel
-    justChanged = isJust mOldLabel && isJust mNewLabel
-                  && (mOldLabel /= mNewLabel || True -- simplified: always consider changed if labels differ)
+    p     = map toLower (T.unpack path)
+    base  = takeFileName p
+    ext   = takeExtension p
+    stem  = take (length base - length ext) base
+    dirs  = init' (T.splitOn "/" (T.pack p))
+    init' xs = if null xs then [] else init xs
+    testDirs = ["test", "tests", "spec", "specs", "__tests__", "testing"]
+    docDirs  = ["doc", "docs"]
+    origStem = let ob = takeFileName (T.unpack path) in take (length ob - length ext) ob
+    isTestName =
+         any (`T.isSuffixOf` T.pack origStem) ["Spec", "Test", "Tests"]
+      || any (`T.isSuffixOf` T.pack stem) ["_test", ".test", "-test", ".spec", "_spec", "-spec"]
+      || "test_" `T.isPrefixOf` T.pack base
+    docExts    = [".md", ".markdown", ".rst", ".adoc", ".txt", ".org"]
+    configExts = [".yaml", ".yml", ".json", ".toml", ".ini", ".cfg", ".conf", ".cabal", ".nix"
+                 , ".lock", ".env", ".xml", ".properties"]
+    configNames = ["dockerfile", "makefile", "cabal.project", ".gitignore", ".dockerignore", "justfile"]
 
--- | Write a canvas file for sub-graph or diff results.
---
--- Styles:
---   ByCategory: nodes colored by file category (source, test, doc, config)
---   ByChangeStatus: nodes colored by change status (added, removed, changed, unchanged)
-writeCanvasFile ::
-  -- | The graph containing the nodes/edges to render
-  Graph ->
-  -- | Output file path
-  FilePath ->
-  -- | Community map (for vault-style canvas; can be empty for focused canvas)
-  Map Int [NodeId] ->
-  -- | Canvas style: ByCategory or ByChangeStatus
-  CanvasStyle ->
-  -- | Optional change info: (old label, new label, old status) for each node
-  --   When provided, nodes are colored by change status; otherwise by category
-  Maybe (Maybe Text -> Maybe Text -> Maybe Text -> String) ->
-  IO ()
-writeCanvasFile g outPath commMap style mStatusInfo = do
-  createDirectoryIfMissing True (takeOutDir outPath)
-  
-  let nodes = Map.toList (gNodes g)
-      edges = Map.toList (gEdges g)
-      -- Determine category or status for each node
-      nodeLines = map (canvasNode g style mStatusInfo) nodes
-      edgeLines = map (canvasEdge g) edges
-  
-  let canvas = T.unlines
-        [ "---"
-        , "nodes:"
-        ] ++ nodeLines ++
-        [ "edges:" ] ++ edgeLines
-  
-  writeStringFileAtomic (T.unpack canvas) outPath
+-- | Obsidian canvas preset colors ("1" red … "6" purple).
+categoryColor :: PathCategory -> Text
+categoryColor SourceCategory = "5"   -- cyan
+categoryColor TestCategory   = "4"   -- green
+categoryColor DocCategory    = "6"   -- purple
+categoryColor ConfigCategory = "3"   -- yellow
 
--- | Write a single node entry for the canvas.
-canvasNode ::
-  Graph ->
-  CanvasStyle ->
-  Maybe (Maybe Text -> Maybe Text -> Maybe Text -> String) ->
-  (NodeId, Node) ->
-  Text
-canvasNode _g _style _mStatusInfo (nid, n) =
-  let label = nodeLabel n
-      sourceFile = fromMaybe "unknown" (nodeSourceFile n)
-      fileType = fromMaybe CodeFile (nodeFileType n)
-      category = fileCategory sourceFile
-  in
-    T.concat
-      [ "  - id: \"", T.pack (show nid), "\"\n"
-      , "    node: ", label, "\n"
-      , "    category: ", T.pack (show category), "\n"
-      , "---"
-      ]
+statusColor :: FileStatus -> Text
+statusColor FileAdded   = "4"   -- green
+statusColor FileRemoved = "1"   -- red
+statusColor FileChanged = "3"   -- yellow
 
--- | Write a single edge entry for the canvas.
-canvasEdge :: Graph -> (NodeId, NodeId, Edge) -> Text
-canvasEdge g (src, tgt, Edge { edgeLabel = Just rel, edgeConfidence = conf }) =
-  T.concat
-    [ "  - from: \"", T.pack (show src), "\"\n"
-    , "    to: \"", T.pack (show tgt), "\"\n"
-    , "    label: \"", T.pack (show rel), \" [", T.pack (show (round conf * 100)), "%]\", "\n"
-    , "    status: \"unchanged\"\n"
-    , "---"
-    ]
-canvasEdge _ _ = "  - from: \"\"\n    to: \"\"\n    ---"
+-- ───────────────────────────────────────────────
+-- Focused canvas
+-- ───────────────────────────────────────────────
 
--- | Create a canvas file for a sub-graph extraction (category colors).
--- This is the focused entry point for `subgraph --canvas OUT`.
-writeSubgraphCanvas :: Graph -> FilePath -> IO ()
-writeSubgraphCanvas g outPath = do
-  writeCanvasFile g outPath Map.empty ByCategory Nothing
+-- | One file node: its path, the tag shown under it (category or status)
+-- and its preset color.
+data CanvasFile = CanvasFile
+  { cfPath  :: !Text
+  , cfTag   :: !Text
+  , cfColor :: !Text
+  } deriving (Eq, Show)
 
--- | Create a canvas file for a diff result (status colors).
--- This is the focused entry point for `diff --canvas OUT`.
-writeDiffCanvas ::
-  Graph ->       -- ^ The new (right-hand side) graph
-  Graph ->       -- ^ The old (left-hand side) graph  
-  FilePath ->    -- ^ Output canvas file path
-  IO ()
-writeDiffCanvas oldG newG outPath = do
-  -- Compute diff to get change information
-  let gd = diffGraph oldG newG
-  -- Extract change status per node
-  let nodeStatuses = computeNodeStatuses gd
-  -- Write canvas with status coloring
-  writeCanvasFile newG outPath Map.empty ByChangeStatus (Just nodeStatuses)
+-- | A directed file-to-file link carrying the number of node-level relations
+-- it aggregates.
+data CanvasLink = CanvasLink
+  { clFrom  :: !Text
+  , clTo    :: !Text
+  , clCount :: !Int
+  } deriving (Eq, Show)
 
--- | Compute change status for each node in the diff.
-computeNodeStatuses :: GraphDiff -> Maybe (Maybe Text -> Maybe Text -> Maybe Text -> String)
-computeNodeStatuses gd = 
-  let addedNodes = Map.keysSet (diffAddedNodes gd)
-      removedNodes = Map.keysSet (diffRemovedNodes gd)
-      changedNodes = Map.keysSet (diffChangedNodes gd)
-      allNodeIds = addedNodes `Set.union` removedNodes `Set.union` changedNodes
-      -- Get node labels from the new graph
-      getLabel nid = 
-        case Map.lookup nid (gNodes newG) of
-          Just n  -> Just (nodeLabel n)
-          Nothing -> Nothing
-      -- Determine status for each node
-      statusFor nid
-        | nid `Set.member` addedNodes = "added"
-        | nid `Set.member` removedNodes = "removed"  
-        | nid `Set.member` changedNodes = "changed"
-        | otherwise = "unchanged"
-  in  Just (\mOldLabel mNewLabel _ -> statusFor (fromMaybe 0 (readMay (maybe "0" T.unpack mOldLabel) `mplus` readMay (maybe "0" T.unpack mNewLabel))))
+-- | Aggregate a graph's cross-file edges between the given files: one pass
+-- over the edge map, O(E log F).
+fileLinks :: Set Text -> Graph -> Map.Map (Text, Text) Int
+fileLinks files g = Map.fromListWith (+)
+  [ ((fs, ft), 1)
+  | ((s, t), _) <- Map.toList (gEdges g)
+  , Just fs <- [fileOfId s]
+  , Just ft <- [fileOfId t]
+  , fs /= ft
+  , fs `Set.member` files
+  , ft `Set.member` files
+  ]
   where
-    readMay :: Read a => String -> Maybe a
-    readMay s = case reads s of
-      [(val, "")] -> Just val
-      _           -> Nothing
+    fileOfId nid = do
+      n <- Map.lookup nid (gNodes g)
+      let f = toText (nodeSourceFile n)
+      if T.null f then Nothing else Just f
 
--- | Compute graph diff between two graphs.
-diffGraph :: Graph -> Graph -> GraphDiff
-diffGraph old new = graphDiff old new
+-- Layout constants (canvas pixels).
+nodeWidth, nodeHeight, gapX, gapY :: Int
+nodeWidth  = 400
+nodeHeight = 120
+gapX       = 80
+gapY       = 60
+
+-- | Render a JSON Canvas document. Files are sorted by path and placed on a
+-- near-square grid in that order (files of one directory stay adjacent);
+-- links are sorted; every element sits on its own line so canvases diff
+-- cleanly. A legend text node sits above the grid.
+renderCanvas :: Text -> [CanvasFile] -> [CanvasLink] -> Text
+renderCanvas legend files0 links0 =
+  T.unlines $
+       ["{", "\"nodes\":["]
+    ++ commaLines (legendNode : zipWith placeNode [0 :: Int ..] files)
+    ++ ["],", "\"edges\":["]
+    ++ commaLines (map edgeValue links)
+    ++ ["]", "}"]
+  where
+    files = sortOn cfPath files0
+    links = sortOn (\l -> (clFrom l, clTo l)) [ l | l <- links0, clFrom l `Set.member` known, clTo l `Set.member` known ]
+    known = Set.fromList (map cfPath files)
+    cols  = max 1 (ceiling (sqrt (fromIntegral (length files) :: Double)) :: Int)
+    nodeIdOf p = "file:" <> p
+    legendNode = object
+      [ "id" .= ("legend" :: Text), "type" .= ("text" :: Text), "text" .= legend
+      , "x" .= (0 :: Int), "y" .= negate (nodeHeight + gapY)
+      , "width" .= max nodeWidth (cols * (nodeWidth + gapX) - gapX), "height" .= nodeHeight ]
+    placeNode i f =
+      let (row, col) = i `divMod` cols
+          dir = T.pack (takeDirectory (T.unpack (cfPath f)))
+      in object
+           [ "id"     .= nodeIdOf (cfPath f)
+           , "type"   .= ("text" :: Text)
+           , "text"   .= ("**" <> T.pack (takeFileName (T.unpack (cfPath f))) <> "**\n\n`"
+                          <> (if dir == "." then "" else dir <> "/") <> "`\n\n_" <> cfTag f <> "_")
+           , "x"      .= (col * (nodeWidth + gapX))
+           , "y"      .= (row * (nodeHeight + gapY))
+           , "width"  .= nodeWidth
+           , "height" .= nodeHeight
+           , "color"  .= cfColor f
+           ]
+    edgeValue l = object $
+      [ "id"       .= ("edge:" <> clFrom l <> "->" <> clTo l)
+      , "fromNode" .= nodeIdOf (clFrom l)
+      , "toNode"   .= nodeIdOf (clTo l)
+      , "toEnd"    .= ("arrow" :: Text)
+      ] ++ [ "label" .= T.pack (show (clCount l)) | clCount l > 1 ]
+    commaLines vs = case reverse (map (("\t" <>) . encodeLine) vs) of
+      []          -> []
+      (lst : rest) -> reverse (lst : map (<> ",") rest)
+
+encodeLine :: Value -> Text
+encodeLine = TL.toStrict . TLE.decodeUtf8 . encode
+
+-- | Canvas of a sub-graph: every source file of its nodes, colored by
+-- category, linked by the sub-graph's cross-file relations.
+subgraphCanvas :: Graph -> Text
+subgraphCanvas g =
+  renderCanvas legend
+    [ CanvasFile f (categoryName c) (categoryColor c) | f <- Set.toList files, let c = fileCategory f ]
+    (toLinks (fileLinks files g))
+  where
+    files = Set.fromList [ f | n <- Map.elems (gNodes g), let f = toText (nodeSourceFile n), not (T.null f) ]
+    legend = "**Sub-graph files** (" <> T.pack (show (Set.size files)) <> ")\n\n"
+          <> "cyan: source · green: test · purple: doc · yellow: config"
+
+-- | Canvas of a diff: only files with differences, colored by change status,
+-- linked by cross-file relations present in either graph.
+diffCanvas :: Graph -> Graph -> [(Text, FileStatus)] -> Text
+diffCanvas old new statuses =
+  renderCanvas legend
+    [ CanvasFile f (fileStatusName st) (statusColor st) | (f, st) <- statuses ]
+    (toLinks (Map.unionWith max (fileLinks files old) (fileLinks files new)))
+  where
+    files = Set.fromList (map fst statuses)
+    legend = "**Changed files** (" <> T.pack (show (Set.size files)) <> ")\n\n"
+          <> "green: added · red: removed · yellow: changed"
+
+toLinks :: Map.Map (Text, Text) Int -> [CanvasLink]
+toLinks m = [ CanvasLink a b c | ((a, b), c) <- Map.toList m ]
+
+-- | Write a rendered canvas atomically (UTF-8).
+writeCanvas :: FilePath -> Text -> IO ()
+writeCanvas path = writeFileAtomic path . BL.fromStrict . TE.encodeUtf8

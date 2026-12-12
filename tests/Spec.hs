@@ -49,6 +49,7 @@ import qualified Graphos.UseCase.InferSpec
 import qualified Graphos.UseCase.InferDocumentSpec
 import qualified Graphos.UseCase.DocLinkParitySpec
 import qualified Graphos.UseCase.Extract.HaskellSpec
+import qualified Graphos.UseCase.Extract.HaskellCallsSpec
 import qualified Graphos.UseCase.SourceSpec
 import qualified Graphos.Infrastructure.FileSystem.SourceReaderSpec
 import qualified Graphos.UseCase.Extract.ImageSpec
@@ -108,12 +109,15 @@ import qualified Graphos.Infrastructure.LLM.EmbeddingCacheSpec
 import qualified Graphos.Infrastructure.Observability.SDKSpec
 import qualified Graphos.Infrastructure.Server.MCPQuerySpec
 import qualified Graphos.Infrastructure.Server.MCPResilienceSpec
+import qualified Graphos.Infrastructure.Server.MCPStateSpec
 import qualified Graphos.Infrastructure.Server.QueryAPISpec
 import qualified Graphos.Infrastructure.Server.SliceAPISpec
 import qualified Graphos.UseCase.Query.SliceSpec
 import qualified Graphos.UseCase.Query.GroupsSpec
 import qualified Graphos.Infrastructure.Server.StaticSpec
 import qualified Graphos.Infrastructure.FileSystem.OfficeConvertSpec
+import qualified Graphos.Infrastructure.Extract.OfficeSpec
+import qualified Graphos.UseCase.OfficeXmlExtractionSpec
 import qualified Graphos.Infrastructure.FileSystem.IgnoreSpec
 import qualified Graphos.Infrastructure.FileSystem.AtomicWriteSpec
 import qualified Graphos.Infrastructure.Scaffold.WriterSpec
@@ -128,6 +132,13 @@ import qualified Graphos.Infrastructure.Export.Neo4jSpec
 import qualified Graphos.Infrastructure.Export.PersistMutationSpec
 import qualified Graphos.Infrastructure.Export.ResearchHTMLSpec
 import qualified Graphos.UseCase.SubgraphSpec
+import qualified Graphos.UseCase.DiffSpec
+import qualified Graphos.UseCase.SubgraphSeedSpec
+import qualified Graphos.UseCase.Query.CypherFormatSpec
+import qualified Graphos.Infrastructure.Export.CanvasSpec
+import qualified Graphos.Infrastructure.Export.GraphMLSpec
+import qualified Graphos.CLI.SubcommandHelpSpec
+import qualified Graphos.CLI.GraphOutputsSpec
 import qualified Graphos.UseCase.ResearchSpec
 import qualified Graphos.CLI.ResearchSpec
 import qualified Graphos.Infrastructure.Server.ResearchAPISpec
@@ -190,6 +201,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.InferDocumentSpec.spec
   Graphos.UseCase.DocLinkParitySpec.spec
   Graphos.UseCase.Extract.HaskellSpec.spec
+  Graphos.UseCase.Extract.HaskellCallsSpec.spec
   Graphos.UseCase.SourceSpec.spec
   Graphos.Infrastructure.FileSystem.SourceReaderSpec.spec
   Graphos.UseCase.Extract.ImageSpec.spec
@@ -249,12 +261,15 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.Observability.SDKSpec.spec
   Graphos.Infrastructure.Server.MCPQuerySpec.spec
   Graphos.Infrastructure.Server.MCPResilienceSpec.spec
+  Graphos.Infrastructure.Server.MCPStateSpec.spec
   Graphos.Infrastructure.Server.QueryAPISpec.spec
   Graphos.Infrastructure.Server.SliceAPISpec.spec
   Graphos.UseCase.Query.SliceSpec.spec
   Graphos.UseCase.Query.GroupsSpec.spec
   Graphos.Infrastructure.Server.StaticSpec.spec
   Graphos.Infrastructure.FileSystem.OfficeConvertSpec.spec
+  Graphos.Infrastructure.Extract.OfficeSpec.spec
+  Graphos.UseCase.OfficeXmlExtractionSpec.spec
   Graphos.Infrastructure.FileSystem.IgnoreSpec.spec
   Graphos.Infrastructure.FileSystem.AtomicWriteSpec.spec
   Graphos.Infrastructure.Scaffold.WriterSpec.spec
@@ -269,6 +284,13 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.Export.PersistMutationSpec.spec
   Graphos.Infrastructure.Export.ResearchHTMLSpec.spec
   Graphos.UseCase.SubgraphSpec.spec
+  Graphos.UseCase.DiffSpec.spec
+  Graphos.UseCase.SubgraphSeedSpec.spec
+  Graphos.UseCase.Query.CypherFormatSpec.spec
+  Graphos.Infrastructure.Export.CanvasSpec.spec
+  Graphos.Infrastructure.Export.GraphMLSpec.spec
+  Graphos.CLI.SubcommandHelpSpec.spec
+  Graphos.CLI.GraphOutputsSpec.spec
   Graphos.UseCase.ResearchSpec.spec
   Graphos.CLI.ResearchSpec.spec
   Graphos.Infrastructure.Server.ResearchAPISpec.spec

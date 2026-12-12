@@ -12,10 +12,12 @@ enforcement, bounded results) are unchanged.
 
 The `cypher` command SHALL honor `--json` by emitting the result as a single JSON
 document on stdout (the existing `renderCypherResultJSON` shape: columns, rows,
-truncation flag), and SHALL support `--format json|csv|tsv` as the general form (`--json`
-≡ `--format json`; default remains `tsv` for backward compatibility). In every format the
-result SHALL be the only stdout content — errors and progress go to stderr — and CSV
-SHALL quote fields containing separators per RFC 4180. Conflicting `--json` and
+truncation flag), and SHALL support `--format text|json|csv|tsv` as the general form
+(`--json` ≡ `--format json`; the default remains the existing human text table, `text`,
+for backward compatibility). In every format the result SHALL be the only stdout content —
+errors and progress go to stderr. CSV SHALL quote fields containing separators per
+RFC 4180; TSV SHALL be a header line plus one line per row of tab-joined plain values, with
+no summary line and no truncation, tabs/newlines/backslashes in values escaped. Conflicting `--json` and
 `--format` values SHALL be rejected with a clear error.
 
 - **Plan**: The renderer exists and is tested; this wires it to the flag users can
@@ -32,10 +34,16 @@ SHALL quote fields containing separators per RFC 4180. Conflicting `--json` and
 - **THEN** stdout parses as a single JSON document containing the column names, the rows,
   and the truncation flag — with no interleaved log lines
 
-#### Scenario: Default stays TSV
+#### Scenario: Default stays the text table
 
 - **WHEN** `graphos cypher "MATCH (n) RETURN n.name"` runs with no format flag
-- **THEN** the output is the existing TSV rendering, unchanged
+- **THEN** the output is the existing text-table rendering, unchanged
+
+#### Scenario: TSV is plain tab-separated values
+
+- **WHEN** a returned label contains a tab and `--format tsv` is used
+- **THEN** stdout is a header line and one line per row, fields joined by tabs, the tab in
+  the value escaped as `\t`, and no summary line
 
 #### Scenario: CSV quotes separators
 
