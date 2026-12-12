@@ -82,3 +82,55 @@ Context selection SHALL multiply the relevance score of every node that carries 
 #### Scenario: Future timestamp
 - **WHEN** a node's timestamp is later than the reference time
 - **THEN** its boost SHALL equal `maxBoost`
+
+### Requirement: Context selection latency
+Context selection SHALL complete, excluding graph loading and output formatting, with a median under 50 ms on a 10,000-node graph and under 200 ms on a 100,000-node graph, for each query complexity class, as measured by the `select-context-timing` benchmark on the reference machine recorded with its results. The per-call cost SHALL NOT include a whole-graph articulation-point computation or a full edge-map scan per scored node.
+
+#### Scenario: 10k-node graph
+- **WHEN** the `select-context-timing` benchmark runs its queries against the synthetic 10,000-node graph
+- **THEN** the median selection time for every complexity class SHALL be under 50 ms
+
+#### Scenario: 100k-node graph
+- **WHEN** the `select-context-timing` benchmark runs its queries against the synthetic 100,000-node graph
+- **THEN** the median selection time for every complexity class SHALL be under 200 ms
+
+### Requirement: Optimised selection preserves results
+For any graph, community map, analysis, query and budget, the optimised context selection SHALL return the same nodes in the same order, the same edges, the same communities and the same bridge nodes as the reference selection it replaces.
+
+#### Scenario: Equivalence on random graphs
+- **WHEN** the reference and optimised selections run on randomly generated graphs and queries
+- **THEN** their results SHALL be equal in every field
+
+#### Scenario: Equivalence on the regression fixtures
+- **WHEN** the existing context-selection regression fixtures run against the optimised selection
+- **THEN** every fixture SHALL produce the same output as before the change
+
+### Requirement: Discussed-node boost in history-aware selection
+When context selection runs with history included, it SHALL multiply the relevance score of each code node by `min(cap, 1 + weight * S)`, where `S` is the sum, over the conversations referencing that node, of each conversation's recency boost at the selection's reference time. `weight` and `cap` SHALL be read from the `history_boost` section of `graphos.yaml`, defaulting to `0.25` and `2.0`. A node referenced by no conversation SHALL use a factor of `1.0`. When history is excluded, no discussed-node boost SHALL be applied. The boost SHALL NOT change any node's degree.
+
+#### Scenario: Recently discussed node ranks higher
+- **WHEN** `select_context` runs with `include_history=true` on two code nodes that match the query equally, one referenced by a conversation captured 1 day before the reference time and one never referenced
+- **THEN** the referenced node SHALL rank above the other
+
+#### Scenario: Boost capped
+- **WHEN** a code node is referenced by twenty conversations captured within the last hour, with default configuration
+- **THEN** its relevance factor SHALL be exactly `2.0`
+
+#### Scenario: No boost without history
+- **WHEN** `select_context` runs with `include_history=false`
+- **THEN** the selected nodes and their order SHALL be identical to a selection over the same graph with no conversations at all
+
+### Requirement: Differential context strategy
+Context selection SHALL provide a differential mode that takes a set of already-known node ids and edges. It SHALL run the normal strategy for the query and budget, then remove every known node and every known edge from the result, keep the community and bridge information only for the remaining nodes, mark the result with the `DifferentialContext` strategy, and report the removed nodes grouped by community. With an empty known set, the differential result SHALL contain exactly the nodes and edges of the normal result.
+
+#### Scenario: Empty known set
+- **WHEN** differential selection runs with an empty known set
+- **THEN** its nodes and edges SHALL equal those of the normal selection for the same query and budget
+
+#### Scenario: Known nodes removed
+- **WHEN** differential selection runs with a known set containing three of the normal result's nodes
+- **THEN** the result SHALL contain the normal result's nodes minus those three, and SHALL report the three removed nodes grouped by their communities
+
+#### Scenario: Strategy marker
+- **WHEN** differential selection runs
+- **THEN** the result's strategy SHALL be `DifferentialContext`, serialised as `differential_context`

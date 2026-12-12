@@ -362,3 +362,291 @@ fields (command for command; grammar for tree-sitter) before build.
 
 - **WHEN** ".x": { mode: command } has no command
 - **THEN** config loading fails naming extension and missing field
+
+### Requirement: Tree-sitter grammar binding for C
+
+The system SHALL provide a tree-sitter language binding for the `c` grammar, compiled at an ABI the
+bundled tree-sitter runtime accepts (9–11), so that `getGrammarPtr "c"` returns a valid language
+pointer. A `.c` file SHALL produce a module node and nodes for its function definitions, struct,
+union and enum specifiers with a body, type definitions and `#include` directives, and SHALL NOT log
+a missing-grammar warning.
+
+#### Scenario: C file parsed with tree-sitter
+- **WHEN** a `.c` file containing `#include "util.h"`, `struct item { int n; };` and `int main(void) { return 0; }` is extracted at function granularity
+- **THEN** the extraction holds a `Module` node for the file, a `Struct` node `item`, a `Function` node `main` and an `Import` node for the include, and no `No grammar for c` warning is logged
+
+### Requirement: C headers are parsed with the C++ grammar
+
+The default extractor for `.h` SHALL use the `cpp` grammar with language id `cpp`, consistently with
+the grammar extension registry, so that C headers and C++ headers both produce symbol nodes. `.c`
+SHALL keep the `c` grammar.
+
+#### Scenario: Header-only C++ library header
+- **WHEN** a `.h` file declares `namespace fmt { template <typename T> class buffer {}; }` and no `extractors` section is configured
+- **THEN** the file is extracted with the `cpp` grammar and produces `Namespace` `fmt` and `Class` `buffer` nodes, not a stub
+
+#### Scenario: Forward declarations in C++
+- **WHEN** a `.hpp` file declares `class Fwd;`, `struct fwd;` and `class Real { Fwd *f; };`
+- **THEN** the file produces a `Class` node `Real` and no node for `Fwd` or `fwd`: a `class`, `struct`, `union` or `enum` specifier without a body is a reference, not a definition, in C and C++ alike
+
+#### Scenario: Plain C header
+- **WHEN** a `.h` file declares `struct cmd_entry { const char *name; };` and `int cmd_find(const char *);`
+- **THEN** the file produces a `Struct` node `cmd_entry` and is not a stub
+
+### Requirement: Tree-sitter grammar bindings for Scala and Elixir
+
+The system SHALL provide tree-sitter language bindings for the `scala` and `elixir` grammars,
+compiled at ABI 9–11. The default extractors SHALL route `.scala` and `.sbt` to `scala` (language id
+`scala`) and `.ex` and `.exs` to `elixir` (language id `elixir`), and the grammar extension registry
+SHALL list the same four extensions as code files.
+
+#### Scenario: Scala file parsed with tree-sitter
+- **WHEN** a `.scala` file containing `package shop`, `import shop.model.Item`, `object Main { def run(): Unit = () }` and `class Cart` is extracted with no `extractors` configured
+- **THEN** the file produces an `Object` node `Main`, a `Class` node `Cart`, a `Function` node `run` and an `Import` node, rather than a stub
+
+#### Scenario: Elixir file parsed with tree-sitter
+- **WHEN** a `.ex` file containing `defmodule Shop.Cart do alias Shop.Item; def total(c), do: 0; defp helper, do: 1 end` is extracted with no `extractors` configured
+- **THEN** the file produces a module node `Shop.Cart`, `Function` nodes `total` and `helper`, and an `Import` node for the alias, rather than a stub
+
+### Requirement: Script blocks of single-file components are extracted
+
+`.svelte` and `.vue` files SHALL be extracted by locating each `<script>` element of the file and
+parsing its content with the TypeScript grammar when the element declares `lang="ts"` (or
+`lang="typescript"`) and with the TSX/JavaScript grammar otherwise. The component file SHALL be the
+module node; the symbols of all its script blocks SHALL be contained in it; every node's line range
+SHALL be expressed in lines of the component file, not of the script block. A component with no
+script block SHALL produce its module node only, without a warning. Import declarations in the
+script blocks SHALL produce `imports` edges under the same rules as TypeScript and JavaScript files.
+
+#### Scenario: Vue component with a TypeScript script block
+- **WHEN** a `.vue` file has a `<template>` of 10 lines followed by `<script lang="ts">` whose third line is `export function useCart() {}` and which imports `./store`
+- **THEN** the extraction holds a module node for the `.vue` file, a `Function` node `useCart` whose start line is the line of that declaration in the `.vue` file, and an `imports` edge from the component to the module node of `store.ts`
+
+#### Scenario: Svelte component with an instance and a module script
+- **WHEN** a `.svelte` file has `<script context="module">` declaring `export const prerender = true` and `<script>` declaring `function submit() {}`
+- **THEN** both `prerender` and `submit` are contained in the component's module node
+
+#### Scenario: Markup-only component
+- **WHEN** a `.vue` file has a `<template>` and no `<script>` element
+- **THEN** it produces exactly one module node and no warning
+
+### Requirement: Every default extractor resolves to a linked grammar
+
+Every extension that `defaultExtractors` routes to tree-sitter SHALL name a grammar for which
+`getGrammarPtr` returns a language pointer, or a grammar handled by a built-in extractor (markdown,
+single-file components). Extensions with no grammar SHALL be absent from `defaultExtractors` and
+SHALL fall to stub extraction, which the stub-coverage report already counts; the one exception is
+`nix`, which stays listed and is reported by the startup missing-grammar warning until a grammar is
+linked.
+
+#### Scenario: Default table is consistent with the linked grammars
+- **WHEN** the test suite enumerates `defaultExtractors`
+- **THEN** every tree-sitter entry other than `nix` has a grammar with a binding or a built-in extractor
+
+#### Scenario: No per-file warning storm on a C repository
+- **WHEN** the pipeline runs on a tree of 25 `.c` and 47 `.h` files with default configuration
+- **THEN** no `No grammar for` warning is logged and every file produces at least one non-stub node
+
+### Requirement: Top-level C and C++ declarations with initialisers are symbols
+
+At function and fine granularity, tree-sitter extraction of a C or C++ file SHALL emit one node per
+declarator of every declaration that stands at file scope or directly in a namespace and has an
+initialiser. The node SHALL be labelled with the declarator's identifier, found through the
+declarator chain only (pointer, reference, parenthesised, array and function declarators) and never
+in the initialiser, contained in the file's module node (or its namespace node), and have kind
+`Constant` when the declaration's specifiers carry a `const` or `constexpr` qualifier or the pointer
+nearest the name is `*const`, and `Variable` otherwise. A declaration with no initialiser (function
+prototypes, `extern` declarations, tentative definitions) SHALL NOT produce a node. A declaration
+with a parse error in its specifiers or declarators, or whose declarator is named by a C/C++
+keyword, SHALL NOT produce a node. Declarations
+inside function bodies SHALL NOT produce nodes at function granularity. At file granularity none of
+these nodes SHALL be emitted.
+
+#### Scenario: tmux command table entry
+- **WHEN** `cmd-attach-session.c` contains `const struct cmd_entry cmd_attach_session_entry = { .name = "attach-session", .exec = cmd_attach_session_exec };`
+- **THEN** the extraction holds a `Constant` node labelled `cmd_attach_session_entry` contained in the module node of `cmd-attach-session.c`
+
+#### Scenario: Reference and function-pointer declarators
+- **WHEN** a `.cpp` file contains `int x = 3; int &ref = x;` and a `.c` file contains `void (*cb)(int) = 0; int (*other)(void) = 0;`
+- **THEN** the nodes are labelled `x`, `ref`, `cb` and `other`, each with its own id
+
+#### Scenario: Misread macro declaration
+- **WHEN** a `.cc` file contains `FMT_END_NAMESPACE` followed by `static_assert(!std::is_copy_constructible<bigint>::value, "");`
+- **THEN** no node `static_assert` is emitted
+
+#### Scenario: Several declarators
+- **WHEN** a `.c` file contains `static int a = 1, b;`
+- **THEN** a `Variable` node `a` is emitted and no node `b` is emitted
+
+#### Scenario: Prototype is not a symbol
+- **WHEN** a `.h` file contains `int cmd_find_target(struct cmd_find_state *, int);` and `extern const struct cmd_entry cmd_attach_session_entry;`
+- **THEN** neither declaration produces a node
+
+#### Scenario: Local variable excluded
+- **WHEN** a function body declares `int n = 0;` and extraction runs at function granularity
+- **THEN** no node `n` is emitted
+
+### Requirement: Module-level constants and variables carry their shape
+
+Every node of kind `Constant` or `Variable` emitted at module or namespace level for C, C++,
+TypeScript, JavaScript, Go or Rust SHALL carry in its `extra` object:
+
+- `declared_type`: the type as written in the declaration, whitespace-normalised (e.g.
+  `struct cmd_entry`, `Record<string, Handler>`, `[u8; 4]`), a C/C++ specifier with a body written
+  up to its body (`struct pt`, or `struct <anonymous>` without a name), or absent when the
+  declaration writes no type;
+- `initializer_kind`: exactly one of `aggregate` (brace initialiser list, struct/composite literal,
+  object literal), `array` (array literal or array expression), `string`, `number`, `boolean`,
+  `function` (function, arrow function, lambda or closure), `call` (call or `new` expression),
+  `reference` (a bare identifier or member path), or `other`; absent when there is no initialiser.
+
+The keys SHALL be serialised under the node's `extra` in `graph.json`, next to the keys the node
+already carries, and SHALL NOT change node ids, labels or kinds. A Go node stands for a whole `var` /
+`const` declaration; one that declares more than one name (a grouped `var ( … )` or `var a, b = 1, 2`)
+has no single shape and SHALL carry neither key. A TS/JS binding inside a block (`if (c) { const x = 1 }` at the top of a
+file) is not module-level and SHALL carry neither key.
+
+#### Scenario: C aggregate constant
+- **WHEN** the tmux table entry of the previous requirement is extracted
+- **THEN** its node has `extra.declared_type = "struct cmd_entry"` and `extra.initializer_kind = "aggregate"`
+
+#### Scenario: TypeScript handler map
+- **WHEN** a `.ts` file contains `export const handlers: Record<string, Handler> = { list, add };`
+- **THEN** the `handlers` node has `extra.declared_type = "Record<string, Handler>"` and `extra.initializer_kind = "aggregate"`
+
+#### Scenario: Go and Rust constants
+- **WHEN** a `.go` file contains `var Default = Config{Port: 80}` and a `.rs` file contains `static NAME: &str = "x";`
+- **THEN** the Go node has `initializer_kind = "aggregate"` and no `declared_type`, and the Rust node has `declared_type = "&str"` and `initializer_kind = "string"`
+
+#### Scenario: Grouped Go declaration
+- **WHEN** a `.go` file contains `var ( a = 1; b = "x" )`
+- **THEN** its `Variable` node carries neither `declared_type` nor `initializer_kind`
+
+#### Scenario: Arrow function constant
+- **WHEN** a `.js` file contains `const run = () => 0;`
+- **THEN** the `run` node has `extra.initializer_kind = "function"`
+
+#### Scenario: Symbol family is queryable
+- **WHEN** a C repository holds `cmd-a.c` and `cmd-b.c`, each defining a `const struct cmd_entry cmd_<x>_entry` aggregate
+- **THEN** selecting nodes of `graph.json` with kind `Constant`, `declared_type = "struct cmd_entry"` and a label matching `cmd_*_entry` returns exactly one node per file
+
+### Requirement: Tree-sitter grammar binding for shell scripts
+
+The system SHALL provide a tree-sitter language binding for the `bash` grammar, compiled at ABI
+9–11, so that `getGrammarPtr "bash"` returns a valid language pointer. The file extension
+configuration SHALL list `.sh`, `.bash` and `.zsh` as code, and the default extractors SHALL route
+them, and every extensionless file detected as shell by its shebang, to tree-sitter with grammar
+`bash` and language id `shellscript`. Extensionless files detected as another language SHALL use the
+default extractor of that language's primary extension (`.py`, `.js`, `.rb`, `.pl`).
+
+#### Scenario: Shell file gets a module node
+- **WHEN** the pipeline runs on a tree holding `install.sh` and no `extractors` section is configured
+- **THEN** `graph.json` holds a module node whose `source_file` is `install.sh`
+
+#### Scenario: Extensionless python script uses the python extractor
+- **WHEN** `bin/tool` is detected as python by its shebang
+- **THEN** it is extracted with the python grammar and its `def` functions become Function nodes
+
+### Requirement: Shell functions and calls
+
+Tree-sitter extraction of a shell script SHALL emit a Function node for each `function_definition`,
+in both the `name() { … }` and `function name { … }` forms, contained in the file's module node. It
+SHALL emit a `calls` edge from the enclosing function (or the module node, for top-level commands)
+to a Function node when a command's name is exactly the name of a function defined in the same file
+or in a file it sources (see `import-resolution`, "Shell source resolution"). Commands naming
+anything else (builtins, external programs, variables) SHALL produce no edge.
+
+#### Scenario: Functions and an internal call
+- **WHEN** `nvm.sh` defines `nvm_echo() { … }` and `function nvm_install { nvm_echo "x"; }`
+- **THEN** the extraction holds Function nodes `nvm_echo` and `nvm_install` and a `calls` edge from `nvm_install` to `nvm_echo`
+
+#### Scenario: External command yields no edge
+- **WHEN** a function body runs `curl -fsSL "$url"` and no function named `curl` is defined
+- **THEN** no `calls` edge is emitted for that command
+
+#### Scenario: Call into a sourced file
+- **WHEN** `test/fast/a.sh` sources `../../nvm.sh` and runs `nvm_echo hi` at top level
+- **THEN** a `calls` edge goes from the module node of `test/fast/a.sh` to the `nvm_echo` node of `nvm.sh`
+
+### Requirement: Tree-sitter grammar binding for HCL
+
+The system SHALL provide a tree-sitter language binding for the `hcl` grammar, compiled at ABI
+9–11, so that `getGrammarPtr "hcl"` returns a valid language pointer. The file extension
+configuration SHALL list `.tf`, `.tfvars` and `.hcl` as code, and the default extractors SHALL
+route `.tf` and `.tfvars` to grammar `hcl` with language id `terraform`, and `.hcl` to grammar `hcl`
+with language id `hcl`.
+
+#### Scenario: Terraform file gets a module node
+- **WHEN** the pipeline runs on a tree holding `main.tf` and no `extractors` section is configured
+- **THEN** `graph.json` holds a module node whose `source_file` is `main.tf`, and no missing-grammar warning is logged
+
+### Requirement: Terraform blocks become symbol nodes
+
+Tree-sitter extraction of a `.tf` file SHALL emit one node per top-level block, contained in the
+file's module node, labelled and kinded as follows:
+
+| Block | Label | Kind |
+|---|---|---|
+| `resource "T" "N"` | `T.N` | `Resource` |
+| `data "T" "N"` | `data.T.N` | `DataSource` |
+| `variable "N"` | `var.N` | `Variable` |
+| `output "N"` | `output.N` | `Output` |
+| each attribute `N` of a `locals` block | `local.N` | `Local` |
+| `module "N"` | `module.N` | `ModuleCall` |
+| `provider "P"` | `provider.P`, or `provider.P.A` when it sets `alias = "A"` | `Provider` |
+| `terraform`, any other block | block type and labels joined by `.` | `Block` |
+
+Nested blocks (`lifecycle`, `ingress`, `dynamic`) SHALL NOT become nodes at function granularity.
+A `.tfvars` file SHALL emit one `var.N` node of kind `VariableValue` per top-level attribute. A
+`.hcl` file SHALL emit its top-level blocks with kind `Block`. A block whose header holds a parse
+error SHALL NOT be labelled from the error text: when the error ends, on a new line, with a block
+type followed by well-formed labels (the grammar's recovery merged the next block into the broken
+one), that next block SHALL be emitted; otherwise no node SHALL be emitted for it. The module node
+of a file with parse errors SHALL carry their count in `extra.hcl_parse_errors`.
+
+#### Scenario: Root module resources
+- **WHEN** `main.tf` contains `resource "aws_vpc" "this" { … }`, `locals { len = 3 }` and `module "sub" { source = "./modules/sub" }`
+- **THEN** the extraction holds a `Resource` node `aws_vpc.this`, a `Local` node `local.len` and a `ModuleCall` node `module.sub`, each contained in the module node of `main.tf`
+
+#### Scenario: A parse error does not swallow the next block
+- **WHEN** `main.tf` contains `locals { 名前 = "x" }` followed by `resource "aws_vpc" "b" {}`
+- **THEN** the extraction holds a `Resource` node `aws_vpc.b`, no node labelled from the `locals` block, and the module node carries `extra.hcl_parse_errors`
+
+#### Scenario: Variables and outputs
+- **WHEN** `variables.tf` declares `variable "cidr" {}` and `outputs.tf` declares `output "vpc_id" { value = aws_vpc.this.id }`
+- **THEN** the extraction holds a `Variable` node `var.cidr` and an `Output` node `output.vpc_id`
+
+### Requirement: References resolve within the module directory
+
+An expression inside a Terraform block that references another block — a traversal starting with a
+resource type and name (`aws_vpc.this…`), `data.T.N`, `var.N`, `local.N` or `module.N` — SHALL
+produce one `references` edge from the enclosing block's node to the referenced block's node when
+the referenced block is declared in any `.tf` file of the same directory. A reference with no
+matching declaration in the directory, or to `each`, `count`, `path`, `self` or `terraform`, SHALL
+produce no edge. Repeated references between the same two blocks SHALL produce one edge. A
+`.tfvars` assignment SHALL reference the `var.N` declared in a `.tf` file of the same directory.
+When an address is declared more than once in the directory, the edge SHALL go to the declaration
+outside override files (`override.tf`, `*_override.tf`) when there is exactly one, and no edge
+SHALL be emitted otherwise. The edges SHALL be recomputed from the whole corpus on every build,
+replacing the `references` edges of Terraform nodes already present, so an incremental build
+yields the edges of a full build.
+
+#### Scenario: Cross-file reference in one module
+- **WHEN** `outputs.tf` declares `output "vpc_id" { value = aws_vpc.this.id }` and `main.tf` in the same directory declares `resource "aws_vpc" "this"`
+- **THEN** a `references` edge goes from `output.vpc_id` to `aws_vpc.this`
+
+#### Scenario: Reference outside the directory is not resolved
+- **WHEN** `examples/simple/main.tf` references `var.cidr` and only the root module declares `variable "cidr"`
+- **THEN** no `references` edge is emitted for it
+
+#### Scenario: Override file
+- **WHEN** `main.tf` declares `resource "aws_vpc" "this"` and `main_override.tf` redeclares it, and `outputs.tf` references `aws_vpc.this.id`
+- **THEN** the only `references` edge for it goes to the `aws_vpc.this` node of `main.tf`
+
+#### Scenario: Incremental build after a sibling change
+- **WHEN** `override.tf` declares `aws_vpc.b`, `outputs.tf` references it, and a watch-mode build re-extracts `main.tf` after it also declares `aws_vpc.b`
+- **THEN** the only `references` edge for it goes to the node of `main.tf`, as in a full build
+
+#### Scenario: Meta-arguments are ignored
+- **WHEN** a block uses `count.index` and `each.key`
+- **THEN** no edge is emitted for them

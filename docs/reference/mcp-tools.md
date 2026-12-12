@@ -102,7 +102,21 @@ Run a read-only openCypher/GQL query (`MATCH`/`WHERE`/`RETURN`) against the grap
 
 ### 3. `cypher_mutate`
 
-Run an openCypher statement that may mutate the graph (`CREATE`/`MERGE`/`SET`/`REMOVE`/`DELETE`, optionally with `MATCH`). Mutations apply in memory; set `persist=true` to write `graph.json` back (a timestamped backup is kept; the next extraction run discards mutations). Every later call of the session sees the mutation: the index, traversal cache, analysis, bridge set and community map are rebuilt before the new graph is published, and a node deleted by the statement is removed from its community. A node created by `cypher_mutate` belongs to no community until the next extraction. A statement that fails changes nothing.
+Run an openCypher statement that may mutate the graph (`CREATE`/`MERGE`/`SET`/`REMOVE`/`DELETE`, optionally with `MATCH`). Mutations apply in memory; set `persist=true` to write `graph.json` back (a timestamped backup is kept; the next extraction run discards mutations). Every later call of the session sees the mutation: the index, traversal cache, analysis, bridge set and community map are rebuilt before the new graph is published, and a node deleted by the statement is removed from its community. A statement that fails changes nothing: a missing `query`, a parse error, a duplicate node id or an unknown relationship type is an error and applies nothing.
+
+This is the tool agents use to record what they learn (GitHub issue #10): `CREATE`/`MERGE` add nodes and relationships, `MATCH ... CREATE` connects them to existing code. There are no separate `add_node`/`add_edge` tools.
+
+**Communities of created nodes.** Every created node joins a community before the response is sent, so `get_community`, `select_context` and `search_semantic` reach it at once:
+
+- it joins the community holding the largest summed edge weight among its neighbours (edges in both directions), ties going to the lower community id; only code nodes count as neighbours, so conversations are never candidates, and a node next to code in community 0 (pipeline partitions number from 0) joins community 0;
+- a node with no neighbour in a code community gets a new community, numbered above every existing id (community 0 holds conversations and is never assigned); created nodes connected only to each other share that new community;
+- a node alone in such a new community moves to its neighbours' community once a later mutation connects it, and the emptied community disappears;
+- a deleted node leaves its community, and a community it empties is removed;
+- the node's `community` property (`n.community` in Cypher, `community_id` in `get_node`) is always its live community. It is read-only here: `SET`/`REMOVE n.community`, or a `community` property on a created node, is rejected and applies nothing.
+
+**Background re-cluster.** After `mcp.recluster_after` structural mutations (calls that create or delete nodes or relationships; default 50, `0` disables), the server re-clusters the code graph with the project's `clustering:` configuration in a background thread. Requests are never blocked. The new partition is published over the current graph: nodes deleted while it ran are left out and nodes created while it ran are placed by the rule above, so a stream of mutations cannot keep it from publishing; the count then restarts at the mutations the clustered snapshot missed, and another re-cluster runs while that is at the threshold. Community 0's conversations are kept, code communities are numbered from 1, and re-clustered communities get the default `Community <id>` label. A clusterer that fails publishes nothing; the next structural mutation starts a new one. A negative `recluster_after` is rejected when `graphos.yaml` is loaded. Community ids may change once a re-cluster completes.
+
+With `persist=true`, `graph.json` is written with the live communities (runtime assignments and re-clusters included, conversation nodes left out) and each node's `community_id` follows them; after a re-cluster the loaded per-community aggregates, compositions and hierarchy are no longer written.
 
 **Parameters**:
 | Name | Type | Required | Default | Description |
@@ -111,7 +125,17 @@ Run an openCypher statement that may mutate the graph (`CREATE`/`MERGE`/`SET`/`R
 | budget | integer | no | 2000 | Row budget (clamped to `mcp.maxRequestNodes`) |
 | persist | boolean | no | false | Write the mutated graph back to `graph.json` |
 
-**Returns**: a mutation summary plus any `RETURN` rows.
+**Returns**: a mutation summary (`summary`), any `RETURN` rows (`columns`, `rows`, `truncated`), `assigned_communities` (created node id → community id, `{}` when nothing was created), `recluster_scheduled` (whether a background re-cluster is pending after this call) and, with `persist=true`, `backup`.
+
+```json
+{
+  "summary": { "nodes_created": 1, "rels_created": 1, "rels_upserted": 0, "properties_set": 0,
+               "properties_removed": 0, "nodes_deleted": 0, "rels_deleted": 0 },
+  "columns": [], "rows": [], "truncated": false,
+  "assigned_communities": { "f_new": 4 },
+  "recluster_scheduled": false
+}
+```
 
 ---
 
@@ -648,9 +672,10 @@ Every tool call is bounded (`graphos.yaml`):
 mcp:
   maxRequestNodes: 5000  # nodes a call may expand or return
   requestTimeout: 30     # seconds per read-only tool call; 0 disables it
+  recluster_after: 50    # structural cypher_mutate calls before a background re-cluster; 0 disables it
 ```
 
-Both values are ceilings: the `maxRequestNodes` and `requestTimeoutMs` tool arguments may lower them for one call, never raise them. A capped result carries `truncated: true` and an `omitted` count.
+The first two values are ceilings: the `maxRequestNodes` and `requestTimeoutMs` tool arguments may lower them for one call, never raise them. A capped result carries `truncated: true` and an `omitted` count. `recluster_after` (also spelt `reclusterAfter`) is described under [`cypher_mutate`](#3-cypher_mutate).
 
 What bounds each tool:
 

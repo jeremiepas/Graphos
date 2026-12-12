@@ -211,11 +211,13 @@ mutationSpec = describe "Cypher mutations" $ do
     cp <- payload c
     show (field "rows" cp) `shouldContain` "f_new"
 
-  it "a created node has no community and the session says so" $ do
+  it "a created node without neighbours gets a fresh community (mcp-graph-mutation-tools)" $ do
     [_, c] <- session
       [ call 1 "cypher_mutate" [("query", String "CREATE (n:Function {id: 'f_new', label: 'brandNewHelper'})")]
       , call 2 "get_community" [("node_id", String "f_new")] ]
-    isError c `shouldBe` True
+    isError c `shouldBe` False
+    cp <- payload c
+    field "community_id" cp `shouldBe` Just (Number 3)
 
   it "a deleted node disappears from every tool" $ do
     [s0, m, gn, nb, q, sp, gc, s1, br] <- session

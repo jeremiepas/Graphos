@@ -388,7 +388,7 @@ main = do
       case cfgMCP config' of
          Just graphPath -> do
            hPutStrLn stderr $ "[graphos] Starting MCP server with " ++ graphPath
-           startMCPServerFromFileWith (gcMcp graphosCfg) (gcTemporal graphosCfg) (gcHistoryBoost graphosCfg)
+           startMCPServerFromFileWith (gcMcp graphosCfg) effCc (gcTemporal graphosCfg) (gcHistoryBoost graphosCfg)
              SemanticSearchSetup { sssConfig = gcSemanticSearch graphosCfg
                                  , sssEmbedding = gcEmbedding graphosCfg
                                  , sssPort = Just productionLLMPort }
