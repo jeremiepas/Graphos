@@ -120,7 +120,7 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     -- Fingerprints written before this change have no `declShapes=` entry,
     -- so a cached `.ts` / `.c` extraction is re-extracted once.
     fp `shouldSatisfy` T.isInfixOf (T.pack ("declShapes=" ++ declarationShapesVersion))
-    declarationShapesVersion `shouldBe` "1"
+    declarationShapesVersion `shouldBe` "2"
 
   it "identical configs fingerprint identically" $ do
     let cfg = pipeline (withCommandExtractor ["perl-extract", "{file}"])

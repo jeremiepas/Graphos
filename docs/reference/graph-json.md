@@ -81,7 +81,7 @@ C++, TypeScript, JavaScript, Go or Rust carries two keys in its
 
 | Key | Value |
 |---|---|
-| `declared_type` | The type the declaration writes, whitespace-normalised: `struct cmd_entry`, `Record<string, Handler>`, `[u8; 4]`. Absent when no type is written (`const x = f()`, Go `var x = T{}`). In C/C++ it is the type specifier; pointer and array parts belong to the declarator (`static const char *usage` gives `char`). |
+| `declared_type` | The type the declaration writes, whitespace-normalised: `struct cmd_entry`, `Record<string, Handler>`, `[u8; 4]`. Absent when no type is written (`const x = f()`, Go `var x = T{}`). In C/C++ it is the type specifier; pointer and array parts belong to the declarator (`static const char *usage` gives `char`), and a specifier with a body is written up to its body (`struct pt { int x; } origin` gives `struct pt`, an anonymous `struct { … } t` gives `struct <anonymous>`). |
 | `initializer_kind` | The kind of the initialiser, from the table below. Absent when there is no initialiser. |
 
 | `initializer_kind` | Initialiser |
@@ -96,18 +96,31 @@ C++, TypeScript, JavaScript, Go or Rust carries two keys in its
 | `reference` | a bare identifier or member path (`a.b`, `ns::x`, `&x`) |
 | `other` | anything else (character literal, `nil`, an operator expression, a macro invocation) |
 
-Parentheses, TS `as` / `satisfies` / `!` and Rust `&` are looked through:
-`{ … } as const` is an `aggregate`. A Go node is the whole `var` / `const`
-declaration, so a grouped or multi-name one (`var ( a = 1; b = 2 )`) carries
-no shape. The keys never change a node's id, label or kind.
+Parentheses, TS `as` / `!`, Rust `&` and Go `&` are looked through:
+`{ … } as const` and Go `&Config{}` are `aggregate`. TS `satisfies` is not:
+the pinned TypeScript grammars predate it and do not parse it as one
+expression, so `{ … } satisfies T` is not an `aggregate`. A TS/JS binding is
+module-level at the top of the file, under `export` / `declare`, or in a
+namespace body; one in a block (`if (c) { const x = 1 }`, a bare `{ … }`)
+carries no shape. A Go node is the whole `var` / `const` declaration, so a
+grouped or multi-name one (`var ( a = 1; b = 2 )`) carries no shape. The keys
+never change a node's id, label or kind.
 
 In C and C++, a declaration with an initialiser at file scope, inside a
 namespace, an `extern "C"` block, a template or a preprocessor conditional
-(include guards) is a node: one per initialised declarator, `Constant` when the
-declaration is `const` or `constexpr`, `Variable` otherwise. Prototypes,
-`extern` declarations, tentative definitions (`int n;`), locals and class
-members are not. A declaration produced by a macro (`CMD_ENTRY(x)`) is not
-visible to the parser.
+(include guards) is a node: one per initialised declarator, named by its own
+identifier (`int &ref = x` gives `ref`, `void (*cb)(int) = 0` gives `cb`,
+`int Query::mode_ = 0` gives `mode_`). It is a `Constant` when the
+declaration's specifiers are `const` or `constexpr` — this includes a pointer
+to const, `const char *p`, although `p` itself can be reassigned — or when the
+pointer nearest the name is `*const` (`char *const q`); otherwise it is a
+`Variable`. Prototypes, `extern` declarations, tentative definitions
+(`int n;`), locals and class members are not nodes. A declaration produced by
+a macro (`CMD_ENTRY(x)`) is not visible to the parser, and one the parser
+misreads around a macro (a parse error in its specifiers or declarators, such
+as `FMT_END_NAMESPACE struct x {};` or `static TAILQ_HEAD(, w) l = …`, or a
+"declarator" named by a keyword such as `static_assert`) is left out; a parse
+error inside the initialiser does not count.
 
 Grouping a symbol family is a query over `graph.json`. tmux defines one command
 per `cmd-*.c` file as a `const struct cmd_entry cmd_<name>_entry = { … }`; every

@@ -111,7 +111,7 @@ spec = describe "declaration-symbol-shapes: initialiser classifier" $ do
       `shouldBe` map Just [FamilyC, FamilyC, FamilyJs, FamilyGo, FamilyGo, FamilyRust, FamilyRust]
                  ++ [Nothing, Nothing]
 
-  it "looks through parentheses, TS `as`, Rust `&` and a signed number" $ do
+  it "looks through parentheses, TS `as`, Rust and Go `&` and a signed number" $ do
     let obj = node "object" Nothing "{ a }" []
     initializerKindOf FamilyJs (node "as_expression" (Just "value") "{ a } as const"
       [obj, node "type_identifier" Nothing "const" []]) `shouldBe` KindAggregate
@@ -121,6 +121,8 @@ spec = describe "declaration-symbol-shapes: initialiser classifier" $ do
       [node "array_expression" Nothing "[1]" []]) `shouldBe` KindArray
     initializerKindOf FamilyJs (node "unary_expression" Nothing "-1"
       [node "number" (Just "argument") "1" []]) `shouldBe` KindNumber
+    initializerKindOf FamilyGo (node "unary_expression" Nothing "&Config{}"
+      [node "composite_literal" (Just "operand") "Config{}" []]) `shouldBe` KindAggregate
     initializerKindOf FamilyJs (node "unary_expression" Nothing "!x"
       [node "identifier" (Just "argument") "x" []]) `shouldBe` KindOther
 

@@ -474,6 +474,64 @@ spec = describe "tree-sitter grammars" $ do
       hasNode ns "Constant" "is_ok"
       hasNode ns "Variable" "counter"
 
+    it "C++: a reference declarator is named by its own identifier, not by its value" $ do
+      ns <- extract "cpp" GranularityFunction "ref.cpp" "int x = 3;\nint &ref = x;\n"
+      [ l | (k, l) <- ns, k `elem` ["Constant", "Variable"] ] `shouldMatchList` ["x", "ref"]
+
+    it "C: function-pointer globals are named through the parenthesised declarator" $ do
+      ex <- extractAll "c" GranularityFunction "cb.c" "void (*cb)(int) = 0;\nint (*other)(void) = 0;\n"
+      let vs = [ n | n <- Map.elems (extractionNodes ex), fmap toText (nodeKind n) == Just "Variable" ]
+      map (toText . nodeLabel) vs `shouldMatchList` ["cb", "other"]
+      length (Map.keys (Map.fromList [ (nodeId n, ()) | n <- vs ])) `shouldBe` 2
+
+    it "C: `*const` on the pointer nearest the name makes a Constant, like a const specifier" $ do
+      ns <- extract "c" GranularityFunction "k.c" "char *const q = 0;\nconst char *p = 0;\nchar *const *pp = 0;\n"
+      hasNode ns "Constant" "q"
+      hasNode ns "Constant" "p"
+      hasNode ns "Variable" "pp"
+
+    it "C: a parse error inside the initialiser keeps the entry (tmux usage macro)" $ do
+      ns <- extract "c" GranularityFunction "cmd-new-window.c"
+        "const struct cmd_entry cmd_new_window_entry = {\n\t.name = \"new-window\",\n\t.usage = \"[-abd] \" CMD_TARGET_WINDOW_USAGE,\n};\n"
+      hasNode ns "Constant" "cmd_new_window_entry"
+
+    it "C++: an out-of-class static member definition is named by its member name" $ do
+      ns <- extract "cpp" GranularityFunction "q.cpp" "int Query::mode_ = 0;\n"
+      hasNode ns "Variable" "mode_"
+
+    it "C++: declarations the parser misreads around a macro are no symbols" $ do
+      let cases =
+            [ "};\nFMT_END_NAMESPACE\n\n// c\nstruct test_result {};\n"
+            , "FMT_BEGIN_NAMESPACE\n\ntemplate <bool B, typename T = void>\nusing enable_if_t = typename std::enable_if<B, T>::type;\n"
+            , "};\nFMT_END_NAMESPACE\n\nstatic_assert(!std::is_copy_constructible<bigint>::value, \"\");\n" ]
+      mapM_ (\src -> do
+               ns <- extract "cpp" GranularityFunction "m.h" src
+               [ l | (k, l) <- ns, k `elem` ["Constant", "Variable"] ] `shouldBe` [])
+            cases
+
+    it "C: a specifier with a body gives its header as declared_type" $ do
+      ns <- extractNodes "c" GranularityFunction "pt.c"
+        "struct pt { int x; } origin = {1};\nstruct { int y; } anon = {2};\n"
+      o <- nodeNamed ns "Variable" "origin"
+      shapeOf o `shouldBe` (Just "struct pt", Just "aggregate")
+      a <- nodeNamed ns "Variable" "anon"
+      shapeOf a `shouldBe` (Just "struct <anonymous>", Just "aggregate")
+      _ <- nodeNamed ns "Struct" "pt"
+      pure ()
+
+    it "TypeScript: a binding in a top-level block has no shape; one in a namespace has" $ do
+      ns <- extractNodes "typescript" GranularityFunction "blk.ts"
+        "if (c) { const x = 1; }\nnamespace N { export const a = 1; }\n{ const y = 2; }\nconst t = 1;\n"
+      [ (toText (nodeLabel n), shapeOf n) | n <- ns, fmap toText (nodeKind n) == Just "Variable" ]
+        `shouldMatchList`
+          [ ("x", (Nothing, Nothing)), ("a", (Nothing, Just "number"))
+          , ("y", (Nothing, Nothing)), ("t", (Nothing, Just "number")) ]
+
+    it "Go: `&T{…}` is looked through like Rust `&`" $ do
+      ns <- extractNodes "go" GranularityFunction "ptr.go" "package p\n\nvar D = &Config{}\n"
+      d <- nodeNamed ns "Variable" "var D = &Config{}"
+      shapeOf d `shouldBe` (Nothing, Just "aggregate")
+
     it "C++: members of a class and locals of a method are not module-level symbols" $ do
       ns <- extract "cpp" GranularityFine "c.cpp" $
         "class C { static const int k = 1; int f() { int local = 2; return local; } };\n"

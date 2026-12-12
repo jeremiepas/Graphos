@@ -883,9 +883,12 @@ callEdgesVersion = "4"
 -- and variables of C, C++, TypeScript, JavaScript, Go and Rust carry
 -- @extra.declared_type@ / @extra.initializer_kind@
 -- (declaration-symbol-shapes), so a cached extraction from before that change
--- is never reused.
+-- is never reused. @2@: a C/C++ declarator is named through its declarator
+-- chain only, a misparsed declaration (parse error, keyword name) is no
+-- symbol, @*const@ makes a constant, a specifier's body is cut from
+-- @declared_type@, and TS/JS bindings in top-level blocks carry no shape.
 declarationShapesVersion :: String
-declarationShapesVersion = "1"
+declarationShapesVersion = "2"
 
 extractionConfigFingerprint :: PipelineConfig -> IO Text
 extractionConfigFingerprint config = do

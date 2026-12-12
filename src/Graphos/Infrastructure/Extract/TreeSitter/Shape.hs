@@ -22,11 +22,13 @@
 -- > | reference   | identifier, field_expression, qualified_identifier, scoped_identifier, pointer_expression | identifier, member_expression | identifier, selector_expression | identifier, scoped_identifier, field_expression |
 --
 -- Wrappers are looked through: a parenthesised expression (every family),
--- TS @as@ / @satisfies@ / non-null (@{…} as const@), Rust @&expr@, and a
+-- TS @as@ / non-null (@{…} as const@), Rust @&expr@, Go @&T{…}@, and a
 -- unary minus or plus on a number (@-1@ is a number). C++ @argument_list@ is
 -- the initialiser of a constructor-call declaration (@Foo x(1, 2);@).
 -- Character literals are @other@: they are neither a string nor a number in
--- the vocabulary.
+-- the vocabulary. TS @satisfies@ is not looked through: the pinned
+-- TypeScript and TSX grammars predate it and do not parse it as one
+-- expression.
 {-# LANGUAGE OverloadedStrings #-}
 module Graphos.Infrastructure.Extract.TreeSitter.Shape
   ( ShapeFamily(..)
@@ -152,13 +154,16 @@ table FamilyRust =
 initializerKindOf :: ShapeFamily -> TSNodeInfo -> InitializerKind
 initializerKindOf fam n
   | tsnType n `elem` wrappers, Just inner <- firstNamed n = initializerKindOf fam inner
+  | fam == FamilyGo, tsnType n == "unary_expression"
+  , T.take 1 (T.strip (tsnText n)) == "&"
+  , Just inner <- operand n = initializerKindOf fam inner
   | tsnType n == "unary_expression"
   , T.take 1 (T.strip (tsnText n)) `elem` ["-", "+"]
   , Just inner <- operand n
   , initializerKindOf fam inner == KindNumber = KindNumber
   | otherwise = classifyInitializer fam (tsnType n)
   where
-    wrappers = [ "parenthesized_expression", "as_expression", "satisfies_expression"
+    wrappers = [ "parenthesized_expression", "as_expression"
                , "non_null_expression", "reference_expression" ]
     firstNamed x = case filter tsnIsNamed (tsnChildren x) of
       (c : _) -> Just c

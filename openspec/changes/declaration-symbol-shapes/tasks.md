@@ -12,10 +12,19 @@
 
 - [x] 2.1 Make C/C++ `declaration` transparent and emit each file- or namespace-level `init_declarator` with the unwrapped identifier and `Constant`/`Variable` kind; verify 1.1 passes — `declaration` was already not whitelisted (walked through); `normalizeTree` renames file-scope `init_declarator`s to `c_constant_declarator` / `c_variable_declarator` (design D1, "As implemented")
 - [x] 2.2 Implement the pure initialiser classifier and the declared-type extraction, and merge both keys into the `extra` of module-level `Constant`/`Variable` nodes; verify 1.2 passes and existing `extra` keys are preserved — `Shape.bindingShape`, merged in `rnFinalNode` for the bindings `moduleLevelBindings` finds outside function bodies and Rust `impl`/`trait` bodies
-- [x] 2.3 Bump the extraction cache fingerprint for the affected languages; verify a cached run re-extracts a `.ts` file once — `declShapes=1` (`declarationShapesVersion`) in `extractionConfigFingerprint`, pinned in `CacheSoundnessSpec`; a `graphos` run on a cache written by the previous binary re-extracted `h.ts` (its `handlers` node gained both keys), and a second run kept them
+- [x] 2.3 Bump the extraction cache fingerprint for the affected languages; verify a cached run re-extracts a `.ts` file once — `declShapes=2` (`declarationShapesVersion`; `1` on the first push of #353) in `extractionConfigFingerprint`, pinned in `CacheSoundnessSpec`; a `graphos` run on a cache written by the previous binary re-extracted `h.ts` (its `handlers` node gained both keys), and a second run kept them
 
 ## 3. Integration
 
 - [x] 3.1 Document `declared_type`, `initializer_kind` and the vocabulary in `docs/reference/graph-json.md` with the family query example; verify the page renders the table — section "Declaration shapes in node `extra`"; the `jq` query was run on the tmux graph
 - [x] 3.2 Run the pipeline on tmux and verify one `struct cmd_entry` `Constant` per `cmd-*.c` file, including `cmd-attach-session.c`, `cmd-bind-key.c` and `cmd-list-commands.c` — tmux `264e749`: all 61 command files (the 63 `cmd-*.c` less `cmd-find.c` and `cmd-queue.c`, which define no command) hold their entries, 92 in all, matching a `grep` of the sources; the three named files each hold one with `declared_type = "struct cmd_entry"`, `initializer_kind = "aggregate"`
 - [x] 3.3 Run `devenv shell -- cabal build --flag dev && devenv shell -- cabal test` and verify both pass — `cabal build all` and `cabal test graphos-test` with `flags: +dev` from `cabal.project.local`
+
+## 4. Review follow-ups (#353)
+
+- [x] 4.1 Name C/C++ declarators through the declarator chain only (reference, parenthesised, function, pointer declarators), never the initialiser; verify `int &ref = x` gives `ref`, two function-pointer globals get distinct ids, and fmt `test/format-test.cc:2933` gives `external_instance` — `cDeclaratorName`; `GrammarsSpec` cases; fmt checked
+- [x] 4.2 Skip declarations with a parse error outside their initialisers or named by a keyword; verify fmt `core-test.cc:316`, `core.h:348`, `format.h:2217`, `format-impl-test.cc:48` give no node — fmt Constant/Variable nodes 138 → 98, the 40 removed being misparses (32 typed by an `FMT_*` macro); tmux keeps its 92 command entries (an error inside the initialiser does not count) and loses 6 macro-typed declarations
+- [x] 4.3 Drop the `satisfies` claim (not parsed by the pinned TS grammars) — `Shape.hs`, `graph-json.md`, design
+- [x] 4.4 `*const` on the pointer nearest the name gives `Constant`; `const char *p` stays `Constant`; documented in the spec delta and `graph-json.md`
+- [x] 4.5 `declared_type` of a specifier with a body is its header (`struct pt`, `struct <anonymous>`)
+- [x] 4.6 TS/JS shapes only outside blocks; Go `&T{…}` looked through — `moduleLevelBindings`, `Shape.initializerKindOf`; `declShapes` bumped to 2

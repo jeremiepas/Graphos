@@ -40,6 +40,22 @@ carry an `extra` object (exported flag, doc body for documents).
 > granularity too. The declaration's `type` specifier is copied, childless, onto each renamed
 > declarator under the `type` field, so `declared_type` is read like the other families'. Node ids
 > keep #351's `idScheme=4` layout (`<file name>_Constant:<name>`).
+>
+> **Review of #353 (`declShapes=2`).** The name is resolved through the declarator chain only
+> (`cDeclaratorName`): `declarator` fields, and for the field-less `reference_declarator` /
+> `parenthesized_declarator` their first named name-or-declarator child, never the `value`; it is
+> attached to the renamed declarator as its `name` field. A qualified name (`Query::mode_`) is named
+> by its last segment, like an out-of-class member function. A declaration with an `ERROR` node
+> outside its initialisers, or whose name is a C/C++ keyword, is a macro the parser misread
+> (`FMT_END_NAMESPACE static_assert(…)`) and is skipped; an `ERROR` inside the initialiser (tmux's
+> `"…" CMD_TARGET_SESSION_USAGE`) is not. `Constant` also covers a `*const` pointer nearest the name;
+> `const char *p` stays `Constant` (the spec reads the declaration's qualifiers). A specifier with a
+> body gives its header as `declared_type` (`struct pt`, `struct <anonymous>`). TS/JS bindings get a
+> shape only outside blocks (top of the program, `export`, `declare`, namespace bodies). On fmt this
+> removes 40 misparsed nodes (all 32 typed by a macro such as `FMT_END_NAMESPACE`, plus the
+> reflection-syntax enums of `enum-test.cc`) and renames `format-test.cc:2933` to
+> `external_instance`; on tmux it drops 6 declarations whose type is a macro call (`TAILQ_HEAD(…)`,
+> `RB_HEAD(…)`), which tree-sitter cannot read.
 
 `declaration` becomes transparent (like JS declaration lists) and each `init_declarator` child at
 file or namespace scope is emitted with the declarator's innermost identifier (pointer and array
@@ -75,8 +91,9 @@ unknown types map to `other`.
 > `true`/`false`, `new_expression` and `argument_list` (`Foo x(1, 2);`, call),
 > `qualified_identifier`/`scoped_identifier`/`pointer_expression` (reference); TS/JS
 > `function_expression`, `generator_function`; Go numeric literals, `type_conversion_expression`
-> (call); Rust `tuple_expression` (aggregate), `raw_string_literal`. Parentheses, TS
-> `as`/`satisfies`/non-null, Rust `&expr` and a signed number are looked through. Character literals,
+> (call); Rust `tuple_expression` (aggregate), `raw_string_literal`. Parentheses, TS `as`/non-null,
+> Rust `&expr`, Go `&T{…}` and a signed number are looked through; TS `satisfies` is not parsed by the
+> pinned grammars and is not looked through. Character literals,
 > `nil`, operator expressions and macro invocations are `other`. The family is told by the binding's
 > node type, so one name (`call_expression`) is read per family.
 >
@@ -110,7 +127,7 @@ and the cache format. `declared_type` is the type text normalised like signature
 ## Migration Plan
 
 Additive. Cache fingerprint bumps once for the five language families so cached extractions gain the
-new keys: `declShapes=1` in `extractionConfigFingerprint` (`declarationShapesVersion`, pinned in
+new keys: `declShapes=2` in `extractionConfigFingerprint` (`declarationShapesVersion`; `1` was the first push of #353, pinned in
 `CacheSoundnessSpec`). Node ids are unchanged, so `idScheme` stays 4. Rollback: revert; consumers that ignore unknown `extra` keys are unaffected either way.
 
 ## Verification
