@@ -1,0 +1,243 @@
+## Context
+
+See proposal.md for the motivation. On `main`, `.cob`, `.cbl` and `.cpy` are absent from `fecCode`
+and `allSupportedExtensions`, so the files are dropped at detection; `getGrammarPtr` has no `cobol`
+entry and `languageServerCommands` has no COBOL row.
+
+Facts measured on CobolCraft `e8c420df7a901b51b10c70bc08b56af7310d00f2` (2026-12-12, line scan):
+
+| Fact | Value |
+|---|---|
+| COBOL files | 268: 206 `.cob` (28 of them `codegen/templates/**/*.tpl.cob`), 62 `.cpy`; 30,329 lines |
+| Source format | free (`cobc -free`); 268 of 268 files have a non-digit, non-space character in columns 1–6 within their first 50 non-blank lines; 2,975 lines in 214 files run past column 72 |
+| Programs | 632 `PROGRAM-ID.` lines, 590 distinct names; 183 `.cob` files declare a program, 97 declare more than one; 13 names are declared more than once (`Callback-Use` 13 times), all nested callbacks |
+| `COPY` | 1,611 statements, 62 distinct names, 62 copybooks, no two copybooks share a base name; 1,044 statements carry `REPLACING` |
+| `CALL` | 2,619 literal call sites, 541 distinct names; 2,536 sites name a program of the corpus, 2 of them a duplicated name; 83 sites use 27 names outside it (7 `CBL_*` runtime routines and 20 C++ functions of `cpp/`); 34 dynamic calls |
+| `ENTRY` | 85 `SET … TO ENTRY "Name"` statements |
+| Directives | `>>IF` 35, `>>ELSE` 12, `>>END-IF` 35 |
+
+Constraints that shape the design:
+
+- The Haskell `tree-sitter-0.9` runtime accepts grammar ABI 9–11 (`vendor/README.md`). The only
+  maintained COBOL grammar, `yutaro-sakamoto/tree-sitter-cobol` (MIT, COBOL85, based on
+  opensource-cobol), ships a 30.7 MB `parser.c` at ABI 14 (7,745 states, 1,215 symbols). The largest
+  vendored parser today is Elixir at 11.3 MB.
+- Its external scanner (`scanner.c`, 6 kB) hard-codes fixed format: columns 0–5 are consumed as a
+  prefix, column 6 is the indicator, and everything from column 72 is a comment.
+- Tree-sitter extraction is per file and cached per file; corpus-wide facts reach it through an
+  import context whose digest is part of the cache key (`Extract/Core.hs`, as for C includes and
+  Python roots). Cross-file call targets are resolved at build time from pending call records
+  (`UseCase/CallResolution.hs`).
+- SuperBOL (`OCamlPro/superbol-studio-oss`) is the language server for the GnuCOBOL dialect. Its
+  capabilities include `documentSymbol`, `references` and `workspaceSymbol`, not `callHierarchy`.
+  It is not in nixpkgs and its GitHub releases carry no binary; it is distributed as a VSIX.
+
+## Goals / Non-Goals
+
+**Goals:**
+- `graphos <cobol repo>` gives programs, `COPY` imports and static calls with no configuration.
+- Free and fixed format, chosen without user input on a typical repository.
+- A CI job that fails a pull request which degrades COBOL support, in minutes, without compiling.
+- One set of example files used by the documentation and by CI.
+
+**Non-Goals:**
+- A COBOL semantic model: data items, `PERFORM` flow, file control, `REPLACING` expansion.
+- Cross-language edges from `CALL` to the C++ functions of `cpp/`.
+- Dialect switches (IBM, Micro Focus) beyond what the grammar accepts.
+- Installing SuperBOL in the devenv shell or shipping it with Graphos.
+- A general "real repository" CI framework; this change adds one corpus, shaped so a second can follow.
+
+## Decisions
+
+### D1. Vendor tree-sitter-cobol, regenerated at ABI 11 (Infrastructure)
+
+| Option | Verdict |
+|---|---|
+| Vendor `yutaro-sakamoto/tree-sitter-cobol`, `parser.c` regenerated from `grammar.js` with tree-sitter CLI 0.16.9 | **Chosen**: the house recipe (`sql`, `elixir`, `bash`); COBOL works with no configuration |
+| Runtime grammar (`grammar_path` to a `.so`, `runtime-tree-sitter-grammar`) | Rejected as default: needs a per-user build and config, and its `.scm` queries cannot express source format or program scoping. It stays available to users |
+| Line scanner written in Haskell, no grammar | Rejected: the request is tree-sitter, and program nesting, `END PROGRAM` and `fine` granularity need a parse tree. It is the fallback named in Risks |
+| `BloopAI/tree-sitter-cobol`, `Spantree/tree-sitter-cobol-enterprise` | Rejected: a stale fork of the same grammar, and an IBM Enterprise COBOL grammar; neither targets GnuCOBOL free format |
+
+The parser source is about 30 MB. Task 1.2 measures the regenerated size, `gcc` compile time and
+peak memory, and the growth of the stripped binary, and records them in `vendor/README.md`. The
+grammar is compiled at the optimisation level the other vendored parsers use; if peak memory
+endangers the GitHub runner (7 GB), `parser.c` alone is compiled at `-O1` through per-file
+`cc-options`.
+
+### D2. Two scanners over one parse table for fixed and free format (Infrastructure)
+
+The grammar is format-neutral; only the external scanner knows columns. The vendored `scanner.c`
+gains a second set of entry points that implement free format (no prefix, no indicator column, no
+right margin, `*>` to end of line as a comment). A small C shim returns a second language value: a
+copy of the generated language whose external-scanner callbacks point to the free entry points.
+`Vendored.hs` binds both; `Wiring.getGrammarPtr` resolves `cobol` to one or the other from the
+format chosen for the file.
+
+| Option | Verdict |
+|---|---|
+| Second scanner, shared parse table, selected per file | **Chosen**: no duplication of the 30 MB table, no shared mutable state, source positions unchanged |
+| Rewrite free-format text into fixed columns before parsing | Rejected: 2,975 CobolCraft lines pass column 72 and would have to be wrapped, which shifts every line number |
+| One scanner with a thread-local "free" flag set before each parse | Rejected: extraction is concurrent and the flag is hidden state between the host and the scanner |
+| Compile the whole grammar twice | Rejected: a second 30 MB parser in the binary |
+
+Format detection (spec rules 2–5) is a pure function of the first 50 non-blank lines, placed in
+Domain next to the extractor configuration. The corpus majority (rule 4) is computed once in the
+extract use case from the detected file list and passed down like the include context; it is part
+of the COBOL context digest (D5), so a corpus whose majority flips re-extracts.
+
+`>>IF … >>ELSE … >>END-IF` (82 directive lines in the corpus) is conditional compilation. The free
+scanner treats a line whose first token starts with `>>` as a comment line, so both branches are
+parsed as ordinary text. Alternatives: evaluating the condition (rejected: needs compiler
+variables such as `GCVERSION`), or dropping the `>>ELSE` branch (rejected: silently loses code).
+
+### D3. Program nodes and ids in `Convert.hs` (Infrastructure)
+
+`program_definition` (and the function equivalent) map to kinds `Program` and `Function`; the label
+comes from the program-name field, never from the declaration text. Nested programs are transparent
+containers for containment but emit their own node. Sections and paragraphs are added to the
+`fine` type list only. COBOL joins the languages whose node ids are keyed on the full file name
+(`idScheme` 4, as C/C++), because `x.cob` and `x.cpy` are a normal pair.
+
+Error tolerance (spec: "A COBOL parse error does not hide the rest of the file") is the default
+traversal behaviour for `ERROR` nodes, plus a per-file error-region count carried to the extract
+stage for the INFO line. Alternative: treating a file with any error as stubbed (rejected: one
+unsupported statement would hide every program of the file).
+
+### D4. `COPY` resolution through a COBOL import context (UseCase + Infrastructure)
+
+| Option | Verdict |
+|---|---|
+| Resolve `COPY` names against the set of COBOL files of the corpus, nearest shared directory first | **Chosen**: no configuration; exact on CobolCraft, where the 62 copybook names are unique |
+| Read include paths from the build (`cobc -I`, `Makefile`, `COBCPY`) | Rejected: build files are free-form; the name lookup already gives one answer when names are unique |
+| A `resolve:` entry listing copybook directories | Deferred: only useful when rule 3 (tied candidates) occurs; the ambiguous count shows when it is needed |
+
+`Imports.hs` gains a COBOL site reader (`copy_statement` name, `REPLACING` ignored) and a resolver
+over a `Map` from lower-cased base name to candidate paths, built in the extract use case from the
+detected files. The digest of that map is folded into the cache key of COBOL files. This is the
+whole file set, not top-level names only: the review of `python-import-resolution` (#343) found
+that a digest of top-level names leaves stale edges when a nested file is added.
+
+### D5. `CALL` and `ENTRY` resolution at build time (UseCase)
+
+COBOL has no import that binds a callee, so the import-binding path of `PendingCall` does not
+apply. Extraction records, per call site, the calling program's node id, the literal and the kind
+(`calls` or `references`). `UseCase/CallResolution` gains a pass that indexes `Program` and
+`Function` nodes by name with their file and their enclosing program, and applies the scope order
+of the spec.
+
+| Option | Verdict |
+|---|---|
+| Pending records resolved at build time over all programs | **Chosen**: sees cached files; same stage and statistics as the existing call resolution |
+| Resolve during extraction from a corpus-wide program index | Rejected: the index needs every file parsed first, and would make every COBOL file's cache key depend on every program name |
+| Emit an `External` node per unresolved literal | Rejected: the 27 runtime and C++ names would become hubs; the existing rule drops unresolved callees and counts them |
+
+The pending record type is extended, not duplicated: one constructor for "name bound by an import"
+(today), one for "name resolved by scope". The cache schema version is bumped once for it.
+
+### D6. SuperBOL as the default COBOL server (Infrastructure)
+
+| Option | Verdict |
+|---|---|
+| SuperBOL, `superbol-free lsp` | **Chosen**: GnuCOBOL dialect, free and fixed format, `documentSymbol` and `references` |
+| Eclipse Che4z COBOL Language Support | Rejected: a JVM server for IBM Enterprise COBOL in fixed format; CobolCraft would be all diagnostics |
+| No default, example `lsp:` entry only | Rejected: every other language Graphos parses has a row in the server map |
+
+`examples/cobol/graphos.lsp.yaml` sets `mode: lsp` for the three extensions and one `lsp:` entry
+with `initialization_options` for the free source format, `call_hierarchy: off` (the server has
+none) and an explicit `timeout_seconds`. The option names SuperBOL reads at `initialize` are
+confirmed in task 1.4 before the example is written; if the server only reads a `superbol.toml` in
+the project, the CI step writes that file into the corpus checkout and the tutorial says so.
+
+CI obtains the server from a pinned SuperBOL VSIX (version and SHA-256 recorded next to
+`corpus.lock`), unpacks the Linux x64 binary and puts it on `PATH`. Alternative: building from
+source with opam or the project's Nix files (rejected for the job: an OCaml toolchain build of
+more than ten minutes; kept as the fallback if the VSIX holds no standalone binary).
+
+### D7. One CI job, three runs, an Hspec oracle (Infrastructure, CI)
+
+The `cobolcraft` job mirrors `fixture`: it downloads `build-products`, locates the binary with
+`ci:bin`, and compiles nothing. It fetches the corpus with plain `git` by SHA (no third-party
+action), then runs:
+
+| Run | Configuration | Check |
+|---|---|---|
+| tree-sitter | `examples/cobol/graphos.yaml` with `--cluster-algorithm leiden` | oracle spec (`CobolCorpusSpec`) |
+| Bunch | `examples/cobol/graphos.yaml`, `--seed 1`, twice | Bunch check |
+| LSP | `examples/cobol/graphos.lsp.yaml` | LSP check |
+
+The oracle is an Hspec module beside `ImportEdgesSpec` and `GraphCoverageSpec`, driven by the same
+two environment variables, and run from the test executable already in `build-products` with a
+`--match` filter. The Bunch and LSP checks live in the same module, with a third variable for each
+extra graph. Its ground truth is a line scan (the commands that produced the Context table),
+independent of the grammar.
+
+| Option | Verdict |
+|---|---|
+| Fetch the corpus by pinned SHA in CI | **Chosen**: 268 third-party files stay out of the repository; the SHA makes the run reproducible |
+| Copy CobolCraft into `test-corpus/` | Rejected: bulk third-party code in the tree; MIT allows it but every update is a large diff |
+| Git submodule | Rejected: every clone and every other CI job would pay for it |
+| Shell and `jq` checks in the workflow | Rejected: `extraction-fidelity-harness` keeps oracles in the test suite, where they are compiled and reusable locally |
+| Scheduled run only | Rejected: a regression should fail the pull request that causes it |
+
+`cabal test` stays offline: unit and integration specs use `test-corpus/cobol-sample/`, a fixture
+written for this change (two free-format programs with a nested callback, two copybooks, one
+fixed-format `.cbl`), and the corpus spec is pending without its variables.
+
+### D8. Bunch needs no change (Domain)
+
+`.cob`, `.cbl` and `.cpy` are registered as code files, so they are MDG files. `imports` (COPY),
+`calls` (CALL) and `references` (ENTRY) are in the default `clustering.bunch.relations`. 268 files
+is below `--bunch-max-files-per-run` (500), so the search is unsplit. The only COBOL-specific
+question is whether copybooks should be MDG files; they are, as C headers are. Alternative:
+excluding copybooks from the MDG (rejected: shared data layouts are the strongest coupling signal
+a COBOL system has).
+
+## Risks / Trade-offs
+
+- **The grammar may not regenerate at ABI 11.** CLI 0.16.9 rejects some newer `grammar.js`
+  features. → Task 1.2 runs first. If no revision of the grammar generates, stop and amend the
+  specs before any other work.
+- **The grammar may not parse CobolCraft well enough.** It targets COBOL85 as opensource-cobol
+  reads it; CobolCraft uses GnuCOBOL 3 (`BINARY-LONG`, level 78, `PROGRAM-POINTER`, `>>IF`). →
+  Task 1.3 measures, with the free scanner, the share of the 632 programs, 1,611 `COPY` and 2,536
+  resolvable `CALL` sites found in the parse trees. The gate is the spec thresholds (0.99, 0.99,
+  0.95). Below them the options are, in order: small grammar additions in the vendored
+  `grammar.js`; then the line-scanner fallback of D1 for the three measures with tree-sitter kept
+  for structure. Either is a spec or design amendment to be accepted by the person, not a silent
+  switch.
+- **A 30 MB parser.** Longer `ci:build`, a larger binary, a larger clone. → Measured in 1.2 and
+  recorded; `-O1` for that file if memory requires it. The alternative that avoids the cost
+  (runtime grammar) loses zero-configuration COBOL.
+- **The scanner patch diverges from upstream.** → The change is additive (new entry points, the
+  fixed path untouched) and documented in `vendor/README.md` with the upstream revision.
+- **Format misdetection.** Fixed sources with letters in the sequence area read as free. → The
+  `source_format` override, and the tutorial names it.
+- **CI depends on the network and on two third parties.** GitHub may be unreachable, CobolCraft may
+  be deleted or rewritten, the SuperBOL VSIX may be withdrawn. → SHA and checksum pinning make a
+  change loud instead of silent; the fetch retries three times; see Open Questions for a mirror.
+- **The LSP run may be slow or unstable on 268 files.** → Explicit `timeout_seconds` and
+  `max_restarts` in the example; the run is a separate step, so the artifact shows which of the
+  three runs failed.
+- **Name-based call resolution is wrong when two unrelated programs share a name.** → Ambiguous
+  names produce no edge and are counted; on the corpus that is 2 of 2,619 sites.
+
+## Migration Plan
+
+Additive. Existing graphs are unchanged; a COBOL repository gains nodes on its next build. The
+extraction cache token gains a COBOL grammar entry, which affects only the three new extensions.
+The cache schema bump for the pending-record constructor (D5) invalidates cached extractions once.
+Rollback is reverting the change; the `cobolcraft` job goes with it.
+
+Verification: `devenv shell -- cabal build all --flag dev` (clean under `-Werror`),
+`devenv shell -- cabal test graphos-test` (offline, corpus spec pending), and
+`GRAPHOS_FIDELITY_ROOT=<checkout> GRAPHOS_FIDELITY_GRAPH=<graph.json> devenv shell -- cabal test graphos-test --test-options='--match "COBOL corpus"'`
+for the oracle; `openspec validate cobol-language-support --strict`.
+
+## Open Questions
+
+- Should `cobolcraft` become a required check in the branch protection of `main`? It is a board
+  setting outside the repository; the job is written to be reliable enough for it.
+- Should the corpus be mirrored under the owner's account, so a deleted or force-pushed upstream
+  cannot break CI? The lock file holds the URL, so a mirror is a one-line change.
+- How often is the pinned commit moved forward? CobolCraft's last push was 2026-06-28; a bump is a
+  pull request that edits `corpus.lock` and the counts in the spec scenarios.
