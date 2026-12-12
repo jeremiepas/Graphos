@@ -644,6 +644,7 @@ test-suite graphos-test
     Graphos.UseCase.DetectClassificationSpec
     Graphos.Fidelity.ImportEdgesSpec
     Graphos.Fidelity.GraphCoverageSpec
+    Graphos.Fidelity.CobolCorpusSpec
     Graphos.UseCase.ExportSpec
     Graphos.UseCase.PipelineIncrementalSpec
     Graphos.UseCase.InferBetweennessWiringSpec

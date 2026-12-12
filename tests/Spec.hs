@@ -172,6 +172,7 @@ import qualified Graphos.UseCase.TerraformReferencesSpec
 import qualified Graphos.UseCase.DetectClassificationSpec
 import qualified Graphos.Fidelity.ImportEdgesSpec
 import qualified Graphos.Fidelity.GraphCoverageSpec
+import qualified Graphos.Fidelity.CobolCorpusSpec
 import qualified Graphos.UseCase.ExportSpec
 import qualified Graphos.UseCase.PipelineIncrementalSpec
 import qualified Graphos.UseCase.InferBetweennessWiringSpec
@@ -349,6 +350,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.DetectClassificationSpec.spec
   Graphos.Fidelity.ImportEdgesSpec.spec
   Graphos.Fidelity.GraphCoverageSpec.spec
+  Graphos.Fidelity.CobolCorpusSpec.spec
   Graphos.UseCase.ExportSpec.spec
   Graphos.UseCase.PipelineIncrementalSpec.spec
   Graphos.UseCase.InferBetweennessWiringSpec.spec
