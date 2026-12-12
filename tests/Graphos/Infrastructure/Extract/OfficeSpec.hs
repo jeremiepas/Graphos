@@ -24,6 +24,8 @@ import Graphos.Domain.Types (Extraction(..), Node(..), FileType(..))
 import Graphos.Domain.Types.Pipeline (defaultConfig)
 import Graphos.Infrastructure.Extract.Markdown (extractDocText)
 import Graphos.Infrastructure.Extract.Office (extractOfficeFile, officeExtraction)
+import Graphos.Infrastructure.FileSystem.OfficeConvert
+  ( officeToMarkdownWith, pptxToMarkdown, xlsxToMarkdown, maxOfficeEntryBytes )
 import Graphos.Infrastructure.Logging (defaultLogEnv)
 
 -- ───────────────────────────────────────────────
@@ -66,6 +68,26 @@ xlsxBytes cells = zipOf
   [ ("xl/worksheets/sheet1.xml", BLC.pack $
       "<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"" ++ sNs ++ "\"><sheetData><row>"
       ++ concatMap (\c -> "<c><v>" ++ c ++ "</v></c>") cells ++ "</row></sheetData></worksheet>") ]
+
+-- | A @.xlsx@ as Excel writes it: text cells are @t="s"@ indices into
+-- @xl/sharedStrings.xml@ (one of them rich text, split in runs), one cell is
+-- an inline string, and numbers are raw values.
+realisticXlsxBytes :: BL.ByteString
+realisticXlsxBytes = zipOf
+  [ ("xl/sharedStrings.xml", BLC.pack $
+      "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+      ++ "<sst xmlns=\"" ++ sNs ++ "\" count=\"3\" uniqueCount=\"3\">"
+      ++ "<si><t>Name</t></si><si><t>Qty</t></si>"
+      ++ "<si><r><rPr><b/></rPr><t>Wid</t></r><r><t>get</t></r></si></sst>")
+  , ("xl/worksheets/sheet1.xml", BLC.pack $
+      "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+      ++ "<worksheet xmlns=\"" ++ sNs ++ "\"><sheetData>"
+      ++ "<row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c></row>"
+      ++ "<row r=\"2\"><c r=\"A2\" t=\"s\"><v>2</v></c><c r=\"B2\"><v>42</v></c></row>"
+      ++ "<row r=\"3\"><c r=\"A3\" t=\"inlineStr\"><is><t>Gadget</t></is></c><c r=\"B3\"><v>7</v></c></row>"
+      ++ "</sheetData></worksheet>")
+  , ("xl/worksheets/_rels/sheet1.xml.rels", "<Relationships/>")
+  ]
 
 -- ───────────────────────────────────────────────
 -- Helpers
@@ -147,3 +169,47 @@ spec = do
           (warn, ext) = officeExtraction "a/b.docx" (Right md)
       warn `shouldBe` Nothing
       extractionNodes ext `shouldBe` extractionNodes (extractDocText "a/b.docx" md)
+
+  describe "office conversion fixes (PR #345 review)" $ do
+    it "xlsx text cells resolve shared strings (t=s, rich runs) and inline strings" $
+      withSystemTempDirectory "graphos-office" $ \tmp -> do
+        let fp = tmp </> "book.xlsx"
+        BL.writeFile fp realisticXlsxBytes
+        r <- xlsxToMarkdown fp
+        case r of
+          Left err -> expectationFailure (T.unpack err)
+          Right md -> do
+            T.lines md `shouldSatisfy` elem "|Name|Qty|"
+            T.lines md `shouldSatisfy` elem "|Widget|42|"
+            T.lines md `shouldSatisfy` elem "|Gadget|7|"
+
+    it "an 11-slide deck keeps slide order (slide10 after slide9)" $
+      withSystemTempDirectory "graphos-office" $ \tmp -> do
+        let fp = tmp </> "deck.pptx"
+        BL.writeFile fp (pptxBytes [ "Text" ++ show i | i <- [1 .. 11 :: Int] ])
+        r <- pptxToMarkdown fp
+        case r of
+          Left err -> expectationFailure (T.unpack err)
+          Right md -> mapM_ (\i -> md `shouldSatisfy`
+            T.isInfixOf ("## Slide " <> T.pack (show i) <> "\n\nText" <> T.pack (show i) <> "\n"))
+            [1 .. 11 :: Int]
+
+    it "an archive entry above the uncompressed-size cap fails the conversion, then stubs" $
+      withSystemTempDirectory "graphos-office" $ \tmp -> do
+        let fp = tmp </> "big.docx"
+        BL.writeFile fp (docxBytes [("", replicate 4096 'x')])
+        r <- officeToMarkdownWith 1024 fp
+        case r of
+          Right _  -> expectationFailure "expected the 1 KiB cap to reject the entry"
+          Left err -> do
+            err `shouldSatisfy` T.isInfixOf "exceeds 1024 bytes uncompressed"
+            let (warn, ext) = officeExtraction fp r
+            warn `shouldSatisfy` isJust
+            map nodeFileType (nodesOf ext) `shouldBe` [OfficeFile]
+        -- the default cap accepts it
+        ok <- officeToMarkdownWith maxOfficeEntryBytes fp
+        either (expectationFailure . T.unpack) (const (pure ())) ok
+
+    it "the default entry cap is 50 MiB" $
+      maxOfficeEntryBytes `shouldBe` 50 * 1024 * 1024
+

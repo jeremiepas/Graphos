@@ -367,6 +367,10 @@ makeStubNode filePath =
 -- @File@, labelled with the file name (extension kept), @source_file@ set to
 -- the path. The id carries the extension so @pom.xml@ never collides with a
 -- stub or module node of @pom.java@ in the same directory.
+--
+-- Known limitation: like 'makeStubNode' and the doc/header ids, the directory
+-- part is a 16-bit hash, so two same-named files (@strings.xml@, @pom.xml@) in
+-- directories whose hashes collide get the same id and are merged silently.
 makeFileLevelNode :: FilePath -> Node
 makeFileLevelNode filePath =
   let fileName = T.pack $ reverse $ takeWhile (/= '/') $ reverse filePath

@@ -31,3 +31,10 @@
 - 3.3: the file-level node is built by `makeFileLevelNode` (Domain) on the stub route (`stubRouteExtraction`); its id carries the extension (`<dirhash>_file_pom.xml`). `StubCoverage` gains `scFileLevel`, and the report prints `File-level only: N` only when N > 0.
 - 4.2: `repro/docs-only/spec.docx` gives one `File` node with `doc_body` `hello\n` (before: a kind-less `code` stub); `repro/repo` (pom.xml + src/App.java) reports `Files detected: 2`, `Stubbed: 0`, `File-level only: 1`.
 
+- Review of PR #345:
+  - The stub-dominance share now divides by detected files minus file-level files, so XML does not dilute the warning. A mixed test (50 `.xml`, 40 stubbed, 10 structural) fails on the old denominator.
+  - `.xlsx` text cells are resolved from `xl/sharedStrings.xml` (`t="s"`, rich-text runs joined) and from inline strings (`t="inlineStr"`).
+  - Slides and sheets are ordered by their number, so `slide10` comes after `slide9`.
+  - Each archive entry is capped at `maxOfficeEntryBytes` (50 MiB), checked on both the declared size and the bytes actually inflated. Above the cap, conversion fails and the file falls back to the office stub with a warning.
+  - `.json` files above `maxDataFileBytes` (10 MiB) are not parsed; they get a stub node and an INFO line, and the stub is not cached.
+  - The 16-bit directory-hash collision risk of file-level ids is documented.

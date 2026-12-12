@@ -4,6 +4,7 @@
 module Graphos.UseCase.OfficeXmlExtractionSpec (spec) where
 
 import Test.Hspec
+import Data.List (isInfixOf)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
@@ -15,7 +16,7 @@ import System.IO.Temp (withSystemTempDirectory)
 import Graphos.Domain.Config (defaultOtelConfig)
 import Graphos.Domain.Config.Extraction
   ( FileExtensionConfig(..), defaultFileExtensions, defaultExtractors
-  , fileLevelExtensions, isFileLevelFile )
+  , fileLevelExtensions, isFileLevelFile, exceedsDataFileCap, maxDataFileBytes )
 import Graphos.Domain.Graph (gNodes, makeFileLevelNode)
 import Graphos.Domain.Logging (LogLevel(..))
 import Graphos.Domain.Types (FileCategory(..), Node(..))
@@ -93,6 +94,16 @@ spec = do
       scStructural sc `shouldBe` 2
       scFileLevel sc `shouldBe` 1
       scStubbedByExt sc `shouldBe` [(".scala", 1)]
+
+    it "XML files do not dilute the stub-dominance share (50 xml, 40 stubbed, 10 structural)" $ do
+      let sc = stubCoverage (replicate 10 "a.java") (replicate 50 "pom.xml" ++ replicate 40 "a.scala")
+      stubCoverageWarning sc `shouldSatisfy`
+        maybe False ("under-represents this corpus; dominant stubbed type: .scala" `isInfixOf`)
+
+    it "JSON files above the data-file cap are flagged, others are not" $ do
+      exceedsDataFileCap "big/dump.json" (maxDataFileBytes + 1) `shouldBe` True
+      exceedsDataFileCap "small.json" maxDataFileBytes `shouldBe` False
+      exceedsDataFileCap "big.yaml" (maxDataFileBytes * 2) `shouldBe` False
 
     it "300 layout XML files next to 100 structural files raise no stub warning" $
       stubCoverageWarning (stubCoverage (replicate 100 "a.kt") (replicate 300 "res/layout/a.xml"))

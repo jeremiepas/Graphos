@@ -10,32 +10,23 @@ module Graphos.Infrastructure.Extract.Office
   ) where
 
 import Control.Exception (SomeException, catch)
-import Data.Char (toLower)
 import qualified Data.Text as T
 import Data.Text.Short (fromText)
-import System.FilePath (takeExtension, takeFileName)
+import System.FilePath (takeFileName)
 
 import Graphos.Domain.Types
 import Graphos.Infrastructure.FileSystem.OfficeConvert
-  ( docxToMarkdown, pptxToMarkdown, xlsxToMarkdown
-  , docToMarkdown, pptToMarkdown
-  )
+  ( officeToMarkdownWith, maxOfficeEntryBytes )
 import Graphos.Infrastructure.Logging (LogEnv, logWarn)
 import Graphos.Infrastructure.Extract.Markdown (extractDocText)
 
 -- | Extract an office file by converting it to markdown and extracting that
--- markdown with the document parser. Conversion errors, empty conversions and
+-- markdown with the document parser. Conversion errors (including an archive
+-- entry above 'maxOfficeEntryBytes' uncompressed), empty conversions and
 -- unexpected exceptions yield the single office stub node and a warning.
 extractOfficeFile :: PipelineConfig -> LogEnv -> FilePath -> IO Extraction
 extractOfficeFile _config env filePath = catch (do
-  let ext = map toLower (takeExtension filePath)
-  mdResult <- case ext of
-    ".docx" -> docxToMarkdown filePath
-    ".pptx" -> pptxToMarkdown filePath
-    ".xlsx" -> xlsxToMarkdown filePath
-    ".doc"  -> docToMarkdown filePath
-    ".ppt"  -> pptToMarkdown filePath
-    _       -> pure (Left $ "Unsupported office format: " <> T.pack ext)
+  mdResult <- officeToMarkdownWith maxOfficeEntryBytes filePath
   let (mWarning, extraction) = officeExtraction filePath mdResult
   mapM_ (logWarn env) mWarning
   pure extraction

@@ -35,6 +35,8 @@ module Graphos.Domain.Config.Extraction
   , defaultFileExtensions
   , fileLevelExtensions
   , isFileLevelFile
+  , maxDataFileBytes
+  , exceedsDataFileCap
 
     -- * Helpers
   , lowerFirst
@@ -524,3 +526,14 @@ fileLevelExtensions = [ ".xml" ]
 -- | Whether a path has a 'fileLevelExtensions' extension (case-insensitive).
 isFileLevelFile :: FilePath -> Bool
 isFileLevelFile fp = map toLower (takeExtension fp) `elem` fileLevelExtensions
+
+-- | Largest data file (@.json@) handed to tree-sitter: 10 MiB. Larger files
+-- (dumps, fixtures, generated schemas) get a stub node and an INFO log line
+-- instead of a parse, since @.json@ is detected by default.
+maxDataFileBytes :: Integer
+maxDataFileBytes = 10 * 1024 * 1024
+
+-- | Whether a file of the given size is a data file above 'maxDataFileBytes'.
+exceedsDataFileCap :: FilePath -> Integer -> Bool
+exceedsDataFileCap fp size =
+  map toLower (takeExtension fp) == ".json" && size > maxDataFileBytes
