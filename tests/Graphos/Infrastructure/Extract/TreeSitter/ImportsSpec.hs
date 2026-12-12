@@ -286,6 +286,98 @@ spec = describe "tree-sitter imports edges (Go, Rust, Ruby, Java, Kotlin)" $ do
       elixirModulePath "MyApp.HTTPClient" `shouldBe` Just "my_app/http_client.ex"
       elixirModulePath ":lists" `shouldBe` Nothing
 
+  -- terraform-hcl-extraction 1.2 / 3.2: import-resolution "Terraform local
+  -- module sources".
+  describe "terraform module sources" $ around (withSystemTempDirectory "graphos-imports-tf") $ do
+    let rootFiles = ["main.tf", "variables.tf", "outputs.tf", "versions.tf", "vpc-flow-logs.tf"]
+        corpus tmp = writeTree tmp $
+          [ (f, "variable \"x\" {}\n") | f <- rootFiles ] ++
+          [ ("README.md", "# vpc\n")
+          , ("terraform.tfvars", "x = 1\n")
+          , ("examples/simple/main.tf", T.unlines
+              [ "module \"vpc\" {", "  source = \"../../\"", "}"
+              , "module \"vpc_again\" {", "  source = \"../..\"", "}" ])
+          , ("examples/missing/main.tf", "module \"gone\" {\n  source = \"./modules/nowhere\"\n}\n")
+          , ("examples/empty/main.tf", "module \"docs\" {\n  source = \"./docs\"\n}\n")
+          , ("examples/empty/docs/README.md", "no tf here\n")
+          , ("examples/remote/main.tf", T.unlines
+              [ "module \"vpc\" {", "  source  = \"terraform-aws-modules/vpc/aws\"", "  version = \"~> 5.0\"", "}"
+              , "module \"git\" {", "  source = \"git::https://example.com/net.git//modules/vpc?ref=v1.2.0\"", "}"
+              , "module \"dyn\" {", "  source = \"./modules/${var.name}\"", "}" ])
+          , ("examples/escape/main.tf", "module \"out\" {\n  source = \"../../../outside\"\n}\n")
+          , ("live/terragrunt.hcl", "terraform {\n  source = \"../\"\n}\n")
+          , ("live/env.tfvars", "source = \"../\"\n")
+          ]
+        ctxOf tmp = emptyImportContext { icCorpusBounds = [tmp] }
+        extractTf tmp rel = do
+          body <- BS.readFile (tmp </> rel)
+          extractC (ctxOf tmp) "hcl" (tmp </> rel) (TE.decodeUtf8 body)
+
+    it "a local `../../` source fans out to every .tf file of the root module, weight 1/n" $ \tmp -> do
+      corpus tmp
+      ex <- extractTf tmp "examples/simple/main.tf"
+      let ts = importTargets ex
+      [ f | (f, _, _) <- ts ] `shouldBe` sort [ T.pack (tmp </> f) | f <- rootFiles ]
+      [ w | (_, w, _) <- ts ] `shouldBe` replicate 5 0.2
+      [ extraField "module_files" x | (_, _, x) <- ts ] `shouldBe` replicate 5 (Just (Number 5))
+      -- two module blocks reach the same directory: one edge per file
+      [ extraField "sites" x | (_, _, x) <- ts ] `shouldBe` replicate 5 (Just (Number 2))
+      [ extraField "lang" x | (_, _, x) <- ts ] `shouldBe` replicate 5 (Just (String "terraform"))
+      sourcesAreModule ex
+      terraformModuleCounts ex `shouldBe` (2, 0, 0)
+
+    it "targets the module node the extraction of each root file emits" $ \tmp -> do
+      corpus tmp
+      ex <- extractTf tmp "examples/simple/main.tf"
+      rootIds <- mapM (\f -> moduleIdOf "hcl" (tmp </> f) "variable \"x\" {}\n") rootFiles
+      sort [ edgeTarget e | e <- Map.elems (extractionEdges ex), edgeRelation e == Imports ]
+        `shouldBe` sort rootIds
+
+    it "a local source naming a missing directory, or one with no .tf file, is unresolved: external:<source>" $ \tmp -> do
+      corpus tmp
+      missing <- extractTf tmp "examples/missing/main.tf"
+      empty <- extractTf tmp "examples/empty/main.tf"
+      targetFiles missing `shouldBe` ["external:./modules/nowhere"]
+      targetFiles empty `shouldBe` ["external:./docs"]
+      terraformModuleCounts missing `shouldBe` (0, 0, 1)
+      terraformModuleCounts empty `shouldBe` (0, 0, 1)
+
+    it "a local source leaving the corpus is unresolved" $ \tmp -> do
+      corpus tmp
+      ex <- extractTf tmp "examples/escape/main.tf"
+      targetFiles ex `shouldBe` ["external:../../../outside"]
+      terraformModuleCounts ex `shouldBe` (0, 0, 1)
+
+    it "registry and Git sources target external:<source> verbatim; an interpolated source yields no edge" $ \tmp -> do
+      corpus tmp
+      ex <- extractTf tmp "examples/remote/main.tf"
+      targetFiles ex `shouldBe`
+        [ "external:git::https://example.com/net.git//modules/vpc?ref=v1.2.0"
+        , "external:terraform-aws-modules/vpc/aws" ]
+      [ w | (_, w, _) <- importTargets ex ] `shouldBe` [1.0, 1.0]
+      [ edgeTarget e | e <- Map.elems (extractionEdges ex), edgeRelation e == Imports ]
+        `shouldSatisfy` all ("terraform:" `T.isInfixOf`)
+      terraformModuleCounts ex `shouldBe` (0, 2, 0)
+
+    it "external ids are language-qualified and keep separators apart" $ \_ -> do
+      terraformExternalId "a/b" `shouldSatisfy` (/= terraformExternalId "ab")
+      terraformExternalId "terraform-aws-modules/vpc/aws" `shouldSatisfy` T.isInfixOf "terraform:terraform-aws-modules%2Fvpc%2Faws"
+      terraformExternalId "x" `shouldSatisfy` (/= shellExternalId "x")
+
+    it "only .tf files resolve module sources (.hcl, .tfvars do not)" $ \tmp -> do
+      corpus tmp
+      tg <- extractTf tmp "live/terragrunt.hcl"
+      tv <- extractTf tmp "live/env.tfvars"
+      importTargets tg `shouldBe` []
+      importTargets tv `shouldBe` []
+
+    it "keeps the path form of the declaring file" $ \_ -> do
+      terraformModuleDir "./examples/simple/main.tf" "../../" `shouldBe` "."
+      terraformModuleDir "examples/simple/main.tf" "../../" `shouldBe` ""
+      terraformModuleDir "main.tf" "./modules/x" `shouldBe` "modules/x"
+      terraformModuleDir "./main.tf" "./modules/x/" `shouldBe` "./modules/x"
+      terraformModuleDir "/repo/examples/a/main.tf" "../../modules/b" `shouldBe` "/repo/modules/b"
+
   -- shell-script-extraction 1.3 / 4.1 / 4.2: import-resolution "Shell
   -- source resolution", extraction "Shell functions and calls".
   describe "shell sources and calls" $ around (withSystemTempDirectory "graphos-imports-sh") $ do

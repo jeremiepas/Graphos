@@ -19,6 +19,7 @@ FFI symbols are bound in `Graphos.Infrastructure.Extract.TreeSitter.Vendored`.
 | `tree-sitter-scala` | <https://github.com/tree-sitter/tree-sitter-scala> | `211bb72` (2020-07-13) | 11 | MIT | last upstream revision at ABI 11; Scala 2 syntax (no Scala 3 indentation); upstream `src/` copied as-is |
 | `tree-sitter-elixir` | <https://github.com/elixir-lang/tree-sitter-elixir> | `549a016` (2026-11-27) | 11 | Apache-2.0 | no upstream revision is below ABI 13: `parser.c` regenerated from `grammar.js` with tree-sitter CLI **0.16.9**, after narrowing the Unicode property classes CLI 0.16.9 rejects (see the Elixir note below); `scanner.c` copied as-is |
 | `tree-sitter-bash` | <https://github.com/tree-sitter/tree-sitter-bash> | `v0.25.1` (`a06c2e4`, 2025-12-02) | 11 | MIT | the last ABI-11 upstream revision (`8ece09c`, 2020) parses modern scripts poorly (on nvm's `nvm.sh`, an `elif case … esac` and a `done <<EOF` turn the rest of the file into `ERROR`: 36 of 149 functions): `parser.c` regenerated from the unmodified `grammar.js` (kept next to `src/`) with tree-sitter CLI **0.16.9**; `scanner.c` and its `tree_sitter/array.h` / `alloc.h` copied as-is (see the Shell note below) |
+| `tree-sitter-hcl` | <https://github.com/tree-sitter-grammars/tree-sitter-hcl> | `64ad627` (2025-08-20, after `v1.2.0`) | 11 | Apache-2.0 | no upstream revision is below ABI 13 (`v0.1.0-alpha`, 2021, is 13; `v1.2.0` is 15): `parser.c` regenerated with tree-sitter CLI **0.16.9** from `grammar.js` + `make_grammar.js` (kept next to `src/`), after narrowing the two Unicode property classes of `identifier` (see the HCL note below); `scanner.c` copied as-is |
 
 `getGrammarPtr "tsx"` and `"javascript"` (`.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`) use `tree-sitter-tsx`: with the plain TypeScript grammar, JSX parsed to an `ERROR` root and the file had no module node. Hackage `tree-sitter-tsx 0.1.0.0` requires `tree-sitter < 0.3` and does not build here.
 
@@ -126,6 +127,35 @@ functions still lost on `nvm.sh` are `nvm` and `nvm_version`; the first
 
 The vendored `src/tree_sitter/parser.h` is the one CLI 0.16.9 writes,
 byte-identical to the other grammars'.
+
+## HCL note
+
+Serves `.tf`, `.tfvars` and `.hcl` (`getGrammarPtr "hcl"`). Upstream's
+`grammar.js` is a one-line call of `make_grammar.js` (shared with its
+`terraform` dialect, which differs only by name); the vendored
+`make_grammar.js` is upstream `64ad627` with the `identifier` token narrowed
+for CLI 0.16.9, which has no Unicode property classes:
+`\p{ID_Start}` → `[a-zA-Z\u00C0-\u024F]`, `\p{ID_Continue}` →
+`[a-zA-Z0-9_\u00C0-\u024F]` (the Elixir narrowing). An identifier outside
+Latin-1 / Latin Extended-A therefore parses as `ERROR`; Terraform names are
+ASCII in practice. The generated grammar is named `hcl` (`tree_sitter_hcl`).
+
+The root is `config_file` → `body` → `attribute` / `block`. A `block` is a
+type `identifier`, labels (`string_lit` or `identifier`), `block_start`, an
+optional `body` and `block_end`; there are no fields, so
+`Extract/TreeSitter/Terraform.hs` reads the children positionally and
+`Convert.tsNodesToExtraction` hands every `config_file` tree to it. In an
+expression the hidden `_expr_term` is flattened, so `aws_vpc.this.id` is a
+`variable_expr` followed by sibling `get_attr` nodes (then `index` /
+`splat`). `scanner.c` (quoted templates, heredocs, template directives)
+includes only `tree_sitter/parser.h`; it calls `lexer->eof`, which the
+runtime of the Haskell `tree-sitter-0.9` package provides. The vendored
+`src/tree_sitter/parser.h` is the one CLI 0.16.9 writes, byte-identical to the
+other grammars'.
+
+On terraform-aws-modules/terraform-aws-vpc `b3abd6df` the extraction finds
+every top-level block a line scan finds (92 `resource`, 27 `data`, 293
+`variable`, 1,298 `output`, 47 `module`, 13 `provider`, 19 other blocks).
 
 ## Kotlin note
 

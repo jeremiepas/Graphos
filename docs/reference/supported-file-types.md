@@ -20,6 +20,7 @@ and the LSP notes in the [README](../../README.md)).
 | C/C++ family + resolved `#include` | `.c` `.h` `.cpp` `.hpp` `.cc` `.cxx` `.hh` `.hxx` `.inl` `.ipp` `.tpp` | `.c` uses the `c` grammar, `.h` and the C++ extensions the `cpp` grammar (which also reads C headers): functions, structs, unions and enums with a body, typedefs, classes and namespaces. Every `#include` becomes an `imports` edge, see [C/C++ include roots](#cc-include-roots) |
 | Symbols + resolved `imports` | `.scala` `.sbt` `.ex` `.exs` | Scala: classes, objects, traits, functions; Elixir: `defmodule` (a `Module` node named after the module), `def`/`defp`/`defmacro` functions. A Scala `import` resolves like a Java one (`.scala`, then `.java`, under `src/main/scala` and the other JVM roots); an Elixir `alias`/`import`/`require`/`use` resolves to the `defmodule` node in `lib/<underscored path>.ex` under the nearest `mix.exs`; anything else becomes `external:<name>`. The grammars are old ABI-11 revisions: Scala 3 indentation syntax and recent Elixir syntax may parse partially |
 | Shell: functions + resolved `source` + `calls` | `.sh` `.bash` `.zsh`, and extensionless scripts with a shell shebang | Parsed with the `bash` grammar (zsh-only syntax yields `ERROR` subtrees; its functions still parse): a `Function` node per `f() { … }` and `function f { … }`. `source PATH` / `. PATH` becomes an `imports` edge, see [Shell sources](#shell-sources). A command named after a function of the same file, or of a file it sources, becomes a `calls` edge; `curl`, `grep` and other programs give none |
+| Terraform / HCL: blocks + local `module` sources + in-module `references` | `.tf` `.tfvars` `.hcl` | Parsed with the `hcl` grammar. A `.tf` file gives one node per top-level block, named by its Terraform address (`aws_vpc.this`, `data.aws_region.current`, `var.cidr`, `output.vpc_id`, `local.len`, `module.vpc`, `provider.aws`); a local `module` source becomes `imports` edges to the `.tf` files of that directory, and a reference between blocks of one directory a `references` edge. `.tfvars` gives `VariableValue` nodes, `.hcl` (Terragrunt, Packer, Nomad) generic `Block` nodes. See [Terraform and HCL](#terraform-and-hcl) |
 | Script blocks | `.vue` `.svelte` | Each `<script>` block is parsed with the TypeScript grammar (`lang="ts"`) or the TSX grammar (JavaScript), its line numbers counted in the component file. The component is the module node holding every script symbol; its imports resolve like TypeScript ones. `<template>` and `<style>` are not read; a component without a script block is one module node |
 | Grammar missing → stub only | `.nix` | One empty node per file, and a startup warning naming the missing grammar ([#158](https://github.com/jeremiepas/Graphos/issues/158)) |
 | No default extractor → stub unless you configure LSP | `.mjs` `.cjs` `.swift` `.lua` `.zig` `.m` `.mm` `.jl` `.dart` `.ps1` | Empty stub node unless you set `mode: lsp` for the extension in `graphos.yaml` and install the matching server |
@@ -168,6 +169,70 @@ very large scripts as `ERROR`, and the functions inside are lost. On nvm's
 syntax parses to `ERROR` subtrees. A first-column backslash is blanked before
 parsing only for the alias-bypass idiom (`\.`, `\command`), a grammar
 workaround that leaves escapes inside strings alone.
+
+## Terraform and HCL
+
+`.tf`, `.tfvars` and `.hcl` files are parsed with a vendored `tree-sitter-hcl`
+(language id `terraform` for `.tf` / `.tfvars`, `hcl` for `.hcl`). Each file
+has a module node; at `function` (default) and `fine` granularity its
+top-level blocks are nodes contained in it:
+
+| Block | Label | Kind |
+|---|---|---|
+| `resource "T" "N"` | `T.N` | `Resource` |
+| `data "T" "N"` | `data.T.N` | `DataSource` |
+| `variable "N"` | `var.N` | `Variable` |
+| `output "N"` | `output.N` | `Output` |
+| each attribute `N` of a `locals` block | `local.N` | `Local` |
+| `module "N"` | `module.N` | `ModuleCall` |
+| `provider "P"` | `provider.P` | `Provider` |
+| `terraform`, `moved`, `check "x"`, any other block | block type and labels joined by `.` | `Block` |
+
+Nested blocks (`lifecycle`, `ingress`, `dynamic`, `validation`) are not
+nodes. A `.tfvars` file gives one `VariableValue` node `var.N` per top-level
+attribute; an `.hcl` file gives its top-level blocks as `Block` nodes
+(`include.root`, `terraform`) and nothing else: Terragrunt `include` /
+`dependency` semantics are not interpreted. A `.tf.json` file is JSON, not
+Terraform. Node ids of these files include the extension, so `main.tf`,
+`main.tfvars` and `main.hcl` in one directory do not collide.
+
+**Module sources.** A `module` block whose `source` is a string starting with
+`./` or `../` resolves against the declaring file's directory. When that
+directory, inside the repository, holds `.tf` files, the declaring file's
+module node gets one `imports` edge to each of them, with weight `1/n` and
+`extra.module_files = n` (as Go packages do); several `module` blocks reaching
+the same directory share those edges (`extra.sites`). A local source naming no
+such directory, and every registry, Git, HTTP or S3 source, targets an
+`external:<source>` node, the source kept verbatim (`?ref=` and `//subdir`
+included). An interpolated source gives no edge. Only `.tf` files resolve
+module sources. The build prints the counts:
+
+```text
+[resolve] terraform module sources: 43 to repository directories, 4 external, 0 unresolved
+```
+
+**References.** A traversal in a block's expressions (`aws_vpc.this.id`,
+`aws_subnet.a[*].id`, `var.cidr`, `local.len`, `module.vpc.vpc_id`,
+`data.aws_region.current.name`, also inside `"${…}"`) gives one `references`
+edge from the block's node to the block it names, when a `.tf` file of the
+same directory declares it; repeated references give one edge. A `.tfvars`
+assignment references the `variable` it sets. `each`, `count`, `path`, `self`
+and `terraform` give no edge, nor does a reference to a block of another
+directory (a module's outputs are reached through its `module.N` node). When an
+override file (`override.tf`, `*_override.tf`) redeclares a block, the edge
+goes to the original declaration; an address declared twice outside override
+files gives no edge. The candidate addresses are kept on the node as
+`extra.tf_references`; they are syntactic, so a `for` or `dynamic` iterator
+(`ingress.value`) can appear there and resolves to nothing.
+
+Expressions are not evaluated: `count` / `for_each` expansion, workspaces and
+state are out of scope, and remote modules are never downloaded. A `.tf`
+file's cache entry carries the corpus file list, so adding or removing a file
+re-extracts the `.tf` files; watch mode does not cache them and does not
+re-extract a module caller when a `.tf` file appears in or disappears from the
+module directory; the next full build does. Identifiers outside Latin-1 /
+Latin Extended-A parse as errors (a grammar narrowing, see
+`vendor/README.md`).
 
 ## C/C++ include roots
 

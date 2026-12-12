@@ -155,6 +155,7 @@ import qualified Graphos.Infrastructure.Server.ResearchAPISpec
 import qualified Graphos.Domain.Query.ResearchSpec
 import qualified Graphos.UseCase.DetectSpec
 import qualified Graphos.Domain.ShebangSpec
+import qualified Graphos.UseCase.TerraformReferencesSpec
 import qualified Graphos.UseCase.DetectClassificationSpec
 import qualified Graphos.Fidelity.ImportEdgesSpec
 import qualified Graphos.Fidelity.GraphCoverageSpec
@@ -318,6 +319,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.Query.ResearchSpec.spec
   Graphos.UseCase.DetectSpec.spec
   Graphos.Domain.ShebangSpec.spec
+  Graphos.UseCase.TerraformReferencesSpec.spec
   Graphos.UseCase.DetectClassificationSpec.spec
   Graphos.Fidelity.ImportEdgesSpec.spec
   Graphos.Fidelity.GraphCoverageSpec.spec

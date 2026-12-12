@@ -65,6 +65,11 @@ module Graphos.Infrastructure.Extract.TreeSitter.Imports
   , resolveShellSource
   , shellSourceCounts
   , shellExternalId
+  , TerraformTarget(..)
+  , resolveTerraformSource
+  , terraformModuleDir
+  , terraformExternalId
+  , terraformModuleCounts
     -- * Edges (pure)
   , importEdgesFor
   , withImportEdges
@@ -108,6 +113,8 @@ import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile, extractedSo
 import Graphos.Infrastructure.Extract.TreeSitter.Shell
   ( ShellSource(..), shellSources, ShellCommand(..), shellCommands )
 import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveDots)
+import Graphos.Infrastructure.Extract.TreeSitter.Terraform
+  ( TerraformModuleSource(..), terraformModuleSources, isLocalModuleSource )
 import Graphos.Infrastructure.Extract.ImportResolution (normalisePath)
 
 -- ───────────────────────────────────────────────
@@ -115,7 +122,7 @@ import Graphos.Infrastructure.Extract.ImportResolution (normalisePath)
 -- ───────────────────────────────────────────────
 
 data ImportLang = LangGo | LangRust | LangRuby | LangJava | LangKotlin | LangPython | LangC
-  | LangScala | LangElixir | LangShell
+  | LangScala | LangElixir | LangShell | LangTerraform
   deriving (Eq, Show)
 
 -- | Languages handled here, by tree-sitter grammar name. Kotlin is parsed by
@@ -134,6 +141,7 @@ importLangForGrammar "cpp"    = Just LangC
 importLangForGrammar "scala"  = Just LangScala
 importLangForGrammar "elixir" = Just LangElixir
 importLangForGrammar "bash"   = Just LangShell
+importLangForGrammar "hcl"    = Just LangTerraform
 importLangForGrammar _        = Nothing
 
 -- | True for the JVM languages resolved by 'resolveJvm'.
@@ -1221,6 +1229,7 @@ importEdgesFor src rs = unzip (concatMap edgesOf rs)
     langName LangScala = "scala"
     langName LangElixir = "elixir"
     langName LangShell = "shell"
+    langName LangTerraform = "terraform"
 
 -- | Python edges (python-import-resolution D4): one @imports@ edge per
 -- importing file and target, whatever the number of sites that reach it. Its
@@ -1320,6 +1329,12 @@ withImportEdges ctx grammar file roots ex = case (importLangForGrammar grammar, 
   (Just LangElixir, Just modNode) -> do
     outcomes <- resolveElixirSites file (collectImportSites LangElixir roots)
     pure (withElixirEdges modNode outcomes ex)
+  (Just LangTerraform, Just modNode)
+    | map toLower (takeExtension file) == ".tf" -> do
+        outcomes <- mapM (\s -> (,) s <$> resolveTerraformSource ctx file (tmsSource s))
+                         (terraformModuleSources roots)
+        pure (withTerraformEdges modNode outcomes ex)
+    | otherwise -> pure ex
   (Just LangShell, Just modNode) -> do
     outcomes <- mapM (\s -> (,) s <$> resolveShellSource ctx file s) (shellSources roots)
     pure (withShellEdges file modNode outcomes (shellCommands roots) ex)
@@ -1838,6 +1853,147 @@ shellSourceCounts ex = foldl add (0, 0) (Map.elems (extractionNodes ex))
       Just (Object o) | Just (Object v) <- KM.lookup "shell_sources" o ->
         (a + num "repository" v, b + num "unresolved" v)
       _ -> (a, b)
+    num k v = case KM.lookup k v of
+      Just (Number x) -> round x
+      _ -> 0
+
+-- ───────────────────────────────────────────────
+-- Terraform module sources (terraform-hcl-extraction)
+-- ───────────────────────────────────────────────
+
+-- | Where one @module@ block's @source@ leads.
+data TerraformTarget
+  = TerraformFiles ![FilePath]   -- ^ the @.tf@ files of a local module directory, sorted
+  | TerraformUnresolved          -- ^ a local path naming no directory with a @.tf@ file
+  | TerraformExternal            -- ^ a registry, Git, HTTP, S3 … source
+  deriving (Eq, Show)
+
+-- | Resolve one @source@ of a @module@ block of @file@ (import-resolution,
+-- "Terraform local module sources"). A path starting with @./@ or @../@
+-- resolves against the declaring file's directory, in the path form of
+-- @file@ (so each target id is the one the extraction of that file emits),
+-- and must stay inside the corpus bounds; its @.tf@ files are the targets.
+-- Anything else is external, kept verbatim.
+resolveTerraformSource :: ImportContext -> FilePath -> Text -> IO TerraformTarget
+resolveTerraformSource ctx file src
+  | not (isLocalModuleSource src) = pure TerraformExternal
+  | not (insideBounds (icCorpusBounds ctx) (if null dir then "x.tf" else dir </> "x.tf")) =
+      pure TerraformUnresolved
+  | otherwise = do
+      let listed = if null dir then "." else dir
+      isDir <- doesDirectoryExist listed
+      if not isDir then pure TerraformUnresolved else do
+        entries <- listDirectory listed
+        let cands = [ if null dir then e else dir </> e
+                    | e <- sort entries, takeExtension e == ".tf" ]
+        files <- filterM doesFileExist cands
+        pure (if null files then TerraformUnresolved else TerraformFiles files)
+  where
+    dir = terraformModuleDir file src
+
+-- | The directory a local module @source@ of @file@ names, in the path form
+-- of @file@: @./@ kept when @file@ has it (a build run on @.@), never added
+-- when it has not; the empty path is the current directory.
+--
+-- > terraformModuleDir "./examples/simple/main.tf" "../../" == "."
+-- > terraformModuleDir "main.tf" "./modules/x"               == "modules/x"
+terraformModuleDir :: FilePath -> Text -> FilePath
+terraformModuleDir file src
+  | "./" `isPrefixOf` file = if null base then "." else "./" ++ base
+  | otherwise = base
+  where
+    base = stripDots (dropTrailingPathSeparator (collapsePath (takeDirectory file </> T.unpack src)))
+    stripDots p = case p of
+      '.' : '/' : rest -> stripDots rest
+      "." -> ""
+      _ -> p
+
+-- | Id of the placeholder of a module source outside the repository. The
+-- @terraform:@ prefix keeps it apart from a module of another language with
+-- the same name; separators are percent-encoded ('escapeIdChars'), so
+-- @a/b@ and @ab@ keep two ids. Label and @source_file@ stay @<source>@ /
+-- @external:<source>@.
+terraformExternalId :: Text -> NodeId
+terraformExternalId src = makeNodeId (mkSourceFile "external" "") "External" ("terraform:" <> escapeIdChars src)
+
+-- | The module-source edges of one @.tf@ file: one @imports@ edge per target
+-- from its module node, whatever the number of @module@ blocks reaching it
+-- (@sites@). A local module directory fans out to each of its @n@ @.tf@
+-- files with weight @1/n@ and @module_files = n@; any other source targets
+-- the @external:<source>@ placeholder. The module node carries the counts
+-- (@terraform_modules@: sources resolved to a repository directory, external
+-- sources, local sources naming no module directory).
+withTerraformEdges :: Node -> [(TerraformModuleSource, TerraformTarget)] -> Extraction -> Extraction
+withTerraformEdges _ [] ex = ex
+withTerraformEdges modNode outcomes ex =
+  let added = addImportParts modNode es ns ex
+  in added { extractionNodes = Map.adjust withCounts (nodeId modNode) (extractionNodes added) }
+  where
+    src = nodeId modNode
+    -- (target id) -> (label, source_file, kind, weight, module_files, first source, sites)
+    byTarget = Map.fromListWith merge
+      [ (tid, (label, sf, kind, w, mN, tmsSource s, 1 :: Int))
+      | (s, t) <- outcomes, (tid, label, sf, kind, w, mN) <- targetsOf s t ]
+    merge (_, _, _, _, _, _, a) (label, sf, kind, w, mN, s0, b) = (label, sf, kind, w, mN, s0, a + b)
+    targetsOf _ (TerraformFiles fs) =
+      let n = length fs
+      in [ (pythonModuleId f, T.pack (takeFileName f), T.pack f, "Module", 1 / fromIntegral n, Just n) | f <- fs ]
+    targetsOf s _ =
+      let p = tmsSource s
+      in [ (terraformExternalId p, p, "external:" <> p, "External", 1.0, Nothing) ]
+    (es, ns) = unzip [ edgeOf tid v | (tid, v) <- Map.toList byTarget ]
+    edgeOf tid (label, sf, kind, w, mN, s0, nSites) =
+      ( Edge
+          { edgeId = EdgeId (src <> "->" <> tid <> ":imports")
+          , edgeSource = src
+          , edgeTarget = tid
+          , edgeRelation = Imports
+          , edgeConfidence = Confidence 1.0
+          , edgeWeight = w
+          , edgeExtra = Just $ object $
+              [ "lang" .= ("terraform" :: Text)
+              , "via" .= ("module" :: Text)
+              , "specifier" .= s0
+              , "sites" .= nSites
+              ] ++ [ "module_files" .= n | Just n <- [mN] ]
+          }
+      , Node
+          { nodeId = tid
+          , nodeLabel = fromText label
+          , nodeFileType = CodeFile
+          , nodeSourceFile = fromText sf
+          , nodeSource = Nothing
+          , nodeLineStart = Nothing
+          , nodeLineEnd = Nothing
+          , nodeSignature = Nothing
+          , nodeCommunityId = Nothing
+          , nodeKind = Just (fromText kind)
+          , nodeDegree = Nothing
+          , nodeIsBridge = Nothing
+          , nodeExtra = Nothing
+          , nodePresentBits = bitNodeKind
+          }
+      )
+    nRepo = length [ () | (_, TerraformFiles _) <- outcomes ]
+    nExt = length [ () | (_, TerraformExternal) <- outcomes ]
+    nUnres = length outcomes - nRepo - nExt
+    counts = object [ "repository" .= nRepo, "external" .= nExt, "unresolved" .= nUnres ]
+    withCounts n = n
+      { nodeExtra = Just $ case nodeExtra n of
+          Just (Object o) -> Object (KM.insert "terraform_modules" counts o)
+          _               -> object [ "terraform_modules" .= counts ]
+      , nodePresentBits = setFieldPresent (nodePresentBits n) bitNodeExtra }
+
+-- | Sum of the per-file Terraform module-source counts an extraction carries
+-- on its module nodes (@terraform_modules@): (repository directory, external,
+-- unresolved).
+terraformModuleCounts :: Extraction -> (Int, Int, Int)
+terraformModuleCounts ex = foldl add (0, 0, 0) (Map.elems (extractionNodes ex))
+  where
+    add (a, b, c) n = case nodeExtra n of
+      Just (Object o) | Just (Object v) <- KM.lookup "terraform_modules" o ->
+        (a + num "repository" v, b + num "external" v, c + num "unresolved" v)
+      _ -> (a, b, c)
     num k v = case KM.lookup k v of
       Just (Number x) -> round x
       _ -> 0

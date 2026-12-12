@@ -49,6 +49,9 @@ the referenced block is declared in any `.tf` file of the same directory. A refe
 matching declaration in the directory, or to `each`, `count`, `path`, `self` or `terraform`, SHALL
 produce no edge. Repeated references between the same two blocks SHALL produce one edge. A
 `.tfvars` assignment SHALL reference the `var.N` declared in a `.tf` file of the same directory.
+When an address is declared more than once in the directory, the edge SHALL go to the declaration
+outside override files (`override.tf`, `*_override.tf`) when there is exactly one, and no edge
+SHALL be emitted otherwise.
 
 #### Scenario: Cross-file reference in one module
 - **WHEN** `outputs.tf` declares `output "vpc_id" { value = aws_vpc.this.id }` and `main.tf` in the same directory declares `resource "aws_vpc" "this"`
@@ -57,6 +60,10 @@ produce no edge. Repeated references between the same two blocks SHALL produce o
 #### Scenario: Reference outside the directory is not resolved
 - **WHEN** `examples/simple/main.tf` references `var.cidr` and only the root module declares `variable "cidr"`
 - **THEN** no `references` edge is emitted for it
+
+#### Scenario: Override file
+- **WHEN** `main.tf` declares `resource "aws_vpc" "this"` and `main_override.tf` redeclares it, and `outputs.tf` references `aws_vpc.this.id`
+- **THEN** the only `references` edge for it goes to the `aws_vpc.this` node of `main.tf`
 
 #### Scenario: Meta-arguments are ignored
 - **WHEN** a block uses `count.index` and `each.key`

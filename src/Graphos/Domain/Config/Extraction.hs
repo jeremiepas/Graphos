@@ -299,6 +299,12 @@ defaultExtractors = Map.fromList
   , ts ".sh"   "bash"       "shellscript"
   , ts ".bash" "bash"       "shellscript"
   , ts ".zsh"  "bash"       "shellscript"
+    -- Terraform and HCL (vendored tree-sitter-hcl): Terraform blocks as
+    -- symbol nodes, Terragrunt / other HCL files as generic blocks
+    -- (terraform-hcl-extraction)
+  , ts ".tf"     "hcl"      "terraform"
+  , ts ".tfvars" "hcl"      "terraform"
+  , ts ".hcl"    "hcl"      "hcl"
     -- JSON: tree-sitter parser; data files collapse to one node per file
     -- so lock files and config JSON do not inflate the graph
   , atFileGranularity (ts ".json" "json" "json")
@@ -536,6 +542,7 @@ defaultFileExtensions = FileExtensionConfig
                  , ".pl", ".pm", ".psgi"         -- Perl (vendored tree-sitter-perl)
                  , ".sbt"                        -- Scala build definitions (vendored tree-sitter-scala)
                  , ".sh", ".bash", ".zsh"        -- Shell (vendored tree-sitter-bash)
+                 , ".tf", ".tfvars", ".hcl"      -- Terraform / HCL (vendored tree-sitter-hcl)
                  , ".json"                       -- JSON (vendored tree-sitter-json, file granularity)
                  , ".xml"                        -- XML: file-level node only (see 'fileLevelExtensions')
                  ]

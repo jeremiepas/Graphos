@@ -7,7 +7,8 @@ A Terraform `module` block whose `source` attribute is a string literal starting
 directory holds `.tf` files, the declaring file's module node SHALL get one `imports` edge to the
 module node of each of them, each with weight `1 / n` where `n` is the number of `.tf` files in that
 directory and `extra.module_files = n`, as for Go packages. A local source naming a directory with
-no `.tf` file SHALL target `external:<source>` and be counted as unresolved. A registry, Git, HTTP
+no `.tf` file, or a directory outside the repository, SHALL target `external:<source>` and be
+counted as unresolved. A registry, Git, HTTP
 or S3 source SHALL target `external:<source>` with any `?ref=` query and `//subdir` suffix kept
 verbatim.
 

@@ -38,6 +38,32 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **Terraform and HCL files enter the graph.** `.tf`, `.tfvars` and `.hcl`
+  are code extensions, parsed with a vendored `tree-sitter-hcl` (`64ad627`,
+  `parser.c` regenerated at ABI 11 with CLI 0.16.9, its `identifier` token
+  narrowed to Latin-1 / Latin Extended-A). Each top-level block of a `.tf`
+  file is a node named by its Terraform address: `Resource` `aws_vpc.this`,
+  `DataSource` `data.T.N`, `Variable` `var.N`, `Output` `output.N`, `Local`
+  `local.N` (one per `locals` attribute), `ModuleCall` `module.N`,
+  `Provider` `provider.P`, `Block` for the rest; nested blocks are not nodes.
+  `.tfvars` attributes are `VariableValue` `var.N` nodes, `.hcl` (Terragrunt)
+  top-level blocks generic `Block` nodes. A `module` block with a local
+  `source` (`./…`, `../…`) gets `imports` edges from its file to every `.tf`
+  file of that directory (weight `1/n`, `extra.module_files = n`); a
+  registry, Git or missing local source targets
+  `external:<source>`. A reference between blocks of one module directory
+  (`aws_vpc.this.id` in `outputs.tf`, `var.x`, `local.y`, `module.m`,
+  `data.T.N`, a `.tfvars` assignment) becomes a `references` edge, resolved
+  by a corpus pass over the addresses kept in `extra.tf_references`;
+  `each`/`count`/`path`/`self`/`terraform` and other directories give none.
+  Node ids of these files include the extension (`idScheme=6`), so the
+  extraction cache is redone once; watch mode does not cache `.tf` files.
+  Expressions are not evaluated and Terragrunt semantics are out of scope. On
+  terraform-aws-modules/terraform-aws-vpc `b3abd6df`, where #161 counted 790
+  of 791 nodes from markdown, the 77 `.tf` files give 1,986 nodes, 90
+  `imports` edges (each `examples/*/main.tf` to the 5 root `.tf` files at
+  weight 0.2) and 2,412 `references` edges (openspec change
+  `terraform-hcl-extraction`, #161).
 - **Shell scripts enter the graph; extensionless scripts are detected by
   their shebang.** `.sh`, `.bash` and `.zsh` are code extensions, parsed with
   a vendored `tree-sitter-bash` (`v0.25.1`, `parser.c` regenerated at ABI 11

@@ -69,6 +69,33 @@ edges for pairs whose target is declared there.
 | Re-read sibling files inside the Infrastructure extractor | Rejected: per-file extraction would do IO on other files and break caching per file |
 | Leave references unresolved (`external:` targets) | Rejected: references are the structure of a Terraform module (#161 Expected 4) |
 
+### Outcome
+
+- **Grammar.** No upstream revision is below ABI 13 (`v0.1.0-alpha`, 2021-06, is 13; `v1.2.0` is
+  15). `parser.c` is regenerated with CLI 0.16.9 from `64ad627` (2025-08-20, after `v1.2.0`):
+  `grammar.js` delegates to `make_grammar.js`, whose `identifier` token uses `\p{ID_Start}` /
+  `\p{ID_Continue}`, which CLI 0.16.9 rejects; both are narrowed to Latin-1 / Latin Extended-A as
+  for Elixir. No `precedences:` or reserved words are involved; `scanner.c` is copied as-is.
+- **D2.** The labeller lives in `Extract/TreeSitter/Terraform.hs`; `Convert.tsNodesToExtraction`
+  hands it every tree whose root is `config_file` (`makeNodeId` moved to `Core` to avoid a cycle).
+  The flavour (`.tf` blocks, `.tfvars` assignments, generic `.hcl` blocks) follows the extension.
+  Ids of `.tf`/`.tfvars`/`.hcl` files are keyed on the full file name (`idScheme=6`): a
+  `terraform` block of `main.tf` and of a Terragrunt `main.hcl` would otherwise share an id.
+- **D3.** Module edges leave the declaring file's module node (as the spec says), not the
+  `ModuleCall` node; no `Import` node is emitted, so none is left without an edge. A local source
+  resolving outside the corpus bounds is unresolved like a missing directory. Paths keep the form
+  of the declaring file (`./` kept or not), so targets are the ids the extraction emits. The
+  resolution reads the directory listing, so a `.tf` file's cache key carries the corpus digest
+  (`tfModules=1`) and watch mode does not write `.tf` files to the cache (the shell rule).
+- **D4.** The addresses are kept on the node as `extra.tf_references` (in `graph.json` too), so
+  the incremental pipeline, which rebuilds its corpus from the retained graph, re-resolves the
+  references of unchanged files. The pass (`UseCase/TerraformReferences.hs`) runs in
+  `resolveCorpus`. An address declared twice in a directory resolves to the declaration outside
+  override files (`override.tf`, `*_override.tf`); two declarations outside them give no edge.
+- **Measured** on terraform-aws-modules/terraform-aws-vpc `b3abd6df`: 77 `.tf` files, 1,986
+  Terraform nodes (block counts equal to a line scan of top-level blocks), 90 `imports` edges (43
+  local sources, 4 external), 2,412 `references` edges, no dangling edge.
+
 ## Risks / Trade-offs
 
 - [No ABI-11 HCL revision builds] → stop and record; fall back to the runtime-grammar route (#119)
