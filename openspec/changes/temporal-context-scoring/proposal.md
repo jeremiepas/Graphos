@@ -44,3 +44,4 @@ None.
 - `src/Graphos/Infrastructure/Server/MCP.hs`: reads the clock once per
   `select_context` call and passes it in.
 - Used by `conversation-reverse-index` for its discussed-node boost.
+- **Scope.** Recency weighting applies to this session's conversations through the history view of `mcp-mutable-graph-state` (`select_context` with `include_history=true`). Conversations from earlier sessions are loaded from disk into community 0 but are not yet graph nodes, so they are not weighted (follow-up).
