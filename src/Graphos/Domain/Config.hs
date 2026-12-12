@@ -112,6 +112,10 @@ module Graphos.Domain.Config
   , defaultTemporalConfig
   , validateTemporalConfig
 
+     -- * Discussed-node boost (conversation-reverse-index)
+  , HistoryBoostConfig(..)
+  , defaultHistoryBoostConfig
+  , validateHistoryBoostConfig
      -- * Hybrid node search weights (semantic-node-search)
   , SemanticSearchConfig(..)
   , defaultSemanticSearchConfig

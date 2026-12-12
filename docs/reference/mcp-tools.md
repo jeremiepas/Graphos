@@ -288,7 +288,7 @@ This is the core tool for **LLM context optimization**: a small LLM classifies t
 |------|------|----------|---------|-------------|
 | question | string | **yes** | — | The query to select context for |
 | budget | integer | no | 3000 | Token budget |
-| include_history | boolean | no | false | Include past conversation history in context |
+| include_history | boolean | no | false | Include past conversation history in context, and boost code nodes past conversations discussed |
 | verbose | boolean | no | false | Include per-node metadata (kind, signature, line range, community_id, degree, is_bridge) |
 | maxRequestNodes | integer | no | 5000 | Lower the cap on candidate nodes expanded (community members, BFS neighbourhood, path neighbours) |
 | requestTimeoutMs | integer | no | 30000 | Lower the timeout for this call |
@@ -298,12 +298,14 @@ This is the core tool for **LLM context optimization**: a small LLM classifies t
 1. Query classified by complexity: Focused / ModuleLevel / CrossModule / Architectural / Exploratory
 2. Budget allocated based on complexity (higher complexity → more graph context)
 3. Strategy selected:
-   - **Focused/ModuleLevel** → Community-aware: find matching node → include its community + bridges
+   - **Focused/ModuleLevel** → Community-aware: find matching node → include its community + bridges (a match listed in no community, e.g. created by `cypher_mutate`, is selected alone)
    - **CrossModule** → Path-based: shortest path between top 2 matches + neighbors
    - **Architectural** → God nodes + bridge nodes + community structure
    - **Exploratory** → Relevance-weighted BFS from matching nodes
 4. Budget applied (max nodes, max edges)
 5. Formatted as compact markdown
+
+With `include_history=true` a code node's relevance is also multiplied by a discussed-node boost, `min(cap, 1 + weight * S)`, where `S` sums the recency boosts of the conversations whose `source_nodes` name it, a conversation whose timestamp does not parse counting 1.0 (`graphos.yaml` `history_boost:`, defaults `weight: 0.25`, `cap: 2.0`; both must be finite, `weight >= 0`, `cap >= 1`). A node no conversation references keeps a factor of 1.0. With `include_history=false` no boost applies: the selection is the one of the same graph without conversations.
 
 **Returns** (default mode):
 ```json
@@ -413,13 +415,16 @@ Uses JWT tokens with "Bearer" middleware chain
 
 ### 13. `conversation_history`
 
-Search past conversation exchanges matching a query. Answers from the live state only: the conversations restored from the memory directory at startup plus those recorded in this session, all listed under `in_memory`. The memory directory is not re-read per call, so a file deleted or added on disk during a session does not change the answer until the next start. `from_disk` is kept for one release and is always empty (**breaking** for clients that read it).
+Search past conversation exchanges matching a query, or list the conversations that discussed a node (`node_id`). Answers from the live state only: the conversations restored from the memory directory at startup plus those recorded in this session, all listed under `in_memory`. The memory directory is not re-read per call, so a file deleted or added on disk during a session does not change the answer until the next start. `from_disk` is kept for one release and is always empty (**breaking** for clients that read it).
 
 **Parameters**:
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
-| query | string | **yes** | — | Search terms |
+| query | string | unless `node_id` | — | Search terms |
+| node_id | string | no | — | Return the conversations whose `source_nodes` include this node id, newest first |
 | limit | integer | no | 10 | Max results (clamped to `mcp.maxRequestNodes`) |
+
+Give `query`, `node_id` or both; with neither the call fails with an error naming both. With `node_id`, the conversations come from a reverse index (node id → conversations) kept with the conversations themselves: it is updated by `add_conversation` in the same state change and rebuilt from the memory directory at startup, so a lookup costs time proportional to its answer, not to the number of conversations. A `query` given alongside keeps only the conversations that also match it. The index records what the conversations referenced: a node later deleted by `cypher_mutate` (or absent after re-extraction) still lists its conversations, and a node re-created under the same id is boosted again. The index is not graph edges: code node degrees are unchanged.
 
 **Returns**:
 ```json
@@ -429,6 +434,7 @@ Search past conversation exchanges matching a query. Answers from the live state
     "Q: How does authentication work?\nA: Uses JWT tokens with middleware chain (2 relevant nodes)",
     "Q: How to add a new API endpoint?\nA: Add route in Router, handler in Handlers (3 relevant nodes)"
   ],
+  "conversation_ids": ["conv_20260419T100000Z", "conv_20260418T090000Z"],
   "from_disk": []
 }
 ```

@@ -35,6 +35,7 @@ module Graphos.Infrastructure.Server.MCP
   , newMcpServer
   , newSessionServer
   , withTemporal
+  , withHistoryBoost
     -- * Hybrid node search (semantic-node-search)
   , SemanticSearchSetup(..)
   , defaultSemanticSearchSetup
@@ -83,6 +84,7 @@ import Data.Time (getCurrentTime, formatTime, defaultTimeLocale)
  
 import Graphos.Domain.Config (defaultOutputDirName, MCPConfig(..), defaultMCPConfig
                              , TemporalConfig, defaultTemporalConfig
+                             , HistoryBoostConfig, defaultHistoryBoostConfig
                              , SemanticSearchConfig(..), defaultSemanticSearchConfig)
 import Graphos.Domain.Types
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, godNodes, degree)
@@ -91,17 +93,18 @@ import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.Context (QueryComplexity(..), ConversationNode(..), budgetForComplexity, SelectedContext(..)
                                , chatCommunityId)
 import Graphos.UseCase.LiveGraph (LiveGraph(..), mkLiveGraph, refreshDerived, addConversationLive, isStructuralMutation
-                                 , restoreConversations, RestoreSummary(..))
+                                 , restoreConversations, RestoreSummary(..), discussedBoost)
 import Graphos.UseCase.Query (queryGraphWithIndexScoredScoped, pathQueryWithIndexCached, QueryResponse(..))
 import Graphos.UseCase.Query.Budget (BudgetCtl(..), defaultBudgetCtl, boundedNodes, boundedEdges, nodeJsonBytes, capLabel)
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
 import Graphos.UseCase.SelectContext
-  ( Recency(..), SelectionContext, prepareSelection, selectContextClassified
-  , selectionGraph, selectionNodeCommunity )
+  ( Recency(..), SelectionContext, prepareSelection, selectContextClassifiedWith
+  , DiscussedBoost, noDiscussedBoost, selectionGraph, selectionNodeCommunity )
 import Graphos.UseCase.FormatContext (formatContextForLLMBudgeted, countContextTokens
                                       , EdgeMode(..), filterAndRankEdges
                                       , formatExpansionHintsBudgeted)
-import Graphos.UseCase.Conversation (queryConversationsFromCommunity, summarizeConversation, withOverlaySummaries)
+import Graphos.UseCase.Conversation (queryConversationsFromCommunity, summarizeConversation, withOverlaySummaries
+                                    , conversationsForNode, matchConversationScore)
 import Graphos.UseCase.Port.LLMPort (LLMPort(..))
 import Graphos.UseCase.SemanticSearch
   ( SearchMode(..), parseSearchMode, searchModeName, fallbackReasonName, QueryEmbedding(..)
@@ -145,34 +148,37 @@ startMCPServerFromFile = startMCPServerFromFileIn defaultMCPMemoryDir
 -- thread can write into the protocol channel.
 startMCPServerFromFileOn :: Handle -> FilePath -> IO ()
 startMCPServerFromFileOn =
-  startMCPServerFromFileWith defaultMCPConfig defaultTemporalConfig defaultSemanticSearchSetup
-                             defaultMCPMemoryDir
+  startMCPServerFromFileWith defaultMCPConfig defaultTemporalConfig defaultHistoryBoostConfig
+                             defaultSemanticSearchSetup defaultMCPMemoryDir
 
 -- | 'startMCPServerFromFileOn' under the graphos.yaml @mcp:@ request limits,
--- @temporal:@ recency weighting of @select_context@ and the
--- @search_semantic@ setup (@semantic_search:@ weights, @embedding:@ config
--- and the port that embeds queries), with the conversation memory in
--- @memDir@ (@graphos --mcp@ passes the effective output directory's
--- 'mcpMemoryDir').
-startMCPServerFromFileWith :: MCPConfig -> TemporalConfig -> SemanticSearchSetup -> FilePath -> Handle -> FilePath -> IO ()
-startMCPServerFromFileWith mcpCfg temporal semantic memDir out =
-  startFromFile (mcpLimitsFromConfig mcpCfg) temporal semantic out memDir
+-- @temporal:@ recency weighting and @history_boost:@ discussed-node boost of
+-- @select_context@, and the @search_semantic@ setup (@semantic_search:@
+-- weights, @embedding:@ config and the port that embeds queries), with the
+-- conversation memory in @memDir@ (@graphos --mcp@ passes the effective
+-- output directory's 'mcpMemoryDir').
+startMCPServerFromFileWith :: MCPConfig -> TemporalConfig -> HistoryBoostConfig -> SemanticSearchSetup
+                           -> FilePath -> Handle -> FilePath -> IO ()
+startMCPServerFromFileWith mcpCfg temporal hboost semantic memDir out =
+  startFromFile (mcpLimitsFromConfig mcpCfg) temporal hboost semantic out memDir
 
 -- | Start an MCP server from a graph file with an explicit conversation-memory
 -- directory (multi-source-graphs 2.2): callers resolve the effective output
 -- directory and pass @<outDir>/memory@ so a configured @output:@ relocates the
 -- conversations with the rest of the artifacts.
 startMCPServerFromFileIn :: FilePath -> FilePath -> IO ()
-startMCPServerFromFileIn = startFromFile defaultMcpLimits defaultTemporalConfig defaultSemanticSearchSetup stdout
+startMCPServerFromFileIn =
+  startFromFile defaultMcpLimits defaultTemporalConfig defaultHistoryBoostConfig defaultSemanticSearchSetup stdout
 
-startFromFile :: McpLimits -> TemporalConfig -> SemanticSearchSetup -> Handle -> FilePath -> FilePath -> IO ()
-startFromFile limits temporal semantic out memDir path = do
-  opened <- openMcpServerFromFile limits temporal memDir path
+startFromFile :: McpLimits -> TemporalConfig -> HistoryBoostConfig -> SemanticSearchSetup -> Handle -> FilePath
+              -> FilePath -> IO ()
+startFromFile limits temporal hboost semantic out memDir path = do
+  opened <- openMcpServerFromFile limits temporal hboost semantic memDir path
   case opened of
     Left err -> hPutStrLn stderr $ "Error loading graph: " ++ T.unpack err
     Right (srv, report) -> do
       mapM_ (hPutStrLn stderr . T.unpack) (restoreReportLines report)
-      serveMcpServer (withSemanticSearch semantic srv) stdin out
+      serveMcpServer srv stdin out
 
 -- | What startup restored from the memory directory.
 data RestoreReport = RestoreReport
@@ -198,10 +204,13 @@ restoreReportLines r =
 -- live state (mcp-conversation-persistence): every conversation saved by an
 -- earlier session becomes a community 0 conversation node with its one-way
 -- edges, before the first request. Edges to node ids absent from the graph
--- are dropped and counted; unreadable files are skipped and named.
-openMcpServerFromFile :: McpLimits -> TemporalConfig -> FilePath -> FilePath
-                      -> IO (Either Text (McpServer, RestoreReport))
-openMcpServerFromFile limits temporal memDir path = do
+-- are dropped and counted; unreadable files are skipped and named. The
+-- server applies the given recency weighting and discussed-node boost
+-- (graphos.yaml @temporal:@ and @history_boost:@) to @select_context@ and
+-- the given setup to @search_semantic@.
+openMcpServerFromFile :: McpLimits -> TemporalConfig -> HistoryBoostConfig -> SemanticSearchSetup
+                      -> FilePath -> FilePath -> IO (Either Text (McpServer, RestoreReport))
+openMcpServerFromFile limits temporal hboost semantic memDir path = do
   result <- loadGraphFromFile path
   case result of
     Left err -> pure (Left err)
@@ -213,7 +222,8 @@ openMcpServerFromFile limits temporal memDir path = do
                               (lrCommunityLabels loaded) cohesion (analyze g commMap cohesion)
       stored <- loadConversationsFromDir memDir
       let (live, summary) = restoreConversations (lcConversations stored) live0
-      srv <- withTemporal temporal <$> newMcpServer limits memDir (McpState loaded (Just path) live)
+      srv <- withSemanticSearch semantic . withHistoryBoost hboost . withTemporal temporal
+               <$> newMcpServer limits memDir (McpState loaded (Just path) live)
       pure (Right (srv, RestoreReport
         { rrMemoryDir = memDir
         , rrRestored = rsRestored summary
@@ -320,6 +330,8 @@ data McpServer = McpServer
   , msMemDir    :: FilePath
   , msLimits    :: McpLimits
   , msTemporal  :: TemporalConfig  -- ^ Recency weighting of select_context (temporal-context-scoring)
+  , msHistoryBoost :: HistoryBoostConfig
+    -- ^ Discussed-node boost of history-aware select_context (conversation-reverse-index)
   , msSemantic  :: SemanticSearchSetup  -- ^ search_semantic weights and query embedder (semantic-node-search)
   }
 
@@ -353,11 +365,19 @@ newMcpServer limits memDir st = do
   stVar <- newTVarIO st { mcpLive = live }
   lock <- newMVar ()
   pure McpServer { msState = stVar, msWriteLock = lock, msMemDir = memDir, msLimits = limits
-                   , msTemporal = defaultTemporalConfig, msSemantic = defaultSemanticSearchSetup }
+                   , msTemporal = defaultTemporalConfig, msHistoryBoost = defaultHistoryBoostConfig
+                   , msSemantic = defaultSemanticSearchSetup }
 
 -- | Set the recency weighting @select_context@ applies (graphos.yaml @temporal:@).
 withTemporal :: TemporalConfig -> McpServer -> McpServer
 withTemporal t srv = srv { msTemporal = t }
+
+-- | Set the discussed-node boost history-aware @select_context@ applies
+-- (graphos.yaml @history_boost:@). 'newMcpServer' and 'newSessionServer'
+-- start with 'defaultHistoryBoostConfig'; library callers building a server
+-- that way set the configured boost with this, as with 'withTemporal'.
+withHistoryBoost :: HistoryBoostConfig -> McpServer -> McpServer
+withHistoryBoost h srv = srv { msHistoryBoost = h }
 
 -- | An in-process server over a graph and its communities, the
 -- conversation memory in @memDir@ (tests drive it with 'callTool').
@@ -633,7 +653,7 @@ callTool srv toolName args =
       runToolBounded deadline $ \publish ->
         if toolName == "search_semantic"
           then handleSearchSemantic cap publish (msSemantic srv) live args
-          else readTool cap publish (msTemporal srv) live toolName args
+          else readTool cap publish (msTemporal srv) (msHistoryBoost srv) live toolName args
   where
     limits = msLimits srv
     cap = requestNodeCap limits args
@@ -643,8 +663,9 @@ callTool srv toolName args =
 -- the code graph; history-aware reads (@select_context include_history=true@,
 -- @conversation_history@) read the history view, code graph plus the
 -- conversations restored at startup and recorded this session.
-readTool :: Int -> (Value -> IO ()) -> TemporalConfig -> LiveGraph -> Text -> KM.KeyMap Value -> IO (Either Text Value)
-readTool cap publish temporal live toolName args =
+readTool :: Int -> (Value -> IO ()) -> TemporalConfig -> HistoryBoostConfig -> LiveGraph -> Text -> KM.KeyMap Value
+         -> IO (Either Text Value)
+readTool cap publish temporal hboost live toolName args =
   case toolName of
     "query_graph"          -> handleQueryGraphWith cap g idx cfg args
     "cypher_query"         -> handleCypherQueryWith cap g idx args
@@ -661,10 +682,14 @@ readTool cap publish temporal live toolName args =
       -- (temporal-context-scoring). Undated code nodes keep factor 1.0.
       -- The prepared selection context of the live state is built once per
       -- state change and shared by every call (context-selection-performance).
-      let sctx = if fromMaybe False (boolArgMaybe args "include_history")
-                   then lgHistorySelection live else lgSelection live
+      -- History-aware calls also boost the code nodes past conversations
+      -- discussed (conversation-reverse-index).
+      let withHistory = fromMaybe False (boolArgMaybe args "include_history")
+          (sctx, boost)
+            | withHistory = (lgHistorySelection live, discussedBoost hboost live)
+            | otherwise   = (lgSelection live, noDiscussedBoost)
       now <- getCurrentTime
-      handleSelectContextPrepared (RecencyAt temporal now) cap publish sctx args
+      handleSelectContextBoosted boost (RecencyAt temporal now) cap publish sctx args
     "conversation_history" -> pure (handleConversationHistory cap live args)
     _ -> pure (Left ("Unknown tool: " <> toolName))
   where
@@ -958,7 +983,14 @@ handleSelectContextAt recency cap publish g commMap analysis =
 -- in its state, so a call does no whole-graph preparation.
 handleSelectContextPrepared :: Recency -> Int -> (Value -> IO ()) -> SelectionContext -> KM.KeyMap Value
                             -> IO (Either Text Value)
-handleSelectContextPrepared recency cap publish sctx args = do
+handleSelectContextPrepared = handleSelectContextBoosted noDiscussedBoost
+
+-- | 'handleSelectContextPrepared' with the discussed-node boost of
+-- history-aware selection (conversation-reverse-index); the boost applies
+-- only when the call sets @include_history=true@.
+handleSelectContextBoosted :: DiscussedBoost -> Recency -> Int -> (Value -> IO ()) -> SelectionContext
+                           -> KM.KeyMap Value -> IO (Either Text Value)
+handleSelectContextBoosted boost recency cap publish sctx args = do
   let question = textArg args "question"
       budget = fromMaybe 3000 (intArgMaybe args "budget")
       includeHistory = fromMaybe False (boolArgMaybe args "include_history")
@@ -971,7 +1003,7 @@ handleSelectContextPrepared recency cap publish sctx args = do
       let g = selectionGraph sctx
           -- Classification and selection share one pass over the labels
           (complexity, (selectedCtx, expansionOmitted)) =
-            selectContextClassified recency cap includeHistory sctx question
+            selectContextClassifiedWith boost recency cap includeHistory sctx question
               (`budgetForComplexity` budget)
       publish (object
         [ "complexity"        .= showComplexity complexity
@@ -1064,17 +1096,31 @@ handleAddConversation srv args = do
 -- at startup plus those recorded this session (mcp-conversation-persistence).
 -- The memory directory is not re-read per call; @from_disk@ is kept, always
 -- empty, for one release.
+--
+-- With @node_id@ (conversation-reverse-index) it returns the conversations
+-- whose relevant nodes include that node, newest first, read from the
+-- overlay's reverse index (cost proportional to the answer); a @query@ given
+-- as well keeps only those that also match it. @query@ is required only
+-- without @node_id@. @conversation_ids@ lists the ids of the returned
+-- conversations, in the order of @in_memory@.
 handleConversationHistory :: Int -> LiveGraph -> KM.KeyMap Value -> Either Text Value
 handleConversationHistory cap live args =
   let query = textArg args "query"
+      nodeId' = textArg args "node_id"
       limit = max 0 (min cap (fromMaybe 10 (intArgMaybe args "limit")))
-      matches = withOverlaySummaries (lgOverlay live)
-        (queryConversationsFromCommunity limit (lgHistory live) (lgCommunities live) query)
-  in if T.null query
-       then Left "Missing required argument: query"
+      terms = filter ((> 2) . T.length) (T.words (T.toLower query))
+      byNode = [ c | c <- conversationsForNode nodeId' (lgOverlay live)
+                   , T.null query || matchConversationScore c terms > 0 ]
+      matches
+        | T.null nodeId' = withOverlaySummaries (lgOverlay live)
+            (queryConversationsFromCommunity limit (lgHistory live) (lgCommunities live) query)
+        | otherwise = take limit byNode
+  in if T.null query && T.null nodeId'
+       then Left "Missing required argument: query or node_id (give at least one)"
        else Right (object
          [ "total_matches" .= length matches
          , "in_memory" .= map summarizeConversation matches
+         , "conversation_ids" .= map convId matches
          , "from_disk" .= ([] :: [Text])
          ])
 
@@ -1212,10 +1258,10 @@ allTools =
   , ("graph_stats", "Get graph statistics (nodes, edges, avg degree)", [])
   , ("shortest_path", "Find shortest path between two nodes", [("from", "Source concept", True), ("to", "Target concept", True)])
   , ("bridge_nodes", "Find articulation points (bridge nodes) whose removal disconnects the graph", [])
-  , ("select_context", "Select relevant context from the graph for an LLM query. Returns compact markdown with key nodes, edges, communities, and bridge nodes, capped to the requested budget. Set include_history=true to include past conversation history. Set verbose=true for per-node metadata. Set edges=semantic (default) to drop AMBIGUOUS/trivia edges; edges=all preserves everything. Set max_hint_community_size to hide mega-communities (default 50). Candidate expansion is capped: truncated=true and expansion_omitted report a cut. Bounded per call: maxRequestNodes (default 5000, graphos.yaml mcp.maxRequestNodes) caps nodes, requestTimeoutMs (default 30000, mcp.requestTimeout) caps wall-clock time; both may only be lowered. A capped result sets truncated=true with an omitted count; a timed-out call returns {truncated: true, timed_out: true, partial} instead of an error.", [("question", "The query to select context for", True), ("budget", "Token budget (default: 3000)", False), ("include_history", "Include chat history in context (default: false)", False), ("verbose", "Include per-node metadata (default: false)", False), ("edges", "semantic or all", False), ("max_hint_community_size", "Max community size to suggest (default: 50)", False), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
+  , ("select_context", "Select relevant context from the graph for an LLM query. Returns compact markdown with key nodes, edges, communities, and bridge nodes, capped to the requested budget. Set include_history=true to include past conversation history; code nodes past conversations discussed are then boosted by min(cap, 1 + weight * sum of their conversations' recency boosts) (graphos.yaml history_boost, defaults 0.25 and 2.0). Set verbose=true for per-node metadata. Set edges=semantic (default) to drop AMBIGUOUS/trivia edges; edges=all preserves everything. Set max_hint_community_size to hide mega-communities (default 50). Candidate expansion is capped: truncated=true and expansion_omitted report a cut. Bounded per call: maxRequestNodes (default 5000, graphos.yaml mcp.maxRequestNodes) caps nodes, requestTimeoutMs (default 30000, mcp.requestTimeout) caps wall-clock time; both may only be lowered. A capped result sets truncated=true with an omitted count; a timed-out call returns {truncated: true, timed_out: true, partial} instead of an error.", [("question", "The query to select context for", True), ("budget", "Token budget (default: 3000)", False), ("include_history", "Include chat history in context (default: false)", False), ("verbose", "Include per-node metadata (default: false)", False), ("edges", "semantic or all", False), ("max_hint_community_size", "Max community size to suggest (default: 50)", False), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
   , ("add_conversation", "Store a conversation exchange in the graph for persistent cross-session memory. Saves to the output directory's memory/ folder (graphos-out/memory/ by default); the next server started on that directory restores it as a graph node.", [("question", "The user's question", True), ("answer_summary", "Short summary of the answer", False), ("source_nodes", "List of code node IDs referenced", False)])
   , ("search_semantic", "Rank code-graph nodes against a free-text query by hybrid score: text_score (share of query terms longer than 2 characters found as substrings of the label), embedding_score (cosine between the query, embedded with the configured embedding model and queryPrefix, and the node vector from the embeddings sidecar, clamped at 0) and community_score (1 when the node shares a community with one of the top 5 hits). score = 1.0*text + 0.7*embedding + 0.3*community by default (graphos.yaml semantic_search). Finds nodes whose labels share no word with the query when the graph was built with --embed. mode=hybrid (default) uses all three, embedding drops the text score, text uses only the text score. Without vectors, embedder or a reachable provider, or on a dimension mismatch, or with graphos.yaml semantic_search.embed_queries=false (no request sent), results are text-ranked and mode_used=text with fallback_reason (no_embeddings, embeddings_disabled, provider_error, dimension_mismatch); a call timing out during the embedding request returns the text ranking as partial (embedding_timeout). Returns {mode_requested, mode_used, fallback_reason?, returned, results: [{id, label, kind, source_file, community_id, score, text_score, embedding_score, community_score}]}, ties broken by id.", [("query", "Free-text query", True), ("mode", "hybrid (default), text or embedding", False), ("limit", "Max results (default: 10, clamped to maxRequestNodes)", False), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
-  , ("conversation_history", "Search past conversation exchanges matching a query: those restored from the memory directory at startup and those recorded this session. from_disk is always empty (kept for one release; earlier sessions are in in_memory)", [("query", "Search terms", True), ("limit", "Max results (default: 10, clamped to maxRequestNodes)", False)])
+  , ("conversation_history", "Search past conversation exchanges matching a query, or list the conversations that discussed a node (node_id): those restored from the memory directory at startup and those recorded this session. With node_id the conversations referencing that node are returned newest first, filtered by query when one is given; give query, node_id or both. conversation_ids lists the returned ids. from_disk is always empty (kept for one release; earlier sessions are in in_memory)", [("query", "Search terms (required unless node_id is given)", False), ("node_id", "Return the conversations whose source nodes include this node id, newest first", False), ("limit", "Max results (default: 10, clamped to maxRequestNodes)", False)])
   ]
 
 toolDef :: (Text, Text, [(Text, Text, Bool)]) -> Value

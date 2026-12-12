@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Fixed
+- **`select_context` no longer returns an empty selection for a match in no
+  community.** The community-aware strategy (focused and module-level
+  questions) returned nothing when its best match was listed in no
+  community, for example a node created by `cypher_mutate`; it now selects
+  that node alone (openspec change `conversation-reverse-index`).
 - **Embedding requests no longer swallow a caller's timeout.** The
   embedding client turned every exception into a provider error, including
   asynchronous ones (timeouts, cancellation, heap-budget overflow), so a
@@ -43,6 +48,22 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **Which conversations discussed this node?** The MCP server keeps a
+  reverse index from node id to the conversations that reference it, kept
+  with the conversations (updated by `add_conversation` in the same state
+  change, rebuilt from the memory directory at startup) and never as graph
+  edges, so code node degrees are unchanged. `conversation_history` accepts
+  `node_id` and returns those conversations newest first, filtered by
+  `query` when given; `query` is now required only without `node_id`, and
+  the result lists `conversation_ids`. With `include_history=true`,
+  `select_context` boosts a code node's relevance by
+  `min(cap, 1 + weight * S)`, `S` the summed recency boosts of the
+  conversations referencing it, configured under `history_boost:` in
+  `graphos.yaml` (defaults `weight: 0.25`, `cap: 2.0`; `cap < 1`, a
+  negative weight and infinite values are rejected; a conversation whose
+  timestamp does not parse counts 1.0). History-excluded selection is
+  unchanged. `openMcpServerFromFile` takes the boost configuration
+  (openspec change `conversation-reverse-index`, #11).
 - **MCP `search_semantic`: find nodes by meaning, not only by substring.**
   The new tool ranks the live code graph's nodes against a free-text query
   with a hybrid score: `text_score` (share of query terms found in the

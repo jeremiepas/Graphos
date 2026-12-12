@@ -478,6 +478,7 @@ test-suite graphos-test
     Graphos.Domain.Config.SourceSpec
     Graphos.Domain.Config.CacheSpec
     Graphos.Domain.Config.TemporalSpec
+    Graphos.Domain.Config.HistoryBoostSpec
     Graphos.Domain.Config.SemanticSearchSpec
     Graphos.Domain.Config.MemorySpec
     Graphos.Infrastructure.System.MemorySpec
@@ -533,6 +534,7 @@ test-suite graphos-test
     Graphos.UseCase.FormatContextBudgetSpec
     Graphos.UseCase.FormatContextHintsSpec
     Graphos.UseCase.ConversationSpec
+    Graphos.UseCase.ConversationReverseIndexSpec
     Graphos.UseCase.LoadSpec
     Graphos.UseCase.ReportSpec
     Graphos.UseCase.StartupValidationSpec
@@ -582,6 +584,7 @@ test-suite graphos-test
     Graphos.Infrastructure.Server.MCPStateSpec
     Graphos.Infrastructure.Server.MCPSemanticSearchSpec
     Graphos.Infrastructure.Server.MCPConversationPersistenceSpec
+    Graphos.Infrastructure.Server.MCPConversationReverseIndexSpec
     Graphos.Infrastructure.Server.QueryAPISpec
     Graphos.Infrastructure.Server.SliceAPISpec
     Graphos.UseCase.Query.SliceSpec
