@@ -738,13 +738,20 @@ callTypes =
 -- first-identifier-in-preorder heuristic when no known field matches
 -- (field-less grammars/node types: PHP's `object_creation_expression`,
 -- c-sharp pending independent field-id verification, perl).
-calleeNameOf :: TSNodeInfo -> Maybe Text
-calleeNameOf node =
+--
+-- The second component says whether the callee is qualified: a member, field or
+-- scoped expression (@this.cache.save()@, @svc.save()@, Go @pkg.F()@), or a
+-- call node carrying a receiver field (Java @obj.save()@, PHP @$o->save()@,
+-- @Foo::save()@, Ruby @obj.save@). A qualified callee names a member of its
+-- receiver, never an import binding of the file.
+calleeOf :: TSNodeInfo -> Maybe (Text, Bool)
+calleeOf node =
   case listToMaybe (mapMaybe (`childByField` node) calleeFields) of
-    Just field -> Just (rightmostName field)
-    Nothing    -> firstIdentifierInList (tsnChildren node)
+    Just field -> Just (rightmostName field, hasReceiver || tsnType field `notElem` nameLeafTypes)
+    Nothing    -> fmap (\t -> (t, hasReceiver)) (firstIdentifierInList (tsnChildren node))
   where
     calleeFields = ["function", "name", "type", "method", "constructor"]
+    hasReceiver = any (isJust . (`childByField` node)) ["object", "receiver", "scope"]
 
 -- | The rightmost name-like leaf under a callee-field subtree: for a member
 -- or qualified callee (`svc.save`, `new a.b.C()`, Ruby's `obj.foo` nested
@@ -765,10 +772,13 @@ rightmostName node
         []     -> tsnText node
         cs     -> rightmostName (last cs)
   where
-    nameLeafTypes = [ "identifier", "property_identifier", "field_identifier"
-                     , "type_identifier", "name", "constant" ]
     -- "attribute" covers Python's `attribute.attribute` field (`obj.attr`).
     rightmostFields = ["property", "field", "method", "name", "attribute"]
+
+-- | AST types of a bare name leaf.
+nameLeafTypes :: [String]
+nameLeafTypes = [ "identifier", "property_identifier", "field_identifier"
+                , "type_identifier", "name", "constant" ]
 
 -- | Id of the node a resolved import points at (matches 'mkImportEdge' and
 -- 'importTargetNodes').
@@ -856,11 +866,12 @@ collectCallsCtx sf gran roots = CallsCtx
     identChars = ['a'..'z'] ++ ['A'..'Z'] ++ ['0'..'9'] ++ "_$"
 
     identifierRuns t =
-      let t' = T.dropWhile (`notElem` identChars) t
+      let t' = T.dropWhile (\c -> c /= '*' && c `notElem` identChars) t
       in case T.uncons t' of
            Just (c, rest) | c `elem` identChars ->
              (T.cons c (T.takeWhile (`elem` identChars) rest))
                : identifierRuns (T.dropWhile (`elem` identChars) rest)
+                          | c == '*' -> "*" : identifierRuns rest
            _ -> []
 
 -- | (enclosing definition id, callee target id, imported name) for every
@@ -908,8 +919,8 @@ callEdgeTriples sf gran roots = concatMap (walk Nothing False False) roots
           here    = [ (src, tgt, orig)
                     | isCall, not wrapped
                     , Just src <- [enc]
-                    , Just callee <- [calleeNameOf n]
-                    , Just (tgt, orig) <- [resolveCallee callee] ]
+                    , Just (callee, qualified) <- [calleeOf n]
+                    , Just (tgt, orig) <- [resolveCallee qualified callee] ]
           gate    = descendInto gran emitted n
           kids    = if gate || gran == GranularityFunction
                       then concatMap (\k -> walk enc' (wrapperOf n k) (opaque || not gate) k) (tsnChildren n)
@@ -918,8 +929,10 @@ callEdgeTriples sf gran roots = concatMap (walk Nothing False False) roots
 
     wrapperOf parent k = tsnType parent == "method_call" && tsnFieldName k == Just "method"
 
-    resolveCallee callee =
-      case Map.lookup callee (callsCtxImports ctx) of
+    -- A qualified callee skips the import bindings: @this.cache.save()@ is
+    -- not a call to an imported @save@.
+    resolveCallee qualified callee =
+      case (if qualified then Nothing else Map.lookup callee (callsCtxImports ctx)) of
         Just i  -> Just (i, Just (Map.findWithDefault callee callee (callsCtxImportNames ctx)))
         Nothing -> fmap (\l -> (l, Nothing)) (Map.lookup callee (callsCtxLocal ctx))
 
@@ -965,7 +978,12 @@ isFunctionBinding n =
 -- | Pair each local binding of an import clause with its name in the
 -- imported file: @verdict as v@ gives @(v, verdict)@, a plain @verdict@
 -- gives @(verdict, verdict)@. Input is the identifier runs of the clause.
+--
+-- A namespace import @* as ns@ binds @ns@; the @*@ token keeps it apart from
+-- a preceding default binding (@import d, * as ns@ binds both @d@ and @ns@).
 importNamePairs :: [Text] -> [(Text, Text)]
+importNamePairs ("*" : "as" : local : rest)  = (local, local) : importNamePairs rest
+importNamePairs ("*" : rest)                 = importNamePairs rest
 importNamePairs (orig : "as" : local : rest) = (local, orig) : importNamePairs rest
 importNamePairs ("as" : local : rest)        = (local, local) : importNamePairs rest
 importNamePairs (x : rest)

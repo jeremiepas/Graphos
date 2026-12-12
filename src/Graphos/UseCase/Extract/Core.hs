@@ -865,8 +865,10 @@ stubCoverageWarning sc
 -- arguments or receiver are emitted too (function-call-graph D5). @3@: a
 -- binding of a nameless function is the caller of the calls inside it, and
 -- a nameless function is never a caller (anonymous-and-module-level-callers).
+-- @4@: a qualified callee no longer resolves through an import binding, and a
+-- default plus namespace import binds both names.
 callEdgesVersion :: String
-callEdgesVersion = "3"
+callEdgesVersion = "4"
 
 extractionConfigFingerprint :: PipelineConfig -> IO Text
 extractionConfigFingerprint config = do

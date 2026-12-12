@@ -112,7 +112,7 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     fp <- fingerprintOf (pipeline defaultGraphosConfig)
     -- The fingerprint of 0.3.2 has no `callEdges=` entry at all.
     fp `shouldSatisfy` T.isInfixOf (T.pack ("callEdges=" ++ callEdgesVersion))
-    callEdgesVersion `shouldBe` "3"
+    callEdgesVersion `shouldBe` "4"
 
   it "identical configs fingerprint identically" $ do
     let cfg = pipeline (withCommandExtractor ["perl-extract", "{file}"])
