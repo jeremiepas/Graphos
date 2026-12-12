@@ -293,6 +293,12 @@ defaultExtractors = Map.fromList
     -- blocks with the TypeScript / TSX grammar
   , ts ".svelte" "svelte"   "svelte"
   , ts ".vue"  "vue"        "vue"
+    -- Shell (vendored tree-sitter-bash); zsh-only syntax parses to ERROR
+    -- subtrees, its functions still parse. Extensionless scripts detected by
+    -- their shebang dispatch through the `.sh` entry (shell-script-extraction).
+  , ts ".sh"   "bash"       "shellscript"
+  , ts ".bash" "bash"       "shellscript"
+  , ts ".zsh"  "bash"       "shellscript"
     -- JSON: tree-sitter parser; data files collapse to one node per file
     -- so lock files and config JSON do not inflate the graph
   , atFileGranularity (ts ".json" "json" "json")
@@ -529,6 +535,7 @@ defaultFileExtensions = FileExtensionConfig
                  , ".sql"                        -- SQL (vendored tree-sitter-sql)
                  , ".pl", ".pm", ".psgi"         -- Perl (vendored tree-sitter-perl)
                  , ".sbt"                        -- Scala build definitions (vendored tree-sitter-scala)
+                 , ".sh", ".bash", ".zsh"        -- Shell (vendored tree-sitter-bash)
                  , ".json"                       -- JSON (vendored tree-sitter-json, file granularity)
                  , ".xml"                        -- XML: file-level node only (see 'fileLevelExtensions')
                  ]

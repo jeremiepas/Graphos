@@ -61,6 +61,10 @@ module Graphos.Infrastructure.Extract.TreeSitter.Imports
   , elixirModulePath
   , includeCounts
   , cFamilyExtensions
+  , shellExtensions
+  , resolveShellSource
+  , shellSourceCounts
+  , shellExternalId
     -- * Edges (pure)
   , importEdgesFor
   , withImportEdges
@@ -77,7 +81,8 @@ import Control.Monad (filterM, guard)
 import Data.Aeson (Value(..), decode, encode, object, (.=))
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.Aeson.KeyMap as KM
-import Data.Char (isAlphaNum, isSpace, isAlpha, toLower)
+import Data.Char (isAlphaNum, isSpace, isAlpha, toLower, toUpper)
+import Numeric (showHex)
 import Data.List (isPrefixOf, isSuffixOf, nub, partition, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes, fromMaybe, listToMaybe, mapMaybe)
@@ -93,12 +98,15 @@ import System.FilePath (dropTrailingPathSeparator, splitDirectories, takeBaseNam
 import Graphos.Domain.Types
   ( Node(..), Edge(..), Extraction(..), NodeId, FileType(..), Relation(..)
   , Confidence(..), EdgeId(..), bitNodeKind, bitNodeExtra, setFieldPresent
+  , PendingCall(..)
   )
 import Graphos.Domain.Extraction (ImportContext(..), RootNames(..))
 import Graphos.Domain.Config (Granularity(..))
 import Graphos.Infrastructure.Extract.TreeSitter.Core (TSNodeInfo(..), childByField)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId, tsNodesToExtraction, normalizeTree)
-import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile, defaultTruncationBudget, truncateText, cFamilyExtensions)
+import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile, extractedSourceFile, defaultTruncationBudget, truncateText, cFamilyExtensions, shellExtensions)
+import Graphos.Infrastructure.Extract.TreeSitter.Shell
+  ( ShellSource(..), shellSources, ShellCommand(..), shellCommands )
 import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveDots)
 import Graphos.Infrastructure.Extract.ImportResolution (normalisePath)
 
@@ -107,7 +115,7 @@ import Graphos.Infrastructure.Extract.ImportResolution (normalisePath)
 -- ───────────────────────────────────────────────
 
 data ImportLang = LangGo | LangRust | LangRuby | LangJava | LangKotlin | LangPython | LangC
-  | LangScala | LangElixir
+  | LangScala | LangElixir | LangShell
   deriving (Eq, Show)
 
 -- | Languages handled here, by tree-sitter grammar name. Kotlin is parsed by
@@ -125,6 +133,7 @@ importLangForGrammar "c"      = Just LangC
 importLangForGrammar "cpp"    = Just LangC
 importLangForGrammar "scala"  = Just LangScala
 importLangForGrammar "elixir" = Just LangElixir
+importLangForGrammar "bash"   = Just LangShell
 importLangForGrammar _        = Nothing
 
 -- | True for the JVM languages resolved by 'resolveJvm'.
@@ -171,6 +180,8 @@ collectImportSites :: ImportLang -> [TSNodeInfo] -> [ImportSite]
 collectImportSites LangPython = concatMap (pythonSites False)
 collectImportSites LangC = concatMap includeSites
 collectImportSites LangElixir = elixirSites
+collectImportSites LangShell =
+  map (\s -> plainSite LangShell (ssVia s) (ssPath s) Nothing (ssLine s) []) . shellSources
 collectImportSites lang = concatMap (go [])
   where
     go mods n = case (lang, tsnType n) of
@@ -1209,6 +1220,7 @@ importEdgesFor src rs = unzip (concatMap edgesOf rs)
     langName LangC = "c"
     langName LangScala = "scala"
     langName LangElixir = "elixir"
+    langName LangShell = "shell"
 
 -- | Python edges (python-import-resolution D4): one @imports@ edge per
 -- importing file and target, whatever the number of sites that reach it. Its
@@ -1267,7 +1279,7 @@ pythonEdgesFor src outcomes = unzip
 -- name is its identifier, see @Convert.nodeIdentifier@).
 pythonModuleId :: FilePath -> NodeId
 pythonModuleId f =
-  makeNodeId (mkSourceFile f "") "Module" (truncateText defaultTruncationBudget (T.pack (takeFileName f)))
+  makeNodeId (extractedSourceFile f) "Module" (truncateText defaultTruncationBudget (T.pack (takeFileName f)))
 
 -- | Python import counts of one file: (sites resolved to a repository file,
 -- to an external module, unresolved).
@@ -1308,6 +1320,9 @@ withImportEdges ctx grammar file roots ex = case (importLangForGrammar grammar, 
   (Just LangElixir, Just modNode) -> do
     outcomes <- resolveElixirSites file (collectImportSites LangElixir roots)
     pure (withElixirEdges modNode outcomes ex)
+  (Just LangShell, Just modNode) -> do
+    outcomes <- mapM (\s -> (,) s <$> resolveShellSource ctx file s) (shellSources roots)
+    pure (withShellEdges file modNode outcomes (shellCommands roots) ex)
   (Just lang, Just modNode) -> do
     let sites = collectImportSites lang roots
     resolved <- resolveImportSites file sites
@@ -1355,7 +1370,7 @@ withPythonEdges modNode outcomes ex =
 
 fileModuleNode :: FilePath -> [TSNodeInfo] -> Maybe Node
 fileModuleNode file roots =
-  case Map.elems (extractionNodes (tsNodesToExtraction (mkSourceFile file "")
+  case Map.elems (extractionNodes (tsNodesToExtraction (extractedSourceFile file)
                                                GranularityFile
                                                defaultTruncationBudget
                                                roots)) of
@@ -1665,3 +1680,164 @@ withElixirEdges :: Node -> [(ImportSite, NamedTarget)] -> Extraction -> Extracti
 withElixirEdges modNode outcomes ex =
   let (es, ns0) = namedEdgesFor "elixir" (nodeId modNode) outcomes
   in if null outcomes then ex else addImportParts modNode es ns0 ex
+
+-- ───────────────────────────────────────────────
+-- Shell sources and calls (shell-script-extraction)
+-- ───────────────────────────────────────────────
+
+-- | Where a static @source@ path of @file@ resolves (import-resolution,
+-- "Shell source resolution"): in order, against the sourcing script's
+-- directory and each corpus root ('icCorpusBounds'); a script-directory
+-- idiom against the script's directory only; an absolute path as is. The
+-- first candidate that is an existing file within the corpus bounds wins,
+-- in the path form of @file@ (so its id is the one the extraction of that
+-- file emits). 'Nothing': no repository file, an @external:@ target.
+resolveShellSource :: ImportContext -> FilePath -> ShellSource -> IO (Maybe FilePath)
+resolveShellSource ctx file s = firstExisting' candidates
+  where
+    p = T.unpack (ssPath s)
+    dir = takeDirectory file
+    bounds = icCorpusBounds ctx
+    candidates
+      | "/" `isPrefixOf` p = [collapsePath p]
+      | ssScriptDir s     = [collapsePath (dir </> p)]
+      | otherwise         = map collapsePath ((dir </> p) : [ b </> p | b <- bounds ])
+    firstExisting' [] = pure Nothing
+    firstExisting' (c : cs) = do
+      ok <- doesFileExist c
+      if ok && insideBounds bounds c then pure (Just c) else firstExisting' cs
+
+-- | Collapse @.@ and @x/..@ segments, keeping a leading @/@, a leading @./@
+-- (the path form of a build run on @.@) and leading @..@ segments.
+collapsePath :: FilePath -> FilePath
+collapsePath p = lead ++ intercalateSlash (reverse (foldl step [] segs))
+  where
+    absolute = "/" `isPrefixOf` p
+    segs = filter (\x -> not (null x) && x /= ".") (splitOn '/' p)
+    step (a : acc) ".." | a /= ".." = acc
+    step acc x = x : acc
+    lead | absolute = "/"
+         | "./" `isPrefixOf` p = "./"
+         | otherwise = ""
+    intercalateSlash = foldr1' (\a b -> a ++ "/" ++ b)
+    foldr1' _ [] = ""
+    foldr1' f xs = foldr1 f xs
+    splitOn c str = case break (== c) str of
+      (a, _ : rest) -> a : splitOn c rest
+      (a, [])       -> [a]
+
+-- | Whether a path lies inside one of the corpus roots (no roots: anywhere).
+insideBounds :: [FilePath] -> FilePath -> Bool
+insideBounds [] _ = True
+insideBounds bounds f = any inside bounds
+  where
+    nf = collapsePath f
+    inside b =
+      let nb = collapsePath b
+      in if nb `elem` [".", "./", ""]
+           then not ("/" `isPrefixOf` nf) && not (".." `isPrefixOf` dropDot nf)
+           else (dropTrailingPathSeparator nb ++ "/") `isPrefixOf` nf
+    dropDot x = fromMaybe x (T.unpack <$> T.stripPrefix "./" (T.pack x))
+
+-- | Id of the placeholder of a sourced path outside the corpus. The
+-- @shell:@ prefix keeps @source lib.sh@ apart from a module of another
+-- language with the same name; label and @source_file@ stay @<path>@ /
+-- @external:<path>@.
+shellExternalId :: Text -> NodeId
+shellExternalId path = makeNodeId (mkSourceFile "external" "") "External" ("shell:" <> escapeIdChars path)
+
+-- | Percent-encode the characters 'makeNodeId' drops from an identifier
+-- (path separators, quotes, line breaks) and @%@ itself, so @a/b.sh@ and
+-- @ab.sh@ keep two ids.
+escapeIdChars :: Text -> Text
+escapeIdChars = T.concatMap esc
+  where
+    esc c | c `elem` ("%/\\\"'`\n\r" :: String) = T.pack ('%' : hex2 (fromEnum c))
+          | otherwise = T.singleton c
+    hex2 n = let h = map toUpper (showHex n "") in replicate (2 - length h) '0' ++ h
+
+-- | The @source@ edges and the @calls@ edges of one script:
+--
+--   * one @imports@ edge per target from the module node: a repository
+--     file's module node, else the @external:<path>@ placeholder (counted as
+--     unresolved, @shell_sources@ on the module node);
+--   * a command naming a function this file defines becomes a @calls@ edge
+--     from its innermost enclosing function node (the module node at top
+--     level) to that function (the first definition of the name, shell
+--     semantics being dynamic);
+--   * a command naming no function of this file, when the file sources
+--     repository files, becomes a pending call whose candidates are those
+--     files: the corpus pass ('Graphos.UseCase.CallResolution') adds the
+--     edge when exactly one of them defines the name, so @curl@ or @grep@
+--     yields no edge.
+withShellEdges :: FilePath -> Node -> [(ShellSource, Maybe FilePath)] -> [ShellCommand] -> Extraction -> Extraction
+withShellEdges file modNode outcomes commands ex
+  | null outcomes && null callEdges = ex
+  | otherwise =
+      let added = addImportParts modNode es ns0 ex
+          withCalls = added { extractionEdges = Map.union (extractionEdges added)
+                                                         (Map.fromList [ (edgeId e, e) | e <- callEdges ])
+                            , extractionPendingCalls = extractionPendingCalls added ++ pending }
+      in if null outcomes then withCalls
+         else withCalls { extractionNodes = Map.adjust withCounts (nodeId modNode) (extractionNodes withCalls) }
+  where
+    site s = plainSite LangShell (ssVia s) (ssPath s) Nothing (ssLine s) []
+    (es, ns0) = namedEdgesFor "shell" (nodeId modNode) [ (site s, targetOf s r) | (s, r) <- outcomes ]
+    targetOf _ (Just f) = (pythonModuleId f, T.pack (takeFileName f), T.pack f, "Module")
+    targetOf s Nothing  = let p = ssPath s in (shellExternalId p, p, "external:" <> p, "External")
+    nRepo = length [ () | (_, Just _) <- outcomes ]
+    nUnres = length outcomes - nRepo
+    counts = object [ "repository" .= nRepo, "unresolved" .= nUnres ]
+    withCounts n = n
+      { nodeExtra = Just $ case nodeExtra n of
+          Just (Object o) -> Object (KM.insert "shell_sources" counts o)
+          _               -> object [ "shell_sources" .= counts ]
+      , nodePresentBits = setFieldPresent (nodePresentBits n) bitNodeExtra }
+
+    -- the functions of this file, by name (first definition) and by (name, line)
+    functions = [ n | n <- Map.elems (extractionNodes ex)
+                    , fmap toText (nodeKind n) == Just "Function"
+                    , toText (nodeSourceFile n) == T.pack file ]
+    byName = Map.fromListWith (\a b -> if nodeLineStart a <= nodeLineStart b then a else b)
+               [ (toText (nodeLabel n), n) | n <- functions ]
+    byNameLine = Map.fromList [ ((toText (nodeLabel n), l), nodeId n) | n <- functions, Just l <- [nodeLineStart n] ]
+    callerOf c = case [ i | (nm, row) <- scEnclosing c, Just i <- [Map.lookup (nm, row + 1) byNameLine] ] of
+      (i : _) -> Just i
+      [] | null (scEnclosing c) || not (Map.null byNameLine) -> Just (nodeId modNode)
+         | otherwise -> Nothing
+    sourcedModules = nub [ pythonModuleId f | (_, Just f) <- outcomes ]
+    resolvedCalls =
+      [ (caller, scName c, fmap nodeId (Map.lookup (scName c) byName))
+      | c <- commands, scName c `notElem` ["source", "."], Just caller <- [callerOf c] ]
+    callEdges = nubOn edgeId
+      [ shellCallEdge caller tgt | (caller, _, Just tgt) <- resolvedCalls ]
+    pending = case sourcedModules of
+      [] -> []
+      (m0 : _) -> nub [ PendingCall caller m0 name sourcedModules
+                      | (caller, name, Nothing) <- resolvedCalls ]
+    nubOn f = Map.elems . Map.fromList . map (\x -> (f x, x))
+
+-- | A @calls@ edge of the shape the converter emits (@mkCallEdge@).
+shellCallEdge :: NodeId -> NodeId -> Edge
+shellCallEdge src tgt = Edge
+  { edgeId = EdgeId (src <> "->call:" <> tgt)
+  , edgeSource = src
+  , edgeTarget = tgt
+  , edgeRelation = Calls
+  , edgeConfidence = Confidence 0.9
+  , edgeWeight = 0.9
+  , edgeExtra = Nothing
+  }
+
+-- | Sum of the per-file shell @source@ counts an extraction carries on its
+-- module nodes (@shell_sources@): (to a repository file, unresolved).
+shellSourceCounts :: Extraction -> (Int, Int)
+shellSourceCounts ex = foldl add (0, 0) (Map.elems (extractionNodes ex))
+  where
+    add (a, b) n = case nodeExtra n of
+      Just (Object o) | Just (Object v) <- KM.lookup "shell_sources" o ->
+        (a + num "repository" v, b + num "unresolved" v)
+      _ -> (a, b)
+    num k v = case KM.lookup k v of
+      Just (Number x) -> round x
+      _ -> 0

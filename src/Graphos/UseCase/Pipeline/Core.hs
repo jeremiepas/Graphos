@@ -653,7 +653,7 @@ runPipelineStages appEnv config = do
         ++ show (crsDropped callResolution) ++ " name-matched record(s) without a single definition"
       extractEnd <- getCurrentTime
       collapsedNodes <- if dcMode effectiveDetection == Collapse
-            then collapseDetectedFiles appEnv configWithStreaming (detectionClassification detection)
+            then collapseDetectedFiles appEnv configWithStreaming { cfgScriptExtensions = detectionScriptExtensions detection } (detectionClassification detection)
             else pure []
       lpLogInfo lp $ T.pack $ "  Collapsed " ++ show (length collapsedNodes) ++ " detected file(s) into single nodes"
       let collapsedExtraction = extraction
@@ -1096,4 +1096,5 @@ checkpointDetection g =
        , detectionFiles          = Map.empty
        , detectionClassification = Map.empty
        , detectionExclusions     = emptyExclusionCounts
+       , detectionScriptExtensions = Map.empty
        }
