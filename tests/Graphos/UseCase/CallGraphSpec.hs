@@ -13,7 +13,7 @@ module Graphos.UseCase.CallGraphSpec (spec) where
 
 import Test.Hspec
 import qualified Data.ByteString as BS
-import Data.List (sort)
+import Data.List (permutations, sort, subsequences)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -25,11 +25,14 @@ import System.IO.Temp (withSystemTempDirectory)
 
 import Graphos.Domain.Config (Granularity(..))
 import Graphos.Domain.Graph (Graph, gNodes, gEdges)
-import Graphos.Domain.Graph.Core (mergeExtractions)
+import Graphos.Domain.Graph.Core (mergeExtractions, mergeGraphs, buildGraphWithStats, makeStubNode)
+import Data.Aeson (Value(..), object, toJSON, (.=))
+import qualified Data.Aeson.Key as Key
+import qualified Data.Aeson.KeyMap as KM
 import Graphos.Domain.Graph.Index (buildIndex)
 import Graphos.Domain.Types
-  ( Node(..), Edge(..), Relation(..), Extraction(..), PendingCall(..)
-  , NodeId, emptyExtraction, extractionFromLists )
+  ( Node(..), Edge(..), EdgeId(..), Relation(..), Confidence(..), Extraction(..), PendingCall(..)
+  , NodeId, emptyExtraction, extractionFromLists, alsoRelations, edgeCarries )
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
@@ -38,6 +41,8 @@ import Graphos.UseCase.Build (buildGraphFromExtractions)
 import Graphos.UseCase.CallResolution (CallResolutionStats(..), resolvePendingCalls)
 import Graphos.UseCase.Pipeline.Core (resolveCorpus)
 import Graphos.UseCase.Pipeline.Incremental (incrementalCorpus)
+import Graphos.UseCase.Load (LoadResult(..), loadGraphFromFile)
+import qualified Graphos.Infrastructure.Export.IncrementalJSON as Inc
 import Graphos.UseCase.Query
   ( CallDirection(..), CallRow(..), CallQueryResult(..), callQuery
   , NodeResolution(..), resolveNodeArg )
@@ -194,6 +199,22 @@ spec = describe "function-call-graph" $ do
               "import { verdict as v } from './a.js';\nexport function wrap() { return v(); }\n"
       map pcCallee (extractionPendingCalls ex) `shouldBe` ["verdict"]
 
+    it "records nothing for a member call whose final name matches an import" $ do
+      ex <- extractSource "typescript" GranularityFunction "src/b.ts"
+              "import { save } from './db.js';\nexport function store(x) { this.cache.save(x); svc.save(x); }\n"
+      extractionPendingCalls ex `shouldBe` []
+      callPairs ex `shouldBe` []
+
+    it "still records a bare call to the same import" $ do
+      ex <- extractSource "typescript" GranularityFunction "src/b.ts"
+              "import { save } from './db.js';\nexport function store(x) { save(x); this.cache.save(x); }\n"
+      map pcCallee (extractionPendingCalls ex) `shouldBe` ["save"]
+
+    it "binds both names of a default plus namespace import" $ do
+      ex <- extractSource "typescript" GranularityFunction "src/b.ts"
+              "import d, * as ns from './a.js';\nexport function f() { d(); ns(); }\n"
+      sort (map pcCallee (extractionPendingCalls ex)) `shouldBe` ["d", "ns"]
+
     it "records nothing for a same-file call" $ do
       ex <- extractFile GranularityFunction (fixtureDir </> "a.ts")
       extractionPendingCalls ex `shouldBe` []
@@ -342,3 +363,161 @@ spec = describe "function-call-graph" $ do
         loaded <- loadCachedFingerprinted "fp" path dir
         fmap extractionPendingCalls loaded `shouldBe` Just (extractionPendingCalls ex)
         fmap extractionPendingCalls loaded `shouldNotBe` Just []
+
+  -- anonymous-and-module-level-callers (GH #304), D4: a call collapsed into a
+  -- stronger edge with the same ends is recorded on the kept edge.
+  describe "calls absorbed by a stronger edge (GH #304)" $ do
+    let modId = nodeId (makeStubNode "src/m.ts")
+        fnId  = nodeId (makeStubNode "src/v.ts")
+        stubs = [makeStubNode "src/m.ts", makeStubNode "src/v.ts"]
+        edge eid rel conf = Edge (EdgeId eid) modId fnId rel conf (Confidence conf) Nothing
+        containsE = edge "m->v:contains" Contains 1.0
+        callsE    = edge "m->call:v" Calls 0.9
+        build es = buildGraphWithStats True (extractionFromLists stubs es)
+        keptEdge g = Map.lookup (modId, fnId) (gEdges g)
+
+    it "keeps contains and records calls in extra.also_relations" $ do
+      let (g, (_, dups)) = build [containsE, callsE]
+      fmap edgeRelation (keptEdge g) `shouldBe` Just Contains
+      fmap edgeExtra (keptEdge g) `shouldBe` Just (Just (object ["also_relations" .= ["calls" :: Text]]))
+      fmap alsoRelations (keptEdge g) `shouldBe` Just [Calls]
+      dups `shouldBe` 1
+
+    it "keeps the kept edge's id, weight and confidence" $ do
+      let (g, _) = build [callsE, containsE]
+      fmap (\e -> (edgeId e, edgeWeight e, edgeConfidence e)) (keptEdge g)
+        `shouldBe` Just (edgeId containsE, edgeWeight containsE, edgeConfidence containsE)
+
+    it "keeps the other keys of an existing extra object" $ do
+      let tagged = containsE { edgeExtra = Just (object ["note" .= ("x" :: Text)]) }
+          (g, _) = build [tagged, callsE]
+      case keptEdge g >>= edgeExtra of
+        Just (Object km) -> do
+          KM.lookup (Key.fromText "note") km `shouldBe` Just (String "x")
+          KM.lookup (Key.fromText "also_relations") km `shouldBe` Just (toJSONList ["calls"])
+        other -> expectationFailure ("expected an extra object, got " ++ show other)
+
+    it "adds no key to an edge that absorbed no call" $ do
+      let (g, (_, dups)) = build [containsE]
+      fmap edgeExtra (keptEdge g) `shouldBe` Just Nothing
+      dups `shouldBe` 0
+
+    it "records the module-level call of a real file" $ do
+      ex <- extractSource "typescript" GranularityFunction "src/a.ts"
+              "function verdict() { return 1; }\nverdict(1);\n"
+      let g = buildGraphFromExtractions True [ex]
+      v <- nodeIdByLabel g "verdict"
+      m <- nodeIdByLabel g "a.ts"
+      fmap (\e -> (edgeRelation e, alsoRelations e)) (Map.lookup (m, v) (gEdges g))
+        `shouldBe` Just (Contains, [Calls])
+
+    it "survives a graph.json write and load" $
+      withSystemTempDirectory "graphos-absorbed-calls" $ \dir -> do
+        let path = dir </> "graph.json"
+            (g, _) = build [containsE, callsE]
+        iw <- Inc.openWriter path
+        Inc.writeNodes iw (Map.elems (gNodes g))
+        Inc.writeEdges iw (Map.elems (gEdges g))
+        Inc.writeCommunities iw Map.empty
+        Inc.writeAnalysisTail iw Nothing
+        Inc.closeWriter iw
+        res <- loadGraphFromFile path
+        case res of
+          Left err -> expectationFailure (T.unpack err)
+          Right lr -> fmap alsoRelations (Map.lookup (modId, fnId) (gEdges (lrGraph lr)))
+                        `shouldBe` Just [Calls]
+
+    it "keeps contains and records calls whatever the order of contains, imports and calls" $ do
+      let importsE = edge "m->v:imports" Imports 1.0
+          families = [ fam | k <- [1 .. 3], fam <- subsequencesOf k [containsE, importsE, callsE] ]
+      sequence_
+        [ do let (g, (_, dups)) = build order
+                 hasCalls = any ((== Calls) . edgeRelation) order
+                 strongest = minimum (map (rank . edgeRelation) order)
+             fmap (rank . edgeRelation) (keptEdge g) `shouldBe` Just strongest
+             fmap alsoRelations (keptEdge g)
+               `shouldBe` Just [ Calls | hasCalls, strongest /= rank Calls ]
+             dups `shouldBe` length order - 1
+        | fam <- families, order <- permutations fam ]
+
+    it "mergeGraphs keeps the old edge and records a call, in every order" $ do
+      let importsE = edge "m->v:imports" Imports 1.0
+          single e = fst (build [e])
+      sequence_
+        [ do let merged = foldl1 mergeGraphs (map single order)
+                 kept = Map.lookup (modId, fnId) (gEdges merged)
+                 hasCalls = any ((== Calls) . edgeRelation) order
+             map edgeRelation (maybe [] pure kept) `shouldBe` map edgeRelation (take 1 order)
+             fmap (edgeCarries Calls) kept `shouldBe` Just hasCalls
+        | order <- permutations [containsE, importsE, callsE] ++ permutations [containsE, callsE] ]
+
+  describe "callers over module-level and binding callers (GH #304)" $ do
+    it "lists the module of a same-file module-level call, over the kept contains edge" $ do
+      ex <- extractSource "typescript" GranularityFunction "src/a.ts"
+              "function verdict() { return 1; }\nverdict(1);\n"
+      let g = buildGraphFromExtractions True [ex]
+      v <- nodeIdByLabel g "verdict"
+      rows (callQuery Callers keepAll 1 v g) `shouldBe` [("a.ts", 1)]
+      m <- nodeIdByLabel g "a.ts"
+      rows (callQuery Callees keepAll 1 m g) `shouldBe` [("verdict", 1)]
+
+    it "does not report no_call_edges on a graph whose only call is absorbed" $ do
+      ex <- extractSource "typescript" GranularityFunction "src/a.ts"
+              "function verdict() { return 1; }\nverdict(1);\n"
+      let g = buildGraphFromExtractions True [ex]
+      [ e | e <- Map.elems (gEdges g), edgeRelation e == Calls ] `shouldBe` []
+      v <- nodeIdByLabel g "verdict"
+      callQuery Callers keepAll 1 v g `shouldNotBe` NoCallEdges
+
+    it "lists the module, h1 and handler for the one-file fixture (design M1)" $
+      mapM_ (\gran -> do
+               ex <- extractSource "typescript" gran "src/a.ts" oneFile
+               let g = buildGraphFromExtractions True [ex]
+               v <- nodeIdByLabel g "verdict"
+               rows (callQuery Callers keepAll 1 v g)
+                 `shouldBe` [("a.ts", 1), ("b", 1), ("h1", 1), ("handler", 1)])
+            [GranularityFunction, GranularityFine]
+
+    it "lists b.ts and h1 for the two-file fixture (design M2)" $ do
+      a <- extractSource "typescript" GranularityFunction "src/a.ts"
+             "export function verdict(x?: number) { return 1; }\n"
+      b <- extractSource "typescript" GranularityFunction "src/b.ts" twoFile
+      let (resolved, _) = resolvePendingCalls (mergeExtractions a b)
+          g = buildGraphFromExtractions True [resolved]
+      v <- nodeIdByLabel g "verdict"
+      rows (callQuery Callers keepAll 1 v g)
+        `shouldBe` [("b.ts", 1), ("h1", 1), ("handler", 1)]
+
+-- | Design M1: every shape of issue #304 in one file.
+oneFile :: Text
+oneFile = T.unlines
+  [ "function verdict(x?: number) { return 1; }"
+  , "function b() { return verdict(0); }"
+  , "verdict(1);"
+  , "const h1 = (x) => verdict(x);"
+  , "export const handler = async () => { verdict(3); };"
+  , "[1].forEach(function (y) { verdict(y); });"
+  ]
+
+-- | Design M2: the same shapes calling an imported @verdict@.
+twoFile :: Text
+twoFile = T.unlines
+  [ "import { verdict } from './a.ts';"
+  , "verdict(1);"
+  , "const h1 = (x) => verdict(x);"
+  , "export const handler = async () => { verdict(3); };"
+  , "[1].forEach(function (y) { verdict(y); });"
+  ]
+
+-- | The k-element subsequences of a list.
+subsequencesOf :: Int -> [a] -> [[a]]
+subsequencesOf k xs = filter ((== k) . length) (subsequences xs)
+
+-- | 'relationPrecedence' order of the three relations under test (lower wins).
+rank :: Relation -> Int
+rank Contains = 0
+rank Imports  = 1
+rank _        = 4
+
+toJSONList :: [Text] -> Value
+toJSONList = toJSON

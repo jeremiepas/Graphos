@@ -45,7 +45,7 @@ import System.IO (Handle, hFlush)
 
 import Graphos.Domain.Types hiding (PushMode(..))
 import Graphos.Domain.Types.Pipeline (Neo4jStreamingConfig(..), PipelineStep(..), PipelineCheckpoint(..))
-import Graphos.Domain.Config (FileExtensionConfig(..), SemanticEdgesConfig(..))
+import Graphos.Domain.Config (SemanticEdgesConfig(..))
 import Graphos.Domain.Config.Detection (DetectionConfig(..), DetectionMode(..), applyDetectionOverrides)
 -- Bytes and MemInfo(..) come in through Graphos.Domain.Types below.
 import Graphos.Domain.Config.Memory
@@ -57,7 +57,9 @@ import Graphos.Domain.Config.Memory
 import Graphos.Infrastructure.System.Memory (readMemInfo)
 import Graphos.Domain.Embedding (prepare)
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, gCompositions, gEmbeddings, gEmbeddingsPath, addEdges)
-import Graphos.Domain.Community (computeCompositions, Resolution(..), MergeStrategy(..), oversizedCommunities)
+import Graphos.Domain.Community (computeCompositions, Resolution(..), scoreAllCohesion, undirectedView, resolutionEcho)
+import Graphos.Domain.Community.Shape (ShapeReport(..), noShapeReport, resolveResolution)
+import Graphos.Domain.Config.Clustering (ClusteringConfig(..))
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.LLMPort (LLMPort(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
@@ -79,15 +81,17 @@ import Graphos.UseCase.Pipeline.Staging
   )
 import qualified Graphos.UseCase.Port.ExportPort as UEP
 import Graphos.UseCase.Port.ExportPort (ExportPort(..))
-import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiSources)
+import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiSources, extensionsByCategory)
 import Graphos.UseCase.Extract (extractAll, collapseDetectedFiles)
 import Graphos.UseCase.Build (buildGraphFromExtractions, buildGraphFromExtractionsWithStats)
 import Graphos.Infrastructure.Extract.ImportResolution (PathsConfig, loadPathsConfigs, resolveCorpusImports, ResolutionStats(..))
 import Graphos.UseCase.CallResolution (resolvePendingCalls, CallResolutionStats(..))
 import Graphos.UseCase.Cluster
   ( joinCommunitiesToNodes, computeCommunityAggregates, runClustering, partitionQuality
-  , clusterAlgorithmFromConfig, capPartition, isBunchPartition, stepFiveClustering
+  , clusterAlgorithmFromConfig, isBunchPartition, stepFiveClusteringWith
+  , autoHierarchyNote
   , ClusterAlgorithm(..), AutoSettings(..)
+  , ShapeSettings(..), shapeSettingsFromConfig, shapePartition, shapeLargeGraph
   )
 import Graphos.UseCase.ClusterEval
   ( sweepGraph, defaultSweepOptions, sweepReport, directoryTruthFor
@@ -543,12 +547,18 @@ runPipelineStages appEnv config = do
       "[cache] evicted " ++ show evicted ++ " cache entries (cap "
         ++ show (cacheCap `div` (1024 * 1024)) ++ " MB)"
 
-  when (not isFresh) (do
-    mCheckpoint <- fspLoadCheckpoint fsp (cfgOutputDir configWithStreaming)
-    case mCheckpoint of
-      Just chk -> lpLogInfo lp $ T.pack $ "Resuming from checkpoint: step " ++ show (chkCurrentStep chk)
-                                    ++ ", " ++ show (length (chkFilesExtracted chk)) ++ " files already extracted"
-      Nothing -> lpLogInfo lp "No checkpoint found, starting fresh pipeline")
+  -- checkpoint-controls "Checkpoint decision logging": say at INFO whether
+  -- this run resumes (naming the checkpoint) or performs a full extraction.
+  if isFresh
+    then lpLogInfo lp "Full extraction (--fresh: any existing checkpoint is ignored)"
+    else do
+      mCheckpoint <- fspLoadCheckpoint fsp (cfgOutputDir configWithStreaming)
+      case mCheckpoint of
+        Just chk -> lpLogInfo lp $ T.pack $ "Resuming from checkpoint "
+                                      ++ (cfgOutputDir configWithStreaming ++ "/graph.checkpoint.json")
+                                      ++ ": step " ++ show (chkCurrentStep chk)
+                                      ++ ", " ++ show (length (chkFilesExtracted chk)) ++ " files already extracted"
+        Nothing -> lpLogInfo lp "Full extraction (no checkpoint found)"
 
   lpLogInfo lp "Step 1: Detecting files..."
   detectStart <- getCurrentTime
@@ -563,14 +573,7 @@ runPipelineStages appEnv config = do
   lpLogInfo lp $ T.pack $ "Loaded " ++ show graphosignoreCount ++ " ignore patterns from " ++ inputRoot ++ "/.graphosignore"
   lpLogInfo lp $ T.pack $ "Loaded " ++ show cliCount ++ " ignore patterns from --ignore"
   let fec = gcFileExtensions (cfgGraphosConfig configWithStreaming)
-      extMap = Map.fromList
-        [ (CodeFiles, fecCode fec)
-        , (DocFiles, fecDoc fec)
-        , (PaperFiles, fecPaper fec)
-        , (ImageFiles, fecImage fec)
-        , (VideoFiles, fecVideo fec)
-        , (OfficeFiles, fecOffice fec)
-        ]
+      extMap = extensionsByCategory fec
   let baseDetection    = gcDetection (cfgGraphosConfig configWithStreaming)
       effectiveMode    = if cfgDetectDisabled configWithStreaming
                            then Off
@@ -645,7 +648,9 @@ runPipelineStages appEnv config = do
         ++ show (rsDropped resolution) ++ " placeholder node(s) dropped"
       lpLogInfo lp $ T.pack $ "  Cross-file call resolution: "
         ++ show (crsResolved callResolution) ++ " call(s) retargeted to their definition, "
-        ++ show (crsKept callResolution) ++ " kept on the imported module"
+        ++ show (crsKept callResolution) ++ " kept on the imported module; "
+        ++ show (crsInferred callResolution) ++ " name-matched call edge(s) added, "
+        ++ show (crsDropped callResolution) ++ " name-matched record(s) without a single definition"
       extractEnd <- getCurrentTime
       collapsedNodes <- if dcMode effectiveDetection == Collapse
             then collapseDetectedFiles appEnv configWithStreaming (detectionClassification detection)
@@ -824,11 +829,16 @@ clusterGraph appEnv graph config _embeddingsPath = do
     else do
       lpLogInfo lp "Step 4: Detecting communities..."
       clusterStart <- getCurrentTime
-      let res = Resolution { resGamma = cfgResolution config
-                           , resMinSize = cfgMinCommSize config
-                           , resMergeInto = MergeToNeighbor
-                           , resMaxIterations = cfgMaxLeidenIterations config }
-          rawAlgo = clusterAlgorithmFromConfig (gcClustering (cfgGraphosConfig config))
+      let nNodes = Map.size (gNodes graph)
+          -- Leiden parameters auto-tuned by graph size, each overridable by
+          -- its flag (community-detection, community-shape-control D4).
+          res = resolveResolution nNodes (cfgResolution config) (cfgMinCommSize config)
+                                  (cfgMaxLeidenIterations config)
+          clusterCfg = gcClustering (cfgGraphosConfig config)
+          shapeCfg = (shapeSettingsFromConfig clusterCfg)
+                       { ssCapEnabled  = cfgCommunityCapEnabled config
+                       , ssCapFraction = cfgMaxCommunityFraction config }
+          rawAlgo = clusterAlgorithmFromConfig clusterCfg
           (sweepResult, algo) = case rawAlgo of
             AutoAlgorithm au ->
               let sr = sweepGraph
@@ -839,15 +849,31 @@ clusterGraph appEnv graph config _embeddingsPath = do
                          graph
               in (Just sr, swAlgorithm (swSelected sr))
             a -> (Nothing, a)
-          step4@(commMap, cohesion, _) = runClustering algo res graph
+          (rawComm4, cohesion4, quality4) = runClustering algo res graph
+          -- On a large graph the shape post-pass also runs on the Step 4
+          -- partition, before edge inference reads it (community-shape-control
+          -- D6); below the large band Step 4 is left as Leiden returns it.
+          (commMap, shape4)
+            | shapeLargeGraph graph = shapePartition quality4 shapeCfg graph rawComm4
+            | otherwise             = (rawComm4, noShapeReport rawComm4)
+          step4 = (commMap, cohesion4, quality4)
+      -- One INFO line: the effective (auto-tuned or flagged) gamma with its
+      -- direction (resolution-guidance), then the other tuned parameters.
+      lpLogInfo lp $ T.pack $ resolutionEcho (resGamma res)
+                           ++ ", min size = " ++ show (resMinSize res)
+                           ++ ", max iterations = " ++ show (resMaxIterations res)
+                           ++ " (" ++ show nNodes ++ " nodes)"
       withHeapGuard lp mBudget "cluster" $ do
         _ <- evaluate (Map.size commMap + sum (map length (Map.elems commMap)))
-        (commMap, cohesion) `deepseq` pure ()
+        commMap `deepseq` pure ()
+      logShapeReport lp "Step 4" (cfgMaxCommunityFraction config) shape4
       clusterEnd <- getCurrentTime
       opRecordHistogram op "graphos_cluster_duration_seconds" (realToFrac (diffUTCTime clusterEnd clusterStart) :: Double)
       opIncCounter op "graphos_pipeline_steps_total" 1
       opSetGauge op "graphos_communities" (fromIntegral $ Map.size commMap)
       opDebugTraceSpan op "cluster" (StartTime clusterStart) (EndTime clusterEnd) (Map.fromList [("communities", T.pack $ show $ Map.size commMap)])
+      -- bunch-hierarchy: level options dropped when auto selects another algorithm
+      forM_ (autoHierarchyNote rawAlgo algo) $ \note -> lpLogInfo lp ("  " <> note)
 
       let seCfg = (gcSemanticEdges (cfgGraphosConfig config)) { seEnabled = not (cfgNoSemanticEdges config) }
           force = cfgForceSemanticEdges config
@@ -870,18 +896,25 @@ clusterGraph appEnv graph config _embeddingsPath = do
       step5Start <- getCurrentTime
       -- Leiden re-clusters the enriched graph; Bunch reuses its Step-4 partition
       -- (its MDG excludes every relation inference adds) — bunch-real-projects D2.
-      let (rawComm, finalCohes, rawQuality) = stepFiveClustering algo res step4 enrichedGraph'
-          frac = cfgMaxCommunityFraction config
-          -- The size cap applies to Leiden partitions only (bunch-real-projects D1).
-          capActive = cfgCommunityCapEnabled config && not (isBunchPartition rawQuality)
-          finalComm = capPartition rawQuality (cfgCommunityCapEnabled config) frac enrichedGraph' rawComm
+      -- A large graph's Leiden re-cluster starts from the shaped Step 4
+      -- partition (community-shape-control D5).
+      let (rawComm, rawCohes, rawQuality) = stepFiveClusteringWith (ccSeededRecluster clusterCfg) algo res step4 enrichedGraph'
+          -- The shape post-pass (split above the cap, merge to the count
+          -- target) applies to Leiden partitions only (bunch-real-projects D1).
+          (finalComm, shape5) = shapePartition rawQuality shapeCfg enrichedGraph' rawComm
+          -- Cohesion follows the communities the export writes: rescored when
+          -- the post-pass split or merged anything.
+          finalCohes
+            | null (srOversized shape5) && srMerges shape5 == 0 = rawCohes
+            | otherwise = scoreAllCohesion (undirectedView enrichedGraph') finalComm
           -- Re-scored after the size cap so the report's partition quality
           -- describes exactly the communities the export writes.
           -- A Bunch partition is never capped and is already scored over its
           -- MDG relations by 'stepFiveClustering'.
           quality
             | isBunchPartition rawQuality = rawQuality
-            | otherwise = partitionQuality (cqAlgorithm rawQuality) enrichedGraph' finalComm (cqSkip rawQuality)
+            | otherwise = (partitionQuality (cqAlgorithm rawQuality) enrichedGraph' finalComm (cqSkip rawQuality))
+                            { cqHierarchy = cqHierarchy rawQuality }
           anal = (analyzeGraph enrichedGraph' finalComm finalCohes)
                    { analysisPartitionQuality = Just quality
                    , analysisClusterEval = fmap sweepReport sweepResult }
@@ -892,9 +925,9 @@ clusterGraph appEnv graph config _embeddingsPath = do
         lpLogInfo lp $ T.pack $ "  Bunch: " ++ show (length (briRuns r)) ++ " search run(s) over "
                              ++ show (sum (briRuns r)) ++ " files, refinement " ++ show (briMoves r)
                              ++ " moves in " ++ show (briPasses r) ++ " passes"
-      when capActive $
-        forM_ (oversizedCommunities enrichedGraph' rawComm frac) $ \(cid, cnt) ->
-          lpLogWarn lp $ T.pack $ "Oversized community " ++ show cid ++ " (" ++ show cnt ++ " nodes) exceeds cap " ++ show frac ++ " of graph; splitting into sub-communities"
+      forM_ (cqHierarchy quality) $ \h ->
+        mapM_ (lpLogInfo lp . ("  " <>)) (hrLog h)
+      logShapeReport lp "Step 5" (cfgMaxCommunityFraction config) shape5
       withHeapGuard lp mBudget "analyze" $ do
         _ <- evaluate (Map.size finalComm + sum (map length (Map.elems finalComm)))
         -- Full evaluation of the analysis record — god nodes, surprises,
@@ -905,6 +938,10 @@ clusterGraph appEnv graph config _embeddingsPath = do
       step5End <- getCurrentTime
       opRecordHistogram op "graphos_cluster_step5_duration_seconds" (realToFrac (diffUTCTime step5End step5Start) :: Double)
       opDebugTraceSpan op "cluster_step5" (StartTime step5Start) (EndTime step5End) (Map.fromList [("communities", T.pack $ show $ Map.size finalComm)])
+      opSetGauge op "graphos_communities_pre_shape" (fromIntegral (srPreCount shape5))
+      opSetGauge op "graphos_community_splits" (fromIntegral (length (srOversized shape5)))
+      opSetGauge op "graphos_community_merges" (fromIntegral (srMerges shape5))
+      opSetGauge op "graphos_communities" (fromIntegral (srFinalCount shape5))
       lpLogInfo lp $ T.pack $ "  Re-cluster: " ++ show (Map.size finalComm) ++ " communities"
       lpLogInfo lp $ T.pack $ "  Partition quality (" ++ T.unpack (cqAlgorithm quality) ++ "): MQ = " ++ show (cqMQ quality)
                            ++ ", modularity = " ++ show (cqModularity quality)
@@ -946,6 +983,19 @@ clusterGraph appEnv graph config _embeddingsPath = do
         , coAggregates = aggregates
         }
 
+-- | Log what the community-shape post-pass did (community-shape-control D8):
+-- a WARNING per community above the cap before its split, and the merge
+-- count with whether the count target was reached.
+logShapeReport :: LoggingPort -> String -> Double -> ShapeReport -> IO ()
+logShapeReport lp stage frac rep = do
+  forM_ (srOversized rep) $ \(cid, cnt) ->
+    lpLogWarn lp $ T.pack $ "Oversized community " ++ show cid ++ " (" ++ show cnt ++ " nodes) exceeds cap "
+                         ++ show frac ++ " of graph; splitting into sub-communities"
+  when (srMerges rep > 0 || not (srTargetReached rep)) $
+    lpLogInfo lp $ T.pack $ "  " ++ stage ++ " shape: " ++ show (srPreCount rep) ++ " -> "
+                         ++ show (srFinalCount rep) ++ " communities, " ++ show (srMerges rep) ++ " merges"
+                         ++ (if srTargetReached rep then "" else " (count target not reached: no feasible merge left)")
+
 -- | Stream a clustered graph into an open incremental @graph.json@ writer and
 -- commit it (the writer renames its temp file over the target on close).
 -- Shared by the full pipeline and @--cluster-only@ so both persist the same
@@ -960,6 +1010,7 @@ writeClusterOutput ep iw clusterOut embeddingsPath = do
   epWriteGodNodes ep iw (analysisGodNodes (coAnalysis clusterOut))
   epWriteCommunityAggregates ep iw (coAggregates clusterOut)
   epWriteCompositions ep iw (gCompositions (coEnrichedGraph clusterOut))
+  epWriteCommunityHierarchy ep iw (analysisPartitionQuality (coAnalysis clusterOut) >>= cqHierarchy >>= hrSection)
   epWriteEmbeddingsPath ep iw (fmap T.pack embeddingsPath)
   epWriteAnalysisTail ep iw (coLabels clusterOut)
   epFlushWriter ep iw

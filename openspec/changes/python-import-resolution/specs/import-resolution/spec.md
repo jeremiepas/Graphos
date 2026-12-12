@@ -40,9 +40,13 @@ under which top-level packages live. When `resolve` holds an entry for `.py` of 
 list SHALL be discovered from the files of the corpus, in this order: every directory that holds a
 `pyproject.toml`, a `setup.py` or a `setup.cfg`, and its `src` child directory when that exists;
 then, for every Python file, the parent of the topmost directory of its unbroken chain of
-directories that hold an `__init__.py`. For one importing file, discovered roots SHALL be tried
-nearest first: a root that is an ancestor of the file before the others, deeper ancestors first,
-the rest in ascending path order. The first root that holds the module SHALL win.
+directories that hold an `__init__.py`, unless that parent is a namespace package of a root of the
+first kind (a directory reached from that root through directories named like Python identifiers
+only). For one importing file, discovered roots SHALL be tried nearest first: a root that is an
+ancestor of the file before the others, deeper ancestors first, the rest in ascending path order.
+When the directory of the importing file is no package (it holds no `__init__.py` and no root
+reaches it as a namespace package), that directory SHALL be tried first, for that file only, as
+the first entry of `sys.path` of a script. The first root that holds the module SHALL win.
 
 #### Scenario: A project file marks a root
 
@@ -61,6 +65,19 @@ the rest in ascending path order. The first root that holds the module SHALL win
 - **WHEN** `tools/pkg/__init__.py` and `tools/pkg/sub/mod.py` exist, `tools/pkg/sub/__init__.py`
   exists, and no project file exists
 - **THEN** `tools` is a source root
+
+#### Scenario: A namespace package inside a project root adds no root
+
+- **WHEN** `libs/langgraph/pyproject.toml` and `libs/langgraph/langgraph/pregel/__init__.py` exist,
+  `libs/langgraph/langgraph` holds no `__init__.py`, and `libs/langgraph/langgraph/types.py` exists
+- **THEN** `libs/langgraph/langgraph` is not a source root, and `import types` in
+  `libs/langgraph/langgraph/pregel/_algo.py` resolves to `external:types`
+
+#### Scenario: A directory of scripts
+
+- **WHEN** `one.py` and `two.py` are the only files of a directory with no project file and no
+  `__init__.py`, and `two.py` contains `from one import b`
+- **THEN** the graph holds an `imports` edge from `two.py` to `one.py`
 
 #### Scenario: Configured roots replace discovery
 
@@ -160,6 +177,32 @@ An absolute import whose first name no source root holds SHALL resolve to one ex
 per first name (`external:<name>`), shared by every importing file, as for the other languages. An
 absolute import whose first name a root holds but whose dotted name no root holds, not even by a
 prefix, SHALL be counted as unresolved and SHALL create nothing.
+
+A root holds a first name when a Python file of the corpus lies below it under that name: a module
+file `<name>.py` or a package directory `<name>/`; a directory with no Python file holds nothing. A
+root of the importing file's own project (an ancestor of the file, a configured root, or the
+directory of a script) offers its module files and its packages; any other root offers its
+packages only. A first name of the Python standard library SHALL resolve to `external:<name>`
+unless the directory of the importing script holds it or a root of the importing file's own project
+holds a package of that name; a root of another project never shadows it.
+
+#### Scenario: An own-project package named like the standard library
+
+- **WHEN** `proj/manage.py`, `proj/calendar/__init__.py`, `proj/calendar/models.py` and
+  `proj/events/__init__.py` exist, and `proj/events/views.py` contains `from calendar.models import Event`
+- **THEN** the edge goes to `proj/calendar/models.py`, not to `external:calendar`
+
+#### Scenario: A sibling project's module
+
+- **WHEN** `a/pyproject.toml` and `b/pyproject.toml` exist, `a/app/x.py` contains `import logging`
+  and `import utils`, and `b/logging.py` and `b/utils.py` exist
+- **THEN** the targets are `external:logging` and `external:utils`, and no edge goes to `b/`
+
+#### Scenario: A data directory named like a module
+
+- **WHEN** a root holds the directories `json/` and `html/` with no Python file, and a file of the
+  corpus contains `import json` and `import html`
+- **THEN** the targets are `external:json` and `external:html`, and nothing is counted as unresolved
 
 #### Scenario: A standard library module and a package
 

@@ -4,6 +4,7 @@
 module Graphos.Domain.Community
   ( detectCommunities
   , detectCommunitiesWithResolution
+  , detectCommunitiesSeeded
   , cohesionScore
   , scoreAllCohesion
   , undirectedView
@@ -11,6 +12,7 @@ module Graphos.Domain.Community
   , Resolution(..)
   , MergeStrategy(..)
   , defaultResolution
+  , resolutionEcho
   , mergeSmallCommunities
 
   , countMoves
@@ -81,6 +83,24 @@ defaultResolution = Resolution
   , resMaxIterations = 50
   }
 
+-- | One-line description of an effective resolution, logged at INFO before
+-- clustering so a run documents the value in use (resolution-guidance).
+--
+-- The direction matches the gain in 'bestCommunityFor'
+-- (@sigma_in/m - gamma*sigma_tot*k_i/(2m^2)@): a larger gamma weighs the null
+-- model more, so higher gamma gives more, smaller communities and lower gamma
+-- fewer, larger ones. No gamma splits a densely-connected subgraph; the
+-- post-Leiden community-size cap does.
+resolutionEcho :: Double -> String
+resolutionEcho gamma =
+  "  Leiden resolution (gamma): " ++ show gamma ++ " (" ++ direction ++ ")"
+  where
+    base = resGamma defaultResolution
+    direction
+      | gamma > base = "above default " ++ show base ++ ": expect more, smaller communities"
+      | gamma < base = "below default " ++ show base ++ ": expect fewer, larger communities"
+      | otherwise    = "default; higher = more, smaller communities, lower = fewer, larger"
+
 detectCommunities :: Graph -> CommunityMap
 detectCommunities g = detectCommunitiesWithResolution g defaultResolution
 
@@ -106,6 +126,23 @@ detectCommunitiesWithResolution g0 res =
   let g = undirectedView g0
       raw = leidenPhase g res
   in mergeSmallCommunities g res raw
+
+-- | Leiden started from a seed partition instead of singletons, then the same
+-- small-community merge as 'detectCommunitiesWithResolution'
+-- (community-shape-control D5). Used to warm-start the Step 5 re-cluster of a
+-- large graph from its shaped Step 4 partition. Nodes absent from the seed
+-- start in a community of their own. Deterministic: the seed's community ids
+-- are compressed in ascending order and the output is labelled by internal
+-- index, as in 'leidenStateToCommunityMap'.
+detectCommunitiesSeeded :: Graph -> Resolution -> CommunityMap -> CommunityMap
+detectCommunitiesSeeded g0 res seed
+  | Map.null (gNodes g) = Map.empty
+  | otherwise =
+      let st0     = buildLeidenStateSeeded g res seed
+          maxIter = if resMaxIterations res > 0 then resMaxIterations res else 50
+      in mergeSmallCommunities g res (leidenStateToCommunityMap (leidenLoop st0 maxIter))
+  where
+    g = undirectedView g0
 
 -- ───────────────────────────────────────────────
 -- Post-Leiden community size cap
@@ -545,9 +582,10 @@ localMovesFrom g cm =
 -- Optimized Leiden algorithm using Int-indexed vectors
 -- ───────────────────────────────────────────────
 
+-- The adjacency is held once, as a CSR ('lsAdj' sliced by 'lsOffset'); there
+-- is no per-node vector-of-vectors copy of it (community-shape-control D9).
 data LeidenState = LeidenState
   { lsNodeIds   :: !(V.Vector NodeId)
-  , lsNeighbors  :: !(V.Vector (VU.Vector Int))
   , lsAdj        :: !(VU.Vector Int)
   , lsOffset     :: !(VU.Vector Int)
   , lsDegrees    :: !(VU.Vector Double)
@@ -559,7 +597,7 @@ data LeidenState = LeidenState
   }
 
 -- | Fully forcing instance: unboxed vectors are in normal form at WHNF; the
--- boxed neighbor vector and the sigma-tot IntMap are forced structurally so
+-- node-id vector and the sigma-tot IntMap are forced structurally so
 -- that 'deepseq' between Leiden iterations genuinely clears thunks.
 instance NFData LeidenState where
   rnf st =
@@ -583,7 +621,6 @@ leidenCore
   -> Resolution
   -> ( Int
        , V.Vector NodeId
-       , V.Vector (VU.Vector Int)
        , VU.Vector Int
        , VU.Vector Int
        , VU.Vector Double
@@ -604,15 +641,13 @@ leidenCore g _res =
                     | i <- [0..n-1] ]
       adj        = VU.fromList (concat perNodeNbs)
       offset     = VU.fromList (scanl (+) 0 (map length perNodeNbs))
-      neighbours = V.fromList (map VU.fromList perNodeNbs)
-  in ( n, nodeIds, neighbours, adj, offset, degrees, m )
+  in ( n, nodeIds, adj, offset, degrees, m )
 
 buildLeidenState :: Graph -> Resolution -> LeidenState
 buildLeidenState g res =
-  let ( n, nodeIds, neighbours, adj, offset, degrees, m ) = leidenCore g res
+  let ( n, nodeIds, adj, offset, degrees, m ) = leidenCore g res
   in LeidenState
         { lsNodeIds   = nodeIds
-        , lsNeighbors  = neighbours
         , lsAdj        = adj
         , lsOffset     = offset
         , lsDegrees    = degrees
@@ -628,20 +663,23 @@ buildLeidenState g res =
 -- but the initial assignment vector and its @σ_tot@ totals are derived from a
 -- supplied partition so that a local-moving pass starts from that partition.
 -- The distinct community labels of @cm@ are compressed to contiguous indices
--- via ascending @Data.Map@ order, which keeps the seeding deterministic.
+-- via ascending @Data.Map@ order, which keeps the seeding deterministic. A
+-- node the partition does not cover starts alone, in an index above every
+-- compressed community index, so it never joins a seed community by accident.
 buildLeidenStateSeeded :: Graph -> Resolution -> CommunityMap -> LeidenState
 buildLeidenStateSeeded g res cm =
-  let ( n, nodeIds, neighbours, adj, offset, degrees, m ) = leidenCore g res
-      assign0 = VU.generate n $ \i ->
-                case Map.lookup (nodeIds V.! i) (buildReverseIndex cm) of
-                  Just cid -> cidToIdx Map.! cid
-                  Nothing  -> i
+  let ( n, nodeIds, adj, offset, degrees, m ) = leidenCore g res
+      revIdx   = buildReverseIndex cm
       cidToIdx = Map.fromList (zip (Map.keys cm) [0::Int ..])
+      fresh    = Map.size cm
+      assign0 = VU.generate n $ \i ->
+                case Map.lookup (nodeIds V.! i) revIdx of
+                  Just cid -> cidToIdx Map.! cid
+                  Nothing  -> fresh + i
       sigTot0  = IntMap.fromListWith (+)
         [ (assign0 VU.! i, degrees VU.! i) | i <- [0..n-1] ]
   in LeidenState
         { lsNodeIds   = nodeIds
-        , lsNeighbors  = neighbours
         , lsAdj        = adj
         , lsOffset     = offset
         , lsDegrees    = degrees

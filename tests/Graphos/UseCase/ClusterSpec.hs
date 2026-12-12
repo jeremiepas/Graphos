@@ -17,12 +17,13 @@ import Graphos.Domain.Graph (Graph, buildGraph, gNodes, gEdges, gCompositions)
 import Graphos.Domain.Community.Composition (CommunityComposition(..))
 import Graphos.Domain.Community (Resolution(..), MergeStrategy(..), modularity, capCommunitySizes, undirectedView)
 import Graphos.Domain.Community.Bunch (BunchConfig(..), defaultBunchConfig, foldToFileMDG, mdgFileCount, mdgEdgeCount, bunchCluster, BunchResult(..), BunchRun(..))
+import Graphos.Domain.Community.BunchHierarchy (HierarchyConfig(..))
 import Graphos.Domain.Community.MQ (Weighting(..))
 import Graphos.Domain.Community.Agglomerative (Distance(..), Linkage(..))
 import Graphos.UseCase.Cluster
 import Graphos.Domain.Config.Clustering
   ( ClusteringConfig(..), ClusteringAlgorithmName(..), BunchFileConfig(..)
-  , AgglomerativeFileConfig(..), LinkageName(..), DistanceName(..)
+  , AgglomerativeFileConfig(..), LinkageName(..), DistanceName(..), BunchLevels(..)
   , defaultClusteringConfig, defaultBunchFileConfig, defaultAgglomerativeFileConfig
   )
 import Graphos.Domain.Community.MQ (modularizationQuality, mqValue)
@@ -225,7 +226,8 @@ configSpec = describe "clusterAlgorithmFromConfig / partitionQuality" $ do
             { bcSeed = 7, bcPopulation = 3, bcThreshold = 50
             , bcAnnealing = Just (100, 0.99), bcMaxIterations = 42 }
         , bsMaxFiles = 9, bsMaxFilesPerRun = 500
-        , bsRelations = [Imports, Calls, References, Extends, Implements], bsWeighted = True }
+        , bsRelations = [Imports, Calls, References, Extends, Implements], bsWeighted = True
+        , bsHierarchy = HierarchyConfig (BunchLevelsN 1) 8 500, bsClusterLevel = 1 }
 
   it "scores the partition it is given: MQ equals modularizationQuality of those communities" $ do
     let (comm, _, q0) = runClustering (BunchAlgorithm defaultBunchSettings) res chainGraph

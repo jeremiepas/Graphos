@@ -10,6 +10,7 @@ module Graphos.UseCase.Detect
   , classifyFile
   , fileMetaFromPath
   , allSupportedExtensions
+  , extensionsByCategory
   , hardcodedIgnoreDirNames
   , rootAnchoredIgnoreDirs
   , depthIndependentIgnoreDirs
@@ -38,33 +39,29 @@ import Graphos.Domain.Types.Pipeline
 import Graphos.Domain.Config.Detection
   ( DetectionConfig(..), DetectionMode(..), defaultDetectionConfig )
 import Graphos.Domain.Config.Source (SourceConfig(..))
+import Graphos.Domain.Config.Extraction (FileExtensionConfig(..), defaultFileExtensions)
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..), AnnotatedPattern(..), IgnorePattern(..))
 import Graphos.Infrastructure.FileSystem.Ignore (matches, matchingPattern, parseGitignoreLine)
 
--- | All supported file extensions organized by category
--- Prefer using config-driven extensions from GraphosConfig when available.
--- This hardcoded default serves as fallback.
-allSupportedExtensions :: Map FileCategory [String]
-allSupportedExtensions = Map.fromList
-  [ (CodeFiles, codeExts)
-  , (DocFiles, docExts)
-  , (PaperFiles, paperExts)
-  , (ImageFiles, imageExts)
-  , (VideoFiles, videoExts)
-  , (OfficeFiles, officeExts)
+-- | The extensions of a file extension configuration, by category. Every
+-- detection path (the pipeline's config-driven map and the directory-only
+-- fallback) goes through this one mapping.
+extensionsByCategory :: FileExtensionConfig -> Map FileCategory [String]
+extensionsByCategory fec = Map.fromList
+  [ (CodeFiles,   fecCode fec)
+  , (DocFiles,    fecDoc fec)
+  , (PaperFiles,  fecPaper fec)
+  , (ImageFiles,  fecImage fec)
+  , (VideoFiles,  fecVideo fec)
+  , (OfficeFiles, fecOffice fec)
   ]
-  where
-    codeExts = [".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".c", ".cpp", ".h", ".hpp"
-               ,".rb", ".cs", ".kt", ".kts", ".scala", ".php", ".swift", ".lua", ".zig", ".hs", ".lhs"
-               ,".ex", ".exs", ".m", ".mm", ".jl", ".vue", ".svelte", ".dart", ".ps1"
-               ,".nix", ".json"  -- NEW: Nix and JSON
-               ,".cc", ".cxx", ".hh", ".hxx", ".yaml", ".yml", ".sql"]
-    docExts = [".md", ".txt", ".rst", ".adoc", ".org"
-              ,".text", ".raml"]  -- NEW: plain text and RAML
-    paperExts = [".pdf"]
-    imageExts = [".png", ".jpg", ".jpeg", ".webp", ".gif"]
-    videoExts = [".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mp3", ".wav", ".m4a", ".ogg"]
-    officeExts = [".docx", ".pptx", ".xlsx", ".doc", ".ppt"]
+
+-- | All supported file extensions organized by category: the categories of
+-- the default file extension configuration ('defaultFileExtensions'), used
+-- as the fallback when no 'GraphosConfig' is at hand. Derived, never a second
+-- hand-maintained list (office-and-xml-extraction).
+allSupportedExtensions :: Map FileCategory [String]
+allSupportedExtensions = extensionsByCategory defaultFileExtensions
 
 -- | Detect files in a directory
 detectFiles :: DetectionConfig -> FilePath -> IO Detection

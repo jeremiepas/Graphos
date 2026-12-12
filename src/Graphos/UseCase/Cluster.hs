@@ -32,10 +32,19 @@ module Graphos.UseCase.Cluster
   , partitionQuality
   , clusterAlgorithmFromConfig
   , capPartition
+    -- * Community-shape post-pass
+  , ShapeSettings(..)
+  , defaultShapeSettings
+  , shapeSettingsFromConfig
+  , shapeParamsFor
+  , shapePartition
+  , shapeLargeGraph
   , bunchPartitionQuality
   , restrictToRelations
   , isBunchPartition
+  , autoHierarchyNote
   , stepFiveClustering
+  , stepFiveClusteringWith
   , BunchRunInfo(..)
   , defaultBunchFilesPerRun
   , defaultBunchFileCap
@@ -46,21 +55,33 @@ import qualified Data.Text as T
 import Data.Text.Short (toText)
 import qualified Data.Map.Strict as Map
 import Data.List (sortBy)
-import Data.Maybe (listToMaybe)
+import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Ord (comparing)
 
-import Graphos.Domain.Types (CommunityAggregate(..), CommunityId, CommunityMap, CohesionMap, NodeId, Node(..), Edge(..), ClusterQuality(..), BunchSkip(..), BunchRunInfo(..), Relation(..), relationToText, extractionFromLists)
+import Graphos.Domain.Types (CommunityAggregate(..), CommunityId, CommunityMap, CohesionMap, NodeId, Node(..), Edge(..), ClusterQuality(..), BunchSkip(..), BunchRunInfo(..), HierarchyLevel(..), CommunityHierarchy(..), HierarchyRun(..), Relation(..), relationToText, extractionFromLists)
 import Graphos.Domain.Config.Clustering
   ( ClusteringConfig(..)
   , ClusteringAlgorithmName(..)
   , BunchFileConfig(..)
+  , BunchLevels(..)
+  , renderBunchLevels
   , AgglomerativeFileConfig(..)
   , LinkageName(..)
   , DistanceName(..)
   )
 import Graphos.Domain.Graph (Graph(..), buildGraph)
 import Graphos.Domain.Graph.Query (breadthFirstSearch, subgraph)
-import Graphos.Domain.Community (detectCommunitiesWithResolution, Resolution(..), defaultResolution, scoreAllCohesion, undirectedView, modularity, capCommunitySizes)
+import Graphos.Domain.Community (detectCommunitiesWithResolution, detectCommunitiesSeeded, Resolution(..), defaultResolution, scoreAllCohesion, undirectedView, modularity, capCommunitySizes)
+import Graphos.Domain.Community.Shape
+  ( ShapeParams(..)
+  , ShapeReport
+  , shapeCommunities
+  , noShapeReport
+  , capCountFor
+  , largeGraphThreshold
+  , autoCountTarget
+  , feasibleCountTarget
+  )
 import Graphos.Domain.Community.Composition (CommunityComposition(..))
 import Graphos.Domain.Community.MQ (Weighting(..), modularizationQuality, mqValue, mqIntraFraction)
 import Graphos.Domain.Community.Agglomerative
@@ -80,8 +101,19 @@ import Graphos.Domain.Community.Bunch
   , foldToFileMDGWith
   , mdgFileCount
   , mdgFileSet
+  , assignmentOf
+  , canonicalPartition
+  )
+import Graphos.Domain.Community.BunchHierarchy
+  ( HierarchyConfig(..)
+  , BunchLevel(..)
+  , BunchHierarchy(..)
+  , bunchHierarchy
+  , defaultHierarchyConfig
+  , stopRuleText
   )
 import qualified Data.Set as Set
+import qualified Data.Vector.Unboxed as VU
 import qualified Data.Vector as V
 
 -- | Run community detection with default resolution and compute cohesion scores
@@ -263,6 +295,8 @@ data BunchSettings = BunchSettings
   , bsMaxFilesPerRun :: Int        -- ^ files per search run; above it the MDG is split by sub-tree
   , bsRelations     :: [Relation]  -- ^ relations folded into the MDG
   , bsWeighted      :: Bool        -- ^ fold the MDG with 'EdgeWeights' instead of unit weights
+  , bsHierarchy     :: HierarchyConfig -- ^ levels of the Bunch hierarchy (bunch-hierarchy); one level by default
+  , bsClusterLevel  :: Int         -- ^ the level whose clusters become the communities (default 1)
   } deriving (Eq, Show)
 
 -- | Default hard ceiling (bunch-real-projects D3): 50,000 files.
@@ -278,6 +312,7 @@ defaultBunchFilesPerRun = 500
 defaultBunchSettings :: BunchSettings
 defaultBunchSettings =
   BunchSettings defaultBunchConfig defaultBunchFileCap defaultBunchFilesPerRun defaultMDGRelations False
+    defaultHierarchyConfig 1
 
 -- | The two algorithm families the sweep needs when @auto@ runs.
 data AutoSettings = AutoSettings
@@ -305,7 +340,9 @@ runClustering algo res g = case algo of
   Leiden -> leidenRun Nothing
   AutoAlgorithm _ -> leidenRun Nothing
   BunchAlgorithm bs
-    | n > bsMaxFiles bs -> leidenRun (Just (BunchSkip n (bsMaxFiles bs)))
+    | n > bsMaxFiles bs ->
+        let (comm, coh, q) = leidenRun (Just (BunchSkip n (bsMaxFiles bs)))
+        in (comm, coh, q { cqHierarchy = hierarchyNotApplied bs })
     | otherwise         -> bunchRun bs mdg
   AgglomerativeAlgorithm as
     | n > asMaxFiles as -> leidenRun (Just (BunchSkip n (asMaxFiles as)))
@@ -328,16 +365,17 @@ runClustering algo res g = case algo of
 
     bunchRun bs mdg0 =
       let result = bunchClusterPartitioned (bsMaxFilesPerRun bs) (bsConfig bs) mdg0
+          (chosen, hierarchy) = bunchLevels bs mdg0 (prPartition result)
           nodesByFile = Map.fromListWith (flip (++))
             [ (nodeSourceFile nd, [nodeId nd]) | nd <- Map.elems (gNodes g) ]
           searched = Map.fromList
             [ (cid, concatMap (\f -> Map.findWithDefault [] f nodesByFile)
                               (map (mdgFiles mdg0 V.!) members))
-            | (cid, members) <- zip [0 :: Int ..] (prPartition result) ]
+            | (cid, members) <- zip [0 :: Int ..] chosen ]
           comm = attachPlaceholderFiles (Documents : mdgRelations (bsRelations bs)) g mdg0 searched
           info = BunchRunInfo { briRuns = prRuns result, briMoves = prMoves result, briPasses = prPasses result }
       in ( comm, scoreAllCohesion (undirectedView g) comm
-         , (bunchPartitionQuality (bsRelations bs) g comm) { cqBunchRuns = Just info } )
+         , (bunchPartitionQuality (bsRelations bs) g comm) { cqBunchRuns = Just info, cqHierarchy = hierarchy } )
       -- Cohesion is scored on the same undirected projection as for Leiden
       -- (per-community intra-edge density), so the analysis and aggregates
       -- downstream stay uniform across algorithms.
@@ -356,6 +394,80 @@ runClustering algo res g = case algo of
          , (partitionQuality "agglomerative" g comm Nothing)
              { cqScoredRelations = Just (map relationToText (mdgRelations (asRelations as))) } )
 
+
+-- | Whether the build asked for anything beyond today's single level.
+hierarchyAsked :: BunchSettings -> Bool
+hierarchyAsked bs = hcLevels (bsHierarchy bs) /= BunchLevelsN 1 || bsClusterLevel bs /= 1
+
+-- | Under @--cluster-algorithm auto@ the sweep may select Leiden or an
+-- agglomerative configuration; the Bunch level options then do nothing, and
+-- this is the line that says so ('Nothing' when Bunch won or no level option
+-- was given).
+autoHierarchyNote :: ClusterAlgorithm -> ClusterAlgorithm -> Maybe Text
+autoHierarchyNote (AutoAlgorithm au) selected
+  | BunchAlgorithm _ <- selected = Nothing
+  | hierarchyAsked (auBunch au) = Just (T.pack
+      ("Bunch hierarchy: level options not applied (--bunch-levels "
+       ++ renderBunchLevels (hcLevels (bsHierarchy (auBunch au))) ++ ", --cluster-level "
+       ++ show (bsClusterLevel (auBunch au)) ++ "): the configuration sweep did not select Bunch"))
+autoHierarchyNote _ _ = Nothing
+
+-- | The level options when Bunch was skipped for Leiden: nothing is built,
+-- and the log says so.
+hierarchyNotApplied :: BunchSettings -> Maybe HierarchyRun
+hierarchyNotApplied bs
+  | not (hierarchyAsked bs) = Nothing
+  | otherwise = Just HierarchyRun
+      { hrSection = Nothing
+      , hrLargest = []
+      , hrLog = [ T.pack ("Bunch hierarchy: level options not applied (--bunch-levels "
+                          ++ renderBunchLevels (hcLevels (bsHierarchy bs)) ++ ", --cluster-level "
+                          ++ show (bsClusterLevel bs) ++ "): Bunch was skipped for Leiden") ] }
+
+-- | The Bunch hierarchy above a level-1 partition (bunch-hierarchy), and the
+-- partition of the files at the level given to the communities. With the
+-- default options nothing is computed and the level-1 partition is returned
+-- as is. A level beyond the last kept one falls back to the last, and the
+-- log says so.
+bunchLevels :: BunchSettings -> FileMDG -> [[Int]] -> ([[Int]], Maybe HierarchyRun)
+bunchLevels bs mdg0 part1
+  | not (hierarchyAsked bs) = (part1, Nothing)
+  | otherwise =
+      let hc = (bsHierarchy bs) { hcMaxPerRun = bsMaxFilesPerRun bs }
+          h = bunchHierarchy (bsConfig bs) hc mdg0 (assignmentOf (mdgFileCount mdg0) part1)
+          levels = bhLevels h
+          kept = length levels
+          lvl = min (bsClusterLevel bs) kept
+          chosenLevel = levels !! (lvl - 1)
+          requested = case hcLevels hc of
+            BunchLevelsN k  -> " of " ++ show k ++ " levels kept ("
+            BunchLevelsAuto -> " levels kept (auto, target " ++ show (hcTarget hc) ++ "; "
+          keptLine = T.pack ("Bunch hierarchy: " ++ show kept ++ requested
+                     ++ intercalate ", " [ show (blClusters l) | l <- levels ] ++ " clusters); stopped because "
+                     ++ stopRuleText (bhStop h))
+          fallbackLine = [ T.pack ("Bunch hierarchy: --cluster-level " ++ show (bsClusterLevel bs)
+                                   ++ " is beyond the " ++ show kept ++ " kept levels; the communities are level "
+                                   ++ show kept)
+                         | bsClusterLevel bs > kept ]
+          section
+            | kept > 1 = Just CommunityHierarchy
+                { chCommunityLevel = lvl
+                , chLevels =
+                    [ HierarchyLevel
+                        { hlLevel = blLevel l
+                        , hlClusters = blClusters l
+                        , hlMQ = blMQ l
+                        , hlParents = fmap (Map.fromList . zip [0 ..] . VU.toList) (blParents l)
+                        }
+                    | l <- levels ]
+                }
+            | otherwise = Nothing
+      in ( canonicalPartition (blAssignment chosenLevel)
+         , Just HierarchyRun { hrSection = section
+                             , hrLargest = map blLargest levels
+                             , hrLog = keptLine : fallbackLine } )
+  where
+    intercalate sep = foldr1 (\a b -> a ++ sep ++ b)
 
 -- | Give a community to the nodes of files left out of the MDG (import-target
 -- placeholders: packages, paths outside the corpus; documentation, image and
@@ -408,6 +520,7 @@ partitionQuality name g cm skip =
        , cqSkip          = skip
        , cqBunchRuns     = Nothing
        , cqScoredRelations = Nothing
+       , cqHierarchy     = Nothing
        }
 
 -- | Quality of a Bunch partition, scored over the relations Bunch clustered
@@ -452,6 +565,54 @@ capPartition q enabled frac g comm
   | enabled           = capCommunitySizes g comm frac
   | otherwise         = comm
 
+-- | Effective settings of the community-shape post-pass
+-- (community-shape-control D7), resolved from @graphos.yaml@ and the CLI.
+data ShapeSettings = ShapeSettings
+  { ssCapEnabled   :: Bool       -- ^ split above the cap (@clustering.cap_enabled@)
+  , ssCapFraction  :: Double     -- ^ cap fraction (@clustering.max_community_fraction@)
+  , ssMergeEnabled :: Bool       -- ^ merge to the count target (@clustering.merge_to_target@)
+  , ssCountTarget  :: Maybe Int  -- ^ explicit target (@clustering.count_target@); 'Nothing' = auto @K(N)@
+  } deriving (Eq, Show)
+
+-- | Cap on at 5 %, merge on, automatic target.
+defaultShapeSettings :: ShapeSettings
+defaultShapeSettings = ShapeSettings True 0.05 True Nothing
+
+-- | The post-pass settings of an effective clustering configuration.
+shapeSettingsFromConfig :: ClusteringConfig -> ShapeSettings
+shapeSettingsFromConfig cc = ShapeSettings
+  { ssCapEnabled   = ccCommunityCapEnabled cc
+  , ssCapFraction  = ccMaxCommunityFraction cc
+  , ssMergeEnabled = ccMergeToTarget cc
+  , ssCountTarget  = ccCountTarget cc
+  }
+
+-- | The post-pass parameters for a graph of @n@ nodes: the cap when enabled,
+-- and the configured or automatic target raised by the feasibility clamp
+-- ('feasibleCountTarget'); @0@ when merging is disabled.
+shapeParamsFor :: ShapeSettings -> Int -> ShapeParams
+shapeParamsFor s n =
+  let cap      = if ssCapEnabled s then Just (ssCapFraction s) else Nothing
+      capCount = maybe n (`capCountFor` n) cap
+      k0       = if ssMergeEnabled s then fromMaybe (autoCountTarget n) (ssCountTarget s) else 0
+  in ShapeParams { spCapFraction = cap, spCountTarget = feasibleCountTarget capCount n k0 }
+
+-- | The community-shape post-pass on a partition of the stage
+-- (community-shape-control D6). A file-level partition (Bunch or
+-- agglomerative) is returned unchanged, as by 'capPartition'.
+shapePartition :: ClusterQuality -> ShapeSettings -> Graph -> CommunityMap
+               -> (CommunityMap, ShapeReport)
+shapePartition q s g comm
+  | isFilePartition q = (comm, noShapeReport comm)
+  | otherwise         = shapeCommunities g (shapeParamsFor s (Map.size (gNodes g))) comm
+
+-- | Whether a graph is in the large band, where the post-pass also runs on the
+-- Step 4, incremental and merge partitions and Step 5 is seeded (design D5,
+-- D6). Below it the stage keeps its historical behaviour: the cap on the
+-- Step 5 partition only.
+shapeLargeGraph :: Graph -> Bool
+shapeLargeGraph g = Map.size (gNodes g) >= largeGraphThreshold
+
 -- | Whether a partition came from the Bunch search (not from Leiden, even when
 -- Bunch was selected and skipped above its hard ceiling).
 isBunchPartition :: ClusterQuality -> Bool
@@ -464,7 +625,9 @@ isFilePartition :: ClusterQuality -> Bool
 isFilePartition q = cqAlgorithm q `elem` ["bunch", "agglomerative"]
 
 -- | Step 5 of the pipeline (spec @pipeline-clustering@, bunch-real-projects
--- D2): Leiden re-clusters the enriched graph; Bunch reuses its Step-4
+-- D2): Leiden re-clusters the enriched graph — on a large graph
+-- ('shapeLargeGraph') starting from the Step-4 partition instead of
+-- singletons (community-shape-control D5); Bunch reuses its Step-4
 -- partition — its MDG excludes every relation edge inference adds, so a
 -- second search would only repeat the first — with cohesion recomputed on the
 -- enriched graph and the quality re-scored there over the MDG relations
@@ -473,12 +636,25 @@ stepFiveClustering :: ClusterAlgorithm -> Resolution
                    -> (CommunityMap, CohesionMap, ClusterQuality)  -- ^ Step-4 result
                    -> Graph                                       -- ^ enriched graph
                    -> (CommunityMap, CohesionMap, ClusterQuality)
-stepFiveClustering algo res (comm4, _, q4) enriched
+stepFiveClustering = stepFiveClusteringWith True
+
+-- | 'stepFiveClustering' with the seeding of a large graph's Leiden
+-- re-cluster switchable (@clustering.seeded_recluster@,
+-- @--no-seeded-recluster@): 'False' always re-clusters from singletons.
+stepFiveClusteringWith :: Bool -> ClusterAlgorithm -> Resolution
+                       -> (CommunityMap, CohesionMap, ClusterQuality)
+                       -> Graph
+                       -> (CommunityMap, CohesionMap, ClusterQuality)
+stepFiveClusteringWith seeded algo res (comm4, _, q4) enriched
+  | seeded && cqAlgorithm q4 == "leiden" && shapeLargeGraph enriched =
+      let comm = detectCommunitiesSeeded enriched res comm4
+      in ( comm, scoreAllCohesion (undirectedView enriched) comm
+         , partitionQuality "leiden" enriched comm (cqSkip q4) )
   | not (isBunchPartition q4) = runClustering algo res enriched
   | otherwise =
     ( comm4
     , scoreAllCohesion (undirectedView enriched) comm4
-    , (bunchPartitionQuality rels enriched comm4) { cqBunchRuns = cqBunchRuns q4 } )
+    , (bunchPartitionQuality rels enriched comm4) { cqBunchRuns = cqBunchRuns q4, cqHierarchy = cqHierarchy q4 } )
   where
     rels = case algo of
       BunchAlgorithm bs -> bsRelations bs
@@ -510,6 +686,12 @@ clusterAlgorithmFromConfig cc = case ccAlgorithm cc of
           , bsMaxFilesPerRun = bfMaxFilesPerRun b
           , bsRelations = bfRelations b
           , bsWeighted = bfWeighted b
+          , bsHierarchy = HierarchyConfig
+              { hcLevels = bfLevels b
+              , hcTarget = bfTargetClusters b
+              , hcMaxPerRun = bfMaxFilesPerRun b
+              }
+          , bsClusterLevel = bfLevel b
           }
         aggSettings = AgglomerativeSettings
           { asLinkage = toLinkage (afLinkage a)

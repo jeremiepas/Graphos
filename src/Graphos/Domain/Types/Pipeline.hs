@@ -48,6 +48,7 @@ import GHC.Generics (Generic)
 
 import Graphos.Domain.Config (GraphosConfig, defaultGraphosConfig, Granularity, OtelConfig(..), defaultOtelConfig, IngestConfig, defaultIngestConfig)
 import Graphos.Domain.Config.Detection (DetectionMode(..))
+import Graphos.Domain.HtmlMode (HtmlExportMode(..), defaultHtmlEmbedThreshold)
 import Graphos.Domain.Config.Clustering (ClusteringOverrides, noClusteringOverrides)
 import Graphos.Infrastructure.FileSystem.Ignore (AnnotatedPattern)
 
@@ -77,9 +78,9 @@ data PipelineConfig = PipelineConfig
   , cfgVerbose      :: Bool  -- ^ --verbose: show DEBUG level logs
   , cfgDebug        :: Bool  -- ^ --debug: show TRACE level logs + internal details
   , cfgEdgeDensity  :: EdgeDensity  -- ^ how many inferred edges to add
-  , cfgResolution   :: Double       -- ^ community resolution: higher = fewer larger communities (default: 1.0)
-  , cfgMinCommSize  :: Int          -- ^ minimum community size; smaller ones get merged (default: 3)
-  , cfgMaxLeidenIterations :: Int   -- ^ max Leiden iterations before stopping (default: 50, lower for large graphs)
+  , cfgResolution   :: Maybe Double -- ^ --resolution: Leiden gamma, higher = more, smaller communities; 'Nothing' = auto-tuned by graph size (community-detection)
+  , cfgMinCommSize  :: Maybe Int    -- ^ --min-comm-size: minimum community size; 'Nothing' = auto-tuned by graph size
+  , cfgMaxLeidenIterations :: Maybe Int -- ^ --max-leiden-iterations: 'Nothing' = auto-tuned by graph size
   , cfgThreads      :: Int          -- ^ number of parallel extraction threads (default: numCapabilities)
   , cfgCommunityGraph :: Bool      -- ^ export community-level graph JSON for LLM navigation
   , cfgGraphosConfig :: GraphosConfig  -- ^ LSP servers, language IDs, file extensions (config-driven)
@@ -121,9 +122,14 @@ data PipelineConfig = PipelineConfig
 , cfgCommunityCapEnabled  :: Bool                    -- ^ Effective switch: apply the post-Leiden community-size cap (--no-community-cap disables it)
 , cfgMaxCommunityFractionOverride :: Maybe Double     -- ^ CLI --max-community-fraction override (Nothing = unset; config file wins). Resolved by Main into cfgMaxCommunityFraction
 , cfgCommunityCapDisabled   :: Bool                    -- ^ CLI --no-community-cap flag (default False). Combined with config-file enable in Main
+, cfgCountTargetOverride    :: Maybe Int               -- ^ CLI --community-count-target override of clustering.count_target (community-shape-control D7); resolved by Main
+, cfgCommunityMergeDisabled :: Bool                    -- ^ CLI --no-community-merge flag: no merge-to-target in the shape post-pass; resolved by Main
+, cfgSeededReclusterDisabled :: Bool                   -- ^ CLI --no-seeded-recluster flag: Step 5 of a 100k+ graph re-clusters from singletons; resolved by Main
 , cfgClusteringOverrides    :: ClusteringOverrides     -- ^ CLI --cluster-algorithm / --seed / --bunch-* overrides; Main applies them to gcClustering
 , cfgAllowCommandExtractors :: Bool                    -- ^ allow external command extractors (custom-extractors 3.4).
                                                        --   CLI default: True; library default ('defaultConfig'): False.
+, cfgHtmlMode               :: HtmlExportMode          -- ^ --html-mode auto|embedded|remote (progressive-graph-interface §3)
+, cfgHtmlEmbedThreshold     :: Int                     -- ^ --html-embed-threshold: estimated payload bytes above which auto mode emits a remote document
      } deriving (Eq, Show)
 
 -- | Edge density level for inference
@@ -214,9 +220,9 @@ defaultConfig = PipelineConfig
   , cfgVerbose      = False
   , cfgDebug        = False
   , cfgEdgeDensity  = Normal
-  , cfgResolution   = 1.0
-  , cfgMinCommSize  = 3
-  , cfgMaxLeidenIterations = 50
+  , cfgResolution   = Nothing
+  , cfgMinCommSize  = Nothing
+  , cfgMaxLeidenIterations = Nothing
   , cfgThreads      = numCapabilities
   , cfgCommunityGraph = False
   , cfgGraphosConfig = defaultGraphosConfig
@@ -255,8 +261,13 @@ defaultConfig = PipelineConfig
 , cfgCommunityCapEnabled = True
 , cfgMaxCommunityFractionOverride = Nothing
 , cfgCommunityCapDisabled = False
+, cfgCountTargetOverride = Nothing
+, cfgCommunityMergeDisabled = False
+, cfgSeededReclusterDisabled = False
 , cfgClusteringOverrides = noClusteringOverrides
 , cfgAllowCommandExtractors = False
+, cfgHtmlMode = HtmlModeEmbedded
+, cfgHtmlEmbedThreshold = defaultHtmlEmbedThreshold
     }
 
 -- | Neo4j streaming push configuration — pushed node-by-node during extraction.

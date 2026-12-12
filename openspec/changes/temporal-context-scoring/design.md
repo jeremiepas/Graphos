@@ -63,7 +63,13 @@ uses the formula's values.
 `graphos.yaml`, validated (`half_life_days > 0`, `0 <= min_boost <=
 max_boost`); an invalid section fails config validation like other sections.
 
+### D6 — Reported match score
+
+The relevance-weighted BFS strategy reports `scMatchScore` as the sum of its top three weighted relevance scores, because it ranks by that weighted value. The community-aware and path-based strategies keep the raw match-score sum, so for them only the ranking is weighted.
+
 ## Risks / Trade-offs
+
+- [Only this session's conversations are dated graph nodes] → since `mcp-mutable-graph-state`, conversations recorded with `add_conversation` are nodes of the history view, which `select_context` reads with `include_history=true`, so they are weighted. Conversations from earlier sessions are loaded from disk into community 0 but are not graph nodes yet, so they are not weighted (follow-up).
 
 - [Compact and ISO timestamps coexist on disk] → the parser accepts both; a
   property test generates both forms.

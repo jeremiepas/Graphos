@@ -12,7 +12,11 @@ module Graphos.UseCase.Extract.Core
   , extractionConfigFingerprint
   , callEdgesVersion
   , fileCacheFingerprint
+  , importAwareFingerprint
+  , importContextDigest
+  , pythonImportsVersion
   , isStubExtraction
+  , stubRouteExtraction
   , StubCoverage(..)
   , stubCoverage
   , stubDominanceThreshold
@@ -32,38 +36,45 @@ module Graphos.UseCase.Extract.Core
 
 import Control.Concurrent (newQSemN, waitQSemN, signalQSemN)
 import Control.Concurrent.Async (concurrently, mapConcurrently, mapConcurrently_)
-import Control.Exception (SomeAsyncException, SomeException, bracket_, displayException, evaluate, fromException, tryJust)
+import Control.Exception (IOException, SomeAsyncException, SomeException, bracket_, displayException, evaluate, fromException, try, tryJust)
 import Control.Monad (forM, forM_, unless, void, when)
 import Data.List (nub, nubBy, sortBy, intercalate, maximumBy)
 import Data.Ord (comparing)
 import Data.Bits ((.|.))
-import qualified Data.List as List (foldl')
+import qualified Data.List as List (foldl', partition)
 import qualified Data.Map.Strict as Map
 import Data.IORef (IORef, newIORef, readIORef, atomicModifyIORef')
 import qualified Data.Text as T
 import Data.Text (Text)
 import Data.Map (Map)
 import Data.Text.Short (fromText, toText)
+import Data.Maybe (fromMaybe)
+import qualified Crypto.Hash.SHA256 as SHA256
+import qualified Data.ByteString as BS
+import qualified Data.Text.Encoding as TE
+import Text.Printf (printf)
 import System.Directory (canonicalizePath, doesFileExist)
 import System.FilePath (takeExtension, takeFileName, (</>))
 import Data.Char (toLower)
 import System.Mem (performGC)
-import System.Posix.Files (getFileStatus, fileSize, modificationTime)
+import System.Posix.Files (FileStatus, getFileStatus, fileSize, modificationTime)
 
 import Graphos.Domain.Config (PdfExtractionMode(..), ResolveConfig(..))
 import Graphos.Domain.Types (PipelineConfig(..), Extraction(..), ExtractionError(..), emptyExtraction, extractionFromLists, Detection(..), FileCategory(..), FileClass(..), isSourceClass, ExtractorMode(..), ExtractorConfig(..), ecMode, GraphosConfig(..), gcExtractors, gcGranularity, gcVision, gcPdfExtraction, gcResolve, Granularity(..), VisionConfig(..)  , NodeId, Node(..), Edge(..), EdgeId(..), FileType(..)  , bitNodeKind, bitNodeExtra, bitNodeSource, relationToText, setFieldPresent)
 import Graphos.Domain.Graph (mergeExtractions)
-import Graphos.Domain.Extraction (CommandOutcome(..))
+import Graphos.Domain.Extraction (CommandOutcome(..), ImportContext(..))
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..), AnnotatedPattern)
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..), CommandGate(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
-import Graphos.Domain.Graph (makeStubNode)
+import Graphos.Domain.Graph (makeStubNode, makeFileLevelNode)
+import Graphos.Domain.Config.Extraction (isFileLevelFile, exceedsDataFileCap, maxDataFileBytes)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId)
 import Graphos.Infrastructure.Extract.Resolve
   ( resolveExtraction, resolveOverrideWarnings, resolveTotal
   , ResolveStats(..), absAgainst )
 import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile)
+import Graphos.Infrastructure.Extract.TreeSitter.Imports (pythonImportCounts, saveImportContext, loadImportContext)
 import Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar
   ( QueryKind(..), queryKindFile, resolveRuntimePath )
 import Graphos.UseCase.Extract.Haskell (haskellDeclsVersion)
@@ -119,12 +130,19 @@ extractAll appEnv config detection mProvenance = do
   -- transient failure cannot pin a stub into the cache.
   let cacheEnabled = not (cfgFresh config)
   fingerprint <- extractionConfigFingerprint config
+  -- Corpus context of the per-file import resolvers (python-import-resolution
+  -- D2), computed once from every code file, cached or not. A Python file's
+  -- cache key names the roots its edges were resolved against.
+  importCtx <- epImportContext ep config codeFiles
+  logImportContext lp importCtx
+  saveImportContext (cfgOutputDir config) importCtx
+  let cacheFp = importAwareFingerprint (importContextDigest importCtx) fingerprint
   let consultCache :: [FilePath] -> IO (Maybe ([(FilePath, Extraction)], [FilePath]))
       consultCache files
         | not cacheEnabled = pure Nothing
         | otherwise = do
             results <- forM files $ \fp -> do
-              mExt <- fspLoadCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp (cfgOutputDir config)
+              mExt <- fspLoadCachedExtraction fsp (cacheFp fp) fp (cfgOutputDir config)
               pure (fp, mExt)
             let hits = [(fp, ext) | (fp, Just ext) <- results]
                 misses = [fp | (fp, Nothing) <- results]
@@ -241,13 +259,20 @@ extractAll appEnv config detection mProvenance = do
 
     extractTS :: FilePath -> IO ()
     extractTS fp = do
-      ext <- isolateFileExtraction lp fp (T.pack (grammarForFile config fp)) $
-               extractViaTreeSitterFFI appEnv (granularityForFile config fp) (grammarSelectionForFile config fp) fp
-      -- A failed extraction is never written to the cache: a transient error
-      -- must not pin a stub for the content (parity with the command path).
-      when (null (extractionErrors ext)) $
-        fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
-      produce ext
+      mOversized <- oversizedDataFile fp
+      case mOversized of
+        Just size -> do
+          -- Not cached: the cap is not part of the fingerprint.
+          logInfo (oversizedDataFileMessage fp size)
+          produce (extractionFromLists [makeStubNode fp] [])
+        Nothing -> do
+          ext <- isolateFileExtraction lp fp (T.pack (grammarForFile config fp)) $
+                   extractViaTreeSitterFFI appEnv importCtx (granularityForFile config fp) (grammarSelectionForFile config fp) fp
+          -- A failed extraction is never written to the cache: a transient error
+          -- must not pin a stub for the content (parity with the command path).
+          when (null (extractionErrors ext)) $
+            fspSaveCachedExtraction fsp (cacheFp fp) fp ext (cfgOutputDir config)
+          produce ext
 
     -- One command-mode extension at a time (a batch invocation spans only the
     -- files of one declared command). Successful outputs are cached; failures
@@ -265,7 +290,7 @@ extractAll appEnv config detection mProvenance = do
 
     handleCommandOutcome :: FilePath -> CommandOutcome -> IO ()
     handleCommandOutcome fp (CommandProduced ext) = do
-      fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
+      fspSaveCachedExtraction fsp (cacheFp fp) fp ext (cfgOutputDir config)
       produce ext
     handleCommandOutcome fp (CommandFailed err) = do
       lpLogWarn lp $ T.pack $ "  [command] " ++ fp ++ ": " ++ T.unpack (eeMessage err)
@@ -340,8 +365,8 @@ extractAll appEnv config detection mProvenance = do
 
         mapM_ (\fp -> do
           logDebug $ T.pack $ "  [stub] " ++ fp
-          let ext = extractionFromLists [makeStubNode fp] []
-          fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
+          let ext = stubRouteExtraction fp
+          fspSaveCachedExtraction fsp (cacheFp fp) fp ext (cfgOutputDir config)
           produce ext
           logProgress
           ) stubFiles
@@ -485,6 +510,7 @@ extractAll appEnv config detection mProvenance = do
       ++ ", module-path " ++ show (rsModulePath resolveStats)
       ++ ", path-prefix " ++ show (rsPathPrefix resolveStats) ++ "; "
       ++ show (rsDropped resolveStats) ++ " placeholder node(s) dropped)"
+  logPythonImportCounts lp resolved
 
   -- Cache hit/miss report (wire-incremental-update 4.3): how much of the code
   -- stage was served from the persistent extraction cache.
@@ -747,9 +773,13 @@ granularityName GranularityFile     = "file"
 -- many were routed to a real extractor (tree-sitter or LSP) versus fell
 -- through to 'ExtractStub' because no 'defaultExtractors'/config entry
 -- matched their extension, broken down by extension for the stubbed half.
+-- Files of a declared file-level format ('isFileLevelFile', e.g. @.xml@) on
+-- the stub route are counted as detected and in 'scFileLevel', never as
+-- stubbed: their single @File@ node is the intended representation.
 data StubCoverage = StubCoverage
   { scDetected     :: Int
   , scStructural   :: Int
+  , scFileLevel    :: Int
   , scStubbedByExt :: [(String, Int)]
   } deriving (Eq, Show)
 
@@ -759,9 +789,19 @@ stubCoverage :: [FilePath] -> [FilePath] -> StubCoverage
 stubCoverage structuralFiles stubFiles = StubCoverage
   { scDetected     = length structuralFiles + length stubFiles
   , scStructural   = length structuralFiles
+  , scFileLevel    = length fileLevel
   , scStubbedByExt = Map.toAscList $ Map.fromListWith (+)
-      [ (takeExtension fp, 1 :: Int) | fp <- stubFiles ]
+      [ (takeExtension fp, 1 :: Int) | fp <- stubbed ]
   }
+  where
+    (fileLevel, stubbed) = List.partition isFileLevelFile stubFiles
+
+-- | The extraction of a file on the 'ExtractStub' route: one @File@ node for
+-- a declared file-level format ('isFileLevelFile'), the bare stub otherwise.
+stubRouteExtraction :: FilePath -> Extraction
+stubRouteExtraction fp
+  | isFileLevelFile fp = extractionFromLists [makeFileLevelNode fp] []
+  | otherwise          = extractionFromLists [makeStubNode fp] []
 
 -- | Fraction of stubbed code files above which 'stubCoverageWarning' states
 -- that the graph likely under-represents the corpus.
@@ -777,7 +817,8 @@ dominantStubExt sc = case scStubbedByExt sc of
 -- | Render the INFO-level stub-coverage warning (extraction-quality:
 -- "Stub extraction is a visible, reported outcome"), or 'Nothing' when no
 -- code file was stubbed. Appends a dominance clause when the stubbed share
--- exceeds 'stubDominanceThreshold'.
+-- (of the detected files that are not file-level) exceeds
+-- 'stubDominanceThreshold'.
 stubCoverageWarning :: StubCoverage -> Maybe String
 stubCoverageWarning sc
   | null (scStubbedByExt sc) = Nothing
@@ -787,9 +828,13 @@ stubCoverageWarning sc
         ++ dominanceSuffix
   where
     totalStubbed = sum (map snd (scStubbedByExt sc))
+    -- File-level files (.xml) are neither structural nor stubbed: leaving
+    -- them in the denominator would dilute the stubbed share (50 pom.xml
+    -- next to 40 stubbed and 10 structural files would read 40% not 80%).
+    codeCandidates = scDetected sc - scFileLevel sc
     dominanceSuffix
-      | scDetected sc > 0
-      , fromIntegral totalStubbed / fromIntegral (scDetected sc) > stubDominanceThreshold
+      | codeCandidates > 0
+      , fromIntegral totalStubbed / fromIntegral codeCandidates > stubDominanceThreshold
       , Just dom <- dominantStubExt sc
       = " -- the graph likely under-represents this corpus; dominant stubbed type: " ++ dom
       | otherwise = ""
@@ -817,9 +862,13 @@ stubCoverageWarning sc
 -- opaque at @function@ granularity, and a call to an imported name carries a
 -- pending call record (function-call-graph), so a cached extraction from
 -- before that change is never reused. @2@: calls nested in another call's
--- arguments or receiver are emitted too (function-call-graph D5).
+-- arguments or receiver are emitted too (function-call-graph D5). @3@: a
+-- binding of a nameless function is the caller of the calls inside it, and
+-- a nameless function is never a caller (anonymous-and-module-level-callers).
+-- @4@: a qualified callee no longer resolves through an import binding, and a
+-- default plus namespace import binds both names.
 callEdgesVersion :: String
-callEdgesVersion = "2"
+callEdgesVersion = "4"
 
 extractionConfigFingerprint :: PipelineConfig -> IO Text
 extractionConfigFingerprint config = do
@@ -920,6 +969,56 @@ extractionConfigFingerprint config = do
 fileCacheFingerprint :: Text -> FilePath -> Text
 fileCacheFingerprint configFp fp = configFp <> ";file=" <> T.pack fp
 
+-- | Version of the Python import resolution of the tree-sitter path, part of
+-- the cache key of every Python file ('importAwareFingerprint'). @1@: Python
+-- @imports@ edges (python-import-resolution); an extraction cached before
+-- them holds none, so it is never reused.
+pythonImportsVersion :: String
+pythonImportsVersion = "1"
+
+-- | 'fileCacheFingerprint' plus, for a Python file, the resolver version and
+-- the source roots its @imports@ edges were resolved against: the same bytes
+-- resolve differently under other roots, so a change of roots (a new
+-- @pyproject.toml@, a @resolve@ entry, a new top-level package) re-extracts the Python files, and only
+-- them (python-import-resolution D7). Other files keep their key unchanged.
+--
+-- The context enters as its digest ('importContextDigest'), computed once per
+-- build, so building a key costs the same whatever the size of the corpus.
+importAwareFingerprint :: Text -> Text -> FilePath -> Text
+importAwareFingerprint ctxDigest configFp fp
+  | takeExtension fp `elem` [".py", ".pyw"] =
+      fileCacheFingerprint configFp fp
+        <> ";pythonImports=" <> T.pack pythonImportsVersion
+        <> ";pythonContext=" <> ctxDigest
+  | otherwise = fileCacheFingerprint configFp fp
+
+-- | SHA-256 (hex) of what the Python resolution depends on: whether the
+-- roots are configured, the roots in order, and the top-level names of every
+-- root and script directory, in key order.
+importContextDigest :: ImportContext -> Text
+importContextDigest ctx =
+  T.pack $ concatMap (printf "%02x") $ BS.unpack $ SHA256.hash $ TE.encodeUtf8 $ T.pack $
+    show (icPythonRootsConfigured ctx, icPythonRoots ctx, Map.toAscList (icPythonNames ctx))
+
+-- | Name the Python source roots of the build, so a wrong one is visible in
+-- the build output (python-import-resolution, design Risks).
+logImportContext :: LoggingPort -> ImportContext -> IO ()
+logImportContext lp ctx = unless (null (icPythonRoots ctx)) $
+  lpLogInfo lp $ T.pack $ "  [resolve] python source roots ("
+    ++ (if icPythonRootsConfigured ctx then "configured" else "discovered") ++ "): "
+    ++ intercalate ", " (icPythonRoots ctx)
+
+-- | The Python import counts of an extraction, with the other resolution
+-- statistics: sites resolved to a repository file, to an external module,
+-- and unresolved (python-import-resolution, "The counts add up").
+logPythonImportCounts :: LoggingPort -> Extraction -> IO ()
+logPythonImportCounts lp ext =
+  let (repo, external, unresolved) = pythonImportCounts ext
+  in unless (repo + external + unresolved == 0) $
+       lpLogInfo lp $ T.pack $ "  [resolve] python imports: " ++ show repo
+         ++ " to repository files, " ++ show external ++ " to external modules, "
+         ++ show unresolved ++ " unresolved"
+
 -- | Size+mtime stamp of a runtime input file (grammar library, @.scm@ query,
 -- resolve source-of-truth index). A missing file fingerprints as @missing@, so
 -- creating or deleting it always changes the extraction fingerprint.
@@ -933,6 +1032,24 @@ fileStamp raw = do
       st <- getFileStatus path
       pure $ show (fileSize st) ++ "@"
         ++ show (realToFrac (modificationTime st) :: Double)
+
+-- | The size of a data file above 'maxDataFileBytes' (see
+-- 'exceedsDataFileCap'), or 'Nothing' for any other file or one whose size
+-- cannot be read (the extractor then reports the problem itself).
+oversizedDataFile :: FilePath -> IO (Maybe Integer)
+oversizedDataFile fp
+  | not (exceedsDataFileCap fp (maxDataFileBytes + 1)) = pure Nothing
+  | otherwise = do
+      r <- try (getFileStatus fp) :: IO (Either IOException FileStatus)
+      pure $ case r of
+        Right st | exceedsDataFileCap fp (fromIntegral (fileSize st)) -> Just (fromIntegral (fileSize st))
+        _ -> Nothing
+
+-- | INFO line for a data file skipped by 'oversizedDataFile'.
+oversizedDataFileMessage :: FilePath -> Integer -> Text
+oversizedDataFileMessage fp size = T.pack $
+  "  [extract] " ++ fp ++ ": " ++ show size ++ " bytes exceeds the "
+    ++ show maxDataFileBytes ++ "-byte data file limit, stub node only"
 
 -- | Classify whether an Extraction represents a stub (single file node, no edges).
 isStubExtraction :: Extraction -> Bool
@@ -960,14 +1077,29 @@ extractChangedFiles appEnv config changedFiles = do
 
   absRoot <- canonicalizePath (cfgInputPath config)
   fingerprint <- extractionConfigFingerprint config
+  -- The changed files are not the corpus: configured roots apply, else the
+  -- context the last full build saved, else roots discovered from the
+  -- changed files alone, within the corpus.
+  changedCtx <- epImportContext ep config changedFiles
+  savedCtx <- loadImportContext (cfgOutputDir config)
+  let importCtx
+        | icPythonRootsConfigured changedCtx = changedCtx
+        | otherwise = fromMaybe changedCtx savedCtx
+  let cacheFp = importAwareFingerprint (importContextDigest importCtx) fingerprint
   let (tsFiles, lspFiles, commandFiles, stubFiles) = partitionByExtractor config changedFiles
 
   tsExtractions <- mapM (\fp -> do
-    ext <- isolateFileExtraction lp fp (T.pack (grammarForFile config fp)) $
-             extractViaTreeSitterFFI appEnv (granularityForFile config fp) (grammarSelectionForFile config fp) fp
-    when (null (extractionErrors ext)) $
-      fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
-    pure ext) tsFiles
+    mOversized <- oversizedDataFile fp
+    case mOversized of
+      Just size -> do
+        logInfo (oversizedDataFileMessage fp size)
+        pure (extractionFromLists [makeStubNode fp] [])
+      Nothing -> do
+        ext <- isolateFileExtraction lp fp (T.pack (grammarForFile config fp)) $
+                 extractViaTreeSitterFFI appEnv importCtx (granularityForFile config fp) (grammarSelectionForFile config fp) fp
+        when (null (extractionErrors ext)) $
+          fspSaveCachedExtraction fsp (cacheFp fp) fp ext (cfgOutputDir config)
+        pure ext) tsFiles
   mapM_ (\ext -> epPushExtractionStreaming ep config ext) tsExtractions
 
   let fileGroups = groupByLSPServer (epLanguageServerCommands ep) lspFiles
@@ -984,7 +1116,7 @@ extractChangedFiles appEnv config changedFiles = do
     outcomes <- epExtractCommandFiles ep commandGate ec fps
     forM fps $ \fp -> case Map.lookup fp outcomes of
       Just (CommandProduced ext) -> do
-        fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
+        fspSaveCachedExtraction fsp (cacheFp fp) fp ext (cfgOutputDir config)
         pure ext
       Just (CommandFailed err) -> do
         lpLogWarn lp $ T.pack $ "  [command] " ++ fp ++ ": " ++ T.unpack (eeMessage err)
@@ -1000,8 +1132,8 @@ extractChangedFiles appEnv config changedFiles = do
 
   stubExtractions <- mapM (\fp -> do
     logDebug $ T.pack $ "  [stub] " ++ fp
-    let ext = extractionFromLists [makeStubNode fp] []
-    fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
+    let ext = stubRouteExtraction fp
+    fspSaveCachedExtraction fsp (cacheFp fp) fp ext (cfgOutputDir config)
     pure ext
     ) stubFiles
   mapM_ (\ext -> epPushExtractionStreaming ep config ext) stubExtractions
@@ -1024,6 +1156,7 @@ extractChangedFiles appEnv config changedFiles = do
       ++ ", module-path " ++ show (rsModulePath resolveStats)
       ++ ", path-prefix " ++ show (rsPathPrefix resolveStats) ++ "; "
       ++ show (rsDropped resolveStats) ++ " placeholder node(s) dropped)"
+  logPythonImportCounts lp resolved
   logInfo $ T.pack $ "  [watch] Extracted " ++ show (Map.size (extractionNodes resolved)) ++ " nodes, " ++ show (Map.size (extractionEdges resolved)) ++ " edges from " ++ show (length changedFiles) ++ " changed files"
   mapM_ (lpLogWarn lp) (extractionErrorSummaryLines (extractionErrors resolved))
   pure resolved
@@ -1056,7 +1189,9 @@ countExtractedNodes
 countExtractedNodes appEnv config fp = do
    let (tsFiles, _, commandFiles, stubFiles) = partitionByExtractor config [fp]
    ext <- if not (null tsFiles)
-         then extractViaTreeSitterFFI appEnv (granularityForFile config fp) (grammarSelectionForFile config fp) fp
+         then do
+           ctx <- epImportContext (extractionPort appEnv) config [fp]
+           extractViaTreeSitterFFI appEnv ctx (granularityForFile config fp) (grammarSelectionForFile config fp) fp
        else if not (null commandFiles)
          -- A collapsed command-mode file is represented by its stub node:
          -- counting does not spawn the external extractor a second time.

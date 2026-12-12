@@ -12,6 +12,22 @@ module Graphos.UseCase.Query.Refine
   , elideLabel
   , refineNodes
   , refineResponse
+  , keepSemanticEdge
+  , isNoiseContainsTarget
+
+    -- * Explorer filters (explorer-queries)
+  , ExplorerFilter(..)
+  , emptyExplorerFilter
+  , isExplorerFilterActive
+  , ExplorerFilterOpts(..)
+  , emptyExplorerFilterOpts
+  , resolveExplorerFilter
+  , fileTypeNames
+  , parseFileTypeName
+  , explorerNodeKeep
+  , mixedOnlyWarning
+  , filterScoredSubgraph
+  , applyExplorerFilter
   ) where
 
 import Data.Char (isSpace)
@@ -24,8 +40,10 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Text.Short (toText)
 
-import Graphos.Domain.Types (NodeId, Node(..))
-import Graphos.Domain.Graph.Score (ScoredNode(..), QueryResponse(..))
+import Graphos.Domain.Types (NodeId, Node(..), FileType(..))
+import Graphos.Domain.Graph.Score (ScoredNode(..), QueryResponse(..), resultHash)
+import Graphos.Domain.Graph.Index (GraphIndex, communityOfNode)
+import Graphos.Domain.Community.Composition (CommunityComposition(..), CompositionMap)
 
 data EdgeMode = Semantic | All
   deriving (Eq, Show, Read)
@@ -71,17 +89,21 @@ refineEdges :: EdgeMode
             -> [(Text, Text, Text, Double)]
             -> [(Text, Text, Text, Double)]
 refineEdges All _ edges = edges
-refineEdges Semantic nodeMap edges = filter keepEdge edges
-  where
-    keepEdge (_src, tgt, rel, _conf) =
-      case rel of
-        "contains" ->
-          let tgtNode = Map.lookup tgt nodeMap
-              tgtLabel = maybe tgt (toText . nodeLabel) tgtNode
-              pass = not (isTrivia tgtLabel || isSingleTokenTypeParam tgtLabel)
-              check = maybe True (\n -> maybe False (\d -> d > 1 || T.length (toText (nodeLabel n)) <= 200) (nodeDegree n)) tgtNode
-          in pass && check
-        _ -> True
+refineEdges Semantic nodeMap edges = filter (keepSemanticEdge nodeMap) edges
+
+-- | The 'Semantic' edge predicate of 'refineEdges': a @contains@ edge is kept
+-- unless its target label is trivia, a single-token type parameter, or a long
+-- leaf; every other relation is kept.
+keepSemanticEdge :: Map NodeId Node -> (Text, Text, Text, Double) -> Bool
+keepSemanticEdge nodeMap (_src, tgt, rel, _conf) =
+  case rel of
+    "contains" ->
+      let tgtNode = Map.lookup tgt nodeMap
+          tgtLabel = maybe tgt (toText . nodeLabel) tgtNode
+          pass = not (isTrivia tgtLabel || isSingleTokenTypeParam tgtLabel)
+          check = maybe True (\n -> maybe False (\d -> d > 1 || T.length (toText (nodeLabel n)) <= 200) (nodeDegree n)) tgtNode
+      in pass && check
+    _ -> True
 
 -- | Collapse self-edges: remove edges where source == target.
 collapseSelfEdges :: [(Text, Text, Text, Double)] -> [(Text, Text, Text, Double)]
@@ -172,3 +194,150 @@ refineResponse cfg nodeMap resp =
       (dedupedNodes, edges3) = dedupDeclarations nodeMap (qrespNodes resp) edges2
       finalNodes = refineNodes labelWidth dedupedNodes
   in resp { qrespNodes = finalNodes, qrespEdges = edges3 }
+
+-- | Whether a node is noise as the target of a @contains@ edge, by the
+-- documented 'Semantic' rule: a trivia label, a single-token type parameter,
+-- or a degree-1 leaf with a label over 200 characters. A node without a
+-- recorded degree is not treated as a leaf. Used by @around@, whose subject is
+-- never noise (see "Graphos.UseCase.Query.Explorer").
+isNoiseContainsTarget :: Node -> Bool
+isNoiseContainsTarget n =
+  let label = toText (nodeLabel n)
+  in isTrivia label || isSingleTokenTypeParam label
+     || (nodeDegree n == Just 1 && T.length label > 200)
+
+-- ───────────────────────────────────────────────
+-- Explorer filters (explorer-queries)
+-- ───────────────────────────────────────────────
+
+-- | Post-filter applied to a query-family result set. It narrows which nodes
+-- are returned and never changes the query algorithm.
+data ExplorerFilter = ExplorerFilter
+  { efFiletype  :: !(Maybe FileType)  -- ^ keep only nodes of this file type
+  , efKind      :: !(Maybe Text)      -- ^ keep only nodes whose @kind@ is exactly this
+  , efMixedOnly :: !Bool              -- ^ drop nodes of communities with @mixed_ratio == 0@
+  } deriving (Eq, Show)
+
+-- | The identity filter.
+emptyExplorerFilter :: ExplorerFilter
+emptyExplorerFilter = ExplorerFilter
+  { efFiletype  = Nothing
+  , efKind      = Nothing
+  , efMixedOnly = False
+  }
+
+-- | Whether the filter narrows anything at all.
+isExplorerFilterActive :: ExplorerFilter -> Bool
+isExplorerFilterActive ef = ef /= emptyExplorerFilter
+
+-- | The filter flags as typed on the command line, before the
+-- @--code-only@ / @--doc-only@ shorthands are reconciled with @--filetype@.
+data ExplorerFilterOpts = ExplorerFilterOpts
+  { efoFiletype  :: !(Maybe FileType)
+  , efoKind      :: !(Maybe Text)
+  , efoMixedOnly :: !Bool
+  , efoCodeOnly  :: !Bool
+  , efoDocOnly   :: !Bool
+  } deriving (Eq, Show)
+
+-- | No filter flag given.
+emptyExplorerFilterOpts :: ExplorerFilterOpts
+emptyExplorerFilterOpts = ExplorerFilterOpts Nothing Nothing False False False
+
+-- | Reconcile the shorthands with @--filetype@. @--code-only@ is
+-- @--filetype code@ and @--doc-only@ is @--filetype doc@; contradictory
+-- combinations are an error naming both flags. A shorthand repeated by the
+-- matching @--filetype@ is accepted.
+resolveExplorerFilter :: ExplorerFilterOpts -> Either Text ExplorerFilter
+resolveExplorerFilter o = do
+  ft <- case (efoCodeOnly o, efoDocOnly o, efoFiletype o) of
+    (True, True, _)               -> Left "--code-only conflicts with --doc-only"
+    (True, False, Nothing)        -> Right (Just CodeFile)
+    (True, False, Just CodeFile)  -> Right (Just CodeFile)
+    (True, False, Just other)     -> Left ("--code-only conflicts with --filetype " <> fileTypeName other)
+    (False, True, Nothing)        -> Right (Just DocFile)
+    (False, True, Just DocFile)   -> Right (Just DocFile)
+    (False, True, Just other)     -> Left ("--doc-only conflicts with --filetype " <> fileTypeName other)
+    (False, False, mft)           -> Right mft
+  let kind = case fmap T.strip (efoKind o) of
+        Just k | not (T.null k) -> Just k
+        _                       -> Nothing
+  pure ExplorerFilter { efFiletype = ft, efKind = kind, efMixedOnly = efoMixedOnly o }
+
+-- | The file-type names accepted by @--filetype@, as @graph.json@ spells them.
+fileTypeNames :: [(Text, FileType)]
+fileTypeNames =
+  [ ("code", CodeFile), ("doc", DocFile), ("paper", PaperFile), ("image", ImageFile)
+  , ("video", VideoFile), ("audio", AudioFile), ("office", OfficeFile) ]
+
+-- | Parse a @--filetype@ value (case-insensitive).
+parseFileTypeName :: Text -> Maybe FileType
+parseFileTypeName t = lookup (T.toLower (T.strip t)) fileTypeNames
+
+fileTypeName :: FileType -> Text
+fileTypeName ft = case [ n | (n, f) <- fileTypeNames, f == ft ] of
+  (n:_) -> n
+  []    -> T.pack (show ft)
+
+-- | Whether a node passes the filter. @--mixed-only@ keeps a node whose
+-- community is unknown or has no composition (no drop on missing data), and is
+-- a no-op when the composition map is empty (legacy graph).
+explorerNodeKeep :: ExplorerFilter -> GraphIndex -> CompositionMap -> Node -> Bool
+explorerNodeKeep ef idx comps n = filetypeOk && kindOk && mixedOk
+  where
+    filetypeOk = maybe True (== nodeFileType n) (efFiletype ef)
+    kindOk = case efKind ef of
+      Nothing -> True
+      Just k  -> fmap toText (nodeKind n) == Just k
+    mixedOk
+      | not (efMixedOnly ef) || Map.null comps = True
+      | otherwise =
+          case maybe (nodeCommunityId n) Just (communityOfNode (nodeId n) idx) of
+            Nothing  -> True
+            Just cid -> maybe True ((> 0) . ccMixedRatio) (Map.lookup cid comps)
+
+-- | The warning owed when @--mixed-only@ cannot filter (no compositions).
+mixedOnlyWarning :: ExplorerFilter -> CompositionMap -> Maybe Text
+mixedOnlyWarning ef comps
+  | efMixedOnly ef && Map.null comps =
+      Just "--mixed-only ignored: no community compositions available (legacy graph)"
+  | otherwise = Nothing
+
+-- | Drop the scored nodes failing @keep@, then every edge with an endpoint on
+-- a dropped node. Result edges name their endpoints by label (and, in some
+-- paths, by id), so an endpoint is matched against both; a key shared with a
+-- kept node is never treated as dropped.
+filterScoredSubgraph
+  :: Map NodeId Node
+  -> (ScoredNode -> Bool)
+  -> [ScoredNode]
+  -> [(Text, Text, Text, Double)]
+  -> ([ScoredNode], [(Text, Text, Text, Double)])
+filterScoredSubgraph nodeMap keep nodes edges =
+  let (kept, dropped) = foldr (\sn (k, d) -> if keep sn then (sn : k, d) else (k, sn : d)) ([], []) nodes
+      keysOf sn = Set.fromList (snNodeId sn : snLabel sn : maybe [] (\n -> [toText (nodeLabel n)]) (Map.lookup (snNodeId sn) nodeMap))
+      keptKeys = Set.unions (map keysOf kept)
+      droppedKeys = Set.unions (map keysOf dropped) `Set.difference` keptKeys
+      touches (src, tgt, _, _) = src `Set.member` droppedKeys || tgt `Set.member` droppedKeys
+  in if null dropped then (nodes, edges) else (kept, filter (not . touches) edges)
+
+-- | Apply an 'ExplorerFilter' to a scored 'QueryResponse': nodes failing the
+-- filter are dropped, with the edges touching them, and the result-set hash is
+-- recomputed over the remaining nodes. The empty filter is the identity.
+-- Applied before 'refineResponse', while node labels are still unelided.
+applyExplorerFilter
+  :: ExplorerFilter
+  -> Map NodeId Node
+  -> GraphIndex
+  -> CompositionMap
+  -> QueryResponse
+  -> QueryResponse
+applyExplorerFilter ef nodeMap idx comps resp
+  | not (isExplorerFilterActive ef) = resp
+  | otherwise =
+      let keep sn = maybe False (explorerNodeKeep ef idx comps) (Map.lookup (snNodeId sn) nodeMap)
+          (nodes, edges) = filterScoredSubgraph nodeMap keep (qrespNodes resp) (qrespEdges resp)
+      in resp { qrespNodes = nodes
+              , qrespEdges = edges
+              , qrespHash  = resultHash (map snNodeId nodes)
+              }

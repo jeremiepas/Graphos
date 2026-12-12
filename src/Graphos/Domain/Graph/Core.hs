@@ -29,6 +29,7 @@ module Graphos.Domain.Graph.Core
   , isConceptNode
   , isGeneratedOrVendoredNode
   , makeStubNode
+  , makeFileLevelNode
   ) where
 
 import Control.DeepSeq (NFData(..))
@@ -165,12 +166,17 @@ buildGraph directed extraction = fst (buildGraphWithStats directed extraction)
 -- (the former last-wins order). A module's @imports@ edge is therefore never
 -- shadowed by a @calls@ edge bound through the same import, so an import chain
 -- stays a path of @imports@ hops (lean/ReviewGraph.lean @chain_lifts@).
+--
+-- A dropped @calls@ edge is recorded on the kept edge ('absorbEdge',
+-- anonymous-and-module-level-callers D4): a module-level call to a function
+-- of the same file shares its pair with the module's @contains@ edge, and
+-- would otherwise vanish from the call graph.
 keepStronger :: Edge -> Edge -> Edge
 keepStronger new old
-  | rank new < rank old = new
-  | rank new > rank old = old
-  | edgeId new >= edgeId old = new
-  | otherwise = old
+  | rank new < rank old = absorbEdge new old
+  | rank new > rank old = absorbEdge old new
+  | edgeId new >= edgeId old = absorbEdge new old
+  | otherwise = absorbEdge old new
   where rank = relationPrecedence . edgeRelation
 
 -- | Rank of a relation when two edges collapse onto one key (lower wins):
@@ -260,8 +266,10 @@ mergeGraphs :: Graph -> Graph -> Graph
 mergeGraphs old new =
   let directed = gDirected old || gDirected new -- canonical: directed iff any input view is directed (order-independent)
       mergedNodes = gNodes old <> gNodes new
+      -- The old edge of a shared pair is kept, recording a call the new one
+      -- carried ('absorbEdge', anonymous-and-module-level-callers D4).
       mergedEdges = Map.filterWithKey (\(src, tgt) _ -> Map.member src mergedNodes && Map.member tgt mergedNodes)
-                      (gEdges old <> gEdges new)
+                      (Map.unionWith absorbEdge (gEdges old) (gEdges new))
       -- Rebuild adjacency from the merged edges using the exact buildGraph
       -- construction, so a folded incremental merge is structurally identical
       -- to a full build over the same edges (AVI-559 / G2 confluence) while
@@ -360,6 +368,26 @@ makeStubNode filePath =
      , nodeKind         = Nothing
      , nodeSignature    = Nothing
      , nodePresentBits  = 0
+     }
+
+-- | The single node of a file-level format (office-and-xml-extraction): kind
+-- @File@, labelled with the file name (extension kept), @source_file@ set to
+-- the path. The id carries the extension so @pom.xml@ never collides with a
+-- stub or module node of @pom.java@ in the same directory.
+--
+-- Known limitation: like 'makeStubNode' and the doc/header ids, the directory
+-- part is a 16-bit hash, so two same-named files (@strings.xml@, @pom.xml@) in
+-- directories whose hashes collide get the same id and are merged silently.
+makeFileLevelNode :: FilePath -> Node
+makeFileLevelNode filePath =
+  let fileName = T.pack $ reverse $ takeWhile (/= '/') $ reverse filePath
+      dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
+      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
+   in (makeStubNode filePath)
+     { nodeId           = T.pack (show dirHash) <> T.pack "_file_" <> fileName
+     , nodeLabel        = fromText fileName
+     , nodeKind         = Just (fromText (T.pack "File"))
+     , nodePresentBits  = bitNodeKind
      }
 
 -- | Check if a node is a file-level hub (synthetic AST node)

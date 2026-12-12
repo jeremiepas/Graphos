@@ -9,15 +9,17 @@ import Data.List (isInfixOf)
 
 import Graphos.Domain.Types hiding (PushMode(..))
 import Graphos.Domain.Graph (buildGraph)
+import Graphos.Domain.HtmlMode (HtmlExportMode(..), HtmlDocMode(..))
 import Graphos.UseCase.Port.ExportPort
 import Graphos.UseCase.Export (exportAll)
 import Graphos.Infrastructure.Export.JSON (exportGraph)
 
 spec :: Spec
 spec = describe "exportAll" $ do
-  it "passes mLabels to epExportHTML" $ do
+  it "passes mLabels and the HTML mode/threshold to epExportHTML" $ do
     withSystemTempDirectory "graphos-export-test" $ \tmpDir -> do
       ref <- newIORef Nothing
+      modeRef <- newIORef Nothing
       let g = buildGraph False (extractionFromLists [] [])
           analysis = Analysis
             { analysisCommunities   = Map.empty
@@ -42,7 +44,10 @@ spec = describe "exportAll" $ do
             }
           labels = Just (Map.fromList [(1 :: Int, T.pack "Auth")])
           port = ExportPort
-            { epExportHTML = \_g _analysis mLbl _aggregates _path -> modifyIORef ref (const (Just mLbl))
+            { epExportHTML = \mode threshold _g _analysis mLbl _aggregates _path -> do
+                modifyIORef ref (const (Just mLbl))
+                modifyIORef modeRef (const (Just (mode, threshold)))
+                pure HtmlRemote
             , epExportObsidian = \_ _ _ -> pure ()
             , epExportReport = \_ _ -> pure ()
             , epExportClusterEval = \_ _ -> pure ()
@@ -64,6 +69,7 @@ spec = describe "exportAll" $ do
             , epWriteAnalysisTail = \_ _ -> pure ()
             , epWriteCommunityAggregates = \_ _ -> pure ()
             , epWriteCompositions = \_ _ -> pure ()
+            , epWriteCommunityHierarchy = \_ _ -> pure ()
             , epWriteEmbeddingsPath = \_ _ -> pure ()
             , epFlushWriter = \_ -> pure ()
             , epCloseWriter = \_ -> pure ()
@@ -72,10 +78,12 @@ spec = describe "exportAll" $ do
             , epLoadCheckpoint = \_ -> pure (Left "no checkpoint")
             , epExportAll = undefined
             }
-          config = defaultConfig { cfgOutputDir = tmpDir, cfgNoViz = False }
+          config = defaultConfig { cfgOutputDir = tmpDir, cfgNoViz = False
+                                 , cfgHtmlMode = HtmlModeRemote, cfgHtmlEmbedThreshold = 1234 }
       _ <- exportAll port g analysis config detection [] labels []
       recorded <- readIORef ref
       recorded `shouldBe` Just labels
+      readIORef modeRef >>= (`shouldBe` Just (HtmlModeRemote, 1234))
 
   describe "JSON null-model export (AF-5)" $ do
     it "records the chosen null model in graph.json" $ do

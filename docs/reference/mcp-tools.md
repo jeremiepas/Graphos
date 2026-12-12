@@ -67,7 +67,8 @@ Query the knowledge graph using BFS or DFS traversal.
 |------|------|----------|---------|-------------|
 | question | string | **yes** | — | The search question |
 | mode | string | no | "bfs" | Traversal mode: "bfs" or "dfs" |
-| budget | integer | no | 2000 | Token budget for results |
+| budget | integer | no | 2000 | Byte budget for serialized nodes |
+| max_nodes | integer | no | cap | Cap on returned nodes; 0 or absent means `mcp.maxRequestNodes`, larger values are clamped to it |
 
 **Returns**:
 ```json
@@ -93,7 +94,7 @@ Run a read-only openCypher/GQL query (`MATCH`/`WHERE`/`RETURN`) against the grap
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | query | string | **yes** | — | The Cypher query |
-| budget | integer | no | 2000 | Row budget |
+| budget | integer | no | 2000 | Row budget (clamped to `mcp.maxRequestNodes`) |
 
 **Returns**: `columns`, `rows`, and a `truncated` flag.
 
@@ -101,13 +102,13 @@ Run a read-only openCypher/GQL query (`MATCH`/`WHERE`/`RETURN`) against the grap
 
 ### 3. `cypher_mutate`
 
-Run an openCypher statement that may mutate the graph (`CREATE`/`MERGE`/`SET`/`REMOVE`/`DELETE`, optionally with `MATCH`). Mutations apply in memory; set `persist=true` to write `graph.json` back (a timestamped backup is kept; the next extraction run discards mutations).
+Run an openCypher statement that may mutate the graph (`CREATE`/`MERGE`/`SET`/`REMOVE`/`DELETE`, optionally with `MATCH`). Mutations apply in memory; set `persist=true` to write `graph.json` back (a timestamped backup is kept; the next extraction run discards mutations). Every later call of the session sees the mutation: the index, traversal cache, analysis, bridge set and community map are rebuilt before the new graph is published, and a node deleted by the statement is removed from its community. A node created by `cypher_mutate` belongs to no community until the next extraction. A statement that fails changes nothing.
 
 **Parameters**:
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | query | string | **yes** | — | The Cypher statement |
-| budget | integer | no | 2000 | Row budget |
+| budget | integer | no | 2000 | Row budget (clamped to `mcp.maxRequestNodes`) |
 | persist | boolean | no | false | Write the mutated graph back to `graph.json` |
 
 **Returns**: a mutation summary plus any `RETURN` rows.
@@ -166,25 +167,38 @@ Get details of a specific node by ID. Includes rich metadata from LSP extraction
 
 ### 5. `get_neighbors`
 
-Get all neighbor nodes of a given node.
+Get the neighbor nodes of a given node, at most `maxRequestNodes` of them (in ascending id order).
 
 **Parameters**:
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
 | node_id | string | **yes** | Node ID |
+| maxRequestNodes | integer | no | Lower the node cap for this call (default and ceiling: `mcp.maxRequestNodes`, 5000) |
+| requestTimeoutMs | integer | no | Lower the timeout for this call (ceiling: `mcp.requestTimeout`) |
 
-**Returns**: Array of neighbor Node objects.
+**Returns**:
+```json
+{
+  "node_id": "Auth",
+  "neighbors": [ /* Node objects */ ],
+  "returned": 12,
+  "truncated": false,
+  "omitted": 0
+}
+```
 
 ---
 
 ### 6. `get_community`
 
-Get community membership for a node.
+Get community membership for a node. `member_ids` lists the first 20 members by default; pass `maxRequestNodes` to list up to that many (bounded by `mcp.maxRequestNodes`). `members` is always the full count.
 
 **Parameters**:
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
 | node_id | string | **yes** | Node ID |
+| maxRequestNodes | integer | no | Members to list (default 20, ceiling `mcp.maxRequestNodes`) |
+| requestTimeoutMs | integer | no | Lower the timeout for this call |
 
 **Returns**:
 ```json
@@ -192,6 +206,8 @@ Get community membership for a node.
   "community_id": 1,
   "members": 15,
   "member_ids": ["node1", "node2", ...],
+  "truncated": false,
+  "omitted": 0,
   "is_bridge": false
 }
 ```
@@ -205,7 +221,7 @@ Get highest-degree hub nodes in the graph.
 **Parameters**:
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
-| top_n | integer | no | 10 | Number of top nodes to return |
+| top_n | integer | no | 10 | Number of top nodes to return (capped at `mcp.maxRequestNodes`) |
 
 **Returns**: Array of GodNode objects `{id, label, edges}`.
 
@@ -274,6 +290,8 @@ This is the core tool for **LLM context optimization**: a small LLM classifies t
 | budget | integer | no | 3000 | Token budget |
 | include_history | boolean | no | false | Include past conversation history in context |
 | verbose | boolean | no | false | Include per-node metadata (kind, signature, line range, community_id, degree, is_bridge) |
+| maxRequestNodes | integer | no | 5000 | Lower the cap on candidate nodes expanded (community members, BFS neighbourhood, path neighbours) |
+| requestTimeoutMs | integer | no | 30000 | Lower the timeout for this call |
 
 **How it works**:
 
@@ -295,9 +313,14 @@ This is the core tool for **LLM context optimization**: a small LLM classifies t
   "nodes_selected": 15,
   "edges_selected": 25,
   "token_estimate": 1200,
+  "omitted": 0,
+  "truncated": false,
+  "expansion_omitted": 0,
   "include_history": false
 }
 ```
+
+`truncated` is `true` when the expansion cap left candidate nodes out; `expansion_omitted` counts them (`omitted` counts nodes the token budget dropped from the markdown).
 
 **Returns** (verbose mode, `verbose=true`):
 ```json
@@ -348,7 +371,7 @@ This is the core tool for **LLM context optimization**: a small LLM classifies t
 
 ### 12. `add_conversation`
 
-Store a conversation exchange for persistent cross-session memory. The conversation is saved to `graphos-out/memory/` and placed in the chat history community (community 0).
+Store a conversation exchange for persistent cross-session memory. The conversation is saved to `graphos-out/memory/` and placed in the chat history community (community 0). It is also added to the server's live state before the call returns, so `conversation_history` and `select_context` with `include_history=true` find it in the same session. Conversations stay out of the code graph: code node degrees, `god_nodes`, `bridge_nodes` and `cypher_query` rows are unchanged by them. Two conversations recorded within the same second get distinct ids (`conv_<timestamp>`, then `conv_<timestamp>_2`, ...).
 
 **Parameters**:
 | Name | Type | Required | Default | Description |
@@ -379,23 +402,21 @@ Uses JWT tokens with middleware chain
   "conversation_id": "conv_20260419T100000Z",
   "question": "How does authentication work?",
   "linked_nodes": 2,
-  "in_chat_community": false
+  "in_chat_community": true
 }
 ```
-
-Note: `in_chat_community` will be `true` on subsequent server starts (when conversations are loaded from disk and enrichment runs).
 
 ---
 
 ### 13. `conversation_history`
 
-Search past conversation exchanges matching a query. Checks both the in-memory chat community and disk storage.
+Search past conversation exchanges matching a query. Checks both the in-memory chat community (including the conversations recorded in this session) and disk storage; an exchange found in memory is not listed again under `from_disk`.
 
 **Parameters**:
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | query | string | **yes** | — | Search terms |
-| limit | integer | no | 10 | Max results |
+| limit | integer | no | 10 | Max results (clamped to `mcp.maxRequestNodes`) |
 
 **Returns**:
 ```json
@@ -484,9 +505,52 @@ Returns all 11 tool definitions with input schemas.
 
 | Code | Meaning |
 |------|---------|
-| -32700 | Parse error (malformed JSON) |
+| -32700 | Parse error (malformed JSON or invalid UTF-8) |
+| -32600 | Invalid request (not an object, missing `method`, non-object `params`, batch, or a message over 8 MiB) |
 | -32601 | Method not found |
-| -32602 | Invalid params / missing arguments |
+| -32602 | Invalid params / missing arguments / unknown tool |
+| -32603 | Internal error (the tool threw; the server keeps serving) |
+
+Notifications (messages without an `id`, such as `notifications/initialized`) are never answered. `ping` returns an empty result. The server never writes anything but JSON-RPC lines to its output.
+
+## Request limits
+
+Every tool call is bounded (`graphos.yaml`):
+
+```yaml
+mcp:
+  maxRequestNodes: 5000  # nodes a call may expand or return
+  requestTimeout: 30     # seconds per read-only tool call; 0 disables it
+```
+
+Both values are ceilings: the `maxRequestNodes` and `requestTimeoutMs` tool arguments may lower them for one call, never raise them. A capped result carries `truncated: true` and an `omitted` count.
+
+What bounds each tool:
+
+| Tool | Node cap (`maxRequestNodes`) | Timeout |
+|------|------------------------------|---------|
+| `get_neighbors` | neighbours returned | yes |
+| `get_community` | member ids listed (20 unless `maxRequestNodes` is passed) | yes |
+| `select_context` | candidate nodes expanded | yes |
+| `query_graph` | nodes returned (`max_nodes` clamped); `budget` is a byte budget and is not clamped | yes |
+| `cypher_query` | rows (`budget` clamped) | yes |
+| `cypher_mutate` | rows (`budget` clamped) | evaluation only; applying the result is never interrupted |
+| `god_nodes` | `top_n` clamped | yes |
+| `conversation_history` | `limit` clamped (disk matches; in-memory matches are not capped) | yes |
+| `get_node`, `graph_stats` | not needed (constant-size output) | yes |
+| `shortest_path` | none: the output is one path | yes |
+| `bridge_nodes` | 50 listed, from the precomputed analysis | yes |
+| `add_conversation` | none | no |
+
+`get_community` and `bridge_nodes` read the node → community index and the bridge set precomputed with the server state; `select_context` reads bridges from the same precomputed analysis. A `cypher_mutate` rebuilds them before its result is published, so no tool call pays an O(graph) pass and none sees a stale index. Each call reads one snapshot of the state: a call running alongside a mutation sees the state before it or after it, never a mix. Mutating calls (`cypher_mutate`, `add_conversation`) are applied one at a time.
+
+A call that runs past its timeout returns a well-formed result instead of an error:
+
+```json
+{"truncated": true, "timed_out": true, "timeout_ms": 30000, "omitted": null, "partial": { /* what was gathered, or null */ }}
+```
+
+For `select_context`, `partial` holds the selected node ids when selection finished before the deadline. A timed-out `cypher_mutate` also carries `"applied": false`: its evaluation is interrupted before anything changes. `add_conversation` is never interrupted (a half-written memory file would be worse than a slow call).
 
 ---
 

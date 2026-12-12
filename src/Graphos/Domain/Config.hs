@@ -101,6 +101,16 @@ module Graphos.Domain.Config
   , CacheConfig(..)
   , defaultCacheConfig
 
+     -- * MCP per-request limits
+  , MCPConfig(..)
+  , defaultMCPConfig
+  , mergeMCPConfig
+
+     -- * Recency weighting (temporal-context-scoring)
+  , TemporalConfig(..)
+  , defaultTemporalConfig
+  , validateTemporalConfig
+
      -- * Declarative import resolution
   , ResolveKind(..)
   , ResolveConfig(..)
@@ -125,9 +135,11 @@ import Graphos.Domain.Config.Extraction
 import Graphos.Domain.Config.Export
 import Graphos.Domain.Config.Ingest
 import Graphos.Domain.Config.Memory
+import Graphos.Domain.Config.MCP
 import Graphos.Domain.Config.Observability
 import Graphos.Domain.Config.Output
 import Graphos.Domain.Config.Resolve
 import Graphos.Domain.Config.Validation
 import Graphos.Domain.Config.Source
+import Graphos.Domain.Config.Temporal
 import Graphos.Domain.Config.Vision

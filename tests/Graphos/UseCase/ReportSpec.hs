@@ -53,7 +53,7 @@ spec = do
     it "prints the Partition quality line naming the algorithm (report-consistency)" $ do
       let q = ClusterQuality { cqAlgorithm = "bunch", cqMQ = 1.25, cqModularity = 0.5
                              , cqIntraFraction = 0.75, cqClusters = 1, cqSkip = Nothing, cqBunchRuns = Nothing
-                             , cqScoredRelations = Nothing }
+                             , cqScoredRelations = Nothing, cqHierarchy = Nothing }
           r = generateReport g baseAnalysis { analysisPartitionQuality = Just q } defaultConfig detection [] Nothing
       r `shouldSatisfy` T.isInfixOf "Partition quality (bunch): MQ = 1.2500, modularity = 0.5000, intra-edge fraction = 0.7500"
       r `shouldNotSatisfy` T.isInfixOf "Bunch skipped"
@@ -77,15 +77,32 @@ spec = do
       let q = ClusterQuality { cqAlgorithm = "bunch", cqMQ = 2, cqModularity = 0.4
                              , cqIntraFraction = 0.5, cqClusters = 3, cqSkip = Nothing
                              , cqBunchRuns = Just (BunchRunInfo [500, 420, 77] 12 3)
-                             , cqScoredRelations = Just ["imports", "calls"] }
+                             , cqScoredRelations = Just ["imports", "calls"], cqHierarchy = Nothing }
           r = generateReport g baseAnalysis { analysisPartitionQuality = Just q } defaultConfig detection [] Nothing
       r `shouldSatisfy` T.isInfixOf "Bunch runs: 3 (500, 420, 77 files), refinement: 12 moves in 3 passes"
       r `shouldSatisfy` T.isInfixOf "Partition quality (bunch, scored over imports, calls): MQ = 2.0000"
 
+    it "lists every level of a Bunch hierarchy and names the community level (bunch-hierarchy 4.2)" $ do
+      let section = CommunityHierarchy 2
+            [ HierarchyLevel 1 45 10.5771 (Just Map.empty)
+            , HierarchyLevel 2 14 3.8218 (Just Map.empty)
+            , HierarchyLevel 3 5 1.361 Nothing ]
+          withH h = ClusterQuality { cqAlgorithm = "bunch", cqMQ = 2, cqModularity = 0.4
+                                   , cqIntraFraction = 0.5, cqClusters = 14, cqSkip = Nothing
+                                   , cqBunchRuns = Nothing, cqScoredRelations = Nothing, cqHierarchy = h }
+          render q = generateReport g baseAnalysis { analysisPartitionQuality = Just q } defaultConfig detection [] Nothing
+          r = render (withH (Just (HierarchyRun (Just section) [7, 15, 61] ["log"])))
+      r `shouldSatisfy` T.isInfixOf "Bunch level 1: 45 clusters, largest 7 files, MQ = 10.5771"
+      r `shouldSatisfy` T.isInfixOf "Bunch level 2: 14 clusters, largest 15 files, MQ = 3.8218"
+      r `shouldSatisfy` T.isInfixOf "Bunch level 3: 5 clusters, largest 61 files, MQ = 1.3610"
+      r `shouldSatisfy` T.isInfixOf "Communities: Bunch level 2 of 3"
+      -- one kept level: the report is the one of a build without the options
+      render (withH (Just (HierarchyRun Nothing [45] ["log"]))) `shouldBe` render (withH Nothing)
+
     it "names a Bunch skip next to the Leiden quality line" $ do
       let q = ClusterQuality { cqAlgorithm = "leiden", cqMQ = 1, cqModularity = 0.5
                              , cqIntraFraction = 0.75, cqClusters = 1, cqSkip = Just (BunchSkip 6000 5000)
-                             , cqBunchRuns = Nothing, cqScoredRelations = Nothing }
+                             , cqBunchRuns = Nothing, cqScoredRelations = Nothing, cqHierarchy = Nothing }
           r = generateReport g baseAnalysis { analysisPartitionQuality = Just q } defaultConfig detection [] Nothing
       r `shouldSatisfy` T.isInfixOf "Partition quality (leiden)"
       r `shouldSatisfy` T.isInfixOf "Bunch skipped: 6000 files exceed the cap of 5000"

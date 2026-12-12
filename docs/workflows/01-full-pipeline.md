@@ -135,14 +135,38 @@ entries, so changing any of them invalidates cached extractions.
 
 **Output**: `(CommunityMap, CohesionMap)`
 
-**Tuning by graph size**:
+**Resolution (`--resolution`, Leiden gamma)**: higher gamma gives more, smaller
+communities; lower gamma gives fewer, larger ones. Without the flags, the Leiden
+parameters are tuned by graph size (community-detection, PRD §5.2):
 
-| Graph Size | gamma | minSize | maxIterations |
-|-----------|-------|---------|---------------|
-| < 1k nodes | 1.0 | 3 | 50 |
+| Nodes | gamma | min size (`--min-comm-size`) | max iterations (`--max-leiden-iterations`) |
+|-------|-------|------------------------------|--------------------------------------------|
+| < 1k | 1.0 | 3 | 50 |
 | 1k–10k | 0.8 | 5 | 30 |
 | 10k–100k | 0.5 | 10 | 20 |
-| 100k+ | 0.3–0.5 | 10–20 | 10–20 |
+| ≥ 100k | 0.4 | 15 | 12 |
+
+Each flag overrides only its own value, and the run logs the effective gamma at
+INFO before clustering. Lowering gamma on a large graph does not shrink its
+biggest community; it grows it. The lower auto-tuned gamma of the larger bands
+therefore makes the biggest community larger, and the community-size cap then
+splits it (see the caveat below). Measured with `--cluster-only
+--no-community-cap` on a 23,253-node graph:
+
+| gamma | communities | largest community |
+|-------|-------------|-------------------|
+| 0.25 | 128 | 13,469 |
+| 0.5 | 197 | 12,404 |
+| 1.0 | 401 | 8,992 |
+| 2.0 | 1,054 | 2,019 |
+| 4.0 | 1,278 | 355 |
+
+**Caveat — dense subgraphs**: raising gamma can break up a loosely connected
+giant community, but no resolution value splits a densely-connected subgraph;
+Leiden keeps a dense blob together at any gamma. The remedy is the
+post-Leiden community-size cap (`--max-community-fraction FRAC`, default 0.05
+of all nodes; `--no-community-cap` disables it), which splits any community
+above the cap.
 
 ---
 
@@ -234,9 +258,14 @@ With `--no-cluster`, the pipeline runs stages 1–3, skips 4–5, and goes direc
 | `--directed` | undirected | Build stage: preserve edge direction |
 | `--no-viz` | viz on | Export stage: skip HTML generation |
 | `--no-cluster` | cluster on | Skip stages 4–5 |
-| `--resolution N` | 1.0 | Cluster stage: Leiden gamma |
-| `--min-comm-size N` | 3 | Cluster stage: minimum community size |
-| `--max-leiden-iterations N` | 50 | Cluster stage: max iterations |
+| `--resolution N` | auto by size (1.0 below 1k nodes … 0.4 from 100k) | Cluster stage: Leiden gamma (higher = more, smaller communities; lower = fewer, larger) |
+| `--max-community-fraction FRAC` | 0.05 | Cluster stage: post-Leiden community-size cap (splits dense blobs resolution cannot) |
+| `--no-community-cap` | cap on | Cluster stage: keep raw Leiden communities |
+| `--min-comm-size N` | auto by size (3 … 15) | Cluster stage: minimum community size |
+| `--max-leiden-iterations N` | auto by size (50 … 12) | Cluster stage: max iterations |
+| `--community-count-target N` | N/1000 from 100k nodes | Cluster stage: community-count target of the shape post-pass |
+| `--no-community-merge` | merge on | Cluster stage: skip the merge-to-target half of the shape post-pass |
+| `--no-seeded-recluster` | seeding on | Cluster stage: from 100k nodes, re-cluster Step 5 from singletons |
 | `--community-graph` | off | Export stage: community-level graph |
 | `--edge-density DENSITY` | normal | Infer stage: edge inference density, one of `sparse`, `normal`, `dense`, `maximum` |
 | `--obsidian` | off | Export stage: Obsidian vault |

@@ -203,6 +203,30 @@ spec = do
         `shouldBe` Just defaultBunchFileConfig
           { bfMaxIterations = 7, bfMaxFiles = 9, bfAnnealing = Just defaultAnnealing }
 
+    it "decodes clustering.count_target and clustering.merge_to_target (community-shape-control 6.1)" $ do
+      ccCountTarget defaultClusteringConfig `shouldBe` Nothing
+      ccMergeToTarget defaultClusteringConfig `shouldBe` True
+      decode "{\"count_target\":200,\"merge_to_target\":false}"
+        `shouldBe` Just defaultClusteringConfig { ccCountTarget = Just 200, ccMergeToTarget = False }
+      decode "{\"countTarget\":7}"
+        `shouldBe` Just defaultClusteringConfig { ccCountTarget = Just 7 }
+
+    it "decodes clustering.seeded_recluster (on by default)" $ do
+      ccSeededRecluster defaultClusteringConfig `shouldBe` True
+      decode "{\"seeded_recluster\":false}"
+        `shouldBe` Just defaultClusteringConfig { ccSeededRecluster = False }
+
+    it "rejects a count target below 1 and lets a project value win over the global one" $ do
+      validClusteringConfig defaultClusteringConfig { ccCountTarget = Just 0 }
+        `shouldSatisfy` either (const True) (const False)
+      validClusteringConfig defaultClusteringConfig { ccCountTarget = Just 1 }
+        `shouldSatisfy` either (const False) (const True)
+      let global  = defaultClusteringConfig { ccCountTarget = Just 50 }
+          project = defaultClusteringConfig { ccCountTarget = Just 80, ccMergeToTarget = False }
+      ccCountTarget (mergeClusteringConfig project global) `shouldBe` Just 80
+      ccMergeToTarget (mergeClusteringConfig project global) `shouldBe` False
+      ccCountTarget (mergeClusteringConfig defaultClusteringConfig global) `shouldBe` Just 50
+
     it "rejects an unknown algorithm" $
       (eitherDecode "{\"algorithm\":\"louvain\"}" :: Either String ClusteringConfig)
         `shouldSatisfy` either (const True) (const False)
@@ -219,6 +243,30 @@ spec = do
       validClusteringConfig (withB (\b -> b { bfPopulation = 0 })) `shouldSatisfy` either (const True) (const False)
       validClusteringConfig (withB (\b -> b { bfAnnealing = Just (100, 1) })) `shouldSatisfy` either (const True) (const False)
       validClusteringConfig defaultClusteringConfig `shouldBe` Right defaultClusteringConfig
+
+    it "reads and validates the hierarchy keys (bunch-hierarchy 3.1)" $ do
+      fmap ccBunch (decode "{\"bunch\":{\"levels\":3,\"target_clusters\":5,\"level\":2}}")
+        `shouldBe` Just defaultBunchFileConfig { bfLevels = BunchLevelsN 3, bfTargetClusters = 5, bfLevel = 2 }
+      fmap (bfLevels . ccBunch) (decode "{\"bunch\":{\"levels\":\"auto\",\"targetClusters\":4}}")
+        `shouldBe` Just BunchLevelsAuto
+      (bfLevels defaultBunchFileConfig, bfTargetClusters defaultBunchFileConfig, bfLevel defaultBunchFileConfig)
+        `shouldBe` (BunchLevelsN 1, 8, 1)
+      (eitherDecode "{\"bunch\":{\"levels\":\"many\"}}" :: Either String ClusteringConfig)
+        `shouldSatisfy` either (const True) (const False)
+      let withB f = defaultClusteringConfig { ccBunch = f defaultBunchFileConfig }
+          rejected = either (const True) (const False)
+      validClusteringConfig (withB (\b -> b { bfLevels = BunchLevelsN 0 })) `shouldSatisfy` rejected
+      validClusteringConfig (withB (\b -> b { bfTargetClusters = 0 })) `shouldSatisfy` rejected
+      validClusteringConfig (withB (\b -> b { bfLevel = 0 })) `shouldSatisfy` rejected
+      validClusteringConfig (withB (\b -> b { bfLevels = BunchLevelsAuto, bfTargetClusters = 1, bfLevel = 9 }))
+        `shouldSatisfy` either (const False) (const True)
+
+    it "lets --bunch-levels, --bunch-target-clusters and --cluster-level override the config" $ do
+      let yaml = defaultClusteringConfig { ccBunch = defaultBunchFileConfig { bfLevels = BunchLevelsN 2, bfLevel = 2 } }
+          eff = applyClusteringOverrides noClusteringOverrides
+                  { covLevels = Just BunchLevelsAuto, covTargetClusters = Just 3, covClusterLevel = Just 1 } yaml
+      (bfLevels (ccBunch eff), bfTargetClusters (ccBunch eff), bfLevel (ccBunch eff)) `shouldBe` (BunchLevelsAuto, 3, 1)
+      ccBunch (applyClusteringOverrides noClusteringOverrides yaml) `shouldBe` ccBunch yaml
 
     it "merges a non-default project algorithm over the global one" $ do
       let project = defaultClusteringConfig { ccAlgorithm = AlgoBunch }

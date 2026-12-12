@@ -35,6 +35,8 @@ import Graphos.Domain.Config.Export
 import Graphos.Domain.Config.Ingest (IngestConfig(..), defaultIngestConfig, mergeIngestConfig)
 import Graphos.Domain.Config.Cache (CacheConfig(..), defaultCacheConfig)
 import Graphos.Domain.Config.Memory (MemoryConfig(..), defaultMemoryConfig)
+import Graphos.Domain.Config.MCP (MCPConfig(..), defaultMCPConfig, mergeMCPConfig)
+import Graphos.Domain.Config.Temporal (TemporalConfig(..), defaultTemporalConfig)
 import Graphos.Domain.Config.Observability (ObservabilityConfig(..), defaultObservabilityConfig, mergeObservabilityConfig)
 import qualified Graphos.Domain.Config.Output
 import Graphos.Domain.Config.Resolve (ResolveConfig, defaultResolveConfigs)
@@ -71,6 +73,8 @@ data GraphosConfig = GraphosConfig
    , gcSources          :: [SourceConfig]                -- ^ Named multi-source roots ([] = single positional path)
    , gcResolve          :: Map String ResolveConfig      -- ^ extension → declarative import-resolution rules
    , gcOutput           :: Maybe FilePath                -- ^ Graph output directory override (Nothing = "graphos-out")
+   , gcMcp              :: MCPConfig                     -- ^ MCP per-request limits (mcp.maxRequestNodes, mcp.requestTimeout)
+   , gcTemporal         :: TemporalConfig                -- ^ Recency weighting of dated nodes in context selection
    } deriving (Eq, Show, Generic)
 
 -- | Default Graphos configuration (used when no config file is found).
@@ -97,6 +101,8 @@ defaultGraphosConfig = GraphosConfig
    , gcSources          = []
    , gcResolve          = defaultResolveConfigs
    , gcOutput           = Nothing
+   , gcMcp              = defaultMCPConfig
+   , gcTemporal         = defaultTemporalConfig
    }
 
 -- ───────────────────────────────────────────────
@@ -160,6 +166,10 @@ mergeGraphosConfig global project = GraphosConfig
                    else gcSources project
    , gcResolve = Map.union (gcResolve project) (gcResolve global)
    , gcOutput = maybe (gcOutput global) Just (gcOutput project)
+   , gcMcp = mergeMCPConfig (gcMcp global) (gcMcp project)
+   , gcTemporal = if gcTemporal project == defaultTemporalConfig
+                    then gcTemporal global
+                    else gcTemporal project
    }
 -- ───────────────────────────────────────────────
 -- Output directory resolution
@@ -206,4 +216,6 @@ instance ToJSON GraphosConfig where
     , "sources"         .= gcSources cfg
     , "resolve"         .= gcResolve cfg
     , "output"          .= gcOutput cfg
+    , "mcp"             .= gcMcp cfg
+    , "temporal"        .= gcTemporal cfg
     ]
