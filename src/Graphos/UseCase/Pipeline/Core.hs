@@ -45,7 +45,7 @@ import System.IO (Handle, hFlush)
 
 import Graphos.Domain.Types hiding (PushMode(..))
 import Graphos.Domain.Types.Pipeline (Neo4jStreamingConfig(..), PipelineStep(..), PipelineCheckpoint(..))
-import Graphos.Domain.Config (FileExtensionConfig(..), SemanticEdgesConfig(..))
+import Graphos.Domain.Config (SemanticEdgesConfig(..))
 import Graphos.Domain.Config.Detection (DetectionConfig(..), DetectionMode(..), applyDetectionOverrides)
 -- Bytes and MemInfo(..) come in through Graphos.Domain.Types below.
 import Graphos.Domain.Config.Memory
@@ -79,7 +79,7 @@ import Graphos.UseCase.Pipeline.Staging
   )
 import qualified Graphos.UseCase.Port.ExportPort as UEP
 import Graphos.UseCase.Port.ExportPort (ExportPort(..))
-import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiSources)
+import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiSources, extensionsByCategory)
 import Graphos.UseCase.Extract (extractAll, collapseDetectedFiles)
 import Graphos.UseCase.Build (buildGraphFromExtractions, buildGraphFromExtractionsWithStats)
 import Graphos.Infrastructure.Extract.ImportResolution (PathsConfig, loadPathsConfigs, resolveCorpusImports, ResolutionStats(..))
@@ -569,14 +569,7 @@ runPipelineStages appEnv config = do
   lpLogInfo lp $ T.pack $ "Loaded " ++ show graphosignoreCount ++ " ignore patterns from " ++ inputRoot ++ "/.graphosignore"
   lpLogInfo lp $ T.pack $ "Loaded " ++ show cliCount ++ " ignore patterns from --ignore"
   let fec = gcFileExtensions (cfgGraphosConfig configWithStreaming)
-      extMap = Map.fromList
-        [ (CodeFiles, fecCode fec)
-        , (DocFiles, fecDoc fec)
-        , (PaperFiles, fecPaper fec)
-        , (ImageFiles, fecImage fec)
-        , (VideoFiles, fecVideo fec)
-        , (OfficeFiles, fecOffice fec)
-        ]
+      extMap = extensionsByCategory fec
   let baseDetection    = gcDetection (cfgGraphosConfig configWithStreaming)
       effectiveMode    = if cfgDetectDisabled configWithStreaming
                            then Off
