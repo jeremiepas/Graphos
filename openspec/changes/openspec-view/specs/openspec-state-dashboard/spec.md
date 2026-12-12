@@ -34,6 +34,12 @@ The dashboard SHALL highlight:
 - Changes that have not been modified recently (stale changes)
 - Changes with missing required artifacts per schema
 
+A change is stale when its `lastModified` is at least N days old (`--stale-days N`, default 30, a positive integer). "No artifacts" means no `done` proposal, design or spec; "missing required artifacts" means at least one `pending` artifact as defined by `openspec-artifact-view`. An in-progress change with under 10% of its tasks done SHALL also be flagged as behind.
+
 #### Scenario: Risk highlighting
 WHEN the dashboard is generated
 THEN the output SHALL include a risk section listing any identified issues
+
+#### Scenario: Stale change
+WHEN a change was last modified 40 days ago and the threshold is 30 days
+THEN the risk section SHALL list it as stale
