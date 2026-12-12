@@ -491,6 +491,8 @@ test-suite graphos-test
     Graphos.UseCase.Query.ExplorerSpec
     Graphos.UseCase.Query.RenderSpec
     Graphos.UseCase.SelectContextSpec
+    Graphos.UseCase.SelectContextReference
+    Graphos.UseCase.SelectContextEquivalenceSpec
     Graphos.UseCase.SelectContextNoiseSpec
     Graphos.UseCase.SelectContextTemporalSpec
     Graphos.UseCase.TemporalSpec
@@ -663,6 +665,29 @@ test-suite graphos-test-focus
     , wai                  >= 3.2
     , http-types           >= 0.12
     , yaml                 >= 0.11
+
+-- ───────────────────────────────────────────────
+-- Benchmark: select_context latency (context-selection-performance, #13)
+-- ───────────────────────────────────────────────
+-- Times classification + selection on synthetic 10k/50k/100k-node graphs
+-- (fixed seed) and, with --graph, on a real graph.json. Not built by
+-- `cabal build all` / `cabal test`; run explicitly:
+--   devenv shell -- cabal bench select-context-timing
+benchmark select-context-timing
+  import:         shared
+  type:           exitcode-stdio-1.0
+  main-is:        Main.hs
+  hs-source-dirs: benchmarks/select-context-timing, tests
+  other-modules:  Graphos.UseCase.SelectContextReference
+  ghc-options:    -O2 -rtsopts "-with-rtsopts=-A64m"
+  build-depends:
+      base                 >= 4.17 && < 5
+    , containers           >= 0.6
+    , graphos
+    , text
+    , text-short           >= 0.1
+    , time                 >= 1.12
+    , vector               >= 0.12
 
 -- ───────────────────────────────────────────────
 -- Benchmark: AVI-1307 Phase 2 n-way fold timing (AC-3)

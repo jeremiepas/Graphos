@@ -84,7 +84,9 @@ import Graphos.UseCase.LiveGraph (LiveGraph(..), mkLiveGraph, refreshDerived, ad
 import Graphos.UseCase.Query (queryGraphWithIndexScoredScoped, pathQueryWithIndexCached, QueryResponse(..))
 import Graphos.UseCase.Query.Budget (BudgetCtl(..), defaultBudgetCtl, boundedNodes, boundedEdges, nodeJsonBytes, capLabel)
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
-import Graphos.UseCase.SelectContext (selectContextBoundedAt, Recency(..), classifyComplexity)
+import Graphos.UseCase.SelectContext
+  ( Recency(..), SelectionContext, prepareSelection, selectContextClassified
+  , selectionGraph, selectionNodeCommunity )
 import Graphos.UseCase.FormatContext (formatContextForLLMBudgeted, countContextTokens
                                       , EdgeMode(..), filterAndRankEdges
                                       , formatExpansionHintsBudgeted)
@@ -567,9 +569,12 @@ readTool cap publish memDir temporal live toolName args =
       -- History-aware reads see this session's conversations (the history
       -- view); one clock read per call weights them by recency
       -- (temporal-context-scoring). Undated code nodes keep factor 1.0.
-      let gSel = if fromMaybe False (boolArgMaybe args "include_history") then lgHistory live else g
+      -- The prepared selection context of the live state is built once per
+      -- state change and shared by every call (context-selection-performance).
+      let sctx = if fromMaybe False (boolArgMaybe args "include_history")
+                   then lgHistorySelection live else lgSelection live
       now <- getCurrentTime
-      handleSelectContextAt (RecencyAt temporal now) cap publish gSel commMap (lgAnalysis live) args
+      handleSelectContextPrepared (RecencyAt temporal now) cap publish sctx args
     "conversation_history" -> handleConversationHistory cap memDir live args
     _ -> pure (Left ("Unknown tool: " <> toolName))
   where
@@ -855,7 +860,15 @@ handleSelectContextWith = handleSelectContextAt NoRecency
 -- once per call and passes 'RecencyAt'.
 handleSelectContextAt :: Recency -> Int -> (Value -> IO ()) -> Graph -> CommunityMap -> Analysis -> KM.KeyMap Value
                       -> IO (Either Text Value)
-handleSelectContextAt recency cap publish g commMap analysis args = do
+handleSelectContextAt recency cap publish g commMap analysis =
+  handleSelectContextPrepared recency cap publish (prepareSelection g commMap analysis)
+
+-- | 'handleSelectContextAt' over a prepared selection context
+-- (context-selection-performance): the live server passes the context kept
+-- in its state, so a call does no whole-graph preparation.
+handleSelectContextPrepared :: Recency -> Int -> (Value -> IO ()) -> SelectionContext -> KM.KeyMap Value
+                            -> IO (Either Text Value)
+handleSelectContextPrepared recency cap publish sctx args = do
   let question = textArg args "question"
       budget = fromMaybe 3000 (intArgMaybe args "budget")
       includeHistory = fromMaybe False (boolArgMaybe args "include_history")
@@ -865,10 +878,11 @@ handleSelectContextAt recency cap publish g commMap analysis args = do
   if T.null question
     then pure (Left "Missing required argument: question")
     else do
-      let complexity = classifyComplexity question g
-          ctxBudget = budgetForComplexity complexity budget
-          (selectedCtx, expansionOmitted) =
-            selectContextBoundedAt recency cap includeHistory g commMap analysis question ctxBudget
+      let g = selectionGraph sctx
+          -- Classification and selection share one pass over the labels
+          (complexity, (selectedCtx, expansionOmitted)) =
+            selectContextClassified recency cap includeHistory sctx question
+              (`budgetForComplexity` budget)
       publish (object
         [ "complexity"        .= showComplexity complexity
         , "node_ids"          .= map fst (scNodes selectedCtx)
@@ -884,7 +898,7 @@ handleSelectContextAt recency cap publish g commMap analysis args = do
           finalCtx = if edgesMode == Semantic
                      then filteredCtx
                      else selectedCtx
-          nodeCommMap = buildNodeCommunityMap commMap
+          nodeCommMap = selectionNodeCommunity sctx
           bridgeSet = Set.fromList (scBridgeNodes finalCtx)
           nodeMetadata = buildNodeMetadata g nodeCommMap bridgeSet (scNodes finalCtx)
           hints = formatExpansionHintsBudgeted 8 maxHintCommSize finalCtx
@@ -1129,11 +1143,6 @@ showComplexity ModuleLevel   = "module"
 showComplexity CrossModule   = "cross_module"
 showComplexity Architectural = "architectural"
 showComplexity Exploratory   = "exploratory"
-
--- | Build a reverse map: NodeId → CommunityId
-buildNodeCommunityMap :: CommunityMap -> Map.Map NodeId CommunityId
-buildNodeCommunityMap commMap = Map.fromList
-  [(nid, cid) | (cid, nids) <- Map.toList commMap, nid <- nids]
 
 -- | Build per-node metadata for verbose select_context responses
 buildNodeMetadata :: Graph -> Map.Map NodeId CommunityId -> Set.Set NodeId -> [(NodeId, Node)] -> [Value]
