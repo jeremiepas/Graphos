@@ -57,6 +57,19 @@ frozen reference is untouched. An undated conversation, or any conversation
 under `NoRecency`, contributes 1.0 to the sum, like an undated node's
 recency factor.
 
+Review fix: the community-aware strategy returned an empty selection when
+its best match was listed in no community at all (a node created by
+`cypher_mutate` joins no community, and the boost can make such a node the
+best match). It now selects that match alone, the narrowest reading of
+"find the matching node, include its community". A match listed only in a
+community the view leaves out (a conversation, in the chat community,
+without history) still selects nothing, so history-off selection is never
+polluted. This also changes history-off selection for unlisted code nodes;
+the frozen reference in `tests/Graphos/UseCase/SelectContextReference.hs`
+received the same rule, commented: its community-aware and path-based
+strategies are told whether a node is listed in the full community map
+(`communityAwareIn` / `pathBasedIn`), nothing else changed.
+
 Multiplying keeps irrelevant nodes at zero, like the recency boost. Applying it
 only with `include_history=true` keeps default `select_context` a pure function
 of the code graph, so existing regression fixtures
@@ -67,7 +80,10 @@ asked for history.
 ### D3 — Recency-weighted sum with a cap
 
 `history_boost` lives in `Graphos.Domain.Config.Temporal` beside the
-`temporal` section; validation rejects `cap < 1` and a negative `weight`.
+`temporal` section; validation rejects `cap < 1`, a negative `weight` and
+infinite values. `openMcpServerFromFile` takes the configuration beside the
+`TemporalConfig`; `withHistoryBoost` sets it on a server built with
+`newMcpServer`/`newSessionServer`.
 
 Summing recency boosts lets several recent discussions count more than one old
 one; the cap stops a heavily discussed node from dominating every query.

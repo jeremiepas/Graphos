@@ -157,12 +157,12 @@ startMCPServerFromFileIn = startFromFile defaultMcpLimits defaultTemporalConfig 
 
 startFromFile :: McpLimits -> TemporalConfig -> HistoryBoostConfig -> Handle -> FilePath -> FilePath -> IO ()
 startFromFile limits temporal hboost out memDir path = do
-  opened <- openMcpServerFromFile limits temporal memDir path
+  opened <- openMcpServerFromFile limits temporal hboost memDir path
   case opened of
     Left err -> hPutStrLn stderr $ "Error loading graph: " ++ T.unpack err
     Right (srv, report) -> do
       mapM_ (hPutStrLn stderr . T.unpack) (restoreReportLines report)
-      serveMcpServer (withHistoryBoost hboost srv) stdin out
+      serveMcpServer srv stdin out
 
 -- | What startup restored from the memory directory.
 data RestoreReport = RestoreReport
@@ -188,10 +188,12 @@ restoreReportLines r =
 -- live state (mcp-conversation-persistence): every conversation saved by an
 -- earlier session becomes a community 0 conversation node with its one-way
 -- edges, before the first request. Edges to node ids absent from the graph
--- are dropped and counted; unreadable files are skipped and named.
-openMcpServerFromFile :: McpLimits -> TemporalConfig -> FilePath -> FilePath
+-- are dropped and counted; unreadable files are skipped and named. The
+-- server applies the given recency weighting and discussed-node boost
+-- (graphos.yaml @temporal:@ and @history_boost:@) to @select_context@.
+openMcpServerFromFile :: McpLimits -> TemporalConfig -> HistoryBoostConfig -> FilePath -> FilePath
                       -> IO (Either Text (McpServer, RestoreReport))
-openMcpServerFromFile limits temporal memDir path = do
+openMcpServerFromFile limits temporal hboost memDir path = do
   result <- loadGraphFromFile path
   case result of
     Left err -> pure (Left err)
@@ -203,7 +205,7 @@ openMcpServerFromFile limits temporal memDir path = do
                               (lrCommunityLabels loaded) cohesion (analyze g commMap cohesion)
       stored <- loadConversationsFromDir memDir
       let (live, summary) = restoreConversations (lcConversations stored) live0
-      srv <- withTemporal temporal <$> newMcpServer limits memDir (McpState loaded (Just path) live)
+      srv <- withHistoryBoost hboost . withTemporal temporal <$> newMcpServer limits memDir (McpState loaded (Just path) live)
       pure (Right (srv, RestoreReport
         { rrMemoryDir = memDir
         , rrRestored = rsRestored summary
@@ -330,7 +332,9 @@ withTemporal :: TemporalConfig -> McpServer -> McpServer
 withTemporal t srv = srv { msTemporal = t }
 
 -- | Set the discussed-node boost history-aware @select_context@ applies
--- (graphos.yaml @history_boost:@).
+-- (graphos.yaml @history_boost:@). 'newMcpServer' and 'newSessionServer'
+-- start with 'defaultHistoryBoostConfig'; library callers building a server
+-- that way set the configured boost with this, as with 'withTemporal'.
 withHistoryBoost :: HistoryBoostConfig -> McpServer -> McpServer
 withHistoryBoost h srv = srv { msHistoryBoost = h }
 

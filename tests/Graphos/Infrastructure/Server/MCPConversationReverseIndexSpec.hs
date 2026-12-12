@@ -16,7 +16,7 @@ import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 
-import Graphos.Domain.Config (defaultTemporalConfig)
+import Graphos.Domain.Config (defaultTemporalConfig, defaultHistoryBoostConfig)
 import Graphos.Domain.Context (ConversationNode(..))
 import Graphos.Domain.Graph (degree, gNodes)
 import Graphos.Domain.Types (Node(..), FileType(..), Edge(..), EdgeId(..), Relation(..), Confidence(..))
@@ -59,7 +59,7 @@ writeGraphFile dir = do
 
 openServer :: FilePath -> FilePath -> IO McpServer
 openServer graphPath memDir = do
-  r <- openMcpServerFromFile defaultMcpLimits defaultTemporalConfig memDir graphPath
+  r <- openMcpServerFromFile defaultMcpLimits defaultTemporalConfig defaultHistoryBoostConfig memDir graphPath
   either (\e -> fail ("graph did not load: " ++ T.unpack e)) (pure . fst) r
 
 args :: [(T.Text, Value)] -> KM.KeyMap Value
@@ -209,3 +209,19 @@ spec = describe "MCP conversation reverse index (conversation-reverse-index)" $ 
       st2 <- readMcpState srv
       Map.member "node_X" (gNodes (lgGraph (mcpLive st2))) `shouldBe` True
       Map.keys (lgDiscussed (mcpLive st2)) `shouldBe` ["node_X"]
+      -- the re-created node (in no community any more) is still selected
+      ids2 <- selected srv True
+      ids2 `shouldContain` ["node_X"]
+
+  it "selects a node created by cypher_mutate that matches the question (no empty selection)" $
+    withSystemTempDirectory "rev-idx" $ \dir -> do
+      graphPath <- writeGraphFile dir
+      srv <- openServer graphPath (dir </> "memory")
+      _ <- toolObject srv "cypher_mutate"
+             [("query", String "CREATE (n:Function {id: 'f_quasar', label: 'quasarScanner'})")]
+      o <- toolObject srv "select_context" [("question", String "quasar"), ("verbose", Bool True)]
+      KM.lookup "nodes_selected" o `shouldSatisfy` maybe False (/= Number 0)
+      ids <- case KM.lookup "node_metadata" o of
+        Just (Array xs) -> pure [ t | Object m <- V.toList xs, Just (String t) <- [KM.lookup "id" m] ]
+        _ -> pure []
+      ids `shouldContain` ["f_quasar"]

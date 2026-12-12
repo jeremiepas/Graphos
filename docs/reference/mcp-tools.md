@@ -298,14 +298,14 @@ This is the core tool for **LLM context optimization**: a small LLM classifies t
 1. Query classified by complexity: Focused / ModuleLevel / CrossModule / Architectural / Exploratory
 2. Budget allocated based on complexity (higher complexity → more graph context)
 3. Strategy selected:
-   - **Focused/ModuleLevel** → Community-aware: find matching node → include its community + bridges
+   - **Focused/ModuleLevel** → Community-aware: find matching node → include its community + bridges (a match listed in no community, e.g. created by `cypher_mutate`, is selected alone)
    - **CrossModule** → Path-based: shortest path between top 2 matches + neighbors
    - **Architectural** → God nodes + bridge nodes + community structure
    - **Exploratory** → Relevance-weighted BFS from matching nodes
 4. Budget applied (max nodes, max edges)
 5. Formatted as compact markdown
 
-With `include_history=true` a code node's relevance is also multiplied by a discussed-node boost, `min(cap, 1 + weight * S)`, where `S` sums the recency boosts of the conversations whose `source_nodes` name it (`graphos.yaml` `history_boost:`, defaults `weight: 0.25`, `cap: 2.0`). A node no conversation references keeps a factor of 1.0. With `include_history=false` no boost applies: the selection is the one of the same graph without conversations.
+With `include_history=true` a code node's relevance is also multiplied by a discussed-node boost, `min(cap, 1 + weight * S)`, where `S` sums the recency boosts of the conversations whose `source_nodes` name it, a conversation whose timestamp does not parse counting 1.0 (`graphos.yaml` `history_boost:`, defaults `weight: 0.25`, `cap: 2.0`; both must be finite, `weight >= 0`, `cap >= 1`). A node no conversation references keeps a factor of 1.0. With `include_history=false` no boost applies: the selection is the one of the same graph without conversations.
 
 **Returns** (default mode):
 ```json

@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Fixed
+- **`select_context` no longer returns an empty selection for a match in no
+  community.** The community-aware strategy (focused and module-level
+  questions) returned nothing when its best match was listed in no
+  community, for example a node created by `cypher_mutate`; it now selects
+  that node alone (openspec change `conversation-reverse-index`).
 - **MCP conversations from earlier sessions come back as graph memory.**
   At startup the MCP server now restores every conversation stored in its
   memory directory into the live state, as community 0 conversation nodes
@@ -49,8 +54,10 @@
   `select_context` boosts a code node's relevance by
   `min(cap, 1 + weight * S)`, `S` the summed recency boosts of the
   conversations referencing it, configured under `history_boost:` in
-  `graphos.yaml` (defaults `weight: 0.25`, `cap: 2.0`; `cap < 1` is
-  rejected). History-excluded selection is unchanged
+  `graphos.yaml` (defaults `weight: 0.25`, `cap: 2.0`; `cap < 1`, a
+  negative weight and infinite values are rejected; a conversation whose
+  timestamp does not parse counts 1.0). History-excluded selection is
+  unchanged. `openMcpServerFromFile` takes the boost configuration
   (openspec change `conversation-reverse-index`, #11).
 - **C, Scala, Elixir, Svelte and Vue are parsed; C/C++ `#include` becomes
   an `imports` edge.** `tree-sitter-c` (ABI 11, `99151b1`) is compiled in, so

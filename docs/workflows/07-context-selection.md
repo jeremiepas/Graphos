@@ -208,11 +208,11 @@ With `include_history=true`, a code node referenced by past conversations (their
 
 ```yaml
 history_boost:
-  weight: 0.25   # >= 0
-  cap: 2.0       # >= 1
+  weight: 0.25   # >= 0, finite
+  cap: 2.0       # >= 1, finite
 ```
 
-An invalid `history_boost:` section (a negative `weight`, `cap < 1`) fails config loading.
+An invalid `history_boost:` section (a negative or infinite `weight`, `cap < 1` or infinite) fails config loading.
 
 In the relevance-weighted (exploratory) strategy, the reported `match_score` is the sum of the top three weighted relevance scores. The community-aware and path-based strategies still report the raw match-score sum, and only their ranking is weighted.
 

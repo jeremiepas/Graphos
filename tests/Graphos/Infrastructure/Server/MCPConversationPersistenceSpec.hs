@@ -30,7 +30,7 @@ import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
 
-import Graphos.Domain.Config (GraphosConfig(..), effectiveOutputDir, defaultTemporalConfig, resolveOutputDir)
+import Graphos.Domain.Config (GraphosConfig(..), effectiveOutputDir, defaultTemporalConfig, defaultHistoryBoostConfig, resolveOutputDir)
 import Graphos.Domain.Context (ConversationNode(..), chatCommunityId)
 import Graphos.Domain.Graph (buildGraph, gNodes, gEdges)
 import Graphos.Domain.Types (Node(..), FileType(..), Edge(..), EdgeId(..), Relation(..)
@@ -80,7 +80,7 @@ conv cid q nodes = ConversationNode
 -- | Open a server on the fixture graph and a memory directory.
 openServer :: FilePath -> FilePath -> IO (McpServer, RestoreReport)
 openServer graphPath memDir = do
-  r <- openMcpServerFromFile defaultMcpLimits defaultTemporalConfig memDir graphPath
+  r <- openMcpServerFromFile defaultMcpLimits defaultTemporalConfig defaultHistoryBoostConfig memDir graphPath
   either (\e -> fail ("graph did not load: " ++ T.unpack e)) pure r
 
 -- | The file content exactly as the writer before mcp-conversation-persistence

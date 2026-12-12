@@ -63,9 +63,11 @@ Expose the knowledge graph as an MCP (Model Context Protocol) server, allowing A
 
 ```yaml
 history_boost:
-  weight: 0.25   # >= 0
-  cap: 2.0       # >= 1; 1 disables the boost
+  weight: 0.25   # >= 0, finite
+  cap: 2.0       # >= 1, finite; 1 disables the boost
 ```
+
+A conversation whose timestamp does not parse counts 1.0 in the sum.
 
 ---
 

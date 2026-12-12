@@ -48,6 +48,11 @@ spec = describe "Graphos.Domain.Config history_boost" $ do
     yamlErrors "history_boost:\n  weight: -1\n" `shouldSatisfy` any ("history_boost.weight" `isInfixOf`)
     yamlErrors "history_boost:\n  weight: lots\n" `shouldSatisfy` any ("history_boost" `isInfixOf`)
 
+  it "rejects an infinite cap or weight" $ do
+    validateHistoryBoostConfig (HistoryBoostConfig 0.25 (1 / 0)) `shouldSatisfy` either ("history_boost.cap" `isInfixOf`) (const False)
+    validateHistoryBoostConfig (HistoryBoostConfig (1 / 0) 2) `shouldSatisfy` either ("history_boost.weight" `isInfixOf`) (const False)
+    yamlErrors "history_boost:\n  cap: .inf\n" `shouldSatisfy` any ("history_boost" `isInfixOf`)
+
   it "accepts cap == 1 (boost disabled)" $
     validateHistoryBoostConfig (HistoryBoostConfig 0.25 1) `shouldBe` Right ()
 

@@ -511,8 +511,13 @@ communityAware factor cap sctx view q budget =
               relevantBridges = Set.toAscList (Set.intersection (scxBridgeSet sctx) memberSet)
               -- Candidate pool under the expansion cap: the best match first,
               -- then the community members in stored order (no unconditional
-              -- god-node force-inclusion)
-              pool = capList cap (if null commMembers then [] else nubOrd (best : commMembers))
+              -- god-node force-inclusion). A best match listed in no
+              -- community at all (e.g. a node created by cypher_mutate) is
+              -- selected alone rather than yielding an empty selection; one
+              -- listed only in a community the view leaves out (the chat
+              -- community without history) still selects nothing.
+              unlisted = Map.notMember best (scxNodeComms sctx)
+              pool = capList cap (if null commMembers && not unlisted then [] else nubOrd (best : commMembers))
               -- Apply node budget (ties keep ascending id order)
               nodesInBudget = take (cbMaxNodes budget)
                             $ sortOn (\nid -> Down $ relevanceIn sctx terms nid * factor nid)

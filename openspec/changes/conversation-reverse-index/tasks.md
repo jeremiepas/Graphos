@@ -16,3 +16,8 @@
 
 - [x] 4.1 Add `node_id` to `conversation_history` (query optional when present, error when both absent) and update the tool description; check: MCP tests for "Conversations that discussed a node", "Index follows add_conversation" and "Neither query nor node_id"
 - [x] 4.2 Run `devenv shell -- cabal test graphos-test` and `openspec validate conversation-reverse-index --strict`; check: both pass
+
+## 5. Review fixes
+
+- [x] 5.1 Community-aware selection never returns an empty selection for a match: a best match in no community is selected alone (engine and frozen reference); check: MCP tests selecting a re-created node and a `cypher_mutate`-created node, `SelectContextEquivalenceSpec` green
+- [x] 5.2 Reject infinite `history_boost` values, document that an unparsable timestamp counts 1.0, pass the boost through `openMcpServerFromFile`; check: config tests, full suite, `openspec validate conversation-reverse-index --strict`
