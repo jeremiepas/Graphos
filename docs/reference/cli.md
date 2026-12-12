@@ -19,6 +19,8 @@ and exports to `graphos-out/`.
 | `--directed` | off | Preserve edge direction |
 | `--deep` | off | Deep extraction mode |
 | `--no-viz` | off | Skip `graph.html` |
+| `--html-mode MODE` | `embedded` | `graph.html` data mode: `embedded` always embeds the payload; opt-in `auto` embeds below `--html-embed-threshold` and otherwise writes a remote document, `remote` never embeds (data from `graphos serve`'s slice API; needs a viewer with remote-mode support) |
+| `--html-embed-threshold BYTES` | `33554432` | Estimated payload (200 B/node + 24 B/edge) above which `--html-mode auto` emits a remote-mode document |
 | `--update` | off | Incremental update from the last checkpoint |
 | `--cluster-only` | off | Re-run clustering from a checkpoint without re-extracting |
 | `--no-cluster` | off | Skip clustering entirely |
@@ -35,13 +37,21 @@ and exports to `graphos-out/`.
 | `--granularity LEVEL` | `function` | `fine`, `function`, or `file` |
 | `--threads, -j N` | CPU count | Parallel extraction threads |
 | `--edge-density MODE` | `normal` | `sparse`, `normal`, `dense`, `maximum` |
-| `--resolution FLOAT` | `1.0` | Leiden resolution (higher = more, smaller communities) |
+| `--resolution FLOAT` | `1.0` | Leiden resolution (higher = more, smaller communities; lower = fewer, larger) |
 | `--min-comm-size N` | `3` | Merge communities smaller than this |
 | `--max-leiden-iterations N` | `50` | Leiden iteration cap |
+| `--max-community-fraction FRAC` | `0.05` (config file) | Post-Leiden community-size cap as a fraction of all nodes |
+| `--no-community-cap` | cap on | Keep raw Leiden communities (disable the size cap) |
 | `--cluster-algorithm NAME` | `leiden` | `leiden` or `bunch` |
 | `--ignore GLOB` | — | Extra ignore pattern (repeatable) |
 | `--no-command-extractors` | command extractors on | Disable external `mode: command` extractors declared in `graphos.yaml` |
 | `--verbose, -v`, `--debug` | off | DEBUG / TRACE logging |
+
+`--resolution` is used as given (no automatic tuning by graph size) and is
+logged at INFO before clustering. Lowering it makes the biggest community larger,
+not smaller; raising it can break up a loosely connected giant community, but
+no value splits a densely-connected subgraph. Use the community-size cap
+(`--max-community-fraction`) to break up an oversized community.
 
 ## Subcommands
 
@@ -56,7 +66,20 @@ budget. Flags: `--dfs`, `--budget N` (default 2000), `--graph FILE`, `--json`,
 
 `graphos cypher QUERY [--write]` — run an openCypher/GQL statement. Reads with
 `MATCH`/`WHERE`/`RETURN`; mutations (`CREATE`/`MERGE`/`SET`/`REMOVE`/`DELETE`)
-require `--write`. Flags: `--graph FILE`, `--budget N`, `--json`.
+require `--write`. Flags: `--graph FILE`, `--budget N`, `--json`,
+`--format text|json|csv|tsv`.
+
+Output: `text` (default) is the historical human table (summary line,
+two-space columns, JSON-quoted values, `--budget` output truncation);
+`--format json` (or `--json`) prints one JSON document (`columns`, `rows`,
+`truncated`, plus the mutation `summary`); `--format csv` prints RFC 4180 CSV
+(header record, CRLF line breaks, fields with `,`/`"`/newlines quoted);
+`--format tsv` prints a header line and one line per row of tab-joined plain
+values (strings raw, null empty, other values compact JSON; `\`, tab, LF and
+CR escaped as `\\`, `\t`, `\n`, `\r`), with no summary line. `--json` with a different
+`--format` is rejected. In every format the result is the only stdout content:
+errors, the truncation warning and `--write` persistence notes go to stderr,
+and errors exit non-zero.
 
 ### `path`
 
@@ -79,6 +102,49 @@ node id or identifier). Flags: `--graph FILE`, `--budget N`, `--json`,
 `graphos neighbors NODE` — expand the neighborhood around a node id or display
 name. Flags: `--depth N`, `--graph FILE`, `--budget N`, `--json`,
 `--label-width N`, `--edges MODE`.
+
+### `around`
+
+`graphos around NODE` — a node's structural neighbourhood in one document: the
+node, its in-edges and out-edges with the node at the far end of each, its
+community (id, label, composition, size) and the community's bridges
+(articulation points of the subgraph induced by its members). NODE resolves like
+`neighbors`; an unknown or ambiguous node exits non-zero with the reason on
+stderr. `--depth N` (1-10, default 1) follows edges N hops backwards for the
+in-edges and forwards for the out-edges; each edge carries its `distance`.
+`--max-nodes N` caps each list (default 500; `truncated` says when a list was
+cut), `--edges semantic` (the default) drops noise `contains` edges and does not
+traverse them. Also `--graph FILE`, `--budget N`, `--json`, `--label-width N`
+and the explorer filters below, which keep only the edges whose far node
+matches. With `--json` the document has `node`, `in_edges`, `out_edges`,
+`community` (`null` when the node has none; its `composition` is `null` on a
+graph without compositions), `bridges`, `bridges_skipped`, `depth`, `truncated`.
+The same document is served at `GET /api/around?node=NODE&depth=N` by
+`graphos serve`.
+
+### `cluster`
+
+`graphos cluster ID` — one community in detail: label, composition, members
+grouped by kind (kind-less members under `unknown`), bridges, and the
+`references` edges between a code member and a doc-like member
+(`cross_type_edges`). An unknown community exits non-zero. `--max-nodes N`
+caps each list (default 500; `omitted` counts what was cut). At most 200 000
+members and adjacency entries are examined per call (`omitted.unscanned_members`,
+`omitted.edge_scan_truncated`). The explorer filters narrow the members, and
+the cross-type edges and bridges are taken over the kept members only;
+`--mixed-only` is accepted and ignored. Served at
+`GET /api/cluster?id=ID`.
+
+### Explorer filters
+
+`query`, `symbols`, `neighbors`, `around` and `cluster` accept post-filters that
+narrow the returned nodes without changing the search: `--filetype
+code|doc|paper|image|video|audio|office`, `--kind KIND` (exact node kind),
+`--mixed-only` (drop nodes whose community has `mixed_ratio` 0; ignored with a
+warning on a graph without compositions), `--code-only` (`--filetype code`) and
+`--doc-only` (`--filetype doc`). Edges touching a dropped node are dropped too.
+`path` and `explain` accept the flags and ignore them. Contradictory flags
+(`--code-only --filetype paper`) exit 2.
 
 ### `callers`
 
@@ -144,9 +210,51 @@ optionally with embeddings. Flags: `--embed`, `--no-embed`, `--output, -o DIR`.
 
 ### `subgraph`
 
-`graphos subgraph` — extract a path/taxonomy-driven subgraph from an existing
-graph. Flags: `--graph FILE`, `--config CONFIG`, `--seeds FILE`, `--hops N`,
-`--out, -o FILE`, `--boundary-hops N`, `--no-derive`.
+`graphos subgraph [PATTERN...]` — extract a sub-graph from an existing graph.
+
+Seed mode: seeds are the nodes whose `source_file` matches a pattern given as
+arguments or `--path PATTERN` (repeatable), listed in `--seeds FILE` (one per
+line, `#` comments ignored; `--seeds -` reads the same list from stdin, which
+is read only then). Patterns
+are case-insensitive globs: `*` stays within a path segment, `**` crosses
+segments, a relative pattern matches at any depth (graphs often store absolute
+paths), a leading `/` anchors it, and a plain directory selects everything
+under it. The seeds grow by `--hops N` (default 1) undirected hops over every
+edge; the output keeps those nodes and their induced edges.
+
+Subsystem mode: `--config CONFIG` (named subsystems of path patterns), with
+`--boundary-hops N` over imports edges and `--no-derive`.
+
+Output: a contract-shaped `graph.json` at `--out, -o FILE` (default
+`graphos-out/subgraph.json`, loadable with `--graph` by every command);
+`--graphml` adds the same sub-graph as GraphML next to it; `--canvas FILE`
+adds an Obsidian canvas (one node per file, colored by category). The last
+stdout line is the summary: nodes, edges, output path and the percentage of
+source nodes retained. The run is refused when two outputs (`-o`, the
+`--graphml` file, `--canvas`) resolve to the same path.
+
+```bash
+graphos subgraph --path "src/domain/design/*" --hops 1 -o plan-sub.json --canvas plan.canvas
+echo "src/domain/design/plan-runner.ts" | graphos subgraph --seeds - --hops 1
+```
+
+### `diff`
+
+`graphos diff OLD NEW` — compare two graph.json files: added, removed and
+changed symbols (same id, different label, kind, signature or line span),
+plus added/removed edges, rolled up per source file. Flags: `--scope PATTERN`
+(repeatable, same glob syntax as `subgraph --path`; an edge is kept when
+either endpoint is in scope), `--json` (one document: `summary`, `files`,
+`edges`), `--canvas FILE` (the changed files, colored green added / red
+removed / yellow changed), `--max-rows N` (markdown rows per file before an
+"and N more" line; 0 = no cap; default 50). The default output is a markdown
+report. Unreadable or non-contract inputs exit 1 with the error on stderr and
+nothing on stdout. Both graphs are held in memory (two 25k-node / 48 MB graphs
+peak at about 250 MB residency).
+
+```bash
+graphos diff main-out/graph.json branch-out/graph.json --scope "src/domain/**" --json
+```
 
 ### `migrate-graph`
 
@@ -170,8 +278,70 @@ change-impact obligations and per-node discharge status.
 
 ### `view`
 
-`graphos view changes|artifacts|diff|dashboard` — OpenSpec change status
-dashboard, artifact view, spec diff, and aggregate dashboard.
+`graphos view changes|artifacts|diff|dashboard` — read-only views of an
+OpenSpec workspace (`openspec/changes/` and `openspec/specs/`), read from disk
+on every call. Every subcommand takes `--root ROOT` (default
+`openspec/changes`); a missing root or change exits 1.
+
+- `graphos view changes [--status S]... [--archived] [--json]` — one row per
+  change: name, status (`in-progress`, `complete`, `archived`, `no-tasks`),
+  completed/total tasks and `lastModified`, most recent first (ties by name).
+  `--status` is repeatable; `--archived` (or `--status archived`) adds the
+  changes under `archive/`, on top of any `--status` filter. A change with no
+  file sorts last. `--json` prints the `changes` array of
+  `openspec list --json`.
+- `graphos view artifacts CHANGE [--depth summary|full|sections]` — the
+  proposal, specs, design and tasks of one change, each `done`, `pending` or
+  `not-applicable`. `CHANGE` is a path when it contains a `/` (`./docs`),
+  otherwise a change name looked up under `ROOT`, then `ROOT/archive/` (with
+  or without its `YYYY-MM-DD-` prefix). `summary`
+  prints status and title, `full` (default) the whole files, `sections` the
+  content grouped by `##` section.
+- `graphos view diff DELTA MAIN` or `graphos view diff --change CHANGE
+  [--specs-root openspec/specs]` — added, modified (line diff) and removed
+  requirements with their ids (`R3`: position in the main spec), then a
+  `Validation` section: `!` lines are mismatches `openspec archive` would
+  refuse, `~` lines are no-ops it accepts (already synced: the block is
+  identical once its ends are trimmed). `--strict` exits 1
+  on a `!` line.
+- `graphos view dashboard [--stale-days N]` — counts by status, delta specs,
+  tasks and artifact completeness, a per-change table (tasks, artifacts,
+  `lastModified`) and the risks (default staleness: 30 days).
+
+#### OpenSpec conventions read by `view`
+
+These conventions let `view` report a change's state without a separate
+state file; follow them when writing a change.
+
+- **Tasks.** Progress is the count of `- [x]` (or `- [X]`) over all `- [ ]` /
+  `- [x]` checkboxes in `tasks.md`; nothing else counts. No checkbox means
+  `no-tasks`, all checked means `complete`. Archiving (moving the change
+  under `archive/`, `openspec archive`) is the only way to reach `archived`.
+- **Capability linking.** List each capability under a heading containing
+  `Capabilities` in `proposal.md` (sub-headings such as `### New
+  Capabilities` included), as the first backticked name of a list item
+  (``- `cap-name`: ...``) or a table row (``| 1 | `cap-name` | ... |``).
+  Each named capability expects `specs/<cap-name>/spec.md`; until it exists
+  the spec is `pending`.
+- **Artifact status.** A non-blank file is `done`. `proposal.md` and
+  `tasks.md` are required; `design.md` is optional (`not-applicable` when
+  absent).
+- **Delta specs.** Put requirements under `## ADDED Requirements`,
+  `## MODIFIED Requirements`, `## REMOVED Requirements` or
+  `## RENAMED Requirements` (`- FROM: ...` / `- TO: ...` pairs), each as
+  `### Requirement: <name>` with at least one `#### Scenario:` (REMOVED
+  excepted). REMOVED also takes bullets (``- `### Requirement: X` ``, with
+  `-`, `*` or `+`). Names match the main spec exactly (trimmed); one that
+  differs only in case or spacing is reported as a near-miss. A MODIFIED
+  requirement repeats the whole requirement under the main spec's name,
+  every scenario included: dropping one is reported. Operations apply in the
+  order RENAMED, REMOVED, MODIFIED, ADDED, as in OpenSpec 1.13.0. A delta
+  without these sections is diffed as a full replacement and every main
+  requirement it lacks is reported as dropped.
+- **Risks.** The dashboard flags a change that has tasks but no proposal,
+  design or spec; artifacts but no task; a pending artifact; no file
+  modified for `--stale-days` days; or under 10% of its tasks done while in
+  progress.
 
 ### `clustereval`
 
@@ -193,6 +363,25 @@ the viewer assets; auto-detected from `graphos-studio/public` or
 `../graphos-studio/public` when omitted), `--graph FILE`, `--port N`,
 `--api-only`, `--no-api`.
 
+Besides the query family (`/api/query`, `/api/path`, `/api/explain`, `/api/symbols`,
+`/api/neighbors`, `POST /api/cypher/mutate`), the API serves bounded slices for large
+graphs and query groups. Every slice response is hard-capped and carries `graph_hash`,
+totals and explicit `truncated` flags:
+
+| Route | Returns |
+|-------|---------|
+| `GET /api/slice/overview` | community aggregates + node/edge/community totals; no node or edge objects |
+| `GET /api/slice/community?id=C&size=N&cursor=K` | one page of community `C`, hubs first (default 500, cap 2,000), internal edges, bridge counts per target community, `next_cursor` |
+| `GET /api/slice/neighborhood?id=NODE&depth=D&limit=N` | BFS around `NODE` (depth default 1, cap 3; nodes default 200, cap 2,000), per-direction truncation flags; 404 names an unknown id |
+| `GET /api/groups/evaluate?q=QUERY&scope=GLOB&size=N&cursor=K` | members of a query over the whole graph (default 1,000, cap 5,000), total and per-community counts |
+| `POST /api/groups/resolve` | JSON body (`Content-Type: application/json`, at most 1 MiB) `{"groups":[{"name","query","color"}...],"node_ids":[...]}`: first-match-wins counts per group and the winning group of each submitted id; at most 16 groups and 5,000 ids, evaluation stops at a 500,000-match budget (`truncated.match_budget`) |
+| `GET /api/groups`, `GET /api/groups/export` | the group set saved in `query-groups.json` beside `graph.json` (export as a download) |
+| `PUT /api/groups` | save (import) a group set; token-gated like `/api/cypher/mutate` |
+
+A cursor issued before the graph was replaced (e.g. by a mutation) is answered with 409.
+A community page that reaches the 20,000-edge cap ends at that member and its
+`next_cursor` resumes there, so walking the cursors still yields every internal edge.
+
 ### `init`
 
 `graphos init` — scaffold a documented `graphos.yaml`.
@@ -205,5 +394,21 @@ opencode).
 ### `research`
 
 `graphos research` — multi-query knowledge research with subgraph extraction.
-Accepts one or more queries plus the common query options, `--json`, and output
-paths.
+Runs the scored query for each `TERM` (as `graphos query TERM --json` would),
+takes the union of the matched nodes and the edges between them, and renders the
+result as a self-contained HTML view and/or one `ResearchView` JSON document
+(`terms`, `nodes`, `edges`, `communities`, `metadata`).
+
+- `--subgraph TERM` (repeatable): add the term's matches, then grow the union by
+  one hop.
+- `--terms-file PATH`: newline-delimited terms appended to the positional ones.
+- `--label TEXT`: HTML title and filename suffix (default: a timestamp).
+- `--output PATH`: HTML path (default `<output-dir>/research-<label>.html`).
+- `--json`: print the JSON document on stdout; alone it writes no HTML file, with
+  `--html` it writes both.
+- The common query options apply: `--graph`, `--budget`, `--label-width`,
+  `--edges semantic|all`, `--strict-graph`, `--max-nodes`, `--max-label-chars`,
+  `--path`.
+
+`graphos serve` exposes the same document at
+`GET /api/research?terms=a,b&subgraph=c&edges=semantic|all&budget=N`.

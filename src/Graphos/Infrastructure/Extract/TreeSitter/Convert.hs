@@ -573,12 +573,12 @@ tsNodesToExtraction sf gran budget nodes =
       nodeIds = Set.fromList (map nodeId graphNodes)
       callTriples = [ (s', t', orig)
                     | (s, t, orig) <- callEdgeTriples sf gran nodes
-                    , let s' = remap s
+                    , let s' = remap2 s
                     , let t' = remap t
                     , s' `Set.member` nodeIds, t' `Set.member` nodeIds ]
       callEdges = [ mkCallEdge s' t' | (s', t', _) <- callTriples ]
       pendingCalls = Set.toList $ Set.fromList
-        [ PendingCall s' t' name | (s', t', Just name) <- callTriples ]
+        [ PendingCall s' t' name [] | (s', t', Just name) <- callTriples ]
       annRefEdges = [ mkReferencesEdge 1.0 s' tid
                     | (srcKey, tid) <- annotationRefPairs sf gran nodes
                     , let s' = remap2 srcKey
@@ -891,7 +891,19 @@ collectCallsCtx sf gran roots = CallsCtx
 -- an opaque body no definition becomes the edge source: a nested function
 -- emits no node at this level, so the nearest emitted definition stays the
 -- source. @file@ granularity keeps its gate: its bodies are not walked.
-callEdgeTriples :: SourceFile -> Granularity -> [TSNodeInfo] -> [(NodeId, NodeId, Maybe Text)]
+--
+-- The source is the nearest emitted /caller/ ('isCallerNode',
+-- anonymous-and-module-level-callers D1-D3): a named function, method or
+-- constructor, a binding whose value is a nameless function
+-- (@const h = () => f()@ gives @h -> f@), or the module node. A nameless
+-- function (a callback, an IIFE, @export default () => ...@) is never the
+-- source at any granularity: its calls go to the caller around it.
+--
+-- The source is returned as its (base id, start row) key, the key of the raw
+-- node it was emitted as, so the caller resolves it per instance: two
+-- same-named local bindings in two functions (@const cb = () => ...@ at
+-- @fine@) stay two sources instead of merging into the last one.
+callEdgeTriples :: SourceFile -> Granularity -> [TSNodeInfo] -> [((NodeId, Int), NodeId, Maybe Text)]
 callEdgeTriples sf gran roots = concatMap (walk Nothing False False) roots
   where
     ctx = collectCallsCtx sf gran roots
@@ -901,8 +913,8 @@ callEdgeTriples sf gran roots = concatMap (walk Nothing False False) roots
       let tType   = tsnType n
           isCall  = tType `elem` callTypes
           emitted = not opaque && tsnIsNamed n && tType `elem` typesFor gran && not (isTransparent n)
-          enc'    = if emitted && (tType `elem` functionBoundaryTypes || tType `elem` moduleTypes)
-                      then maybe enc Just (definitionBaseId sf gran n)
+          enc'    = if emitted && isCallerNode n
+                      then maybe enc (\bid -> Just (bid, tsnStartRow n)) (definitionBaseId sf gran n)
                       else enc
           here    = [ (src, tgt, orig)
                     | isCall, not wrapped
@@ -923,6 +935,45 @@ callEdgeTriples sf gran roots = concatMap (walk Nothing False False) roots
       case (if qualified then Nothing else Map.lookup callee (callsCtxImports ctx)) of
         Just i  -> Just (i, Just (Map.findWithDefault callee callee (callsCtxImportNames ctx)))
         Nothing -> fmap (\l -> (l, Nothing)) (Map.lookup callee (callsCtxLocal ctx))
+
+-- | Whether an emitted node can be the source of a @calls@ edge
+-- (anonymous-and-module-level-callers D1): a module, a function boundary
+-- that is not a nameless function, or a named binding whose value is a
+-- nameless function.
+isCallerNode :: TSNodeInfo -> Bool
+isCallerNode n =
+  tsnType n `elem` moduleTypes
+  || (tsnType n `elem` functionBoundaryTypes && not (isNamelessFunction n))
+  || isFunctionBinding n
+
+-- | Function forms the grammars emit without a name of their own (design
+-- M7): TS/JS arrow functions and function expressions (`function` in the
+-- pinned typescript and tsx grammars; `function_expression` is the name in
+-- later grammar releases), nameless generators, and Perl's anonymous
+-- @sub { }@. A form whose grammar
+-- gives it a @name@ field is named when that field is present
+-- (@const f = function g() {}@ is the function @g@).
+namelessFunctionTypes :: [String]
+namelessFunctionTypes =
+  [ "arrow_function", "function", "function_expression"
+  , "generator_function", "generator_function_declaration"
+  , "subroutine" ]
+
+isNamelessFunction :: TSNodeInfo -> Bool
+isNamelessFunction n =
+  tsnType n `elem` namelessFunctionTypes && isNothing (childByField "name" n)
+
+-- | A variable binding whose @value@ is a nameless function:
+-- @const h = (x) => f(x)@, @let g = function () {}@. Its node is the one
+-- calls *to* @h@ end on, so it is the caller of the calls inside that
+-- function (D2). A binding whose value is anything else (@const cfg =
+-- load()@, @memo(() => f())@) is not a caller. Class fields and object
+-- properties (@run = () => f()@) emit no node, so their calls go to the
+-- caller around them.
+isFunctionBinding :: TSNodeInfo -> Bool
+isFunctionBinding n =
+  tsnType n == "variable_declarator"
+  && maybe False isNamelessFunction (childByField "value" n)
 
 -- | Pair each local binding of an import clause with its name in the
 -- imported file: @verdict as v@ gives @(v, verdict)@, a plain @verdict@

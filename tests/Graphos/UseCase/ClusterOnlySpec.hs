@@ -30,10 +30,43 @@ import Graphos.Infrastructure.Logging (LogLevel(..))
 import Graphos.Infrastructure.Observability.SDK (initObservability, ObservabilityEnv(..))
 import Graphos.Infrastructure.Wiring (productionAppEnvWithConfig)
 import qualified Graphos.Infrastructure.Export.JSON as ExportJSON
-import Graphos.UseCase.Pipeline (runClusterOnlyPipeline)
+import Graphos.UseCase.Pipeline (runClusterOnlyPipeline, runPipeline)
+import Graphos.UseCase.AppEnv (AppEnv(..))
+import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
+import Data.IORef (IORef, newIORef, modifyIORef', readIORef)
+import System.Directory (makeAbsolute)
+
+-- | A logging port that records every line, at every level.
+capturingLP :: IORef [T.Text] -> LoggingPort
+capturingLP ref = LoggingPort
+  { lpLogTrace = add, lpLogDebug = add, lpLogInfo = add, lpLogWarn = add, lpLogError = add }
+  where add t = modifyIORef' ref (t :)
+
+-- | Run the full pipeline on the example corpus and return its log lines.
+pipelineLogs :: Bool -> IO [T.Text]
+pipelineLogs fresh = withSystemTempDirectory "graphos-ckpt-log" $ \tmp -> do
+  input <- makeAbsolute "example/ts-lsp-test"
+  ref <- newIORef []
+  obsEnv <- initObservability LogError defaultOtelConfig Nothing (tmp </> "traces")
+  let appEnv = (productionAppEnvWithConfig (otelLogEnv obsEnv) obsEnv defaultGraphosConfig)
+                 { loggingPort = capturingLP ref }
+      config = defaultConfig
+        { cfgInputPath = input, cfgOutputDir = tmp </> "out", cfgNoViz = True
+        , cfgNoCluster = True, cfgFresh = fresh, cfgMetricsPort = Nothing
+        , cfgNoObservability = True }
+  _ <- runPipeline appEnv config
+  readIORef ref
 
 spec :: Spec
-spec = describe "runClusterOnlyPipeline" $
+spec = do
+ describe "checkpoint decision logging (checkpoint-and-cluster-only-controls 2.3)" $ do
+  it "logs a full extraction under --fresh" $ do
+    logs <- pipelineLogs True
+    logs `shouldSatisfy` any (T.isInfixOf "Full extraction (--fresh")
+  it "logs a full extraction when no checkpoint exists" $ do
+    logs <- pipelineLogs False
+    logs `shouldSatisfy` any (T.isInfixOf "Full extraction (no checkpoint found)")
+ describe "runClusterOnlyPipeline" $
   it "writes graph.json with communities and community_graph.json from the checkpoint" $
     withSystemTempDirectory "graphos-cluster-only" $ \out -> do
       let graph = buildGraph True (extractionFromLists fixtureNodes fixtureEdges)

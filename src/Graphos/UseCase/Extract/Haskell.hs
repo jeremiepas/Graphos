@@ -1,4 +1,5 @@
--- | Haskell stub extraction — parses module name, imports, and top-level declarations.
+-- | Haskell stub extraction — parses module name, imports, top-level declarations
+-- and the calls between them (haskell-call-edges).
 -- Used as fallback when HLS returns 0 symbols (e.g., not yet indexed).
 {-# LANGUAGE ScopedTypeVariables #-}
 module Graphos.UseCase.Extract.Haskell
@@ -16,6 +17,12 @@ module Graphos.UseCase.Extract.Haskell
   , haskellStubNodesIO
   , haskellStubNodesWith
   , haskellStubEdges
+  , haskellCallsWith
+  , parseHaskellDeclBodies
+  , BodyToken(..)
+  , bodyTokens
+  , HaskellImport(..)
+  , parseHaskellImportDecls
   , resolveHaskellModule
   , resolveHaskellImport
   , resolveHaskellImportPath
@@ -24,11 +31,12 @@ module Graphos.UseCase.Extract.Haskell
 import Control.Concurrent.MVar (MVar, modifyMVar_, newMVar, withMVar)
 import Control.Exception (SomeException, catch, try)
 import Control.Monad (filterM)
-import Data.Char (isAlpha, isAlphaNum, isSpace)
-import Data.List (dropWhileEnd, find, isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
+import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace, isUpper)
+import Data.List (dropWhileEnd, find, intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
 
 import qualified Data.IntMap.Strict as IM
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Maybe (listToMaybe)
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
 import System.FilePath (dropExtension, makeRelative, takeDirectory, (</>), takeExtension)
@@ -39,14 +47,17 @@ import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
 import Graphos.Domain.Graph (makeStubNode)
+import Graphos.UseCase.CallResolution (inferredCallConfidence)
 
 -- | Haskell-aware stub extraction
 extractHaskellStub :: FilePath -> IO Extraction
 extractHaskellStub filePath = catch (do
   content <- readFile filePath
-  allNodes <- haskellStubNodesIO filePath content
-  let edges = haskellStubEdges filePath allNodes
-  pure (extractionFromLists allNodes edges)
+  resolved <- mapM (resolveHaskellModule filePath) (parseHaskellImports content)
+  let allNodes = haskellStubNodesWith filePath content resolved
+      edges = haskellStubEdges filePath allNodes
+      (callEdges, pending) = haskellCallsWith filePath content resolved
+  pure ((extractionFromLists allNodes (edges ++ callEdges)) { extractionPendingCalls = pending })
   ) $ \(_ :: SomeException) -> pure (extractionFromLists [makeStubNode filePath] [])
 
 -- | Build a canonical module node ID.
@@ -60,6 +71,13 @@ canonicalModuleId name filePath
           dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
       in T.pack (show dirHash) <> T.pack "_" <> name
   | otherwise = T.pack "mod_" <> name
+
+-- | The directory hash that prefixes the declaration node ids of a file.
+dirHashPrefix :: FilePath -> T.Text
+dirHashPrefix filePath =
+  let dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
+      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
+  in T.pack (show dirHash)
 
 -- | Parse Haskell source for module name, imports, and top-level decl names
 haskellStubNodes :: FilePath -> String -> [Node]
@@ -77,9 +95,7 @@ haskellStubNodesIO filePath content = do
 -- module is external / unresolved).
 haskellStubNodesWith :: FilePath -> String -> [Maybe FilePath] -> [Node]
 haskellStubNodesWith filePath content resolvedImports =
-  let dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
-      hashPrefix = T.pack $ show dirHash
+  let hashPrefix = dirHashPrefix filePath
       modName = parseHaskellModule content
       imports = parseHaskellImports content
       decls = parseHaskellDeclNames content
@@ -208,8 +224,9 @@ extractImportName line =
 -- | Version of the Haskell declaration output, mixed into the extraction
 -- fingerprint so cached extractions made before a change are not reused.
 -- 2: declaration nodes carry line range and signature (function-source-access).
+-- 3: @calls@ edges and pending call records (haskell-call-edges).
 haskellDeclsVersion :: String
-haskellDeclsVersion = "2"
+haskellDeclsVersion = "3"
 
 -- | Names and kinds of the declaration lines of a Haskell source file, one
 -- pair per matching line (a name may repeat). This list decides the node ids
@@ -241,7 +258,14 @@ data HaskellDecl = HaskellDecl
 -- next declaration never extends the previous one. Declarations inside block
 -- comments are not reported.
 parseHaskellDecls :: String -> [HaskellDecl]
-parseHaskellDecls content = map finish (groupItems items)
+parseHaskellDecls = map fst . parseHaskellDeclsWithBody
+
+-- | 'parseHaskellDecls' with each declaration's body: its code lines after
+-- the type signature head (haskell-call-edges D1), comment, pragma, CPP and
+-- blank lines dropped. A declaration without a type signature has all its
+-- code lines as body; a type signature without a clause has none.
+parseHaskellDeclsWithBody :: String -> [(HaskellDecl, [String])]
+parseHaskellDeclsWithBody content = map finish (groupItems items)
   where
     classified = classifyLines (map stripCR (lines content))
     lineCount = length classified
@@ -254,16 +278,21 @@ parseHaskellDecls content = map finish (groupItems items)
       let start = minimum clauseLines
           limit = maybe lineCount (subtract 1) next
           end = lastContentLine start limit
-          headLast = case filter (> start) clauseLines of
-            (m : _) -> m - 1
-            []      -> end
-      in HaskellDecl
-           { hdName      = name
-           , hdKind      = kind
-           , hdLineStart = start
-           , hdLineEnd   = end
-           , hdSignature = take 200 (signatureOf start headLast kind)
-           }
+          nextClause = listToMaybe (filter (> start) clauseLines)
+          headLast = maybe end (subtract 1) nextClause
+          (isSig, sig) = signatureOf start headLast kind
+          bodyStart
+            | isSig     = maybe (end + 1) id nextClause
+            | otherwise = start
+          body = [ lineText c | i <- [bodyStart .. end], let c = lineAt i, isContent c ]
+      in ( HaskellDecl
+             { hdName      = name
+             , hdKind      = kind
+             , hdLineStart = start
+             , hdLineEnd   = end
+             , hdSignature = take 200 sig
+             }
+         , body )
 
     groupItems :: [(Int, TopItem)] -> [(String, T.Text, [Int], Maybe Int)]
     groupItems [] = []
@@ -287,7 +316,7 @@ parseHaskellDecls content = map finish (groupItems items)
       let headLines = [ lineText (lineAt i) | i <- [start .. headLast], isContent (lineAt i) ]
           joined = unwords (concatMap words headLines)
           isSig = kind == "Function" && "::" `isInfixOf` takeWhile (/= '=') joined
-      in if isSig then joined else trim (lineText (lineAt start))
+      in (isSig, if isSig then joined else trim (lineText (lineAt start)))
 
 -- | One column-0 item: a named declaration line, or another top-level line
 -- (import, operator definition, standalone deriving, …) that only ends the
@@ -595,3 +624,221 @@ isAbsolute p = case p of
 {-# NOINLINE fileIndexCacheVar #-}
 fileIndexCacheVar :: MVar (Map.Map FilePath [FilePath])
 fileIndexCacheVar = unsafePerformIO (newMVar Map.empty)
+
+-- ───────────────────────────────────────────────
+-- Call edges (haskell-call-edges)
+-- ───────────────────────────────────────────────
+
+-- | A lower-case identifier of a declaration body, with its module qualifier
+-- (@T.pack@ is @BodyToken (Just "T") "pack"@).
+data BodyToken = BodyToken
+  { btQualifier :: Maybe String
+  , btName      :: String
+  } deriving (Eq, Ord, Show)
+
+-- | One lexeme of a line of Haskell code. Comments, string and character
+-- literals and numbers produce none.
+data Lexeme
+  = LxVar (Maybe String) String  -- ^ variable identifier, optionally qualified
+  | LxCon String                 -- ^ constructor, type, class or module name (dotted)
+  | LxSym String                 -- ^ operator
+  | LxPunct Char                 -- ^ @( ) , ; [ ] { }@ and backquote
+  deriving (Eq, Show)
+
+-- | Lex one line of code (D1). A line comment ends the line; a block comment
+-- left open runs to its end (the lines after it are already classified as
+-- comment lines); a string literal left open (a string gap) does too.
+lexLine :: String -> [Lexeme]
+lexLine = go
+  where
+    go [] = []
+    go s@(c : rest)
+      | "{-" `isPrefixOf` s = go (skipBlock (0 :: Int) s)
+      | c == '"'            = go (skipString rest)
+      | c == '\''           = go (skipQuote rest)
+      | isDigit c           = go (skipNumber rest)
+      | isIdStart c         = let (lx, after) = identifier s in maybe id (:) lx (go after)
+      | isSymbolChar c      =
+          let (op, after) = span isSymbolChar s
+          in if length op >= 2 && all (== '-') op then [] else LxSym op : go after
+      | c `elem` ("(),;[]{}`" :: String) = LxPunct c : go rest
+      | otherwise           = go rest
+
+    skipBlock _ [] = []
+    skipBlock d s@(_ : r)
+      | "{-" `isPrefixOf` s = skipBlock (d + 1) (drop 2 s)
+      | "-}" `isPrefixOf` s = if d <= 1 then drop 2 s else skipBlock (d - 1) (drop 2 s)
+      | otherwise           = skipBlock d r
+
+    skipString ('\\' : _ : r) = skipString r
+    skipString ('"' : r)      = r
+    skipString (_ : r)        = skipString r
+    skipString []             = []
+
+    -- A character literal, or a Template Haskell / promotion quote, which is
+    -- dropped on its own.
+    skipQuote ('\\' : r) = drop 1 (dropWhile (/= '\'') (drop 1 r))
+    skipQuote (_ : '\'' : r) = r
+    skipQuote r = r
+
+    skipNumber s = case s of
+      ('.' : d : r) | isDigit d -> skipNumber r
+      (x : r) | isAlphaNum x || x == '_' -> skipNumber r
+      _ -> s
+
+    identifier s =
+      let (seg, r) = span isIdChar s
+      in case seg of
+           (h : _) | isUpper h -> qualified [seg] r
+           _ -> (Just (LxVar Nothing seg), r)
+
+    -- After an upper-case segment: another segment behind a dot continues
+    -- the qualified name; a lower-case one ends it as a variable.
+    qualified quals r = case r of
+      ('.' : r'@(c : _)) | isIdStart c ->
+        let (seg, r'') = span isIdChar r'
+        in case seg of
+             (h : _) | isUpper h -> qualified (quals ++ [seg]) r''
+             _ -> (Just (LxVar (Just (intercalate "." quals)) seg), r'')
+      _ -> (Just (LxCon (intercalate "." quals)), r)
+
+isIdStart, isIdChar, isSymbolChar :: Char -> Bool
+isIdStart c = isAlpha c || c == '_'
+isIdChar c = isAlphaNum c || c == '_' || c == '\''
+isSymbolChar c = c `elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)
+
+-- | Lower-case identifiers of a body, keywords and @_@ excluded (D1, D2).
+bodyTokens :: [String] -> [BodyToken]
+bodyTokens ls =
+  [ BodyToken q n
+  | LxVar q n <- concatMap lexLine ls
+  , n /= "_"
+  , q /= Nothing || n `notElem` reservedWords ]
+
+reservedWords :: [String]
+reservedWords =
+  [ "case", "class", "data", "default", "deriving", "do", "else", "foreign"
+  , "if", "import", "in", "infix", "infixl", "infixr", "instance", "let"
+  , "mdo", "module", "newtype", "of", "proc", "rec", "then", "type", "where" ]
+
+-- | Top-level declarations of a file with the identifier tokens of their
+-- bodies (D1).
+parseHaskellDeclBodies :: String -> [(HaskellDecl, [BodyToken])]
+parseHaskellDeclBodies content =
+  [ (d, bodyTokens body) | (d, body) <- parseHaskellDeclsWithBody content ]
+
+-- | One import declaration (D4).
+data HaskellImport = HaskellImport
+  { hiModule    :: String
+  , hiQualified :: Bool
+  , hiAlias     :: Maybe String
+  , hiList      :: Maybe [String]  -- ^ names of an import list, when present
+  , hiHiding    :: [String]        -- ^ names of a @hiding@ list
+  } deriving (Eq, Show)
+
+-- | Import declarations of a source file, with their qualification, alias
+-- and import or hiding list. An import list may span the indented lines
+-- after its @import@ line. 'parseHaskellImports' stays the module-name list
+-- the import edges use.
+parseHaskellImportDecls :: String -> [HaskellImport]
+parseHaskellImportDecls content = go (classifyLines (map stripCR (lines content)))
+  where
+    go [] = []
+    go (LCode0 l : rest)
+      | "import " `isPrefixOf` l =
+          let (cont, rest') = span continuation rest
+              lexemes = concatMap lexLine (l : [ s | LIndented s <- cont ])
+          in maybe id (:) (importDecl lexemes) (go rest')
+    go (_ : rest) = go rest
+
+    continuation c = case c of
+      LCode0 _ -> False
+      _        -> True
+
+importDecl :: [Lexeme] -> Maybe HaskellImport
+importDecl lexemes = case lexemes of
+  (LxVar Nothing "import" : rest) -> header False rest
+  _ -> Nothing
+  where
+    header q (LxVar Nothing w : rest)
+      | w == "qualified"          = header True rest
+      | w == "safe"               = header q rest
+    header q (LxCon m : rest) = Just (afterModule (HaskellImport m q Nothing Nothing []) rest)
+    header _ _ = Nothing
+
+    afterModule hi (LxVar Nothing "qualified" : rest) = afterModule hi { hiQualified = True } rest
+    afterModule hi (LxVar Nothing "as" : LxCon a : rest) = afterModule hi { hiAlias = Just a } rest
+    afterModule hi (LxVar Nothing "hiding" : rest@(LxPunct '(' : _)) =
+      afterModule hi { hiHiding = listNames rest } (dropList rest)
+    afterModule hi rest@(LxPunct '(' : _) =
+      afterModule hi { hiList = Just (listNames rest) } (dropList rest)
+    afterModule hi _ = hi
+
+    -- Every lower-case name of a parenthesised list, at any depth: a class
+    -- method or a record field listed under its type is importable too.
+    listNames ls = [ n | LxVar Nothing n <- takeList ls ]
+    takeList = fst . splitList
+    dropList = snd . splitList
+    splitList = spanDepth (0 :: Int) []
+    spanDepth _ acc [] = (reverse acc, [])
+    spanDepth d acc (x : xs) = case x of
+      LxPunct '(' -> spanDepth (d + 1) (x : acc) xs
+      LxPunct ')' | d <= 1    -> (reverse (x : acc), xs)
+                  | otherwise -> spanDepth (d - 1) (x : acc) xs
+      _ -> spanDepth d (x : acc) xs
+
+-- | The call edges a file gives on its own, and its pending call records
+-- (D2–D4). Same-file: an edge from each ranged function declaration to each
+-- other ranged function of the file its body names unqualified. Other
+-- names: one record per (caller, name, qualifier) whose candidate modules
+-- are the imports that may bring the name into scope, restricted to the
+-- imports resolved to a file ('Nothing' in the resolution list is external);
+-- the build stage decides. The resolution list is aligned with
+-- 'parseHaskellImports'.
+haskellCallsWith :: FilePath -> String -> [Maybe FilePath] -> ([Edge], [PendingCall])
+haskellCallsWith filePath content resolvedImports =
+  let hashPrefix = dirHashPrefix filePath
+      idOf name = hashPrefix <> T.pack "_" <> T.pack name
+      -- Names that get a node: a caller or callee must have one.
+      nodeNames = Set.fromList (map fst (parseHaskellDeclNames content))
+      fnBodies = Map.fromListWith Set.union
+        [ (hdName d, Set.fromList toks)
+        | (d, toks) <- parseHaskellDeclBodies content
+        , hdKind d == T.pack "Function"
+        , hdName d `Set.member` nodeNames ]
+      localFns = Map.keysSet fnBodies
+      inCorpus = Set.fromList [ m | (m, Just _) <- zip (parseHaskellImports content) resolvedImports ]
+      imports = [ i | i <- parseHaskellImportDecls content, hiModule i `Set.member` inCorpus ]
+      visible name i = maybe True (name `elem`) (hiList i) && name `notElem` hiHiding i
+      candidates (BodyToken Nothing name) =
+        nub [ hiModule i | i <- imports, not (hiQualified i), visible name i ]
+      candidates (BodyToken (Just q) name) =
+        nub [ hiModule i | i <- imports, maybe (hiModule i == q) (== q) (hiAlias i), visible name i ]
+      sameFile =
+        [ callEdgeTo (idOf caller) (idOf callee)
+        | (caller, toks) <- Map.toList fnBodies
+        , BodyToken Nothing callee <- Set.toList toks
+        , callee /= caller, callee `Set.member` localFns ]
+      pending =
+        [ PendingCall (idOf caller) firstMod (T.pack (btName tok)) mods
+        | (caller, toks) <- Map.toList fnBodies
+        , tok <- Set.toList toks
+        , btQualifier tok /= Nothing || not (btName tok `Set.member` localFns)
+        , let mods = map (\m -> canonicalModuleId (T.pack m) filePath) (candidates tok)
+        , firstMod : _ <- [mods] ]
+  in (nubOrdEdges sameFile, Set.toList (Set.fromList pending))
+  where
+    nubOrdEdges es = Map.elems (Map.fromList [ (edgeId e, e) | e <- es ])
+
+-- | A @calls@ edge inferred from a name, with the id scheme of tree-sitter
+-- call edges (D5).
+callEdgeTo :: NodeId -> NodeId -> Edge
+callEdgeTo src tgt = Edge
+  { edgeId         = EdgeId (src <> T.pack "->call:" <> tgt)
+  , edgeSource     = src
+  , edgeTarget     = tgt
+  , edgeRelation   = Calls
+  , edgeConfidence = Confidence inferredCallConfidence
+  , edgeWeight     = inferredCallConfidence
+  , edgeExtra      = Nothing
+  }

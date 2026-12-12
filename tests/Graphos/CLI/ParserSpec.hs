@@ -6,9 +6,13 @@ import qualified Data.Text as T
 import Options.Applicative
 import Options.Applicative.Help (renderHelp, parserHelp)
 
-import Graphos.UseCase.Query.Render (defaultCommonQueryOpts)
+import Graphos.UseCase.Query.Render (defaultCommonQueryOpts, CommonQueryOpts(..))
+import Graphos.UseCase.Query.Refine (EdgeMode(..))
 import Graphos.CLI.Parser
-import Graphos.Domain.Types (PipelineConfig(..))
+import Graphos.Domain.Types (PipelineConfig(..), FileType(..))
+import Graphos.UseCase.Query.Refine (ExplorerFilterOpts(..))
+import System.Exit (ExitCode(..))
+import Graphos.Domain.HtmlMode (HtmlExportMode(..), defaultHtmlEmbedThreshold)
 import Graphos.Domain.Config.Clustering
   ( ClusteringOverrides(..), ClusteringAlgorithmName(..), LinkageName(..), DistanceName(..)
   , noClusteringOverrides )
@@ -38,6 +42,12 @@ parsePipeline args =
 isRight :: Either a b -> Bool
 isRight (Right _) = True
 isRight _         = False
+
+-- | Rendered @--help@ of a command parser.
+commandHelp :: Parser Command -> String
+commandHelp p = case execParserPure defaultPrefs (info (p <**> helper) idm) ["--help"] of
+  Failure f -> fst (renderFailure f "cmd")
+  _         -> ""
 
 isLeft :: Either a b -> Bool
 isLeft (Left _) = True
@@ -114,6 +124,57 @@ spec = do
         other -> expectationFailure (show (fmap (const ()) other))
       renderCommandReference `shouldSatisfy` isInfixOf "graphos callers|callees NODE"
 
+    it "explorer filter flags are accepted by every query-family command (explorer-queries)" $ do
+      let flags = ["--filetype", "doc", "--kind", "function", "--mixed-only", "--doc-only"]
+      parseWith queryOpts ("q" : flags) `shouldSatisfy` isRight
+      parseWith pathOpts (["a", "b"] ++ flags) `shouldSatisfy` isRight
+      parseWith explainOpts ("n" : flags) `shouldSatisfy` isRight
+      parseWith symbolsOpts ("n" : flags) `shouldSatisfy` isRight
+      parseWith neighborsOpts ("n" : flags) `shouldSatisfy` isRight
+      parseWith aroundOpts ("n" : flags) `shouldSatisfy` isRight
+      parseWith clusterOpts ("3" : flags) `shouldSatisfy` isRight
+      parseWith queryOpts ["q", "--code-only"] `shouldSatisfy` isRight
+    it "explorer filter flags parse into the command" $
+      case parseWith queryOpts ["q", "--filetype", "paper", "--kind", "section", "--mixed-only"] of
+        Right (QueryCmd _ _ _ fo) -> fo `shouldBe` ExplorerFilterOpts (Just PaperFile) (Just "section") True False False
+        other -> expectationFailure (show (fmap (const ()) other))
+    it "contradictory filter flags exit 2 through the parser and the runner" $ do
+      case parseWith queryOpts ["q", "--code-only", "--filetype", "paper"] of
+        Right (QueryCmd _ _ _ fo) -> withExplorerFilter fo (\_ -> pure ()) `shouldThrow` (== ExitFailure 2)
+        other -> expectationFailure (show (fmap (const ()) other))
+      case parseWith aroundOpts ["n", "--code-only", "--doc-only"] of
+        Right (AroundCmd _ _ _ fo) -> withExplorerFilter fo (\_ -> pure ()) `shouldThrow` (== ExitFailure 2)
+        other -> expectationFailure (show (fmap (const ()) other))
+      case parseWith queryOpts ["q", "--code-only"] of
+        Right (QueryCmd _ _ _ fo) -> withExplorerFilter fo (\_ -> pure ()) `shouldReturn` ()
+        other -> expectationFailure (show (fmap (const ()) other))
+    it "an unknown --filetype value is rejected" $
+      parseWith queryOpts ["q", "--filetype", "pdf"] `shouldSatisfy` isLeft
+    it "--help of every query-family command lists the explorer filter flags" $
+      mapM_ (\p -> do
+               let h = commandHelp p
+               mapM_ (\f -> h `shouldSatisfy` isInfixOf f) ["--filetype", "--kind", "--mixed-only", "--code-only", "--doc-only"])
+            [queryOpts, pathOpts, explainOpts, symbolsOpts, neighborsOpts, aroundOpts, clusterOpts]
+    it "around takes a node and --depth (default 1, range 1-10)" $ do
+      case parseWith aroundOpts ["mod_Auth"] of
+        Right (AroundCmd n d _ _) -> (T.unpack n, d) `shouldBe` ("mod_Auth", 1)
+        other -> expectationFailure (show (fmap (const ()) other))
+      case parseWith aroundOpts ["Auth", "--depth", "3", "--json", "--budget", "100", "--label-width", "40", "--edges", "all", "--max-nodes", "5"] of
+        Right (AroundCmd _ d _ _) -> d `shouldBe` 3
+        other -> expectationFailure (show (fmap (const ()) other))
+      parseWith aroundOpts ["n", "--depth", "0"] `shouldSatisfy` isLeft
+      parseWith aroundOpts ["n", "--depth", "-1"] `shouldSatisfy` isLeft
+      parseWith aroundOpts ["n", "--depth", "11"] `shouldSatisfy` isLeft
+    it "cluster takes a non-negative integer community id" $ do
+      case parseWith clusterOpts ["483", "--json"] of
+        Right (ClusterCmd c _ _) -> c `shouldBe` 483
+        other -> expectationFailure (show (fmap (const ()) other))
+      parseWith clusterOpts ["abc"] `shouldSatisfy` isLeft
+      parseWith clusterOpts ["-1"] `shouldSatisfy` isLeft
+    it "around and cluster are registered subcommands" $ do
+      parseWith commandOpts ["around", "n", "--json"] `shouldSatisfy` isRight
+      parseWith commandOpts ["cluster", "1", "--json"] `shouldSatisfy` isRight
+
     it "neighbors accepts a display-name argument (metavar widened)" $ do
       parseWith neighborsOpts ["Some.Display.Name", "--depth", "1"] `shouldSatisfy` isRight
     it "cypher accepts a positional query plus --json / --budget" $ do
@@ -130,15 +191,46 @@ spec = do
       parseWith researchOpts ["Auth", "--edges", "all"] `shouldSatisfy` isRight
     it "rejects an unknown --edges mode" $ do
       parseWith researchOpts ["Auth", "--edges", "bogus"] `shouldSatisfy` isLeft
+    it "parses terms, seeds and research flags into ResearchArgs (research-view 4.1)" $ do
+      parseWith researchOpts
+        [ "phase", "work", "block", "--subgraph", "seed1", "--subgraph", "seed2"
+        , "--terms-file", "t.txt", "--label", "solario", "--output", "out.html", "--html" ]
+        `shouldBe` Right (ResearchCmd ResearchArgs
+          { raTerms = ["phase", "work", "block"]
+          , raSeeds = ["seed1", "seed2"]
+          , raHtml = True
+          , raTermsFile = Just "t.txt"
+          , raLabel = Just "solario"
+          , raOutput = Just "out.html"
+          } defaultCommonQueryOpts)
+    it "honours the uniform query-family flags (--graph/--budget/--json/--label-width/--edges)" $ do
+      parseWith researchOpts
+        [ "auth", "--graph", "g.json", "--budget", "500", "--json"
+        , "--label-width", "40", "--edges", "all" ]
+        `shouldBe` Right (ResearchCmd ResearchArgs
+          { raTerms = ["auth"], raSeeds = [], raHtml = False
+          , raTermsFile = Nothing, raLabel = Nothing, raOutput = Nothing }
+          defaultCommonQueryOpts
+            { cqoGraphPath = "g.json", cqoBudget = 500, cqoJson = True
+            , cqoLabelWidth = 40, cqoEdges = All })
+    it "rejects --subgraph without a positional term" $ do
+      parseWith researchOpts ["--subgraph", "seed"] `shouldSatisfy` isLeft
+    it "still accepts the deprecated --mode flag as a no-op" $ do
+      parseWith researchOpts ["auth", "--mode", "deep"] `shouldSatisfy` isRight
+    it "--help lists every research flag" $ do
+      let helpText = renderHelp 100 (parserHelp defaultPrefs (infoParser (info researchOpts idm)))
+      mapM_ (\f -> helpText `shouldSatisfy` isInfixOf f)
+        [ "--subgraph", "--terms-file", "--label", "--html", "--json", "--output"
+        , "--graph", "--budget", "--label-width", "--edges" ]
 
   describe "cypherOpts --write (opencypher-write-mutations)" $ do
     it "parses --write" $ do
       parseWith cypherOpts ["MERGE (n)", "--write"] `shouldBe`
-        Right (CypherCmd "MERGE (n)" True defaultCommonQueryOpts)
+        Right (CypherCmd "MERGE (n)" True Nothing defaultCommonQueryOpts)
 
     it "defaults to read-only" $ do
       parseWith cypherOpts ["MATCH (n) RETURN n"] `shouldBe`
-        Right (CypherCmd "MATCH (n) RETURN n" False defaultCommonQueryOpts)
+        Right (CypherCmd "MATCH (n) RETURN n" False Nothing defaultCommonQueryOpts)
 
   describe "serveOpts" $ do
     it "parses default serve command" $ do
@@ -163,6 +255,19 @@ spec = do
     it "parses combined flags" $ do
       parseServe ["--dir", "static", "--graph", "g.json", "--port", "9090", "--api-only"] `shouldBe`
         Right (Serve "static" Nothing "g.json" 9090 True False "127.0.0.1")
+
+  describe "pipelineOpts --html-mode (progressive-graph-interface §3)" $ do
+    it "defaults to embedded with the 32 MiB threshold" $
+      fmap (\cfg -> (cfgHtmlMode cfg, cfgHtmlEmbedThreshold cfg)) (parsePipeline [])
+        `shouldBe` Right (HtmlModeEmbedded, defaultHtmlEmbedThreshold)
+
+    it "accepts auto and remote as opt-in modes and a threshold override" $ do
+      fmap cfgHtmlMode (parsePipeline ["--html-mode", "auto"]) `shouldBe` Right HtmlModeAuto
+      fmap cfgHtmlMode (parsePipeline ["--html-mode", "remote"]) `shouldBe` Right HtmlModeRemote
+      fmap cfgHtmlEmbedThreshold (parsePipeline ["--html-embed-threshold", "1000"]) `shouldBe` Right 1000
+
+    it "rejects an unknown mode" $
+      parsePipeline ["--html-mode", "inline"] `shouldSatisfy` (not . isRight)
 
   describe "pipelineOpts semantic-edges flags" $ do
     it "defaults both flags to False" $ do

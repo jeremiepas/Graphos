@@ -11,6 +11,8 @@ module Graphos.UseCase.Query
   , queryGraphWithIndexScored
    , queryGraphWithIndexScoredCached
    , queryGraphWithIndexScoredScoped
+   , queryTerms
+   , scopedMatches
    , pathQuery
   , pathQueryWithIndex
   , pathQueryWithIndexCached
@@ -148,22 +150,34 @@ queryGraphWithIndexScoredScoped :: Graph -> GraphIndex -> CachedFGL -> Text -> T
 queryGraphWithIndexScoredScoped g idx cfg query mode budget mScope =
   queryGraphWithIndexScoredCached g idx cfg query mode budget mScope
 
+-- | The query language's terms: lowercased words longer than two characters.
+queryTerms :: Text -> [Text]
+queryTerms query = filter ((> 2) . T.length) (T.words (T.toLower query))
+
+-- | Every node matching at least one query term (raw match count, sorted
+-- descending), restricted to a source-path glob when given. This is the
+-- candidate set of the scored query before traversal; query groups
+-- (progressive-graph-interface §4) use it as their membership so a group
+-- covers the whole graph, not a traversal neighbourhood.
+scopedMatches :: Graph -> GraphIndex -> [Text] -> Maybe Text -> [(NodeId, Int)]
+scopedMatches g idx terms mScope =
+  let matched = findMatchingNodes terms idx
+  in case mScope of
+       Just glob ->
+         let candidates = Set.fromList [nid | (nid, _) <- matched]
+             inScope = pathGlobFilter (gNodes g) glob candidates
+         in filter (\(nid, _) -> nid `Set.member` inScope) matched
+       Nothing -> matched
+
 -- | Scored query path using a prebuilt CachedFGL — no per-call FGL rebuild.
 -- The dfs-mode expansion reads from the cached FGL instead of rebuilding it.
 queryGraphWithIndexScoredCached :: Graph -> GraphIndex -> CachedFGL -> Text -> Text -> Int -> Maybe Text -> QueryResponse
 queryGraphWithIndexScoredCached g idx cfg query mode budget mScope =
-  let terms = filter ((> 2) . T.length) (T.words (T.toLower query))
-      -- Scored term matching via inverted index
-      matched :: [(NodeId, Int)]
-      matched = findMatchingNodes terms idx
-      -- REQ-S2 path scope: restrict candidate matches to C_g before scoring.
+  let terms = queryTerms query
+      -- Scored term matching via inverted index, restricted to the path
+      -- scope (REQ-S2) before scoring.
       scopedMatched :: [(NodeId, Int)]
-      scopedMatched = case mScope of
-        Just glob ->
-          let candidates = Set.fromList [nid | (nid, _) <- matched]
-              inScope = pathGlobFilter (gNodes g) glob candidates
-          in filter (\(nid, _) -> nid `Set.member` inScope) matched
-        Nothing -> matched
+      scopedMatched = scopedMatches g idx terms mScope
       -- Build score map: NodeId -> raw score
       scoreMap :: Map NodeId Int
       scoreMap = Map.fromList scopedMatched
@@ -553,12 +567,14 @@ instance NFData CallQueryResult
 -- | Breadth-first traversal over the edges of one relation, in one
 -- direction, bounded by @depth@. Each reached node is returned once, with
 -- its distance and the highest confidence among the edges that reached it at
--- that distance. The start node is never part of the result. Edges of any
--- other relation are ignored; @keep@ filters the edges of the relation (the
--- @--edges@ mode).
+-- that distance. The start node is never part of the result. An edge of
+-- another relation is followed only when it records @rel@ as absorbed
+-- ('edgeCarries': a call collapsed into the @contains@ edge of the same pair,
+-- anonymous-and-module-level-callers D4); every other edge is ignored.
+-- @keep@ filters the followed edges (the @--edges@ mode).
 relationTraversal :: Relation -> CallDirection -> (Edge -> Bool) -> Int -> NodeId -> Graph -> [(NodeId, Int, Double)]
 relationTraversal rel dir keep depth start g =
-  let es = [ e | e <- Map.elems (gEdges g), edgeRelation e == rel, keep e ]
+  let es = [ e | e <- Map.elems (gEdges g), edgeCarries rel e, keep e ]
       step e = case dir of
         Callees -> (edgeSource e, (edgeTarget e, unConfidence (edgeConfidence e)))
         Callers -> (edgeTarget e, (edgeSource e, unConfidence (edgeConfidence e)))
@@ -577,10 +593,11 @@ relationTraversal rel dir keep depth start g =
 
 -- | @callers@ / @callees@ of a resolved node: 'relationTraversal' over
 -- @calls@ edges, rendered as rows sorted by distance then label. 'NoCallEdges'
--- when the graph holds no @calls@ edge at all.
+-- when the graph holds no call edge at all, counting a call absorbed by an
+-- edge of another relation ('edgeCarries').
 callQuery :: CallDirection -> (Edge -> Bool) -> Int -> NodeId -> Graph -> CallQueryResult
 callQuery dir keep depth start g
-  | not (any ((== Calls) . edgeRelation) (Map.elems (gEdges g))) = NoCallEdges
+  | not (any (edgeCarries Calls) (Map.elems (gEdges g))) = NoCallEdges
   | otherwise =
       CallRows $ sortOn (\r -> (crDistance r, crLabel r, crNodeId r))
         [ CallRow

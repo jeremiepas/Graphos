@@ -59,7 +59,7 @@ Opt-in outputs: `obsidian/` (`--obsidian`), `graph.cypher` (`--neo4j`),
 |------|------------------|
 | Extraction | tree-sitter for Go, Rust, TypeScript/JavaScript, Ruby, Java, Kotlin, PHP, Perl, C#, Python, Haskell, C/C++, JSON/YAML/SQL/Markdown, plus docs, Office, PDF, and optional vision for images. Any other language can plug in an external `mode: command` extractor or a runtime tree-sitter grammar. See [supported file types](docs/reference/supported-file-types.md) for the honest per-language edge coverage. |
 | Graph | `contains`, `imports`, `calls`, and inferred doc/code edges; name-matched calls are syntactic, not a semantic call graph. |
-| Clustering | Leiden community detection with configurable resolution, minimum size, and iteration cap; Bunch modularization is available via `--cluster-algorithm bunch`. |
+| Clustering | Leiden community detection with configurable resolution (`--resolution`: higher = more, smaller communities), minimum size, and iteration cap; a post-Leiden size cap (`--max-community-fraction`) splits the dense blobs no resolution can; Bunch modularization is available via `--cluster-algorithm bunch`. |
 | Query | `graphos query`, `path`, `explain`, `symbols`, `neighbors`, and a real openCypher/GQL engine (`graphos cypher`, read-only unless `--write`). |
 | Integration | stdio MCP server with 13 tools, an HTTP JSON query API, Obsidian/GraphML/SVG/wiki exports, and Neo4j/Memgraph push. |
 | Updates | `--update` incremental runs from a SHA256 checkpoint; `--watch` re-extracts on file changes and re-clusters only affected communities. |
