@@ -1,4 +1,5 @@
--- | Port interface for LLM operations (labeling, embeddings, vision, URL validation).
+-- | Port interface for LLM operations (labeling, embeddings, vision, URL validation,
+-- conversation summaries).
 -- Record-of-functions that decouples UseCase from Infrastructure.
 -- Only Domain types appear in signatures.
 module Graphos.UseCase.Port.LLMPort
@@ -15,7 +16,7 @@ module Graphos.UseCase.Port.LLMPort
 import Data.Map.Strict (Map)
 import Data.Text (Text)
 import qualified Data.Vector.Unboxed as VU
-import Graphos.Domain.Config (LabelingConfig, EmbeddingConfig, VisionConfig)
+import Graphos.Domain.Config (LabelingConfig, EmbeddingConfig, VisionConfig, SummarizationConfig)
 import Graphos.Domain.Types (CommunityId)
 
 -- | Image kind classification (mirrors Infrastructure.LLM.Vision.ImageKind)
@@ -49,6 +50,10 @@ data LLMPort = LLMPort
   , lpAnalyzeImage         :: VisionConfig -> LabelingConfig -> FilePath -> IO (Either Text ImageAnalysis)
     -- | Validate a URL string
   , lpValidateUrl          :: Text -> Either Text Text
+    -- | Summarise a conversation: the @summarization:@ provider's reply to
+    -- the prompt built by "Graphos.UseCase.Conversation.summaryPrompt"
+    -- (conversation-summarization). Provider failures are a 'Left'.
+  , lpSummarize            :: SummarizationConfig -> Text -> IO (Either Text Text)
   }
 
 -- | Cosine similarity between two vectors (for IngestIndex).

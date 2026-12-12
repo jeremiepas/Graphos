@@ -144,6 +144,15 @@ and `semantic-node-search` (#356). The implementation follows the code:
   its cohesion and label, and renumbers code communities from 1, so after a
   re-cluster no code node is in community 0 (and code formerly there
   becomes selectable).
+- **Differential context (#358).** Both the `cypher_mutate` commit and the
+  re-cluster publish go through `publishState`, which prunes the session's
+  sent record (`msSent`) to nodes and edges still present with the value
+  that was sent. Placing a node or publishing a re-cluster stamps a new
+  `nodeCommunityId` into the records it moves, so those nodes count as
+  unsent again and `select_context differential=true` sends them once more,
+  now with their new community. That is intended: a node's community is
+  part of what was sent, and an agent should not keep a stale id. Nodes
+  whose community did not change stay known.
 - **Configuration.** A negative `recluster_after` is rejected at load
   (`Domain.Config.Validation.mcpSectionErrors`), like the other sections.
 - **`recluster_scheduled`** is true when a re-cluster is pending after the

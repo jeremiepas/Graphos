@@ -314,6 +314,8 @@ This is the core tool for **LLM context optimization**: a small LLM classifies t
 | budget | integer | no | 3000 | Token budget |
 | include_history | boolean | no | false | Include past conversation history in context, and boost code nodes past conversations discussed |
 | verbose | boolean | no | false | Include per-node metadata (kind, signature, line range, community_id, degree, is_bridge) |
+| differential | boolean | no | false | Return only the selected nodes and edges this session was not already sent |
+| reset | boolean | no | false | Forget what this session was already sent, before selecting |
 | maxRequestNodes | integer | no | 5000 | Lower the cap on candidate nodes expanded (community members, BFS neighbourhood, path neighbours) |
 | requestTimeoutMs | integer | no | 30000 | Lower the timeout for this call |
 
@@ -347,6 +349,28 @@ With `include_history=true` a code node's relevance is also multiplied by a disc
 ```
 
 `truncated` is `true` when the expansion cap left candidate nodes out; `expansion_omitted` counts them (`omitted` counts nodes the token budget dropped from the markdown).
+
+**Differential mode** (`differential=true`):
+
+The server remembers, for the lifetime of the MCP session (one stdio server process serves one client), every node and edge `select_context` rendered into its markdown, in any mode. Nodes the token budget cut are not recorded, and neither is anything from a call that failed or timed out. With `differential=true` the normal selection runs unchanged, then every node and edge already sent is removed, so the result is always a subset of the non-differential answer; communities are kept only while one of their selected members remains. The markdown starts with one reference line, and the response adds `strategy` and the `omitted_known` counts:
+
+```json
+{
+  "context": "Already provided: 6 nodes in communities 1, 2 (omitted; assumes you still hold them)\n## Relevant Code Graph (differential, 2 nodes, 1 edges, 1 communities)\n...",
+  "nodes_selected": 2,
+  "strategy": "differential_context",
+  "omitted_known": 6,
+  "omitted_known_edges": 5,
+  "omitted_known_communities": [1, 2],
+  "...": "the default fields"
+}
+```
+
+- A node or edge counts as already sent only while the graph still holds it with the value it was sent with: a node deleted by `cypher_mutate` is forgotten (re-created, it is sent again), and a node whose properties changed is sent again.
+- The reference line counts every skipped node but names only communities: a skipped node listed in no community (for example one created by `cypher_mutate`) adds none. Its tokens are reserved out of the formatter's budget, so the line does not push the nodes and edges past `budget`.
+- `reset=true` clears the record before selecting (in either mode, even if the call then times out); use it when your context no longer holds earlier answers, since differential mode assumes it does.
+- The record holds at most the nodes and edges of the graph: every state change prunes it to the entries the new graph still holds.
+- Without `differential`, the response is exactly the default one; the call still records what it returned, so differential mode can start at any call.
 
 **Returns** (verbose mode, `verbose=true`):
 ```json
@@ -405,8 +429,35 @@ The file is written atomically (temporary file, fsync, rename), so it holds eith
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | question | string | **yes** | — | The user's question |
-| answer_summary | string | no | "(no summary)" | Short summary of the answer |
+| answer_summary | string | no | — | Short summary of the answer, stored as given |
+| answer | string | no | — | The full answer text, summarised when `answer_summary` is empty |
 | source_nodes | string[] | no | [] | List of code node IDs referenced |
+
+**Summary**: every stored conversation gets a summary, chosen in this order (`summary_source` in the response):
+
+| `summary_source` | When | Stored summary |
+|------------------|------|----------------|
+| `provided` | `answer_summary` is non-empty | `answer_summary`, verbatim; no provider call |
+| `llm` | `answer` is non-empty and `summarization.provider` is not `none` | The provider's summary of the question and answer: a leading `<think>…</think>` block (or the text before a stray `</think>`) and wrapping quotes or backticks removed, whitespace collapsed, capped at `max_tokens` (four characters per token) |
+| `answer_excerpt` | `answer` is non-empty (no provider, or the provider failed) | The first 200 characters of `answer` |
+| `question` | No summary, no answer | The question |
+
+The summary is produced before the file is written, so the file, the live state and `conversation_history` hold the same text, and it survives a restart. A provider error, a blank reply or a call that runs past `timeout_seconds` (or past the call's request timeout, `mcp.requestTimeout` lowered by `requestTimeoutMs`, if shorter) falls back to the excerpt and adds `summary_fallback_reason` (`provider_error`, `empty_reply`, `timeout`), and the server writes one line to stderr with the reason and the error text (never the API key or headers); the tool call itself never fails because of the provider. The prompt holds the question (first 1,000 characters) and the answer (first 6,000).
+
+The provider is configured in `graphos.yaml`; the default `provider: none` sends nothing anywhere:
+
+```yaml
+summarization:
+  provider: none            # none | ollama | openai | litellm
+  model: llama3.2
+  base_url: http://localhost:11434/v1   # any OpenAI-compatible /chat/completions API
+  api_key: ${OPENAI_API_KEY}            # ${VAR} expanded at call time; not sent to ollama
+  headers: {}                           # extra HTTP headers, ${VAR} expanded in values
+  max_tokens: 100
+  timeout_seconds: 10
+```
+
+**Privacy**: with a provider configured, the question and the answer text of every `add_conversation` call without an `answer_summary` are sent to `base_url`. Answers can quote code, configuration or secrets; keep `provider: none` or point it at a local model (Ollama) unless that is acceptable. An unknown provider, or `max_tokens` / `timeout_seconds` below 1, fails config loading. The section is separate from `labeling:`, so configuring community labelling never turns summaries on. A `summarization:` section in the project `graphos.yaml` replaces the global one (`~/.config/graphos/graphos.yaml`) whenever it is present, even when it only says `provider: none`; the same holds for `embedding:`, `labeling:`, `vision:` and `semantic_search:`.
 
 **Storage format** (YAML frontmatter + markdown):
 ```markdown
@@ -430,6 +481,8 @@ Uses JWT tokens with "Bearer" middleware chain
   "status": "saved",
   "conversation_id": "conv_20260419T100000Z",
   "question": "How does authentication work?",
+  "summary": "Uses JWT tokens with \"Bearer\" middleware chain",
+  "summary_source": "provided",
   "linked_nodes": 2,
   "in_chat_community": true
 }

@@ -5,11 +5,15 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Graphos.Infrastructure.LLM.OpenAI
   ( callLLM
+  , ChatRequest(..)
+  , chatCompletion
+  , summarizeWithLLM
+  , summarizationRequest
   , parseLabelsFromResponse
   , resolveEnvVars
   ) where
 
-import Control.Exception (catch, SomeException)
+import Control.Exception (catch, SomeException, SomeAsyncException, fromException, throwIO)
 import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.Key as AesonKey
 import qualified Data.Aeson.KeyMap as KeyMap
@@ -24,48 +28,122 @@ import System.Environment (getEnv)
 import System.IO.Unsafe (unsafePerformIO)
 
 import Graphos.Infrastructure.Http (runCurl, CurlResult(..), withSecureTempFile)
-import Graphos.Domain.Config (LabelingConfig(..))
+import Graphos.Domain.Config (LabelingConfig(..), SummarizationConfig(..))
 import Graphos.Domain.Types (CommunityId)
 
--- | Call an OpenAI-compatible chat completion API via curl.
-callLLM :: LabelingConfig -> Text -> IO (Either Text Text)
-callLLM cfg prompt = catch (do
-  let apiBase = labelingBaseUrl cfg
-      model = labelingModel cfg
-      apiKey = resolveEnvVars (labelingApiKey cfg)
+-- | One chat-completion request (conversation-summarization D2): the
+-- connection, the system and user messages, and the bounds of the call.
+data ChatRequest = ChatRequest
+  { crProvider       :: String             -- ^ "ollama" sends no Authorization header
+  , crModel          :: String
+  , crBaseUrl        :: String             -- ^ API base; @/chat/completions@ is appended
+  , crApiKey         :: String             -- ^ Raw key, @${VAR}@ resolved here
+  , crHeaders        :: Map String String  -- ^ Custom headers, @${VAR}@ resolved in values
+  , crSystemPrompt   :: Text
+  , crPrompt         :: Text
+  , crTemperature    :: Double
+  , crMaxTokens      :: Int
+  , crTimeoutSeconds :: Int                -- ^ curl @--max-time@
+  } deriving (Eq)
 
-  -- Build JSON payload  
-  let systemMsg :: Aeson.Object
+-- | Masks the API key (and header values, which may carry tokens), so a
+-- request can be logged or shown in a test failure without leaking them.
+instance Show ChatRequest where
+  showsPrec d r = showParen (d > 10) $ showString "ChatRequest {"
+    . showString "crProvider = " . shows (crProvider r)
+    . showString ", crModel = " . shows (crModel r)
+    . showString ", crBaseUrl = " . shows (crBaseUrl r)
+    . showString ", crApiKey = " . showString (if null (crApiKey r) then "\"\"" else "<redacted>")
+    . showString ", crHeaders = " . shows (Map.map (const ("<redacted>" :: String)) (crHeaders r))
+    . showString ", crSystemPrompt = " . shows (crSystemPrompt r)
+    . showString ", crPrompt = " . shows (crPrompt r)
+    . showString ", crTemperature = " . shows (crTemperature r)
+    . showString ", crMaxTokens = " . shows (crMaxTokens r)
+    . showString ", crTimeoutSeconds = " . shows (crTimeoutSeconds r)
+    . showString "}"
+
+-- | Call an OpenAI-compatible chat completion API via curl. A synchronous
+-- failure (curl error, malformed response, unreadable temp file) is a
+-- 'Left'; an asynchronous exception — a caller's timeout or a cancellation —
+-- is re-thrown, so a caller's deadline interrupts the call.
+chatCompletion :: ChatRequest -> IO (Either Text Text)
+chatCompletion req = catchProviderError (do
+  let apiKey = resolveEnvVars (crApiKey req)
+      systemMsg :: Aeson.Object
       systemMsg = KeyMap.fromList
         [ (AesonKey.fromText "role", Aeson.String "system")
-        , (AesonKey.fromText "content", Aeson.String "You are a code architecture analyst. Respond only with valid JSON.")
+        , (AesonKey.fromText "content", Aeson.String (crSystemPrompt req))
         ]
       userMsg :: Aeson.Object
       userMsg = KeyMap.fromList
         [ (AesonKey.fromText "role", Aeson.String "user")
-        , (AesonKey.fromText "content", Aeson.String prompt)
+        , (AesonKey.fromText "content", Aeson.String (crPrompt req))
         ]
       payload = Aeson.encode $ Aeson.object
-        [ "model" Aeson..= model
+        [ "model" Aeson..= crModel req
         , "messages" Aeson..= [Aeson.Object systemMsg, Aeson.Object userMsg]
-        , "temperature" Aeson..= (0.3 :: Double)
-        , "max_tokens" Aeson..= (2000 :: Int)
+        , "temperature" Aeson..= crTemperature req
+        , "max_tokens" Aeson..= crMaxTokens req
         ]
   withSecureTempFile "payload" payload $ \payloadPath -> do
     let authOpts = [("--header", "Authorization" ++ ": " ++ "Bearer " ++ apiKey)
-                   | not (null apiKey) && labelingProvider cfg /= "ollama"]
-        customHeaderOpts = Map.toList (labelingHeaders cfg) >>= \(k, v) -> [("--header", k ++ ": " ++ resolveEnvVars v)]
+                   | not (null apiKey) && crProvider req /= "ollama"]
+        customHeaderOpts = Map.toList (crHeaders req) >>= \(k, v) -> [("--header", k ++ ": " ++ resolveEnvVars v)]
         -- All headers (including any that may carry secrets) go through the
         -- curl config file, never the argv. Custom headers are applied after
         -- auth so they win on collision; ${VAR} expansion happens in resolveEnvVars.
         secretOpts = authOpts ++ customHeaderOpts
-        firstArgs = [ "-s", "--max-time", "60", "-X", "POST", "-H", "Content-Type: application/json" ]
-        lastArgs = [ "--data-binary", "@" ++ payloadPath, apiBase ++ "/chat/completions" ]
+        firstArgs = [ "-s", "--max-time", show (max 1 (crTimeoutSeconds req)), "-X", "POST"
+                    , "-H", "Content-Type: application/json" ]
+        lastArgs = [ "--data-binary", "@" ++ payloadPath, crBaseUrl req ++ "/chat/completions" ]
     res <- runCurl firstArgs secretOpts lastArgs
     case res of
       CurlSuccess stdout -> pure $ parseResponse stdout
       CurlFailed n err   -> pure $ Left (T.pack ("LLM API call failed (curl exit " ++ show n ++ "): " ++ T.unpack (T.take 200 err)))
-  ) $ \(e :: SomeException) -> pure $ Left $ T.pack $ "LLM API call error: " ++ show e
+  )
+  where
+    catchProviderError act = act `catch` \(e :: SomeException) -> case fromException e of
+      Just (_ :: SomeAsyncException) -> throwIO e
+      Nothing -> pure $ Left $ T.pack $ "LLM API call error: " ++ show e
+
+-- | Call an OpenAI-compatible chat completion API for community labelling:
+-- 'chatCompletion' with the labelling system prompt (JSON only),
+-- temperature 0.3, 2000 tokens and a 60 s timeout.
+callLLM :: LabelingConfig -> Text -> IO (Either Text Text)
+callLLM cfg prompt = chatCompletion ChatRequest
+  { crProvider       = labelingProvider cfg
+  , crModel          = labelingModel cfg
+  , crBaseUrl        = labelingBaseUrl cfg
+  , crApiKey         = labelingApiKey cfg
+  , crHeaders        = labelingHeaders cfg
+  , crSystemPrompt   = "You are a code architecture analyst. Respond only with valid JSON."
+  , crPrompt         = prompt
+  , crTemperature    = 0.3
+  , crMaxTokens      = 2000
+  , crTimeoutSeconds = 60
+  }
+
+-- | Summarise a conversation (conversation-summarization): 'chatCompletion'
+-- against the @summarization:@ provider with a plain-text system prompt,
+-- temperature 0.2, the configured @max_tokens@ and @timeout_seconds@. The
+-- prompt is built by "Graphos.UseCase.Conversation.summaryPrompt".
+summarizeWithLLM :: SummarizationConfig -> Text -> IO (Either Text Text)
+summarizeWithLLM cfg prompt = chatCompletion (summarizationRequest cfg prompt)
+
+-- | The request 'summarizeWithLLM' sends.
+summarizationRequest :: SummarizationConfig -> Text -> ChatRequest
+summarizationRequest cfg prompt = ChatRequest
+  { crProvider       = smProvider cfg
+  , crModel          = smModel cfg
+  , crBaseUrl        = smBaseUrl cfg
+  , crApiKey         = smApiKey cfg
+  , crHeaders        = smHeaders cfg
+  , crSystemPrompt   = "You summarise questions and answers about a code base. Reply in plain text only."
+  , crPrompt         = prompt
+  , crTemperature    = 0.2
+  , crMaxTokens      = smMaxTokens cfg
+  , crTimeoutSeconds = smTimeoutSeconds cfg
+  }
 
 
 -- | Parse the OpenAI chat completion response to extract the assistant message content.

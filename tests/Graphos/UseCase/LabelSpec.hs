@@ -60,6 +60,7 @@ countingLabelLLM callsRef =
         , lpGenerateEmbeddings = \_ _ -> pure (Left "unused")
         , lpAnalyzeImage = \_ _ _ -> pure (Left "unused")
         , lpValidateUrl = pure
+        , lpSummarize = \_ _ -> pure (Left "no summarizer")
         }
   in base
 
@@ -84,6 +85,7 @@ promptCapturingLLM promptsRef = LLMPort
   , lpGenerateEmbeddings = \_ _ -> pure (Left "unused")
   , lpAnalyzeImage = \_ _ _ -> pure (Left "unused")
   , lpValidateUrl = pure
+  , lpSummarize = \_ _ -> pure (Left "no summarizer")
   }
 
 -- | One code node and one doc node, linked by a references edge.

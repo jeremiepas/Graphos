@@ -287,6 +287,27 @@ reclusterSpec = describe "Periodic re-clustering after structural mutations" $ d
       field "recluster_scheduled" r4 `shouldBe` Just (Bool False)
       assigned r4 `shouldBe` Just (obj [("helper4", Number 1)])
 
+  it "makes nodes whose community a re-cluster changed unsent for differential select_context" $
+    withSystemTempDirectory "mcp-recluster" $ \dir -> do
+      srv <- withReclustering (ReclusterSetup 1 (pure . oneCommunity))
+               <$> newSessionServer defaultMcpLimits (dir </> "memory") fixture fixtureComms
+      let sel = callTool srv "select_context"
+                  (args [("question", String "SessionValidator"), ("verbose", Bool True), ("differential", Bool True)]) >>= ok
+          selectedIds o = case field "node_metadata" o of
+            Just (Array xs) -> [ i | Object m <- V.toList xs, Just (String i) <- [field "id" m] ]
+            _ -> []
+      first <- sel
+      selectedIds first `shouldContain` ["f1"]
+      again <- sel
+      selectedIds again `shouldNotContain` ["f1"]
+      -- a property-free structural mutation far from f1, then the re-cluster
+      -- moves f1 from community 4 to 1 and stamps its record
+      _ <- mutate srv "CREATE (n:Concept {id: 'far'})"
+      awaitRecluster srv
+      communityOf srv "f1" `shouldReturn` Just (Number 1)
+      after' <- sel
+      selectedIds after' `shouldContain` ["f1"]
+
   it "never re-clusters when recluster_after is 0" $
     withSystemTempDirectory "mcp-recluster" $ \dir -> do
       calls <- newIORef (0 :: Int)

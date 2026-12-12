@@ -498,6 +498,7 @@ stubLLM gen = LLMPort
       pure $ mapM id rs
   , lpAnalyzeImage = error "not used"
   , lpValidateUrl = pure
+  , lpSummarize = \_ _ -> pure (Left "no summarizer")
   }
 
 -- | A stub that records every batch of submitted texts into an IORef and

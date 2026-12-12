@@ -188,6 +188,7 @@ library
                       Graphos.UseCase.FormatContext
                       Graphos.UseCase.Conversation
                       Graphos.UseCase.LiveGraph
+                      Graphos.UseCase.DifferentialContext
                       -- UseCase - Ports (dependency injection)
                       Graphos.UseCase.Port.ExtractionPort
                       Graphos.UseCase.Port.ExportPort
@@ -303,6 +304,7 @@ library
                        Graphos.Domain.Config.MCP
                        Graphos.Domain.Config.Temporal
                        Graphos.Domain.Config.SemanticSearch
+                       Graphos.Domain.Config.Summarization
                        Graphos.Domain.Config.Observability
                        Graphos.Domain.Config.Output
                        Graphos.Domain.Config.Resolve
@@ -482,6 +484,7 @@ test-suite graphos-test
     Graphos.Domain.Config.HistoryBoostSpec
     Graphos.Domain.Config.MCPReclusterSpec
     Graphos.Domain.Config.SemanticSearchSpec
+    Graphos.Domain.Config.SummarizationSpec
     Graphos.Domain.Config.MemorySpec
     Graphos.Infrastructure.System.MemorySpec
     Graphos.Domain.Types.IngestSpec
@@ -533,9 +536,11 @@ test-suite graphos-test
     Graphos.UseCase.SelectContextTemporalSpec
     Graphos.UseCase.TemporalSpec
     Graphos.UseCase.SemanticSearchSpec
+    Graphos.UseCase.ConversationSummarySpec
     Graphos.UseCase.FormatContextSpec
     Graphos.UseCase.FormatContextBudgetSpec
     Graphos.UseCase.FormatContextHintsSpec
+    Graphos.UseCase.DifferentialContextSpec
     Graphos.UseCase.ConversationSpec
     Graphos.UseCase.ConversationReverseIndexSpec
     Graphos.UseCase.LoadSpec
@@ -587,8 +592,10 @@ test-suite graphos-test
     Graphos.Infrastructure.Server.MCPStateSpec
     Graphos.Infrastructure.Server.MCPSemanticSearchSpec
     Graphos.Infrastructure.Server.MCPRuntimeCommunitySpec
+    Graphos.Infrastructure.Server.MCPConversationSummarySpec
     Graphos.Infrastructure.Server.MCPConversationPersistenceSpec
     Graphos.Infrastructure.Server.MCPConversationReverseIndexSpec
+    Graphos.Infrastructure.Server.MCPDifferentialContextSpec
     Graphos.Infrastructure.Server.QueryAPISpec
     Graphos.Infrastructure.Server.SliceAPISpec
     Graphos.UseCase.Query.SliceSpec

@@ -8,6 +8,8 @@ module Graphos.Domain.Config.Core
 
     -- * Config merging
   , mergeGraphosConfig
+  , mergeGraphosConfigPresent
+  , egressSections
 
     -- * Output directory resolution
   , effectiveOutputDir
@@ -38,6 +40,7 @@ import Graphos.Domain.Config.Memory (MemoryConfig(..), defaultMemoryConfig)
 import Graphos.Domain.Config.MCP (MCPConfig(..), defaultMCPConfig, mergeMCPConfig)
 import Graphos.Domain.Config.Temporal (TemporalConfig(..), defaultTemporalConfig, HistoryBoostConfig(..), defaultHistoryBoostConfig)
 import Graphos.Domain.Config.SemanticSearch (SemanticSearchConfig(..), defaultSemanticSearchConfig)
+import Graphos.Domain.Config.Summarization (SummarizationConfig(..), defaultSummarizationConfig)
 import Graphos.Domain.Config.Observability (ObservabilityConfig(..), defaultObservabilityConfig, mergeObservabilityConfig)
 import qualified Graphos.Domain.Config.Output
 import Graphos.Domain.Config.Resolve (ResolveConfig, defaultResolveConfigs)
@@ -78,6 +81,7 @@ data GraphosConfig = GraphosConfig
    , gcTemporal         :: TemporalConfig                -- ^ Recency weighting of dated nodes in context selection
    , gcHistoryBoost     :: HistoryBoostConfig            -- ^ Discussed-node boost of history-aware context selection
    , gcSemanticSearch   :: SemanticSearchConfig          -- ^ Weights of the MCP search_semantic ranking
+   , gcSummarization    :: SummarizationConfig           -- ^ Provider of add_conversation summaries
    } deriving (Eq, Show, Generic)
 
 -- | Default Graphos configuration (used when no config file is found).
@@ -108,6 +112,7 @@ defaultGraphosConfig = GraphosConfig
    , gcTemporal         = defaultTemporalConfig
    , gcHistoryBoost     = defaultHistoryBoostConfig
    , gcSemanticSearch   = defaultSemanticSearchConfig
+   , gcSummarization    = defaultSummarizationConfig
    }
 
 -- ───────────────────────────────────────────────
@@ -122,7 +127,24 @@ defaultGraphosConfig = GraphosConfig
 --     from defaults; otherwise global wins
 --   * File extensions: full override (project wins if set)
 mergeGraphosConfig :: GraphosConfig -> GraphosConfig -> GraphosConfig
-mergeGraphosConfig global project = GraphosConfig
+mergeGraphosConfig = mergeGraphosConfigPresent []
+
+-- | The sections whose settings decide whether data leaves the machine (an
+-- LLM, embedding or vision provider receives text or images): summarization,
+-- embedding, labeling, vision and semantic_search. For these, a section
+-- written in the project file wins over the global one even when it equals
+-- the defaults, so an explicit project opt-out (@summarization: {provider:
+-- none}@, @embedding: {enabled: false}@, a local @labeling:@ endpoint) is
+-- never replaced by a global opt-in.
+egressSections :: [String]
+egressSections = ["summarization", "embedding", "labeling", "vision", "semantic_search"]
+
+-- | 'mergeGraphosConfig' knowing which top-level sections the project file
+-- contains: an 'egressSections' entry present there wins by presence, not
+-- by differing from the defaults. Every other section keeps the
+-- equality-with-default rule.
+mergeGraphosConfigPresent :: [String] -> GraphosConfig -> GraphosConfig -> GraphosConfig
+mergeGraphosConfigPresent present global project = GraphosConfig
   { gcLsp = Map.union (gcLsp project) (gcLsp global)
   , gcLanguageIds = Map.union (gcLanguageIds project) (gcLanguageIds global)
   , gcFileExtensions = if gcFileExtensions project == defaultFileExtensions
@@ -141,20 +163,14 @@ mergeGraphosConfig global project = GraphosConfig
   , gcMemgraph = if gcMemgraph project == defaultMemgraphConfig
                     then gcMemgraph global
                     else gcMemgraph project
-  , gcLabeling = if gcLabeling project == defaultLabelingConfig
-                    then gcLabeling global
-                    else gcLabeling project
+  , gcLabeling = egress "labeling" gcLabeling defaultLabelingConfig
   , gcObservability = mergeObservabilityConfig (gcObservability global)
                                                  (gcObservability project)
-  , gcEmbedding = if gcEmbedding project == defaultEmbeddingConfig
-                       then gcEmbedding global
-                       else gcEmbedding project
+  , gcEmbedding = egress "embedding" gcEmbedding defaultEmbeddingConfig
   , gcSemanticEdges = if gcSemanticEdges project == defaultSemanticEdgesConfig
                          then gcSemanticEdges global
                          else gcSemanticEdges project
-  , gcVision = if gcVision project == defaultVisionConfig
-                    then gcVision global
-                    else gcVision project
+  , gcVision = egress "vision" gcVision defaultVisionConfig
    , gcIngest = mergeIngestConfig (gcIngest global) (gcIngest project)
    , gcDetection = if gcDetection project == defaultDetectionConfig
                      then gcDetection global
@@ -178,10 +194,15 @@ mergeGraphosConfig global project = GraphosConfig
    , gcHistoryBoost = if gcHistoryBoost project == defaultHistoryBoostConfig
                         then gcHistoryBoost global
                         else gcHistoryBoost project
-   , gcSemanticSearch = if gcSemanticSearch project == defaultSemanticSearchConfig
-                          then gcSemanticSearch global
-                          else gcSemanticSearch project
+   , gcSemanticSearch = egress "semantic_search" gcSemanticSearch defaultSemanticSearchConfig
+   , gcSummarization = egress "summarization" gcSummarization defaultSummarizationConfig
    }
+  where
+    egress :: Eq a => String -> (GraphosConfig -> a) -> a -> a
+    egress key field dflt
+      | key `elem` present && key `elem` egressSections = field project
+      | field project == dflt = field global
+      | otherwise = field project
 -- ───────────────────────────────────────────────
 -- Output directory resolution
 -- ───────────────────────────────────────────────
@@ -231,4 +252,5 @@ instance ToJSON GraphosConfig where
     , "temporal"        .= gcTemporal cfg
     , "history_boost"   .= gcHistoryBoost cfg
     , "semantic_search" .= gcSemanticSearch cfg
+    , "summarization"   .= gcSummarization cfg
     ]

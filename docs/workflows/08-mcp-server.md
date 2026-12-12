@@ -84,7 +84,7 @@ A conversation whose timestamp does not parse counts 1.0 in the sum.
 | 7 | `shortest_path` | Path between two nodes | from, to |
 | 8 | `bridge_nodes` | Articulation points | (none) |
 | 9 | `select_context` | LLM context selection | question, budget, include_history, verbose |
-| 10 | `add_conversation` | Persist exchange memory | question, answer_summary, source_nodes |
+| 10 | `add_conversation` | Persist exchange memory | question, answer_summary, answer, source_nodes |
 | 11 | `conversation_history` | Search past exchanges, or the ones that discussed a node | query, node_id, limit |
 | 12 | `search_semantic` | Hybrid text + embedding node search, text fallback | query, mode, limit |
 
@@ -105,6 +105,8 @@ These tools are safe, idempotent, and never modify the graph. `search_semantic` 
 ### Conversation Memory
 
 `add_conversation`, `conversation_history` — write and read persistent cross-session memory.
+
+A conversation stored without `answer_summary` no longer keeps a placeholder: pass the full `answer` and the server stores a summary, from the `summarization:` provider when one is configured (opt-in, default `provider: none`, bounded by `timeout_seconds`), else the first 200 characters of the answer, else the question. The response says which (`summary_source`). See [the tool reference](../reference/mcp-tools.md#12-add_conversation).
 
 ### Recording Knowledge
 
@@ -134,7 +136,7 @@ mcp:
 3. Agent receives compact markdown context (~1500 tokens)
 4. Agent includes context in prompt to LLM
 5. LLM generates answer using graph context
-6. Agent calls add_conversation(question, summary, source_nodes)
+6. Agent calls add_conversation(question, summary or answer, source_nodes)
 7. Next session: the server restores the exchange as a graph node, so
    conversation_history and select_context(include_history=true) find it
 ```
