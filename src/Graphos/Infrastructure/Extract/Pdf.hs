@@ -15,6 +15,7 @@ module Graphos.Infrastructure.Extract.Pdf
 import Control.Exception (SomeException, catch)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
+import Graphos.Domain.Graph.DirHash (directoryHash)
 import Data.Bits ((.|.))
 import Data.Text.Short (fromText)
 import System.Directory (doesFileExist)
@@ -106,8 +107,8 @@ pdfStubNode :: FilePath -> Node
 pdfStubNode filePath =
   let name = T.pack $ takeWhile (/= '.') $ reverse $ takeWhile (/= '/') $ reverse filePath
       dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
-      nid = T.pack (show dirHash) <> "_paper_" <> name
+      dirHash = directoryHash (T.pack dirPart)
+      nid = dirHash <> "_paper_" <> name
    in Node
         { nodeId           = nid
         , nodeLabel        = fromText name

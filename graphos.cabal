@@ -96,6 +96,7 @@ library
                     Graphos.Domain.CypherHash
                     Graphos.Domain.Graph
                     Graphos.Domain.Graph.Core
+                    Graphos.Domain.Graph.DirHash
                     Graphos.Domain.Graph.Query
                     Graphos.Domain.Graph.Bounded
                     Graphos.Domain.Graph.Analysis
@@ -559,6 +560,7 @@ test-suite graphos-test
     Graphos.Domain.Graph.BoundedSpec
     Graphos.Domain.Graph.IndexSpec
      Graphos.Domain.Graph.CollisionSpec
+     Graphos.Domain.Graph.DirHashSpec
      Graphos.Domain.Graph.NaturTransformationSpec
      Graphos.Domain.Graph.SCCSpec
     Graphos.Domain.Graph.MutationSpec

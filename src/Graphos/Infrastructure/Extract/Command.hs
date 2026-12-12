@@ -58,6 +58,7 @@ import Data.Maybe (fromMaybe)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
+import Graphos.Domain.Graph.DirHash (fnv1a64Hex)
 import qualified Data.Text.Encoding as TE
 import Data.Text.Encoding.Error (lenientDecode)
 import Data.Text.Short (fromText, toText)
@@ -301,8 +302,7 @@ commandFileBucket fp =
       | sanitize rawStem == rawStem && sanitize rawExt == rawExt = ""
       | otherwise = "_" <> shortHash (T.pack fp)
     sanitize = T.filter (\c -> isAlphaNum c || c `elem` ("-." :: String))
-    shortHash = T.pack . show . (`mod` (65536 :: Int))
-      . T.foldl' (\acc c -> acc * 31 + fromEnum c) 0
+    shortHash = fnv1a64Hex
 
 -- | Prefix an emitted id with @bucket@ unless it already carries it, so
 -- re-extraction of already-qualified output is idempotent.

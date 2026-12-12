@@ -80,12 +80,12 @@ callIds ex = Set.fromList
   [ (edgeSource e, edgeTarget e) | e <- Map.elems (extractionEdges ex), edgeRelation e == Calls ]
 
 -- | The node ids the fixture had at function granularity before this change
--- (graphos 0.3.2, test-corpus/ts-calls).
+-- (graphos 0.3.2, test-corpus/ts-calls; directory prefix rehashed to 64-bit hex by #362).
 baselineFunctionNodeIds :: [NodeId]
 baselineFunctionNodeIds =
-  [ "42588_a_Function:helper", "42588_a_Function:verdict", "42588_a_Module:a.ts"
-  , "42588_b_Class:K", "42588_b_Function:wrap", "42588_b_Import:.a.js"
-  , "42588_b_Method:run", "42588_b_Module:b.ts" ]
+  [ "01cd4fe8d2aea91d_a_Function:helper", "01cd4fe8d2aea91d_a_Function:verdict", "01cd4fe8d2aea91d_a_Module:a.ts"
+  , "01cd4fe8d2aea91d_b_Class:K", "01cd4fe8d2aea91d_b_Function:wrap", "01cd4fe8d2aea91d_b_Import:.a.js"
+  , "01cd4fe8d2aea91d_b_Method:run", "01cd4fe8d2aea91d_b_Module:b.ts" ]
 
 -- | The fixture built into a graph, pending calls resolved.
 fixtureGraph :: IO Graph
@@ -192,7 +192,7 @@ spec = describe "function-call-graph" $ do
     it "records each call to an imported name with its callee name" $ do
       ex <- extractFile GranularityFunction (fixtureDir </> "b.ts")
       sort [ (pcCaller pc, pcCallee pc) | pc <- extractionPendingCalls ex ]
-        `shouldBe` [ ("42588_b_Function:wrap", "verdict"), ("42588_b_Method:run", "verdict") ]
+        `shouldBe` [ ("01cd4fe8d2aea91d_b_Function:wrap", "verdict"), ("01cd4fe8d2aea91d_b_Method:run", "verdict") ]
 
     it "records the original name of a renamed import" $ do
       ex <- extractSource "typescript" GranularityFunction "src/b.ts"
@@ -226,7 +226,7 @@ spec = describe "function-call-graph" $ do
       callPairs resolved `shouldBe` [("run", "verdict"), ("verdict", "helper"), ("wrap", "verdict")]
       crsResolved stats `shouldBe` 2
       [ e | e <- Map.elems (extractionEdges resolved)
-          , edgeRelation e == Calls, edgeTarget e == "42588_a_Module:a.ts" ] `shouldBe` []
+          , edgeRelation e == Calls, edgeTarget e == "01cd4fe8d2aea91d_a_Module:a.ts" ] `shouldBe` []
 
     it "resolves a renamed import through its binding" $ do
       a <- extractSource "typescript" GranularityFunction "src/a.ts" "export function verdict() { return 1; }\n"

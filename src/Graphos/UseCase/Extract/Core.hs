@@ -927,10 +927,11 @@ extractionConfigFingerprint config = do
         , "jsxGrammar=tsx-aa950f5"  -- .tsx/.js/.jsx/.mjs/.cjs parsed with the vendored TSX grammar
           -- bump when tree-sitter node ids/labels/sig scheme changes (AVI-1452)
         , "nodeIdentity=av1452-bounded-ids"
-        , "idScheme=6"  -- 3: nameless definitions keyed `anonymous`, nameless const/var lists not emitted;
+        , "idScheme=7"  -- 3: nameless definitions keyed `anonymous`, nameless const/var lists not emitted;
                         -- 4: C/C++ ids keyed on the full file name (foo.c / foo.h no longer collide);
                         -- 5: shell ids keyed on the full file name (foo.sh / foo no longer collide);
-                        -- 6: .tf/.tfvars/.hcl ids keyed on the full file name (main.tf / main.hcl no longer collide)
+                        -- 6: .tf/.tfvars/.hcl ids keyed on the full file name (main.tf / main.hcl no longer collide);
+                        -- 7: the directory prefix of every id is a 64-bit FNV-1a hash in hex, not a 16-bit decimal one (#362)
           -- Haskell declarations carry line range and signature (function-source-access)
         , "haskellDecls=" ++ haskellDeclsVersion
           -- tree-sitter call edges inside function bodies and pending call

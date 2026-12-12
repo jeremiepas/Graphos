@@ -43,6 +43,7 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
+import Graphos.Domain.Graph.DirHash (directoryHash)
 import Data.Text.Short (fromText, toText)
 import Data.Word (Word32)
 import qualified Data.Vector.Unboxed as VU
@@ -350,8 +351,8 @@ makeStubNode :: FilePath -> Node
 makeStubNode filePath =
   let name = T.pack $ takeWhile (/= '.') $ reverse $ takeWhile (/= '/') $ reverse filePath
       dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
-      hashPrefix = T.pack $ show dirHash
+      dirHash = directoryHash (T.pack dirPart)
+      hashPrefix = dirHash
       nodeId' = hashPrefix <> T.pack "_" <> name
    in Node
      { nodeId           = nodeId'
@@ -374,17 +375,16 @@ makeStubNode filePath =
 -- @File@, labelled with the file name (extension kept), @source_file@ set to
 -- the path. The id carries the extension so @pom.xml@ never collides with a
 -- stub or module node of @pom.java@ in the same directory.
---
--- Known limitation: like 'makeStubNode' and the doc/header ids, the directory
--- part is a 16-bit hash, so two same-named files (@strings.xml@, @pom.xml@) in
--- directories whose hashes collide get the same id and are merged silently.
+-- The directory part is the shared 64-bit 'directoryHash' (issue #362), so
+-- same-named files (@strings.xml@, @pom.xml@) in different directories keep
+-- distinct ids.
 makeFileLevelNode :: FilePath -> Node
 makeFileLevelNode filePath =
   let fileName = T.pack $ reverse $ takeWhile (/= '/') $ reverse filePath
       dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
+      dirHash = directoryHash (T.pack dirPart)
    in (makeStubNode filePath)
-     { nodeId           = T.pack (show dirHash) <> T.pack "_file_" <> fileName
+     { nodeId           = dirHash <> T.pack "_file_" <> fileName
      , nodeLabel        = fromText fileName
      , nodeKind         = Just (fromText (T.pack "File"))
      , nodePresentBits  = bitNodeKind

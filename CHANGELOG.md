@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Fixed
+- **Node ids no longer collide across directories (#362).** The directory
+  prefix of every node id was a 16-bit hash, so two directories could share
+  it (on langgraph, `libs/sdk-py/langgraph_sdk/stream/transport/` and
+  `libs/langgraph/langgraph/managed/` both hashed to `63407`), and their
+  same-named files (`base.py`, `__init__.py`) merged into one node with
+  wrong edges. The prefix is now the 64-bit FNV-1a hash of the directory,
+  as 16 hex digits, computed by one shared helper for every extractor.
+  **Every node id in `graph.json` changes** (`65227_db_Function:dbGetById`
+  becomes `79588d18feba99d2_db_Function:dbGetById`): the cache fingerprint
+  token `idScheme` moves to 7, so existing extraction caches miss and are
+  rebuilt; anything outside graphos that kept node ids from an earlier
+  build (a Neo4j push, saved queries) needs refreshing.
 - **The `mcp:` configuration serialises with its graphos.yaml key names.**
   Its JSON encoding dropped one letter too many from each field
   (`axRequestNodes`, `equestTimeout`); it now writes `maxRequestNodes`,

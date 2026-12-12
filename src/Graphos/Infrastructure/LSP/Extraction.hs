@@ -36,6 +36,7 @@ import Data.IORef (readIORef, writeIORef)
 import System.Directory (canonicalizePath, makeAbsolute)
 import Data.Text (Text)
 import qualified Data.Text as T
+import Graphos.Domain.Graph.DirHash (directoryHash)
 import Data.Text.Short (fromText)
 import qualified Data.Text.IO as TIO
 import System.Timeout (timeout)
@@ -609,8 +610,8 @@ makeNodeId :: FilePath -> Text -> NodeId
 makeNodeId filePath name =
   let stem = T.pack $ takeWhile (/= '.') $ reverse $ takeWhile (/= '/') $ reverse filePath
       dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
-      hashPrefix = T.pack $ show dirHash
+      dirHash = directoryHash (T.pack dirPart)
+      hashPrefix = dirHash
       safeName = T.filter (\c -> c /= '\n' && c /= '\r' && c /= '"' && c /= '\'' && c /= '`') name
   in hashPrefix <> T.pack "_" <> stem <> T.pack "_" <> safeName
 
@@ -619,8 +620,8 @@ makeStubNode :: FilePath -> Node
 makeStubNode filePath =
   let name = T.pack $ takeWhile (/= '.') $ reverse $ takeWhile (/= '/') $ reverse filePath
       dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
-      hashPrefix = T.pack $ show dirHash
+      dirHash = directoryHash (T.pack dirPart)
+      hashPrefix = dirHash
       nodeId' = hashPrefix <> T.pack "_" <> name
   in Node
     { nodeId           = nodeId'
