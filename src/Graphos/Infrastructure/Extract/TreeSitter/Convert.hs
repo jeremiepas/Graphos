@@ -597,7 +597,7 @@ tsNodesToExtraction sf gran budget rawRoots
                     , s' `Set.member` nodeIds, t' `Set.member` nodeIds ]
       callEdges = [ mkCallEdge s' t' | (s', t', _) <- callTriples ]
       pendingCalls = Set.toList $ Set.fromList
-        [ PendingCall s' t' name [] | (s', t', Just name) <- callTriples ]
+        [ PendingCall s' t' name [] Nothing | (s', t', Just name) <- callTriples ]
       annRefEdges = [ mkReferencesEdge 1.0 s' tid
                     | (srcKey, tid) <- annotationRefPairs sf gran nodes
                     , let s' = remap2 srcKey

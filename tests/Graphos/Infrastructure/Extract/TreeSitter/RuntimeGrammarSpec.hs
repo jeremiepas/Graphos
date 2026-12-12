@@ -142,6 +142,7 @@ spec = describe "runtime tree-sitter grammar loader (avi-1766 4.1-4.5)" $ do
           , ecTimeoutSeconds = Nothing
           , ecGrammarPath    = grammarPath
           , ecQueries        = queries
+          , ecSourceFormat = Nothing
           }
         withEntry ext ec = defaultConfig
           { cfgGraphosConfig = defaultGraphosConfig

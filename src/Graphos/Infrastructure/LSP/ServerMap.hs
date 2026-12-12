@@ -47,6 +47,9 @@ languageServerCommands = Map.fromList
   , (".vue", ("vue-language-server", []))
   , (".svelte", ("svelte-language-server", []))
   , (".nix", ("nixd", []))
+  , (".cob", ("superbol-free", ["lsp"]))
+  , (".cbl", ("superbol-free", ["lsp"]))
+  , (".cpy", ("superbol-free", ["lsp"]))
   ]
 
 -- | Find an LSP server for a file extension, checking if the command exists
@@ -92,6 +95,9 @@ languageIdFromExt ext = case ext of
   ".vue"   -> "vue"
   ".svelte" -> "svelte"
   ".nix"    -> "nix"
+  ".cob"    -> "cobol"
+  ".cbl"    -> "cobol"
+  ".cpy"    -> "cobol"
   _        -> "plaintext"
 
 -- | Extract file extension including the dot

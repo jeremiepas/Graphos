@@ -113,6 +113,8 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
                    , case retained of
                        Just old -> not (Map.member nid (gNodes old))
                        Nothing  -> True ]
+  let cobolSites = crsScopedResolved callResolution + crsScopedAmbiguous callResolution
+                     + crsScopedExternal callResolution
   lpLogInfo lp $ T.pack $ "  [watch] Corpus import resolution: "
     ++ show (rsExtension resolution + rsAlias resolution + rsPaths resolution)
     ++ " import target(s) resolved; cross-file call resolution: "
@@ -120,6 +122,11 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
     ++ show (crsKept callResolution) ++ " kept on the imported module; "
     ++ show (crsInferred callResolution) ++ " name-matched call edge(s) added, "
     ++ show (crsDropped callResolution) ++ " name-matched record(s) without a single definition"
+    ++ (if cobolSites > 0
+          then "; COBOL call sites: " ++ show (crsScopedResolved callResolution) ++ " resolved, "
+               ++ show (crsScopedAmbiguous callResolution) ++ " ambiguous, "
+               ++ show (crsScopedExternal callResolution) ++ " external"
+          else "")
 
   -- Wire-incremental-update 5.2: when embeddings are enabled, generate
   -- embeddings for the merged graph through the content-addressed cache.

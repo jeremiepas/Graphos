@@ -13,6 +13,9 @@ Learning-oriented, one path, no alternatives.
 
 - [Getting started](tutorials/getting-started.md) — install, run Graphos on a
   small repository, tour `graphos-out/`, and run your first query.
+- [COBOL: a graph of CobolCraft](tutorials/cobol.md) — tree-sitter, Bunch
+  clustering and the SuperBOL language server on a real COBOL code base, the
+  three builds CI checks.
 
 ## How-to guides
 

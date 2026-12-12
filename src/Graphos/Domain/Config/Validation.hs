@@ -32,6 +32,7 @@ import qualified Data.Aeson.KeyMap as KeyMap
 import Data.Aeson.Types (parseEither)
 import qualified Data.Text as T
 
+import Graphos.Domain.Cobol (parseFormatSetting)
 import Graphos.Domain.Config.Extraction
 import Graphos.Domain.Config.Resolve
 import Graphos.Domain.Config.Temporal (TemporalConfig, validateTemporalConfig, HistoryBoostConfig, validateHistoryBoostConfig)
@@ -175,12 +176,23 @@ keyText = T.unpack . Key.toText
 --
 -- A non-positive @timeout@ is rejected for every mode.
 validateExtractorEntry :: String -> ExtractorConfig -> Either String ()
-validateExtractorEntry ext ec = firstLeft $ case ecMode ec of
+validateExtractorEntry ext ec = firstLeft $ sourceFormatRule : case ecMode ec of
   ExtractCommand    -> commandRules
   ExtractTreeSitter -> treeSitterRules
   ExtractLSP        -> languageServerRules
   ExtractStub       -> stubRules
   where
+    -- @source_format@ (cobol-language-support) is a COBOL grammar option:
+    -- one of auto, fixed, free, and only on an entry whose grammar is cobol.
+    sourceFormatRule :: Either String ()
+    sourceFormatRule = case ecSourceFormat ec of
+      Nothing -> Right ()
+      Just v
+        | ecGrammar ec /= Just "cobol" ->
+            Left $ prefix ++ "\"source_format\" is only valid with grammar \"cobol\""
+        | otherwise -> either (\e -> Left (prefix ++ "\"source_format\": " ++ T.unpack e))
+                              (const (Right ())) (parseFormatSetting v)
+
     prefix = "extractors[\"" ++ ext ++ "\"]: "
 
     fieldNotAllowed :: String -> String -> Either String ()
