@@ -29,6 +29,18 @@ carry an `extra` object (exported flag, doc body for documents).
 
 ### D1. Emit C/C++ `declaration` only with an `init_declarator` (Infrastructure, `Convert.hs`)
 
+> **As implemented (after `tree-sitter-missing-grammars`, #351).** `declaration` was never
+> whitelisted, so the walker already looks through it. `normalizeTree` renames each
+> `init_declarator` of a `declaration` that stands at file scope to a synthetic
+> `c_constant_declarator` / `c_variable_declarator` (whitelisted, kind `Constant` / `Variable`), next
+> to #351's renaming of body-less specifiers. "File scope" is the `translation_unit` and the bodies it
+> reaches through preprocessor conditionals (include guards), `namespace_definition`,
+> `linkage_specification` (`extern "C" { … }`) and `template_declaration` (C++14 variable
+> templates); function and class bodies are never entered, so locals are excluded at `fine`
+> granularity too. The declaration's `type` specifier is copied, childless, onto each renamed
+> declarator under the `type` field, so `declared_type` is read like the other families'. Node ids
+> keep #351's `idScheme=4` layout (`<file name>_Constant:<name>`).
+
 `declaration` becomes transparent (like JS declaration lists) and each `init_declarator` child at
 file or namespace scope is emitted with the declarator's innermost identifier (pointer and array
 declarators unwrapped). The `const`/`constexpr` qualifier of the parent decides `Constant` vs
@@ -57,6 +69,23 @@ grammar family, e.g.:
 Exact names are verified against each vendored/Hackage grammar's `node-types` in the first task;
 unknown types map to `other`.
 
+> **As implemented.** The final table is the module header of
+> `Infrastructure/Extract/TreeSitter/Shape.hs`, pinned row by row in `ShapeSpec`. Additions to the
+> table above: C/C++ `compound_literal_expression` (aggregate), `raw_string_literal`, `number_literal`,
+> `true`/`false`, `new_expression` and `argument_list` (`Foo x(1, 2);`, call),
+> `qualified_identifier`/`scoped_identifier`/`pointer_expression` (reference); TS/JS
+> `function_expression`, `generator_function`; Go numeric literals, `type_conversion_expression`
+> (call); Rust `tuple_expression` (aggregate), `raw_string_literal`. Parentheses, TS
+> `as`/`satisfies`/non-null, Rust `&expr` and a signed number are looked through. Character literals,
+> `nil`, operator expressions and macro invocations are `other`. The family is told by the binding's
+> node type, so one name (`call_expression`) is read per family.
+>
+> **Go.** On `main` a Go `var_declaration` / `const_declaration` is one node for the whole
+> declaration (its identifier is `anonymous`, its label the declaration text); its `var_spec`s are not
+> nodes. The shape is that of its single spec when it declares exactly one name; a grouped or
+> multi-name declaration gets no shape. Emitting one node per Go spec would change Go node ids and is
+> left out of this change.
+
 | Option | Verdict |
 |---|---|
 | Small cross-language vocabulary | **Chosen**: consumers compare shapes across files without knowing grammars |
@@ -81,7 +110,8 @@ and the cache format. `declared_type` is the type text normalised like signature
 ## Migration Plan
 
 Additive. Cache fingerprint bumps once for the five language families so cached extractions gain the
-new keys. Rollback: revert; consumers that ignore unknown `extra` keys are unaffected either way.
+new keys: `declShapes=1` in `extractionConfigFingerprint` (`declarationShapesVersion`, pinned in
+`CacheSoundnessSpec`). Node ids are unchanged, so `idScheme` stays 4. Rollback: revert; consumers that ignore unknown `extra` keys are unaffected either way.
 
 ## Verification
 

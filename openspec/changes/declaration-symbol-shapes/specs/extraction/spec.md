@@ -40,8 +40,10 @@ TypeScript, JavaScript, Go or Rust SHALL carry in its `extra` object:
   `function` (function, arrow function, lambda or closure), `call` (call or `new` expression),
   `reference` (a bare identifier or member path), or `other`; absent when there is no initialiser.
 
-The keys SHALL be serialised under the node's `extra` in `graph.json` and SHALL NOT change node ids,
-labels or kinds.
+The keys SHALL be serialised under the node's `extra` in `graph.json`, next to the keys the node
+already carries, and SHALL NOT change node ids, labels or kinds. A Go node stands for a whole `var` /
+`const` declaration; one that declares more than one name (a grouped `var ( … )` or `var a, b = 1, 2`)
+has no single shape and SHALL carry neither key.
 
 #### Scenario: C aggregate constant
 - **WHEN** the tmux table entry of the previous requirement is extracted
@@ -54,6 +56,10 @@ labels or kinds.
 #### Scenario: Go and Rust constants
 - **WHEN** a `.go` file contains `var Default = Config{Port: 80}` and a `.rs` file contains `static NAME: &str = "x";`
 - **THEN** the Go node has `initializer_kind = "aggregate"` and no `declared_type`, and the Rust node has `declared_type = "&str"` and `initializer_kind = "string"`
+
+#### Scenario: Grouped Go declaration
+- **WHEN** a `.go` file contains `var ( a = 1; b = "x" )`
+- **THEN** its `Variable` node carries neither `declared_type` nor `initializer_kind`
 
 #### Scenario: Arrow function constant
 - **WHEN** a `.js` file contains `const run = () => 0;`

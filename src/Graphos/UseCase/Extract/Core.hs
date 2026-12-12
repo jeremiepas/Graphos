@@ -11,6 +11,7 @@ module Graphos.UseCase.Extract.Core
   , granularityName
   , extractionConfigFingerprint
   , callEdgesVersion
+  , declarationShapesVersion
   , fileCacheFingerprint
   , importAwareFingerprint
   , importContextDigest
@@ -876,6 +877,16 @@ stubCoverageWarning sc
 callEdgesVersion :: String
 callEdgesVersion = "4"
 
+-- | Version of the tree-sitter declaration-shape output, part of the
+-- extraction fingerprint. @1@: top-level C/C++ declarations with an
+-- initialiser are @Constant@ / @Variable@ nodes, and module-level constants
+-- and variables of C, C++, TypeScript, JavaScript, Go and Rust carry
+-- @extra.declared_type@ / @extra.initializer_kind@
+-- (declaration-symbol-shapes), so a cached extraction from before that change
+-- is never reused.
+declarationShapesVersion :: String
+declarationShapesVersion = "1"
+
 extractionConfigFingerprint :: PipelineConfig -> IO Text
 extractionConfigFingerprint config = do
   extractorEntries <- mapM extractorEntry (Map.toAscList (gcExtractors gcfg))
@@ -900,6 +911,9 @@ extractionConfigFingerprint config = do
           -- tree-sitter call edges inside function bodies and pending call
           -- records (function-call-graph)
         , "callEdges=" ++ callEdgesVersion
+          -- C/C++ top-level declarations as symbols and the shape keys of
+          -- module-level constants (declaration-symbol-shapes)
+        , "declShapes=" ++ declarationShapesVersion
           -- command extractors change the output of an unchanged file when the
           -- gate or their invocation plan changes (custom-extractors 5.3)
         , "allowCommand=" ++ show (cfgAllowCommandExtractors config)
