@@ -28,7 +28,8 @@ import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
 import Graphos.Domain.Graph.Mutation (MutationSummary(..))
 import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.Context (ConversationNode(..), chatCommunityId)
-import Graphos.UseCase.SelectContext (analysisBridges)
+import Graphos.UseCase.SelectContext
+  ( SelectionContext, analysisBridges, prepareSelection, withSelectionCommunities )
 import Graphos.UseCase.Conversation (ConversationOverlay(..), emptyOverlay, addConversationToState, addConversationsToState, historyView)
 
 -- | One consistent snapshot of the server's graph state.
@@ -45,6 +46,12 @@ data LiveGraph = LiveGraph
   , lgOverlay         :: ConversationOverlay          -- ^ Conversations recorded this session
   , lgHistory         :: Graph                        -- ^ 'lgGraph' plus the overlay
   , lgVersion         :: Int                          -- ^ Number of mutations applied
+  , lgSelection       :: SelectionContext
+    -- ^ Prepared context selection over 'lgGraph' (context-selection-performance);
+    -- its derived structures are built on first use and shared by every call
+  , lgHistorySelection :: SelectionContext
+    -- ^ Prepared context selection over 'lgHistory'. Rebuilt wherever
+    -- 'lgGraph', 'lgHistory', 'lgCommunities' or 'lgAnalysis' change
   }
 
 -- | A live state from a loaded graph and its precomputed structures.
@@ -55,7 +62,12 @@ mkLiveGraph g idx cfg commMap labels cohesion analysis = LiveGraph
   , lgCommunityLabels = labels, lgCohesion = cohesion, lgAnalysis = analysis
   , lgNodeComm = nodeCommunityIndex commMap
   , lgBridges = Set.fromList (analysisBridges g analysis)
-  , lgOverlay = emptyOverlay, lgHistory = g, lgVersion = 0 }
+  , lgOverlay = emptyOverlay, lgHistory = g, lgVersion = 0
+  , lgSelection = selection
+    -- The history view is the code graph until a conversation is recorded
+  , lgHistorySelection = selection }
+  where
+    selection = prepareSelection g commMap analysis
 
 -- | Node → community; the lowest community id wins when a node is listed twice.
 nodeCommunityIndex :: CommunityMap -> Map.Map NodeId CommunityId
@@ -83,6 +95,7 @@ refreshDerived structural g' lg =
       (cfg', analysis')
         | structural = (toCachedFGL g', analyze g' commMap' (lgCohesion lg))
         | otherwise  = (lgCachedFGL lg, (lgAnalysis lg) { analysisCommunities = commMap' })
+      selection' = prepareSelection g' commMap' analysis'
   in lg { lgGraph = g'
         , lgIndex = buildIndexWithLabels g' commMap' (lgCommunityLabels lg)
         , lgCachedFGL = cfg'
@@ -90,9 +103,17 @@ refreshDerived structural g' lg =
         , lgAnalysis = analysis'
         , lgNodeComm = if Set.null deleted then lgNodeComm lg else nodeCommunityIndex commMap'
         , lgBridges = Set.fromList (analysisBridges g' analysis')
-        , lgHistory = historyView g' (lgOverlay lg)
+        , lgHistory = history'
         , lgVersion = lgVersion lg + 1
+        , lgSelection = selection'
+          -- Without conversations the history view is the code graph
+          -- ('historyView' returns it unchanged): share its context
+        , lgHistorySelection = if Map.null (coNodes (lgOverlay lg))
+                                 then selection'
+                                 else prepareSelection history' commMap' analysis'
         }
+  where
+    history' = historyView g' (lgOverlay lg)
 
 -- | The state after a conversation was recorded: the overlay, community 0
 -- and the history view change; the code graph and everything derived from
@@ -100,12 +121,17 @@ refreshDerived structural g' lg =
 addConversationLive :: ConversationNode -> LiveGraph -> LiveGraph
 addConversationLive conv lg =
   let (overlay', commMap') = addConversationToState conv (lgOverlay lg) (lgCommunities lg)
+      analysis' = (lgAnalysis lg) { analysisCommunities = commMap' }
+      history' = historyView (lgGraph lg) overlay'
   in lg { lgOverlay = overlay'
         , lgCommunities = commMap'
-        , lgAnalysis = (lgAnalysis lg) { analysisCommunities = commMap' }
+        , lgAnalysis = analysis'
         , lgNodeComm = Map.insertWith min (convId conv) chatCommunityId (lgNodeComm lg)
-        , lgHistory = historyView (lgGraph lg) overlay'
+        , lgHistory = history'
         , lgVersion = lgVersion lg + 1
+          -- The code graph is unchanged: keep its labels, timestamps and adjacency
+        , lgSelection = withSelectionCommunities commMap' analysis' (lgSelection lg)
+        , lgHistorySelection = prepareSelection history' commMap' analysis'
         }
 
 -- | What 'restoreConversations' did.
@@ -128,14 +154,20 @@ restoreConversations convs lg =
       known nid = Map.member nid (gNodes (lgGraph lg)) || Set.member nid convIds
       dangling = length [ () | c <- convs, nid <- convRelevantNodes c, not (known nid) ]
       (overlay', commMap') = addConversationsToState convs (lgOverlay lg) (lgCommunities lg)
+      analysis' = (lgAnalysis lg) { analysisCommunities = commMap' }
+      history' = historyView (lgGraph lg) overlay'
       lg' | null convs = lg
           | otherwise = lg
               { lgOverlay = overlay'
               , lgCommunities = commMap'
-              , lgAnalysis = (lgAnalysis lg) { analysisCommunities = commMap' }
+              , lgAnalysis = analysis'
               , lgNodeComm = foldl (\m c -> Map.insertWith min (convId c) chatCommunityId m)
                                    (lgNodeComm lg) convs
-              , lgHistory = historyView (lgGraph lg) overlay'
+              , lgHistory = history'
+                -- The selection contexts follow the restored state, as in
+                -- 'addConversationLive' (context-selection-performance).
+              , lgSelection = withSelectionCommunities commMap' analysis' (lgSelection lg)
+              , lgHistorySelection = prepareSelection history' commMap' analysis'
               }
   in (lg', RestoreSummary { rsRestored = Map.size (coConversations overlay')
                                          - Map.size (coConversations (lgOverlay lg))

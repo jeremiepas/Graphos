@@ -66,6 +66,7 @@ import qualified Graphos.UseCase.Query.RenderSpec
 import qualified Graphos.UseCase.SelectContextSpec
 import qualified Graphos.UseCase.SelectContextNoiseSpec
 import qualified Graphos.UseCase.SelectContextTemporalSpec
+import qualified Graphos.UseCase.SelectContextEquivalenceSpec
 import qualified Graphos.UseCase.TemporalSpec
 import qualified Graphos.UseCase.FormatContextSpec
 import qualified Graphos.UseCase.FormatContextBudgetSpec
@@ -226,6 +227,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.SelectContextSpec.spec
   Graphos.UseCase.SelectContextNoiseSpec.spec
   Graphos.UseCase.SelectContextTemporalSpec.spec
+  Graphos.UseCase.SelectContextEquivalenceSpec.spec
   Graphos.UseCase.TemporalSpec.spec
   Graphos.UseCase.FormatContextSpec.spec
   Graphos.UseCase.FormatContextBudgetSpec.spec
