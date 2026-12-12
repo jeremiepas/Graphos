@@ -129,3 +129,31 @@ spec = describe "Graphos.Domain.Cobol" $ do
       programSpans [ProgramStart "Outer" 1, ProgramStart "Inner" 5]
         [CobolSite SiteEndProgram "INNER" 8, CobolSite SiteEndProgram "outer" 9] 12 `shouldBe`
         [ ProgramSpan "Outer" 1 9 Nothing, ProgramSpan "Inner" 5 8 (Just 0) ]
+
+  describe "COPY resolution (import-resolution)" $ do
+    let idx = copyIndex
+          [ "src/server.cob", "src/_copybooks/state/DD-CLIENTS.cpy"
+          , "src/_copybooks/assert/ASSERT.cpy", "tests/_copybooks/TEST-UNIT.cpy"
+          , "vendor/other/TEST-UNIT.cpy", "a/COMMON.cpy", "b/COMMON.cpy", "README.md" ]
+
+    it "finds a copybook in a library directory" $
+      resolveCopy idx "src/server.cob" "DD-CLIENTS" `shouldBe` CopyFile "src/_copybooks/state/DD-CLIENTS.cpy"
+
+    it "matches the name without case" $
+      resolveCopy idx "src/server.cob" "dd-clients" `shouldBe` CopyFile "src/_copybooks/state/DD-CLIENTS.cpy"
+
+    it "matches a quoted name with an extension on the full file name" $ do
+      resolveCopy idx "src/server.cob" "ASSERT.cpy" `shouldBe` CopyFile "src/_copybooks/assert/ASSERT.cpy"
+      resolveCopy idx "src/server.cob" "ASSERT.cbl" `shouldBe` CopyUnresolved
+
+    it "takes the candidate nearest the including file" $
+      resolveCopy idx "tests/region.test.cob" "TEST-UNIT" `shouldBe` CopyFile "tests/_copybooks/TEST-UNIT.cpy"
+
+    it "does not guess between tied candidates" $
+      resolveCopy idx "main.cob" "COMMON" `shouldBe` CopyAmbiguous ["a/COMMON.cpy", "b/COMMON.cpy"]
+
+    it "leaves a name outside the corpus unresolved" $
+      resolveCopy idx "src/server.cob" "SQLCA" `shouldBe` CopyUnresolved
+
+    it "never resolves a file to itself" $
+      resolveCopy (copyIndex ["x/SELF.cpy"]) "x/SELF.cpy" "SELF" `shouldBe` CopyUnresolved

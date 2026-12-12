@@ -24,13 +24,21 @@ module Graphos.Domain.Cobol
   , ProgramSpan(..)
   , programSpans
   , innermostSpan
+    -- * COPY resolution
+  , CopyIndex
+  , copyIndex
+  , CopyResolution(..)
+  , resolveCopy
+  , isCobolPath
   ) where
 
-import Data.Char (isAlphaNum, isDigit, isSpace, toUpper)
+import Data.Char (isAlphaNum, isDigit, isSpace, toLower, toUpper)
 import Data.List (sortOn)
+import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
+import System.FilePath (splitDirectories, takeBaseName, takeDirectory, takeExtension, takeFileName)
 
 -- ───────────────────────────────────────────────
 -- Source format
@@ -240,3 +248,57 @@ innermostSpan spans line =
          [ (i, s) | (i, s) <- zip [0 ..] spans, spStart s <= line, line <= spEnd s ] of
     ((i, _) : _) -> Just i
     []           -> Nothing
+
+-- ───────────────────────────────────────────────
+-- COPY resolution (import-resolution "COBOL COPY statements resolve to
+-- copybooks of the corpus", design D4)
+-- ───────────────────────────────────────────────
+
+-- | The COBOL files of a corpus by lower-cased base name, and by lower-cased
+-- full file name, each to the paths that carry it (sorted).
+data CopyIndex = CopyIndex
+  { ciByBase :: !(Map.Map String [FilePath])
+  , ciByFull :: !(Map.Map String [FilePath])
+  } deriving (Eq, Show)
+
+-- | A file of a COBOL extension (@.cob@, @.cbl@, @.cpy@, case-insensitive).
+isCobolPath :: FilePath -> Bool
+isCobolPath f = map toLower (takeExtension f) `elem` [".cob", ".cbl", ".cpy"]
+
+-- | Index the COBOL files of a corpus.
+copyIndex :: [FilePath] -> CopyIndex
+copyIndex files = CopyIndex (build takeBaseName) (build takeFileName)
+  where
+    cobol = filter isCobolPath files
+    build key = Map.map (sortOn id) (Map.fromListWith (++) [ (map toLower (key f), [f]) | f <- cobol ])
+
+-- | Where one @COPY@ goes.
+data CopyResolution
+  = CopyFile !FilePath          -- ^ one copybook of the corpus
+  | CopyAmbiguous ![FilePath]   -- ^ several candidates tied on the shared directory prefix
+  | CopyUnresolved              -- ^ no file of the corpus carries the name
+  deriving (Eq, Show)
+
+-- | Resolve the copybook a @COPY@ in @file@ names. A name with an extension
+-- of its own (@"dd-x.cpy"@) matches the full file name, any other the base
+-- name; both without case. Several candidates: the one sharing the longest
+-- leading directory path with @file@, when exactly one does. A candidate is
+-- never @file@ itself.
+resolveCopy :: CopyIndex -> FilePath -> Text -> CopyResolution
+resolveCopy idx file name =
+  case filter (/= file) candidates of
+    []  -> CopyUnresolved
+    [f] -> CopyFile f
+    fs  ->
+      let scored = [ (shared f, f) | f <- fs ]
+          best = maximum (map fst scored)
+      in case [ f | (n, f) <- scored, n == best ] of
+           [f] -> CopyFile f
+           tied -> CopyAmbiguous tied
+  where
+    key = map toLower (T.unpack name)
+    candidates
+      | isCobolPath key = Map.findWithDefault [] key (ciByFull idx)
+      | otherwise       = Map.findWithDefault [] key (ciByBase idx)
+    dirOf = filter (/= ".") . splitDirectories . takeDirectory
+    shared f = length (takeWhile id (zipWith (==) (dirOf file) (dirOf f)))
