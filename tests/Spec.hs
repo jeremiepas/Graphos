@@ -108,6 +108,7 @@ import qualified Graphos.Infrastructure.LLM.EmbeddingCacheSpec
 import qualified Graphos.Infrastructure.Observability.SDKSpec
 import qualified Graphos.Infrastructure.Server.MCPQuerySpec
 import qualified Graphos.Infrastructure.Server.MCPResilienceSpec
+import qualified Graphos.Infrastructure.Server.MCPStateSpec
 import qualified Graphos.Infrastructure.Server.QueryAPISpec
 import qualified Graphos.Infrastructure.Server.SliceAPISpec
 import qualified Graphos.UseCase.Query.SliceSpec
@@ -256,6 +257,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.Observability.SDKSpec.spec
   Graphos.Infrastructure.Server.MCPQuerySpec.spec
   Graphos.Infrastructure.Server.MCPResilienceSpec.spec
+  Graphos.Infrastructure.Server.MCPStateSpec.spec
   Graphos.Infrastructure.Server.QueryAPISpec.spec
   Graphos.Infrastructure.Server.SliceAPISpec.spec
   Graphos.UseCase.Query.SliceSpec.spec

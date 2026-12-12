@@ -22,7 +22,14 @@ module Graphos.Infrastructure.Server.MCP
   , handleGetNeighbors
   , handleGetCommunity
   , McpState(..)
+  , mcpGraph
   , emptyMcpState
+    -- * Live server state (mcp-mutable-graph-state)
+  , McpServer
+  , newMcpServer
+  , newSessionServer
+  , readMcpState
+  , callTool
   -- * Request limits and the request loop (mcp-request-resilience)
   , McpLimits(..)
   , defaultMcpLimits
@@ -36,7 +43,8 @@ module Graphos.Infrastructure.Server.MCP
   , runToolBounded
   ) where
 
-import Control.Concurrent.STM (atomically, newTVarIO, readTVarIO, writeTVar)
+import Control.Concurrent.MVar (MVar, newMVar, withMVar)
+import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVarIO, writeTVar)
 import Control.DeepSeq (NFData, force)
 import Control.Exception (AsyncException(..), IOException, SomeAsyncException, SomeException, catch, displayException, fromException, throwIO, try)
 import qualified Control.Exception as E
@@ -64,22 +72,22 @@ import Data.Time (getCurrentTime, formatTime, defaultTimeLocale)
  
 import Graphos.Domain.Config (defaultOutputDirName, MCPConfig(..), defaultMCPConfig)
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, gNodes, gEdges, gHash, godNodes, degree)
+import Graphos.Domain.Graph (Graph, gNodes, gEdges, godNodes, degree)
 import Graphos.Domain.Graph.Bounded (Capped(..), cappedTruncated, boundedNeighbors, boundedCommunityMembers)
 import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.Context (QueryComplexity(..), ConversationNode(..), budgetForComplexity, SelectedContext(..)
                                , chatCommunityId, enrichWithChatHistory)
+import Graphos.UseCase.LiveGraph (LiveGraph(..), mkLiveGraph, refreshDerived, addConversationLive, isStructuralMutation)
 import Graphos.UseCase.Query (queryGraphWithIndexScoredScoped, pathQueryWithIndexCached, QueryResponse(..))
 import Graphos.UseCase.Query.Budget (BudgetCtl(..), defaultBudgetCtl, boundedNodes, boundedEdges, nodeJsonBytes, capLabel)
-import Graphos.UseCase.Load (loadGraphFromFile, lrGraph, lrCommunities, lrCohesion, lrIndex, lrCachedFGL, LoadResult(..))
-import Graphos.UseCase.SelectContext (selectContextBounded, classifyComplexity, analysisBridges)
+import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
+import Graphos.UseCase.SelectContext (selectContextBounded, classifyComplexity)
 import Graphos.UseCase.FormatContext (formatContextForLLMBudgeted, countContextTokens
                                       , EdgeMode(..), filterAndRankEdges
                                       , formatExpansionHintsBudgeted)
-import Graphos.UseCase.Conversation (queryConversationsFromCommunity, summarizeConversation)
+import Graphos.UseCase.Conversation (queryConversationsFromCommunity, summarizeConversation, withOverlaySummaries)
 import Graphos.Domain.Graph.Index (GraphIndex, buildIndex)
-import Graphos.Domain.Graph.Analysis (toCachedFGL)
-import Graphos.Domain.Graph.Analysis (CachedFGL)
+import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
 import Graphos.Domain.Query.Cypher.Parser (parseStatement)
 import Graphos.Domain.Query.Cypher.AST (CypherStatement(..), CypherQuery(..), ReturnClause(..))
 import Graphos.Domain.Query.Cypher.Eval (evaluate, evaluateStatement, CypherResult(..), MutationResult(..), MutationSummary(..))
@@ -128,20 +136,22 @@ startFromFile limits out memDir path = do
     Right loaded -> do
       let g = lrGraph loaded
           cohesion = lrCohesion loaded
-          idx = lrIndex loaded
-          cfg = lrCachedFGL loaded
       -- Load chat history from disk and enrich community map
       diskConvs <- loadConversationsFromDir memDir
       let enrichedCommMap = enrichWithChatHistory (lrCommunities loaded) diskConvs
           analysis = analyze g enrichedCommMap cohesion
-      ref <- newIORef (McpState loaded g (Just path))
-      serve =<< newServerEnv ref memDir g idx cfg enrichedCommMap analysis limits stdin out
+          live = mkLiveGraph g (lrIndex loaded) (lrCachedFGL loaded) enrichedCommMap
+                             (lrCommunityLabels loaded) cohesion analysis
+      srv <- newMcpServer limits memDir (McpState loaded (Just path) live)
+      serve (ServerEnv srv stdin out)
 
 -- | Start an MCP stdio server with a pre-loaded graph, community data, and analysis
 startMCPServer :: Graph -> GraphIndex -> CachedFGL -> CommunityMap -> Analysis -> IO ()
 startMCPServer g idx cfg commMap analysis = do
-  ref <- newIORef (McpState (emptyLoadResult g idx cfg) g Nothing)
-  serve =<< newServerEnv ref defaultMCPMemoryDir g idx cfg commMap analysis defaultMcpLimits stdin stdout
+  let live = mkLiveGraph g idx cfg commMap Map.empty Map.empty analysis
+  srv <- newMcpServer defaultMcpLimits defaultMCPMemoryDir
+           (McpState (emptyLoadResult g idx cfg) Nothing live)
+  serve (ServerEnv srv stdin stdout)
 
 -- | An empty LoadResult wrapping the given warm graph state, for callers
 -- that did not load from a file (persistence unavailable).
@@ -150,20 +160,33 @@ emptyLoadResult g idx cfg = LoadResult
   g idx cfg Map.empty Map.empty [] Map.empty Nothing [] 0 0 0 0
 
 -- | Live MCP server state: the original LoadResult (for persistence
--- carry-over), the live (possibly mutated) graph, and the source path.
+-- carry-over), the source path, and the live graph state — the (possibly
+-- mutated) code graph, every structure derived from it and the session's
+-- conversations, always consistent with each other (mcp-mutable-graph-state).
 data McpState = McpState
   { mcpLoadResult :: LoadResult
-  , mcpGraph      :: Graph
   , mcpGraphPath  :: Maybe FilePath
+  , mcpLive       :: LiveGraph
   }
 
--- | A test-friendly McpState with an empty LoadResult for the given
--- graph (persistence unavailable).
+-- | The live code graph of a state.
+mcpGraph :: McpState -> Graph
+mcpGraph = lgGraph . mcpLive
+
+-- | A test-friendly McpState for the given graph: no communities, an
+-- empty LoadResult (persistence unavailable).
 emptyMcpState :: Graph -> McpState
-emptyMcpState g = McpState (emptyLoadResult g emptyIdx emptyCfg) g Nothing
+emptyMcpState g = McpState (emptyLoadResult g idx cfg) Nothing (liveFromGraph g Map.empty)
   where
-    emptyIdx = buildIndex g Map.empty
-    emptyCfg = toCachedFGL g
+    idx = buildIndex g Map.empty
+    cfg = toCachedFGL g
+
+-- | A live state whose index, traversal cache and analysis are computed from
+-- the graph and community map.
+liveFromGraph :: Graph -> CommunityMap -> LiveGraph
+liveFromGraph g commMap =
+  mkLiveGraph g (buildIndex g commMap) (toCachedFGL g) commMap Map.empty Map.empty
+              (analyze g commMap Map.empty)
 
 -- ───────────────────────────────────────────────
 -- Request limits (mcp-request-resilience)
@@ -214,48 +237,72 @@ requestTimeout limits args =
 -- Request loop
 -- ───────────────────────────────────────────────
 
--- | Everything the request loop needs.
-data ServerEnv = ServerEnv
-  { seState    :: IORef McpState
-  , seMemDir   :: FilePath
-  , seIdx      :: GraphIndex
-  , seCfg      :: CachedFGL
-  , seCommMap  :: CommunityMap
-  , seAnalysis :: Analysis
-  , seLimits   :: McpLimits
-  , seIn       :: Handle
-  , seOut      :: Handle
-  , seGraphHash :: Text                          -- ^ Hash of the graph 'seIdx'/'seCfg' were built from
-  , seNodeComm :: Map.Map NodeId CommunityId    -- ^ Node → community (lowest id wins), built once
-  , seBridges  :: Set.Set NodeId                -- ^ Bridge nodes (generated ones left out), built once
+-- | The live server (mcp-mutable-graph-state D1): one immutable 'McpState'
+-- behind one 'TVar', replaced whole by a mutating call. Readers take one
+-- snapshot per request and never wait for a writer; writers are serialized by
+-- the write lock and build the next state, fully evaluated, outside any STM
+-- transaction, so a reader sees the state before a mutation or the state
+-- after it, never a mix.
+data McpServer = McpServer
+  { msState     :: TVar McpState
+  , msWriteLock :: MVar ()
+  , msMemDir    :: FilePath
+  , msLimits    :: McpLimits
   }
 
--- | Build the loop environment, computing the per-graph indexes once — the
--- node → community map and the bridge set — so no tool call pays an
--- O(graph) pass for them (mcp-request-resilience). They are forced here,
--- before the first request, never inside a request deadline.
-newServerEnv :: IORef McpState -> FilePath -> Graph -> GraphIndex -> CachedFGL -> CommunityMap
-             -> Analysis -> McpLimits -> Handle -> Handle -> IO ServerEnv
-newServerEnv ref memDir g idx cfg commMap analysis limits inH outH = do
-  -- lowest community id wins when a node is listed twice
-  nodeComm <- E.evaluate (force (Map.fromListWith min
-                [ (nid, cid) | (cid, nids) <- Map.toList commMap, nid <- nids ]))
-  bridges <- E.evaluate (force (Set.fromList (analysisBridges g analysis)))
-  pure ServerEnv
-    { seState = ref, seMemDir = memDir, seIdx = idx, seCfg = cfg
-    , seCommMap = commMap, seAnalysis = analysis, seLimits = limits
-    , seIn = inH, seOut = outH, seGraphHash = gHash g
-    , seNodeComm = nodeComm, seBridges = bridges }
+-- | A server over an initial state. The derived structures (node →
+-- community map, bridge set, analysis) are forced here, before the first
+-- request, never inside a request deadline (mcp-request-resilience).
+newMcpServer :: McpLimits -> FilePath -> McpState -> IO McpServer
+newMcpServer limits memDir st = do
+  live <- forceLive (mcpLive st)
+  stVar <- newTVarIO st { mcpLive = live }
+  lock <- newMVar ()
+  pure McpServer { msState = stVar, msWriteLock = lock, msMemDir = memDir, msLimits = limits }
+
+-- | An in-process server over a graph and its communities, the
+-- conversation memory in @memDir@ (tests drive it with 'callTool').
+newSessionServer :: McpLimits -> FilePath -> Graph -> CommunityMap -> IO McpServer
+newSessionServer limits memDir g commMap =
+  newMcpServer limits memDir ((emptyMcpState g) { mcpLive = liveFromGraph g commMap })
+
+-- | The current state (one snapshot).
+readMcpState :: McpServer -> IO McpState
+readMcpState = readTVarIO . msState
+
+-- | Evaluate a live state before it is published: every field to weak head
+-- normal form (the record is strict) and the analysis, communities, node →
+-- community map and bridge set in full.
+forceLive :: LiveGraph -> IO LiveGraph
+forceLive lg = do
+  lg' <- E.evaluate lg
+  _ <- E.evaluate (force (lgAnalysis lg', lgCommunities lg', lgNodeComm lg', lgBridges lg'))
+  pure lg'
+
+-- | Run a writer under the server-wide write lock.
+withWriteLock :: McpServer -> IO a -> IO a
+withWriteLock srv act = withMVar (msWriteLock srv) (const act)
+
+-- | Publish a new state in one atomic replacement.
+publishState :: McpServer -> McpState -> IO ()
+publishState srv st = atomically (writeTVar (msState srv) st)
+
+-- | Everything the request loop needs.
+data ServerEnv = ServerEnv
+  { seServer :: McpServer
+  , seIn     :: Handle
+  , seOut    :: Handle
+  }
+
+seLimits :: ServerEnv -> McpLimits
+seLimits = msLimits . seServer
 
 -- | Run the request loop over arbitrary handles until end of input (tests
 -- drive it with files). The conversation memory lives in @memDir@.
 runMCPSession :: McpLimits -> FilePath -> Graph -> CommunityMap -> Handle -> Handle -> IO ()
 runMCPSession limits memDir g commMap inH outH = do
-  ref <- newIORef (emptyMcpState g)
-  let idx = buildIndex g Map.empty
-      cfg = toCachedFGL g
-      analysis = analyze g commMap Map.empty
-  serve =<< newServerEnv ref memDir g idx cfg commMap analysis limits inH outH
+  srv <- newSessionServer limits memDir g commMap
+  serve (ServerEnv srv inH outH)
 
 -- | Read one message per line until end of input. Every message gets exactly
 -- one JSON-RPC response (none for notifications); a malformed, oversized or
@@ -427,49 +474,11 @@ runToolBounded mMicros act = do
     Nothing -> ToolTimedOut <$> readTVarIO partialVar
 
 handleToolCall :: ServerEnv -> Value -> KM.KeyMap Value -> IO ()
-handleToolCall env reqId params = do
-  st <- readIORef (seState env)
-  let g = mcpGraph st
-      idx = seIdx env
-      cfg = seCfg env
-      commMap = seCommMap env
-      limits = seLimits env
+handleToolCall env reqId params =
   case (KM.lookup "name" params, KM.lookup "arguments" params) of
     (Just (String toolName), mArgs)
       | Just args <- argsOf mArgs -> do
-          let cap = requestNodeCap limits args
-              -- add_conversation is never interrupted: a timeout could leave
-              -- the memory directory partially written. cypher_mutate runs
-              -- its pure evaluation under the deadline and applies the result
-              -- (writeIORef, optional persist) outside it.
-              deadline = if toolName == "add_conversation"
-                           then Nothing
-                           else requestTimeout limits args
-              -- The warm FGL matches the live graph until a mutation.
-              cfgLive = if gHash g == seGraphHash env then cfg else toCachedFGL g
-          outcome <- case toolName of
-            "cypher_mutate" -> do
-              planned <- runToolBounded deadline $ \_ -> pure (planCypherMutate cap g idx args)
-              case planned of
-                ToolDone (Right plan) ->
-                  runToolBounded Nothing $ \_ -> Right <$> commitCypherMutate (seState env) st (boolArg args "persist") plan
-                ToolDone (Left err) -> pure (ToolDone (Left err))
-                ToolFailed msg      -> pure (ToolFailed msg)
-                ToolTimedOut p      -> pure (ToolTimedOut p)
-            _ -> runToolBounded deadline $ \publish -> case toolName of
-              "query_graph"        -> handleQueryGraphWith cap g idx cfgLive args
-              "cypher_query"       -> handleCypherQueryWith cap g idx args
-              "get_node"           -> handleGetNode g args
-              "get_neighbors"      -> handleGetNeighbors cap g args
-              "get_community"      -> handleGetCommunity cap (seNodeComm env) (seBridges env) commMap args
-              "god_nodes"          -> handleGodNodes cap g args
-              "graph_stats"        -> handleGraphStats g args
-              "shortest_path"      -> handleShortestPath g idx cfgLive args
-              "bridge_nodes"       -> handleBridgeNodes (seAnalysis env)
-              "select_context"     -> handleSelectContextWith cap publish g commMap (seAnalysis env) args
-              "add_conversation"   -> handleAddConversation (seMemDir env) g commMap args
-              "conversation_history" -> handleConversationHistory cap (seMemDir env) g commMap args
-              _ -> pure (Left ("Unknown tool: " <> toolName))
+          outcome <- callTool (seServer env) toolName args
           case outcome of
             ToolDone (Right content) -> sendToolResult env reqId content
             ToolDone (Left err)      -> sendError env (-32602) err (Just reqId)
@@ -479,7 +488,7 @@ handleToolCall env reqId params = do
             ToolTimedOut harvested   -> sendToolResult env reqId $ object $
               [ "truncated" .= True
               , "timed_out" .= True
-              , "timeout_ms" .= fmap (`div` 1000) deadline
+              , "timeout_ms" .= fmap (`div` 1000) (toolDeadline (seLimits env) toolName args)
               , "omitted"   .= Null
               , "partial"   .= harvested
               ] ++ [ "applied" .= False | toolName == "cypher_mutate" ]
@@ -490,6 +499,70 @@ handleToolCall env reqId params = do
     argsOf (Just Null)       = Just KM.empty
     argsOf (Just (Object o)) = Just o
     argsOf _                 = Nothing
+
+-- | The deadline of one call. add_conversation is never interrupted: a
+-- timeout could leave the memory directory partially written. cypher_mutate
+-- runs its pure evaluation under the deadline and applies the result
+-- (state rebuild, optional persist) outside it.
+toolDeadline :: McpLimits -> Text -> KM.KeyMap Value -> Maybe Int
+toolDeadline limits toolName args
+  | toolName == "add_conversation" = Nothing
+  | otherwise = requestTimeout limits args
+
+-- | Run one tool call against the live state. A read-only tool reads one
+-- state snapshot and runs under the call deadline. @cypher_mutate@ and
+-- @add_conversation@ take the write lock, compute the next state from the
+-- current one and publish it whole (mcp-mutable-graph-state).
+callTool :: McpServer -> Text -> KM.KeyMap Value -> IO (ToolOutcome (Either Text Value))
+callTool srv toolName args =
+  case toolName of
+    "cypher_mutate" -> withWriteLock srv $ do
+      st <- readMcpState srv
+      let live = mcpLive st
+      planned <- runToolBounded deadline $ \_ ->
+        pure (planCypherMutate cap (lgGraph live) (lgIndex live) args)
+      case planned of
+        ToolDone (Right plan) ->
+          runToolBounded Nothing $ \_ -> commitCypherMutate srv st (boolArg args "persist") plan
+        ToolDone (Left err) -> pure (ToolDone (Left err))
+        ToolFailed msg      -> pure (ToolFailed msg)
+        ToolTimedOut p      -> pure (ToolTimedOut p)
+    "add_conversation" -> withWriteLock srv $
+      runToolBounded Nothing $ \_ -> handleAddConversation srv args
+    _ -> do
+      live <- mcpLive <$> readMcpState srv
+      runToolBounded deadline $ \publish -> readTool cap publish (msMemDir srv) live toolName args
+  where
+    limits = msLimits srv
+    cap = requestNodeCap limits args
+    deadline = toolDeadline limits toolName args
+
+-- | The read-only tools, over one state snapshot. Code-structure tools read
+-- the code graph; history-aware reads (@select_context include_history=true@,
+-- @conversation_history@) read the history view, code graph plus the
+-- session's conversations.
+readTool :: Int -> (Value -> IO ()) -> FilePath -> LiveGraph -> Text -> KM.KeyMap Value -> IO (Either Text Value)
+readTool cap publish memDir live toolName args =
+  case toolName of
+    "query_graph"          -> handleQueryGraphWith cap g idx cfg args
+    "cypher_query"         -> handleCypherQueryWith cap g idx args
+    "get_node"             -> handleGetNode g args
+    "get_neighbors"        -> handleGetNeighbors cap g args
+    "get_community"        -> handleGetCommunity cap (lgNodeComm live) (lgBridges live) commMap args
+    "god_nodes"            -> handleGodNodes cap g args
+    "graph_stats"          -> handleGraphStats g args
+    "shortest_path"        -> handleShortestPath g idx cfg args
+    "bridge_nodes"         -> handleBridgeNodes (lgAnalysis live)
+    "select_context"       ->
+      let gSel = if fromMaybe False (boolArgMaybe args "include_history") then lgHistory live else g
+      in handleSelectContextWith cap publish gSel commMap (lgAnalysis live) args
+    "conversation_history" -> handleConversationHistory cap memDir live args
+    _ -> pure (Left ("Unknown tool: " <> toolName))
+  where
+    g = lgGraph live
+    idx = lgIndex live
+    cfg = lgCachedFGL live
+    commMap = lgCommunities live
 
 -- ───────────────────────────────────────────────
 -- Tool handlers
@@ -570,20 +643,26 @@ handleCypherQueryWith cap g idx args = do
             , "truncated" .= crTruncated result
             ]))
 
--- | Evaluate an openCypher statement against the warm graph, applying
--- mutations in memory. With @persist@ set, the mutated graph is written
--- back to the loaded graph.json with a timestamped backup.
-handleCypherMutate :: IORef McpState -> GraphIndex -> KM.KeyMap Value -> IO (Either Text Value)
-handleCypherMutate stRef idx args = do
-  st <- readIORef stRef
-  case planCypherMutate (mlMaxRequestNodes defaultMcpLimits) (mcpGraph st) idx args of
-    Left err   -> pure (Left err)
-    Right plan -> Right <$> commitCypherMutate stRef st (boolArg args "persist") plan
+-- | Evaluate an openCypher statement against the live graph through the
+-- server's write path, applying mutations in memory. With @persist@ set, the
+-- mutated graph is written back to the loaded graph.json with a timestamped
+-- backup.
+handleCypherMutate :: McpServer -> KM.KeyMap Value -> IO (Either Text Value)
+handleCypherMutate srv args = do
+  outcome <- callTool srv "cypher_mutate" args
+  pure $ case outcome of
+    ToolDone r       -> r
+    ToolFailed msg   -> Left msg
+    ToolTimedOut _   -> Left "cypher_mutate timed out; nothing was applied"
+
+-- | A planned mutation: the mutated graph, whether nodes or relationships
+-- changed (not only properties), and the response fields.
+type MutationPlan = (Graph, Bool, KM.KeyMap Value)
 
 -- | The pure half of @cypher_mutate@: parse and evaluate the statement
 -- against the live graph (row budget clamped to @cap@), returning the mutated
 -- graph and the response fields. Safe to interrupt: nothing is applied yet.
-planCypherMutate :: Int -> Graph -> GraphIndex -> KM.KeyMap Value -> Either Text (Graph, KM.KeyMap Value)
+planCypherMutate :: Int -> Graph -> GraphIndex -> KM.KeyMap Value -> Either Text MutationPlan
 planCypherMutate cap g idx args =
   let query = textArg args "query"
   in if T.null query
@@ -594,6 +673,7 @@ planCypherMutate cap g idx args =
            Left err -> Left ("Cypher error: " <> err)
            Right mr -> Right
              ( mrGraph mr
+             , isStructuralMutation (mrSummary mr)
              , KM.fromList
                  [ ("summary",   mutationSummaryJSON (mrSummary mr))
                  , ("columns",   toJSON (crColumns (mrResult mr)))
@@ -601,10 +681,13 @@ planCypherMutate cap g idx args =
                  , ("truncated", toJSON (crTruncated (mrResult mr)))
                  ] )
 
--- | The effectful half of @cypher_mutate@: optionally persist the mutated
--- graph, then make it the live graph. Never run under a deadline.
-commitCypherMutate :: IORef McpState -> McpState -> Bool -> (Graph, KM.KeyMap Value) -> IO Value
-commitCypherMutate stRef st persist (g', fields) = do
+-- | The effectful half of @cypher_mutate@, run under the write lock and
+-- never under a deadline: rebuild every structure the mutation invalidates
+-- (fully evaluated, so a failure leaves the state untouched), optionally
+-- persist the mutated graph, then publish the new state in one replacement.
+commitCypherMutate :: McpServer -> McpState -> Bool -> MutationPlan -> IO (Either Text Value)
+commitCypherMutate srv st persist (g', structural, fields) = do
+  live' <- forceLive (refreshDerived structural g' (mcpLive st))
   backupMsg <- case (persist, mcpGraphPath st) of
     (True, Just path) -> do
       res <- persistMutatedGraph path (mcpLoadResult st) g'
@@ -612,8 +695,8 @@ commitCypherMutate stRef st persist (g', fields) = do
         Left err  -> pure (Just (T.unpack err))
         Right bak -> pure (Just bak)
     _ -> pure Nothing
-  writeIORef stRef st { mcpGraph = g' }
-  pure (Object (maybe fields (\b -> KM.insert "backup" (toJSON b) fields) backupMsg))
+  publishState srv st { mcpLive = live' }
+  pure (Right (Object (maybe fields (\b -> KM.insert "backup" (toJSON b) fields) backupMsg)))
 
 -- | Extract the MATCH-less query from a read statement (total function
 -- for statements that parsed as read).
@@ -802,10 +885,13 @@ handleSelectContextWith cap publish g commMap analysis args = do
                        else baseResult
       pure (Right (object fullResult))
 
--- | Store a conversation exchange in the graph for persistent cross-session memory.
--- Adds conversation to the chat history community (community 0) and saves to disk.
-handleAddConversation :: FilePath -> Graph -> CommunityMap -> KM.KeyMap Value -> IO (Either Text Value)
-handleAddConversation memDir _g commMap args = do
+-- | Store a conversation exchange for persistent cross-session memory.
+-- Runs under the write lock: the conversation file is written first, then
+-- the conversation is added to the live state (overlay, chat community 0,
+-- history view) so later requests of the session see it
+-- (mcp-mutable-graph-state D4). A failed write leaves the state unchanged.
+handleAddConversation :: McpServer -> KM.KeyMap Value -> IO (Either Text Value)
+handleAddConversation srv args = do
   let question = textArg args "question"
       summary = textArg args "answer_summary"
       sourceNodes = textListArg args "source_nodes"
@@ -813,8 +899,15 @@ handleAddConversation memDir _g commMap args = do
     then pure (Left "Missing required argument: question")
     else do
       now <- getCurrentTime
-      let timestamp = T.pack (formatTime defaultTimeLocale "%Y-%m-%dT%H%M%SZ" now)
-          convId' = "conv_" <> T.replace ":" "" (T.replace "-" "" timestamp)
+      st <- readMcpState srv
+      let live = mcpLive st
+          timestamp = T.pack (formatTime defaultTimeLocale "%Y-%m-%dT%H%M%SZ" now)
+          baseId = "conv_" <> T.replace ":" "" (T.replace "-" "" timestamp)
+          -- Ids are second-resolution: a second conversation within the same
+          -- second gets a suffix instead of overwriting the first.
+          chatMembers = Set.fromList (Map.findWithDefault [] chatCommunityId (lgCommunities live))
+          taken c = Set.member c chatMembers || Map.member c (gNodes (lgHistory live))
+          convId' = firstFree taken baseId
           conv = ConversationNode
             { convId            = convId'
             , convQuestion      = question
@@ -823,10 +916,11 @@ handleAddConversation memDir _g commMap args = do
             , convRelevantNodes = sourceNodes
             , convTokensUsed    = 0
             }
-      -- Save to memory directory (disk persistence)
-      saveConversationToFile memDir conv
-      -- Verify the conversation is in the chat community
-      let inCommunity = convId' `elem` Map.findWithDefault [] chatCommunityId commMap
+      -- Save to memory directory (disk persistence), then publish
+      saveConversationToFile (msMemDir srv) conv
+      live' <- forceLive (addConversationLive conv live)
+      publishState srv st { mcpLive = live' }
+      let inCommunity = convId' `elem` Map.findWithDefault [] chatCommunityId (lgCommunities live')
       pure (Right (object
         [ "status" .= ("saved" :: Text)
         , "conversation_id" .= convId'
@@ -835,21 +929,33 @@ handleAddConversation memDir _g commMap args = do
         , "in_chat_community" .= inCommunity
         ]))
 
+-- | @base@ when it is free, else the first free @base_2@, @base_3@, ...
+firstFree :: (Text -> Bool) -> Text -> Text
+firstFree taken base = go (1 :: Int)
+  where
+    go n = let c = if n == 1 then base else base <> "_" <> T.pack (show n)
+           in if taken c then go (n + 1) else c
+
 -- | Search conversation history for past exchanges matching a query.
 -- Returns a list of past Q&A summaries relevant to the search terms.
--- Checks both the in-memory graph (chat community) and disk storage.
-handleConversationHistory :: Int -> FilePath -> Graph -> CommunityMap -> KM.KeyMap Value -> IO (Either Text Value)
-handleConversationHistory cap memDir g commMap args = do
+-- Checks the in-memory history view (chat community, including the
+-- conversations recorded this session) and disk storage; a conversation
+-- found in memory is not listed again from disk.
+handleConversationHistory :: Int -> FilePath -> LiveGraph -> KM.KeyMap Value -> IO (Either Text Value)
+handleConversationHistory cap memDir live args = do
   let query = textArg args "query"
       limit = max 0 (min cap (fromMaybe 10 (intArgMaybe args "limit")))
   if T.null query
     then pure (Left "Missing required argument: query")
     else do
       -- Search in-memory via chat community
-      let inMemoryConvs = queryConversationsFromCommunity g commMap query
+      let inMemoryConvs = withOverlaySummaries (lgOverlay live)
+            (queryConversationsFromCommunity (lgHistory live) (lgCommunities live) query)
+          inMemoryIds = Set.fromList (map convId inMemoryConvs)
       -- Also search from disk
       diskConvs <- loadConversationsFromDir memDir
       let diskMatches = take limit [c | c <- diskConvs
+                                      , not (convId c `Set.member` inMemoryIds)
                                       , not (T.null (convQuestion c))
                                       , any (`T.isInfixOf` T.toLower (convQuestion c))
                                             (T.words (T.toLower query))]
