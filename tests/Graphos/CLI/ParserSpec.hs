@@ -580,6 +580,16 @@ spec = do
           Left msg -> msg `shouldSatisfy` isInfixOf "--colour: unknown value 'green'. Expected one of: red, dark-blue"
           Right v  -> expectationFailure ("parsed to " ++ show v)
       it "renders only primary tokens in help" $ enumHelp colour `shouldBe` "red|dark-blue"
+      it "ignores leading and trailing whitespace, quoting the value as typed on a miss" $ do
+        run " red" `shouldBe` Right 1
+        run "Dark-Blue \t" `shouldBe` Right 2
+        case run " green " of
+          Left msg -> msg `shouldSatisfy` isInfixOf "--colour: unknown value ' green '."
+          Right v  -> expectationFailure ("parsed to " ++ show v)
+      it "accepts --filetype ' code' as main's parseFileTypeName did" $
+        case parseWith queryOpts ["q", "--filetype", " code"] of
+          Right (QueryCmd _ _ _ fo) -> efoFiletype fo `shouldBe` Just CodeFile
+          other -> expectationFailure (show other)
 
     forM_ enumFlagRegistry $ \e -> describe (entryName e) $ do
       let body = helpOf (efeCommand e)

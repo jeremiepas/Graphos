@@ -37,6 +37,19 @@ import Graphos.Infrastructure.Server.MCP (allTools)
 
 -- ── Markdown helpers ─────────────────────────────────────────────────────────
 
+-- | A markdown body split into units an option is documented in: each table
+-- row on its own, every other run of non-blank lines as one paragraph.
+docBlocks :: Text -> [Text]
+docBlocks = go [] . T.lines
+  where
+    go acc [] = flush acc
+    go acc (l : ls)
+      | T.null (T.strip l)            = flush acc ++ go [] ls
+      | "|" `T.isPrefixOf` T.strip l  = flush acc ++ [l] ++ go [] ls
+      | otherwise                     = go (l : acc) ls
+    flush [] = []
+    flush acc = [T.unlines (reverse acc)]
+
 readText :: FilePath -> IO Text
 readText = TIO.readFile
 
@@ -272,12 +285,16 @@ spec = describe "documentation drift guard" $ do
       when (not (mentioned name cli || T.isInfixOf name readme)) $
         expectationFailure ("README plus CLI reference omit `" ++ T.unpack name ++ "`")
     -- cli-enum-flag-vocabulary: the reference documents each enum option's
-    -- primary tokens and none of its constructor-spelling aliases.
+    -- primary tokens, in a table row or paragraph that names the option, and
+    -- none of its constructor-spelling aliases.
     forM_ enumFlagRegistry $ \e ->
       it ("documents the vocabulary of " ++ unwords (efeCommand e ++ [efeFlag e])) $ do
+        let flagBlocks = filter (T.isInfixOf (T.pack (efeFlag e))) (docBlocks cli)
+        when (null flagBlocks) $
+          expectationFailure ("docs/reference/cli.md never mentions " ++ efeFlag e)
         forM_ (efeTokens e) $ \tok ->
-          unless (T.isInfixOf ("`" <> T.pack tok <> "`") cli) $
-            expectationFailure ("docs/reference/cli.md omits token `" ++ tok ++ "` of " ++ efeFlag e)
+          unless (any (T.isInfixOf ("`" <> T.pack tok <> "`")) flagBlocks) $
+            expectationFailure ("docs/reference/cli.md omits token `" ++ tok ++ "` next to " ++ efeFlag e)
         forM_ (efeAliases e) $ \al ->
           when (T.isInfixOf (T.pack al) cli) $
             expectationFailure ("docs/reference/cli.md documents alias " ++ al ++ " of " ++ efeFlag e)

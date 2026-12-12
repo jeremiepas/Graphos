@@ -21,8 +21,8 @@ module Graphos.CLI.Readers
   , boundedDoubleReader
   ) where
 
-import Data.Char (toLower)
-import Data.List (find, intercalate)
+import Data.Char (isSpace, toLower)
+import Data.List (dropWhileEnd, find, intercalate)
 import Options.Applicative
 import Text.Read (readMaybe)
 
@@ -35,13 +35,16 @@ data EnumFlag a = EnumFlag
   }
 
 -- | Case-insensitive lookup over the primary tokens, then the aliases.
+-- Leading and trailing whitespace is ignored (@--filetype ' code'@); the
+-- error message quotes the value as typed.
 enumReader :: EnumFlag a -> ReadM a
 enumReader f = eitherReader $ \s ->
-  case find ((== fold s) . fold . fst) (efTokens f ++ efAliases f) of
+  case find ((== fold (trim s)) . fold . fst) (efTokens f ++ efAliases f) of
     Just (_, v) -> Right v
     Nothing     -> Left (enumErrorMessage f s)
   where
     fold = map toLower
+    trim = dropWhileEnd isSpace . dropWhile isSpace
 
 -- | @--flag: unknown value 'x'. Expected one of: a, b, c@ (design D4).
 enumErrorMessage :: EnumFlag a -> String -> String

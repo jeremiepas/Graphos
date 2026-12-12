@@ -82,9 +82,10 @@ Enum-valued options accept exactly the tokens listed above, in any letter
 case; an unknown value is rejected with the list of accepted tokens. Numeric
 options are range-checked when parsed: counts such as `--threads` and the
 subgraph sizes must be at least 1, ports lie in 1..65535, `--resolution` must
-be greater than 0, and `--budget`, `--depth`, `--max-nodes`,
-`--max-label-chars`, `--hops`, `--max-rows` and `--html-embed-threshold`
-accept 0.
+be greater than 0, and `--budget`, `--max-nodes`, `--max-label-chars`,
+`--context`, `--hops`, `--max-rows`, `--html-embed-threshold` and the `--depth`
+of `neighbors`, `callers` and `callees` accept 0; `around --depth` lies in
+1..10.
 
 ## Subcommands
 
