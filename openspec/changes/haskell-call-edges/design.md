@@ -76,10 +76,11 @@ only `f` a candidate from `M`.
 
 Because the extractor does not know what an imported module declares, "exactly one
 candidate module" is decided in the Build pass when more than one import is a candidate:
-the extractor writes one record per candidate, tagged with the size of the candidate
-set, and the pass keeps the edge only when exactly one of those modules declares the
-name. This is the only extension of the record shape; it is fixed in task 3.1 against
-the shape `function-call-graph` merged.
+the extractor writes one record per caller, name and qualifier that carries the list
+of candidate modules (`pcCandidates`), and the pass keeps the edge only when exactly one
+of those modules declares the name. This is the only extension of the record shape; it
+is fixed in task 3.1 against the shape `function-call-graph` merged (a count alone, as
+first planned, cannot tell apart the records of `get` and `S.get` in one body).
 
 ### D5 — Confidence 0.8
 

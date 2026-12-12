@@ -63,8 +63,8 @@ Expose the knowledge graph as an MCP (Model Context Protocol) server, allowing A
 |---|------|---------|------------|
 | 1 | `query_graph` | BFS/DFS graph traversal | question, mode, budget |
 | 2 | `get_node` | Node details by ID | node_id |
-| 3 | `get_neighbors` | All neighbors of a node | node_id |
-| 4 | `get_community` | Community membership | node_id |
+| 3 | `get_neighbors` | Neighbors of a node, capped at `maxRequestNodes` (object with `truncated`/`omitted`) | node_id, maxRequestNodes |
+| 4 | `get_community` | Community membership (20 member ids by default, `truncated`/`omitted`) | node_id, maxRequestNodes |
 | 5 | `god_nodes` | Highest-degree hub nodes | top_n |
 | 6 | `graph_stats` | Graph statistics | (none) |
 | 7 | `shortest_path` | Path between two nodes | from, to |

@@ -255,6 +255,30 @@ checks_state() {
       else "failed" end')
 }
 
+# REST view of the checks on a commit: GitHub's GraphQL endpoint (behind
+# `gh pr checks`/`gh pr view`) has failed with 502s, which killed `merge`
+# halfway (bump pushed, no merge, no tag). `{owner}/{repo}` resolves from the
+# worktree's remote.
+rest_checks_state() {
+  local tree="$1" sha="$2"
+  (cd "${tree}" && gh api "repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100" --jq '
+    .check_runs as $c
+    | if ($c | length) == 0 then "none"
+      elif any($c[]; .status != "completed") then "pending"
+      elif all($c[]; .conclusion as $r | ["success", "neutral", "skipped"] | index($r)) then "passed"
+      else "failed" end')
+}
+
+# Run a gh command up to three times, 10 s apart (transient 5xx).
+retry_gh() {
+  local n
+  for n in 1 2 3; do
+    if "$@"; then return 0; fi
+    ((n < 3)) && sleep 10
+  done
+  return 1
+}
+
 latest_status() {
   local tree="$1" pr="$2"
   (cd "${tree}" && gh pr view "${pr}" --json comments,reviews --jq '
@@ -356,7 +380,9 @@ merge() {
   tree="$(require_tree "${change}")" || return $?
   branch="$(branch_of "${change}")"
   pr="$(cd "${tree}" && gh pr view "${branch}" --json number --jq .number)"
-  (cd "${tree}" && gh pr ready "${pr}") >&2
+  if [[ "$(cd "${tree}" && gh api "repos/{owner}/{repo}/pulls/${pr}" --jq .draft)" == "true" ]]; then
+    (cd "${tree}" && retry_gh gh pr ready "${pr}") >&2
+  fi
   version="$(next_version)" || return $?
 
   sed -E -i "s/^version:[[:space:]]+.*/version:       ${version}.0/" "${tree}/graphos.cabal"
@@ -366,12 +392,24 @@ merge() {
     git -C "${tree}" push -q origin "${branch}"
   fi
 
-  (cd "${tree}" && gh pr checks "${pr}" --watch --fail-fast) >&2
+  local head state waited=0
+  head="$(git -C "${tree}" rev-parse HEAD)"
+  state="$(rest_checks_state "${tree}" "${head}")"
+  while [[ "${state}" == "pending" || "${state}" == "none" ]] && ((waited < CI_WAIT_SECONDS)); do
+    sleep 30
+    waited=$((waited + 30))
+    state="$(rest_checks_state "${tree}" "${head}")"
+  done
+  if [[ "${state}" != "passed" ]]; then
+    err "the checks of ${head:0:9} are ${state}; nothing was merged"
+    return 1
+  fi
   # The workflow's account authors the pull request, and GitHub refuses a
   # self-approval; the human gate at `approve-merge` is the review of record.
-  if ! (cd "${tree}" && gh pr merge "${pr}" --squash) >&2; then
-    (cd "${tree}" && gh pr merge "${pr}" --squash --admin) >&2
-  fi
+  # An admin's REST merge bypasses the approval requirement (enforce_admins is
+  # off); `sha` makes GitHub refuse if the head moved since the checks.
+  (cd "${tree}" && retry_gh gh api -X PUT "repos/{owner}/{repo}/pulls/${pr}/merge" \
+     -f merge_method=squash -f sha="${head}" --jq .message) >&2
   git -C "${ROOT}" fetch -q origin main --tags
   if ! git -C "${ROOT}" rev-parse -q --verify "refs/tags/v${version}" >/dev/null; then
     git -C "${ROOT}" tag -a "v${version}" -m "Release v${version}" origin/main

@@ -45,7 +45,7 @@ import System.IO (Handle, hFlush)
 
 import Graphos.Domain.Types hiding (PushMode(..))
 import Graphos.Domain.Types.Pipeline (Neo4jStreamingConfig(..), PipelineStep(..), PipelineCheckpoint(..))
-import Graphos.Domain.Config (FileExtensionConfig(..), SemanticEdgesConfig(..))
+import Graphos.Domain.Config (SemanticEdgesConfig(..))
 import Graphos.Domain.Config.Detection (DetectionConfig(..), DetectionMode(..), applyDetectionOverrides)
 -- Bytes and MemInfo(..) come in through Graphos.Domain.Types below.
 import Graphos.Domain.Config.Memory
@@ -57,7 +57,7 @@ import Graphos.Domain.Config.Memory
 import Graphos.Infrastructure.System.Memory (readMemInfo)
 import Graphos.Domain.Embedding (prepare)
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, gCompositions, gEmbeddings, gEmbeddingsPath, addEdges)
-import Graphos.Domain.Community (computeCompositions, Resolution(..), MergeStrategy(..), oversizedCommunities)
+import Graphos.Domain.Community (computeCompositions, Resolution(..), MergeStrategy(..), oversizedCommunities, resolutionEcho)
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.LLMPort (LLMPort(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
@@ -79,7 +79,7 @@ import Graphos.UseCase.Pipeline.Staging
   )
 import qualified Graphos.UseCase.Port.ExportPort as UEP
 import Graphos.UseCase.Port.ExportPort (ExportPort(..))
-import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiSources)
+import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiSources, extensionsByCategory)
 import Graphos.UseCase.Extract (extractAll, collapseDetectedFiles)
 import Graphos.UseCase.Build (buildGraphFromExtractions, buildGraphFromExtractionsWithStats)
 import Graphos.Infrastructure.Extract.ImportResolution (PathsConfig, loadPathsConfigs, resolveCorpusImports, ResolutionStats(..))
@@ -544,12 +544,18 @@ runPipelineStages appEnv config = do
       "[cache] evicted " ++ show evicted ++ " cache entries (cap "
         ++ show (cacheCap `div` (1024 * 1024)) ++ " MB)"
 
-  when (not isFresh) (do
-    mCheckpoint <- fspLoadCheckpoint fsp (cfgOutputDir configWithStreaming)
-    case mCheckpoint of
-      Just chk -> lpLogInfo lp $ T.pack $ "Resuming from checkpoint: step " ++ show (chkCurrentStep chk)
-                                    ++ ", " ++ show (length (chkFilesExtracted chk)) ++ " files already extracted"
-      Nothing -> lpLogInfo lp "No checkpoint found, starting fresh pipeline")
+  -- checkpoint-controls "Checkpoint decision logging": say at INFO whether
+  -- this run resumes (naming the checkpoint) or performs a full extraction.
+  if isFresh
+    then lpLogInfo lp "Full extraction (--fresh: any existing checkpoint is ignored)"
+    else do
+      mCheckpoint <- fspLoadCheckpoint fsp (cfgOutputDir configWithStreaming)
+      case mCheckpoint of
+        Just chk -> lpLogInfo lp $ T.pack $ "Resuming from checkpoint "
+                                      ++ (cfgOutputDir configWithStreaming ++ "/graph.checkpoint.json")
+                                      ++ ": step " ++ show (chkCurrentStep chk)
+                                      ++ ", " ++ show (length (chkFilesExtracted chk)) ++ " files already extracted"
+        Nothing -> lpLogInfo lp "Full extraction (no checkpoint found)"
 
   lpLogInfo lp "Step 1: Detecting files..."
   detectStart <- getCurrentTime
@@ -564,14 +570,7 @@ runPipelineStages appEnv config = do
   lpLogInfo lp $ T.pack $ "Loaded " ++ show graphosignoreCount ++ " ignore patterns from " ++ inputRoot ++ "/.graphosignore"
   lpLogInfo lp $ T.pack $ "Loaded " ++ show cliCount ++ " ignore patterns from --ignore"
   let fec = gcFileExtensions (cfgGraphosConfig configWithStreaming)
-      extMap = Map.fromList
-        [ (CodeFiles, fecCode fec)
-        , (DocFiles, fecDoc fec)
-        , (PaperFiles, fecPaper fec)
-        , (ImageFiles, fecImage fec)
-        , (VideoFiles, fecVideo fec)
-        , (OfficeFiles, fecOffice fec)
-        ]
+      extMap = extensionsByCategory fec
   let baseDetection    = gcDetection (cfgGraphosConfig configWithStreaming)
       effectiveMode    = if cfgDetectDisabled configWithStreaming
                            then Off
@@ -646,7 +645,9 @@ runPipelineStages appEnv config = do
         ++ show (rsDropped resolution) ++ " placeholder node(s) dropped"
       lpLogInfo lp $ T.pack $ "  Cross-file call resolution: "
         ++ show (crsResolved callResolution) ++ " call(s) retargeted to their definition, "
-        ++ show (crsKept callResolution) ++ " kept on the imported module"
+        ++ show (crsKept callResolution) ++ " kept on the imported module; "
+        ++ show (crsInferred callResolution) ++ " name-matched call edge(s) added, "
+        ++ show (crsDropped callResolution) ++ " name-matched record(s) without a single definition"
       extractEnd <- getCurrentTime
       collapsedNodes <- if dcMode effectiveDetection == Collapse
             then collapseDetectedFiles appEnv configWithStreaming (detectionClassification detection)
@@ -824,6 +825,7 @@ clusterGraph appEnv graph config _embeddingsPath = do
         }
     else do
       lpLogInfo lp "Step 4: Detecting communities..."
+      lpLogInfo lp $ T.pack $ resolutionEcho (cfgResolution config)
       clusterStart <- getCurrentTime
       let res = Resolution { resGamma = cfgResolution config
                            , resMinSize = cfgMinCommSize config

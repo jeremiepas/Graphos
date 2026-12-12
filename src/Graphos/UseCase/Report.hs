@@ -158,7 +158,10 @@ extractionCoverageLines sc =
   [ T.pack $ "Files detected: " ++ show (scDetected sc)
   , T.pack $ "Files with structure: " ++ show (scStructural sc)
   , T.pack $ "Stubbed: " ++ show totalStubbed ++ breakdown
-  ]
+  ] ++
+  -- File-level formats (.xml) are neither structural nor stubbed; the line is
+  -- only rendered when such files were detected, so other reports are unchanged.
+  [ T.pack $ "File-level only: " ++ show (scFileLevel sc) | scFileLevel sc > 0 ]
   where
     totalStubbed = sum (map snd (scStubbedByExt sc))
     breakdown

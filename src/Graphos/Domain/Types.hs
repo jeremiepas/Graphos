@@ -19,6 +19,9 @@ module Graphos.Domain.Types
   , relationToText
   , textToRelation
   , Confidence(..)
+  , alsoRelations
+  , edgeCarries
+  , absorbEdge
 
 
     -- * graph.json contract
@@ -137,7 +140,7 @@ import Graphos.Domain.Types.Node
   , isFieldPresent, setFieldPresent, clearFieldPresent
   )
 import Graphos.Domain.Types.Writer (IncrementalWriter(..))
-import Graphos.Domain.Types.Edge (EdgeId(..), Edge(..), Relation(..), relationToText, textToRelation, Confidence(..))
+import Graphos.Domain.Types.Edge (EdgeId(..), Edge(..), Relation(..), relationToText, textToRelation, Confidence(..), alsoRelations, edgeCarries, absorbEdge)
 import Graphos.Domain.Types.GraphFile (graphFileSchemaVersion, graphFileTopLevelKeys, graphFileRequiredKeys)
 import Graphos.Domain.Types.JGF
 import Graphos.Domain.Types.Graph (Extraction(..), ExtractionError(..), PendingCall(..), emptyExtraction, extractionFromLists, extNodes, extEdges, LabeledGraph, CommunityId, CommunityMap, CohesionMap, NullModel(..), PushMode(..), GraphDiff(..), Hyperedge(..))

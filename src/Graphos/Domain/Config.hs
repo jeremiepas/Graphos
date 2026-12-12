@@ -101,6 +101,11 @@ module Graphos.Domain.Config
   , CacheConfig(..)
   , defaultCacheConfig
 
+     -- * MCP per-request limits
+  , MCPConfig(..)
+  , defaultMCPConfig
+  , mergeMCPConfig
+
      -- * Declarative import resolution
   , ResolveKind(..)
   , ResolveConfig(..)
@@ -125,6 +130,7 @@ import Graphos.Domain.Config.Extraction
 import Graphos.Domain.Config.Export
 import Graphos.Domain.Config.Ingest
 import Graphos.Domain.Config.Memory
+import Graphos.Domain.Config.MCP
 import Graphos.Domain.Config.Observability
 import Graphos.Domain.Config.Output
 import Graphos.Domain.Config.Resolve

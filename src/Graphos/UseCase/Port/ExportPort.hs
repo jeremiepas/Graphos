@@ -15,6 +15,7 @@ import Data.Map.Strict (Map)
 import Data.Text (Text)
 import Graphos.Domain.Types (Analysis, CommunityAggregate, CommunityId, PipelineConfig, Detection, ExtractionError, NodeId, CommunityMap, CohesionMap, Node, Edge, GodNode, IncrementalWriter, CommunityHierarchy)
 import Graphos.Domain.Graph (Graph)
+import Graphos.Domain.HtmlMode (HtmlExportMode, HtmlDocMode)
 import Graphos.Domain.Community.Composition (CompositionMap)
 
 -- | A checkpoint snapshot loaded from disk for a resumed / cluster-only run.
@@ -39,7 +40,9 @@ data ExportResult = ExportResult
 -- | Record-of-functions port for export operations.
 data ExportPort = ExportPort
   { -- | Individual export functions
-    epExportHTML        :: Graph -> Analysis -> Maybe (Map CommunityId Text) -> [CommunityAggregate] -> FilePath -> IO ()
+    epExportHTML        :: HtmlExportMode -> Int -> Graph -> Analysis -> Maybe (Map CommunityId Text) -> [CommunityAggregate] -> FilePath -> IO HtmlDocMode
+    -- ^ requested mode, embed threshold (estimated payload bytes), graph, …;
+    -- returns the mode actually emitted (progressive-graph-interface §3)
   , epExportObsidian    :: Graph -> Analysis -> FilePath -> IO ()
   , epExportReport      :: Text -> FilePath -> IO ()
   , epExportClusterEval :: Value -> FilePath -> IO ()

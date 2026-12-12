@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fixed
+- **Office documents are extracted from their converted markdown.**
+  `.docx`/`.pptx`/`.xlsx` files were converted to markdown and then the
+  original ZIP was re-read as text, so every office document became one
+  empty `stub (read error)` node. The converted markdown is now extracted in
+  memory with the document parser: the file node's `doc_body` holds the text,
+  `.docx` heading styles become `Header` nodes, `.pptx` slides `Slide N` and
+  `.xlsx` sheets `Sheet N` headers, all keyed on the office file's path. A file
+  that does not convert still gives one stub and a warning. Graphs of
+  corpora with office documents gain these nodes (openspec change
+  `office-and-xml-extraction`, #163).
+
 ### Added
 - **Bunch hierarchy: clusters of clusters (`--bunch-levels N|auto`).** With
   `--cluster-algorithm bunch`, level `k+1` is a Bunch search on the graph
@@ -14,6 +26,33 @@
   `community_hierarchy` section (per level: cluster count, MQ, parent of every
   cluster) and `GRAPH_REPORT.md` one line per level. With the default options
   nothing changes (openspec change `bunch-hierarchy`).
+- **`.xml` files are detected, one `File` node each.** `pom.xml`, Android
+  layouts and manifests now appear in the graph and in the coverage report
+  as file-level nodes (no element structure). They count as detected files
+  but never as stubbed ones (new `File-level only:` line in the report when
+  any is present), so Android/Maven repositories do not trip the
+  stub-coverage warning. Drop `.xml` from `file_extensions.code` to opt out
+  (#163).
+- **`.json` files are detected by default pipeline runs.** `.json` had a
+  default extractor (file granularity) but was missing from the default
+  `file_extensions.code`, so only directory-only detection saw it. Each JSON
+  file now adds one node; on this repository that is 25 nodes. The
+  directory-only fallback list is now derived from `file_extensions`
+  defaults instead of being a second hand-kept copy, which also makes it
+  detect `.pl`/`.pm`/`.psgi` (#163).
+- **Haskell `calls` edges.** The Haskell extractor reads each top-level
+  function's body through its line range (type signature, comments, string
+  and character literals left out) and emits a `calls` edge (confidence 0.8)
+  to each function of the same file it names. A name declared in another file
+  becomes an edge when the caller's imports bring it in from exactly one
+  module of the corpus that declares it: qualified uses (`S.get`) are looked
+  up only in the module imported as `S`, import and `hiding` lists are
+  honoured, and an ambiguous or external name gives no edge. `graphos
+  callers` / `callees` now work on Haskell graphs. On this repository the
+  graph goes from 0 to 5,810 Haskell `calls` edges (3,159 same file, 2,651
+  cross file) with the same 25,378 nodes; 49 of a 50-edge sample are right.
+  Cached Haskell extractions are rebuilt (`haskellDecls=3` in the
+  fingerprint) (openspec change `haskell-call-edges`, #297).
 - **`graphos callers <node>` and `graphos callees <node>`.** Both resolve the
   node like `neighbors` and follow `calls` edges in one direction, up to
   `--depth` hops (default 1); each row carries the distance, the node's kind,

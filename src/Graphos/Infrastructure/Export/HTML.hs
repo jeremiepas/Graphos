@@ -16,10 +16,13 @@
 -- used by the viewer.
 module Graphos.Infrastructure.Export.HTML
   ( exportHTML
+  , exportHTMLWith
+  , remotePayloadMarker
   , communityAggregatesToJSON
   , computePayload
   , convertAggregate
   , renderResearchHtml
+  , renderResearchHtmlTitled
   , VisCommunityAggregate(..)
   , VisPayload(..)
   ) where
@@ -39,6 +42,8 @@ import qualified Data.Set as Set
 import Graphos.Domain.Types
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, articulationPoints, gCompositions)
 import Graphos.Domain.Community (cohesionScore, CommunityComposition(..))
+import Graphos.Domain.HtmlMode
+  ( HtmlExportMode(..), HtmlDocMode(..), defaultHtmlEmbedThreshold, selectHtmlDocMode )
 import Graphos.Domain.HexColor (assignTermColors, unHexColor)
 import Graphos.Domain.Query.Research (ResearchView(..))
 import Graphos.UseCase.Cluster (colorForCommunity)
@@ -72,18 +77,58 @@ convertAggregate ca = VisCommunityAggregate
 -- @graphos-studio@ bundle. Relative references keep the only network origin
 -- the local serve origin (no CDN).
 exportHTML :: Graph -> Analysis -> Maybe (Map.Map CommunityId Text) -> [VisCommunityAggregate] -> FilePath -> IO ()
-exportHTML g analysis mLabels aggregates htmlPath = do
-  let payload = computePayload g analysis mLabels aggregates
+exportHTML g analysis mLabels aggregates htmlPath =
+  () <$ exportHTMLWith HtmlModeEmbedded defaultHtmlEmbedThreshold g analysis mLabels aggregates htmlPath
+
+-- | Export with an explicit mode request and embed threshold (estimated
+-- payload bytes, see 'estimatePayloadBytes'). The mode is decided from the
+-- node and edge counts before anything is written; in remote mode the payload
+-- is never computed, so an above-threshold export costs no payload memory.
+-- Returns the mode actually emitted.
+exportHTMLWith :: HtmlExportMode -> Int -> Graph -> Analysis -> Maybe (Map.Map CommunityId Text) -> [VisCommunityAggregate] -> FilePath -> IO HtmlDocMode
+exportHTMLWith requested threshold g analysis mLabels aggregates htmlPath = do
+  let docMode = selectHtmlDocMode requested threshold (Map.size (gNodes g)) (Map.size (gEdges g))
   -- Stream into a temp file and rename over the target only when complete.
   withAtomicHandle htmlPath $ \h -> do
     -- Document head + body skeleton (static markup and asset references)
     hPutStr h $ T.unpack htmlDocStart
-    hPutStr h $ T.unpack (htmlBodySkeleton g analysis)
-    -- Stream payload JSON directly to handle
-    BSL.hPut h (encode payload)
+    case docMode of
+      HtmlEmbedded -> do
+        hPutStr h $ T.unpack (htmlBodySkeleton g analysis)
+        -- Stream payload JSON directly to handle
+        BSL.hPut h (encode (computePayload g analysis mLabels aggregates))
+      HtmlRemote -> do
+        hPutStr h $ T.unpack htmlRemoteMeta
+        hPutStr h $ T.unpack (htmlBodySkeletonWith (remoteNotice g) g analysis)
+        hPutStr h remotePayloadMarker
     -- Close the payload script, load the runtime-served renderer and viewer
     hPutStr h payloadClose
     hFlush h
+  pure docMode
+
+-- | What stands in for the payload in a remote-mode document: the viewer
+-- reads @_payloadData === null@ together with the @graphos-data-mode@ meta
+-- and boots from the slice API instead.
+remotePayloadMarker :: String
+remotePayloadMarker = "null"
+
+-- | Remote-mode head metadata: the data mode and the slice API entry point,
+-- addressed relative to the serving origin (no external origin).
+htmlRemoteMeta :: Text
+htmlRemoteMeta =
+  T.unlines
+    [ "<meta name='graphos-data-mode' content='remote'>"
+    , "<meta name='graphos-slice-api' content='api/slice/overview'>"
+    ]
+
+-- | Static loading text of a remote-mode document. It is what a reader sees
+-- when the file is opened without @graphos serve@ (the runtime-served viewer
+-- never loads there), and the viewer replaces it once the aggregates arrive.
+remoteNotice :: Graph -> Text
+remoteNotice g =
+  "This graph (" <> T.pack (show (Map.size (gNodes g))) <> " nodes) is too large to embed: "
+  <> "it requires graphos serve. Run <code>graphos serve --dir &lt;output-dir&gt;</code> "
+  <> "and open the served graph.html."
 
 -- | Everything after the inline payload: close the payload script, then load
 -- the vendored renderer followed by the viewer application from the bundle.
@@ -190,7 +235,12 @@ htmlDocStart =
 -- stylesheet is linked from the head (see 'htmlDocStart'); the renderer bundle
 -- and the viewer script are loaded after the payload (see 'payloadClose').
 htmlBodySkeleton :: Graph -> Analysis -> Text
-htmlBodySkeleton g analysis =
+htmlBodySkeleton = htmlBodySkeletonWith "Loading graph..."
+
+-- | Body skeleton with an explicit loading text (remote mode names its
+-- @graphos serve@ requirement there).
+htmlBodySkeletonWith :: Text -> Graph -> Analysis -> Text
+htmlBodySkeletonWith loadingText g analysis =
   T.unlines
     [ "</head><body>"
     , "<header>"
@@ -217,7 +267,7 @@ htmlBodySkeleton g analysis =
     , "  </div>"
     , "</header>"
     , "<div class='layout'>"
-    , "  <div id='graph'><div id='loading'>Loading graph...</div></div>"
+    , "  <div id='graph'><div id='loading'>" <> loadingText <> "</div></div>"
     , "  <div id='sidebar'>"
     , "    <div class='sidebar-scroll'>"
     , "      <div class='sidebar-section' id='searchResults'>"
@@ -396,8 +446,16 @@ communityAggregatesToJSON g commMap mLabels =
 -- JSON in a <script> blob, colors nodes by their first-discovering term, shows a
 -- per-term discovery legend, and populates a detail panel on hover/click.
 renderResearchHtml :: ResearchView -> Text
-renderResearchHtml rv =
-  let title = "Research View — " <> T.intercalate ", " (rvTerms rv)
+renderResearchHtml = renderResearchHtmlTitled Nothing
+
+-- | 'renderResearchHtml' with an optional @--label@: the label replaces the
+-- term list in the document title. Every user-supplied string reaching the
+-- markup (label, terms) is HTML-escaped.
+renderResearchHtmlTitled :: Maybe Text -> ResearchView -> Text
+renderResearchHtmlTitled mLabel rv =
+  let title = htmlEscape $ "Research View — " <> case mLabel of
+        Just l | not (T.null (T.strip l)) -> l
+        _ -> T.intercalate ", " (rvTerms rv)
       dataJson = escapeForScript (decodeUtf8 (BSL.toStrict (encode rv)))
       colorsJson = termColorJSON rv
    in T.unlines
@@ -441,6 +499,17 @@ termColorJSON rv =
 escapeForScript :: Text -> Text
 escapeForScript = T.replace "<" "\\u003c"
 
+-- | Escape text for an HTML text node.
+htmlEscape :: Text -> Text
+htmlEscape = T.concatMap esc
+  where
+    esc '&'  = "&amp;"
+    esc '<'  = "&lt;"
+    esc '>'  = "&gt;"
+    esc '"'  = "&quot;"
+    esc '\'' = "&#39;"
+    esc c    = T.singleton c
+
 researchCss :: Text
 researchCss =
   T.unlines
@@ -474,12 +543,12 @@ researchJs colorsJson =
     , "var legendEl = document.getElementById('legend');"
     , "rv.terms.forEach(function(t){ var row = document.createElement('div'); row.className='legend-item'; var dot = document.createElement('span'); dot.className='legend-dot'; dot.style.backgroundColor = termColors[t] || '#888888'; var label = document.createElement('span'); label.textContent = t; row.appendChild(dot); row.appendChild(label); legendEl.appendChild(row); });"
     , "var nodeData = new vis.DataSet(rv.nodes.map(function(n){ var c = n.discovered_by && n.discovered_by.length ? (termColors[n.discovered_by[0]] || '#888888') : '#888888'; return { id: n.id, label: n.label, color: { background: c, border: '#333333' }, title: n.id }; }));"
-    , "var edgeData = new vis.DataSet(rv.edges.map(function(e){ var w = Math.max(1, Math.min(5, ((e.confidence || 0) * 3))); return { from: e.source, to: e.target, label: e.type || '', width: w, color: { color: '#999999' }, title: (e.type || '') + ' (' + (e.confidence || 0) + ')' }; }));"
+    , "var edgeData = new vis.DataSet(rv.edges.map(function(e){ var w = Math.max(1, Math.min(5, ((e.confidence || 0) * 3))); return { from: e.source, to: e.target, label: (e.type || e.relation || ''), width: w, color: { color: '#999999' }, title: (e.type || e.relation || '') + ' (' + (e.confidence || 0) + ')' }; }));"
     , "var network = new vis.Network(document.getElementById('graph'), { nodes: nodeData, edges: edgeData }, { physics: { forceAtlas2BasedCentroid: true, stabilization: { enabled: true, iterations: 250 } }, interaction: { hover: true, tooltipOnHover: false } });"
     , "function findNode(id){ for (var i=0;i<rv.nodes.length;i++){ if (rv.nodes[i].id === id) return rv.nodes[i]; } return null; }"
     , "function esc(s){ return (s==null?'':String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }"
     , "function nodeIdsFromEvent(e){ if (!e) return []; if (e.nodes) return e.nodes; if (e.node) return [e.node]; return []; }"
-    , "function updateDetail(e){ var ids = nodeIdsFromEvent(e); var detail = document.getElementById('research-detail'); if (!ids.length){ detail.innerHTML = \"<p class='hint'>Hover or click a node to inspect.</p>\"; return; } var n = findNode(ids[0]); if (!n){ detail.innerHTML = \"\"; return; } var html = \"<div class='detail-name'>\" + esc(n.label || ids[0]) + \"</div>\"; html += \"<div class='row'><span class='k'>Source</span><span class='v'>\" + esc(n.source_file || '') + \"</span></div>\"; html += \"<div class='row'><span class='k'>Community</span><span class='v'>\" + (n.community || '\\u2014') + \"</span></div>\"; html += \"<div class='row'><span class='k'>Best score</span><span class='v'>\" + (n.best_score != null ? n.best_score : '\\u2014') + \"</span></div>\"; html += \"<div class='row'><span class='k'>Discovered by</span><span class='v'>\" + (n.discovered_by && n.discovered_by.length ? n.discovered_by.join(', ') : '\\u2014') + \"</span></div>\"; if (n.scores && n.scores.length){ html += \"<div class='scores'>\"; n.scores.forEach(function(s){ html += \"<div class='row'><span class='k'>\" + esc(s.term) + \"</span><span class='v'>\" + s.score + \"</span></div>\"; }); html += \"</div>\"; } detail.innerHTML = html; }"
+    , "function updateDetail(e){ var ids = nodeIdsFromEvent(e); var detail = document.getElementById('research-detail'); if (!ids.length){ detail.innerHTML = \"<p class='hint'>Hover or click a node to inspect.</p>\"; return; } var n = findNode(ids[0]); if (!n){ detail.innerHTML = \"\"; return; } var html = \"<div class='detail-name'>\" + esc(n.label || ids[0]) + \"</div>\"; html += \"<div class='row'><span class='k'>Source</span><span class='v'>\" + esc(n.source_file || '') + \"</span></div>\"; html += \"<div class='row'><span class='k'>Community</span><span class='v'>\" + (n.community != null ? n.community : '\\u2014') + \"</span></div>\"; html += \"<div class='row'><span class='k'>Best score</span><span class='v'>\" + (n.best_score != null ? n.best_score : '\\u2014') + \"</span></div>\"; html += \"<div class='row'><span class='k'>Discovered by</span><span class='v'>\" + (n.discovered_by && n.discovered_by.length ? n.discovered_by.map(esc).join(', ') : '\\u2014') + \"</span></div>\"; if (n.scores && n.scores.length){ html += \"<div class='scores'>\"; n.scores.forEach(function(s){ html += \"<div class='row'><span class='k'>\" + esc(s.term) + \"</span><span class='v'>\" + s.score + \"</span></div>\"; }); html += \"</div>\"; } detail.innerHTML = html; }"
     , "network.on('select', function(e){ updateDetail(e); });"
     , "network.on('blur', function(){ updateDetail(); });"
     , "network.on('hoverNode', function(e){ updateDetail(e); });"

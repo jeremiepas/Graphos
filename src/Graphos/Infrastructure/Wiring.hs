@@ -254,8 +254,8 @@ productionExtractionPort logEnv graphosCfg = ExtractionPort
 productionExportPort :: LogEnv -> ObservabilityEnv -> UEP.ExportPort
 productionExportPort _logEnv _obsEnv =
   let ep = UEP.ExportPort
-        { UEP.epExportHTML = \g analysis mLabels aggregates hPath ->
-            ExportHTML.exportHTML g analysis mLabels (map ExportHTML.convertAggregate aggregates) hPath
+        { UEP.epExportHTML = \mode threshold g analysis mLabels aggregates hPath ->
+            ExportHTML.exportHTMLWith mode threshold g analysis mLabels (map ExportHTML.convertAggregate aggregates) hPath
         , UEP.epExportObsidian = ExportObsidian.exportObsidian
         , UEP.epExportReport = ExportReport.exportReport
         , UEP.epExportClusterEval = \v path -> writeFileAtomic path (encode v)
