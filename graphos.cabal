@@ -162,6 +162,7 @@ library
                       Graphos.UseCase.Temporal
                       Graphos.UseCase.FormatContext
                       Graphos.UseCase.Conversation
+                      Graphos.UseCase.LiveGraph
                       -- UseCase - Ports (dependency injection)
                       Graphos.UseCase.Port.ExtractionPort
                       Graphos.UseCase.Port.ExportPort
@@ -529,12 +530,15 @@ test-suite graphos-test
     Graphos.Infrastructure.Observability.SDKSpec
     Graphos.Infrastructure.Server.MCPQuerySpec
     Graphos.Infrastructure.Server.MCPResilienceSpec
+    Graphos.Infrastructure.Server.MCPStateSpec
     Graphos.Infrastructure.Server.QueryAPISpec
     Graphos.Infrastructure.Server.SliceAPISpec
     Graphos.UseCase.Query.SliceSpec
     Graphos.UseCase.Query.GroupsSpec
     Graphos.Infrastructure.Server.StaticSpec
     Graphos.Infrastructure.FileSystem.OfficeConvertSpec
+    Graphos.Infrastructure.Extract.OfficeSpec
+    Graphos.UseCase.OfficeXmlExtractionSpec
      Graphos.Infrastructure.FileSystem.IgnoreSpec
      Graphos.Infrastructure.FileSystem.AtomicWriteSpec
      Graphos.Infrastructure.Scaffold.WriterSpec
@@ -604,6 +608,7 @@ test-suite graphos-test
      , wai                  >= 3.2
      , http-types           >= 0.12
      , yaml                 >= 0.11
+     , zip-archive          >= 0.4
 
   if flag(lean-critique)
     cpp-options: -DLEAN_CRITIQUE

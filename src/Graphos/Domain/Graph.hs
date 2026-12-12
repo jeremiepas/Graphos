@@ -47,6 +47,7 @@ module Graphos.Domain.Graph
   , isConceptNode
   , isGeneratedOrVendoredNode
   , makeStubNode
+  , makeFileLevelNode
   , edgeBetweenness
   , edgeBetweennessWith
   , defaultMaxSampledSources
@@ -56,7 +57,7 @@ module Graphos.Domain.Graph
   , graphDiff
   ) where
 
-import Graphos.Domain.Graph.Core (Graph(..), buildGraph, buildGraphWithStats, buildGraphStats, buildGraphCounts, edgeDropCounts, unknownEndpointDropCount, duplicateKeyDropCount, mergeExtractions, mergeGraphs, addEdges, isFileNode, isConceptNode, isGeneratedOrVendoredNode, makeStubNode)
+import Graphos.Domain.Graph.Core (Graph(..), buildGraph, buildGraphWithStats, buildGraphStats, buildGraphCounts, edgeDropCounts, unknownEndpointDropCount, duplicateKeyDropCount, mergeExtractions, mergeGraphs, addEdges, isFileNode, isConceptNode, isGeneratedOrVendoredNode, makeStubNode, makeFileLevelNode)
 import Graphos.Domain.Graph.Query (neighbors, degree, shortestPath, shortestPathReachable, breadthFirstSearch, depthFirstSearch, stronglyConnectedComponents, cond, isAcyclicDirected, connectedComponents, weaklyConnectedComponents, isolatedNodes, hasCycleUndirected, subgraph)
 import Graphos.Domain.Graph.Mutation (deleteNodeIncident)
 import Graphos.Domain.Graph.Analysis (godNodes, articulationPoints, biconnectedComponents, dominators, edgeBetweenness, edgeBetweennessWith, defaultMaxSampledSources, defaultExactBetweennessNodeCap)
