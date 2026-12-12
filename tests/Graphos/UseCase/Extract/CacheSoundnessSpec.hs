@@ -42,7 +42,8 @@ import Graphos.Domain.Types
 import Graphos.Domain.Graph (makeStubNode)
 import Graphos.Infrastructure.Wiring (productionFileSystemPort)
 import Graphos.UseCase.Extract.Core
-  ( extractionConfigFingerprint, fileCacheFingerprint, partitionByExtractor, callEdgesVersion )
+  ( extractionConfigFingerprint, fileCacheFingerprint, partitionByExtractor, callEdgesVersion
+  , declarationShapesVersion )
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..))
 
 -- ───────────────────────────────────────────────
@@ -113,6 +114,13 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     -- The fingerprint of 0.3.2 has no `callEdges=` entry at all.
     fp `shouldSatisfy` T.isInfixOf (T.pack ("callEdges=" ++ callEdgesVersion))
     callEdgesVersion `shouldBe` "4"
+
+  it "carries the declaration-shape version, so caches from before declaration shapes miss (declaration-symbol-shapes 2.3)" $ do
+    fp <- fingerprintOf (pipeline defaultGraphosConfig)
+    -- Fingerprints written before this change have no `declShapes=` entry,
+    -- so a cached `.ts` / `.c` extraction is re-extracted once.
+    fp `shouldSatisfy` T.isInfixOf (T.pack ("declShapes=" ++ declarationShapesVersion))
+    declarationShapesVersion `shouldBe` "2"
 
   it "identical configs fingerprint identically" $ do
     let cfg = pipeline (withCommandExtractor ["perl-extract", "{file}"])

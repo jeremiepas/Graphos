@@ -100,6 +100,7 @@ import qualified Graphos.Domain.Query.Cypher.ParserSpec
 import qualified Graphos.Domain.Query.Cypher.EvalSpec
 import qualified Graphos.Infrastructure.Extract.TreeSitter.ConvertSpec
 import qualified Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec
+import qualified Graphos.Infrastructure.Extract.TreeSitter.ShapeSpec
 import qualified Graphos.Infrastructure.Extract.TreeSitter.ImportsSpec
 import qualified Graphos.Infrastructure.Extract.TreeSitter.ComponentSpec
 import qualified Graphos.Infrastructure.Extract.TreeSitter.PythonImportsSpec
@@ -261,6 +262,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.Query.Cypher.EvalSpec.spec
   Graphos.Infrastructure.Extract.TreeSitter.ConvertSpec.spec
   Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec.spec
+  Graphos.Infrastructure.Extract.TreeSitter.ShapeSpec.spec
   Graphos.Infrastructure.Extract.TreeSitter.ImportsSpec.spec
   Graphos.Infrastructure.Extract.TreeSitter.ComponentSpec.spec
   Graphos.Infrastructure.Extract.TreeSitter.PythonImportsSpec.spec

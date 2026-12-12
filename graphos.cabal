@@ -210,6 +210,7 @@ library
                            Graphos.Infrastructure.Extract.TreeSitter.Grammar
                            Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar
                            Graphos.Infrastructure.Extract.TreeSitter.Convert
+                           Graphos.Infrastructure.Extract.TreeSitter.Shape
                            Graphos.Infrastructure.Extract.TreeSitter.Resolver
                            Graphos.Infrastructure.Extract.TreeSitter.Imports
                            Graphos.Infrastructure.Extract.ImportResolution
@@ -546,6 +547,7 @@ test-suite graphos-test
     Graphos.Infrastructure.Extract.TreeSitter.ConvertSpec
     Graphos.UseCase.CallGraphSpec
     Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec
+    Graphos.Infrastructure.Extract.TreeSitter.ShapeSpec
     Graphos.Infrastructure.Extract.TreeSitter.ImportsSpec
     Graphos.Infrastructure.Extract.TreeSitter.ComponentSpec
     Graphos.Infrastructure.Extract.TreeSitter.PythonImportsSpec
