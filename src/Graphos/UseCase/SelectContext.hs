@@ -13,6 +13,14 @@
 -- exactly 1.0, so code-only selection is unchanged; the entry points without
 -- @At@ select with 'NoRecency'.
 --
+-- Discussed-node boost (conversation-reverse-index): with history included,
+-- 'selectContextClassifiedWith' also multiplies the relevance of every node
+-- referenced by past conversations by
+-- @min cap (1 + weight * S)@, @S@ the sum of those conversations' recency
+-- boosts ('discussedFactor'). The boost is an argument, not part of the
+-- 'SelectionContext': a prepared context stays a function of its graph,
+-- communities and analysis, and history-excluded selection never sees it.
+--
 -- Prepared selection (context-selection-performance): everything selection
 -- reads that does not depend on the query — lowercased labels, capture
 -- timestamps, node → community maps, bridges, community representatives, an
@@ -40,10 +48,15 @@ module Graphos.UseCase.SelectContext
   , selectionShortestPath
   , selectContextPrepared
   , selectContextClassified
+  , selectContextClassifiedWith
   , classifyComplexityPrepared
     -- * Recency
   , Recency(..)
   , recencyFactor
+    -- * Discussed-node boost (conversation-reverse-index)
+  , DiscussedBoost(..)
+  , noDiscussedBoost
+  , discussedFactor
     -- * Building blocks
   , classifyComplexity
   , computeBudget
@@ -84,7 +97,7 @@ import Graphos.Domain.Graph
   , isGeneratedOrVendoredNode
   )
 import Graphos.Domain.Graph.Bounded (Capped(..), capList, boundedExpand)
-import Graphos.Domain.Config.Temporal (TemporalConfig)
+import Graphos.Domain.Config.Temporal (TemporalConfig, HistoryBoostConfig(..), defaultHistoryBoostConfig)
 import Graphos.UseCase.Temporal (nodeRecencyFactor, recencyBoost, ageHours, parseCaptureTimestamp)
 import Graphos.Domain.Context
   ( QueryComplexity(..), ContextBudget(..), SelectedContext(..)
@@ -150,12 +163,25 @@ selectContextPrepared recency cap includeHistory sctx query budget =
 selectContextClassified :: Recency -> Int -> Bool -> SelectionContext -> Text
                         -> (QueryComplexity -> ContextBudget)
                         -> (QueryComplexity, (SelectedContext, Int))
-selectContextClassified recency cap includeHistory sctx query budgetFor =
+selectContextClassified = selectContextClassifiedWith noDiscussedBoost
+
+-- | 'selectContextClassified' with a discussed-node boost, applied only
+-- when history is included (@includeHistory = True@): a node's relevance
+-- factor is its recency factor times its 'discussedFactor'. Without history,
+-- or with 'noDiscussedBoost', the result equals 'selectContextClassified'.
+selectContextClassifiedWith :: DiscussedBoost -> Recency -> Int -> Bool -> SelectionContext -> Text
+                            -> (QueryComplexity -> ContextBudget)
+                            -> (QueryComplexity, (SelectedContext, Int))
+selectContextClassifiedWith boost recency cap includeHistory sctx query budgetFor =
   let q = prepareQuery sctx query
       complexity = classifyPrepared q
       budget = budgetFor complexity
       view = selectionView includeHistory sctx
-      factor = preparedFactor recency sctx
+      factor
+        | includeHistory && not (Map.null (dbTimes boost)) = \nid ->
+            preparedFactor recency sctx nid
+              * maybe 1.0 (discussedFactor (dbConfig boost) recency) (Map.lookup nid (dbTimes boost))
+        | otherwise = preparedFactor recency sctx
       result = case complexity of
         Focused       -> communityAware factor cap sctx view q budget
         ModuleLevel   -> communityAware factor cap sctx view q budget
@@ -170,6 +196,31 @@ data Recency
   = NoRecency                         -- ^ No weighting: every factor is 1.0
   | RecencyAt TemporalConfig UTCTime  -- ^ Weighting with this config at this reference time
   deriving (Eq, Show)
+
+-- | The discussion history weighting history-aware selection: per node
+-- referenced by past conversations, the capture times of those
+-- conversations ('Nothing' when a timestamp does not parse).
+data DiscussedBoost = DiscussedBoost
+  { dbConfig :: HistoryBoostConfig
+  , dbTimes  :: Map NodeId [Maybe UTCTime]
+  } deriving (Eq, Show)
+
+-- | No discussed node: every discussed factor is 1.0.
+noDiscussedBoost :: DiscussedBoost
+noDiscussedBoost = DiscussedBoost defaultHistoryBoostConfig Map.empty
+
+-- | The discussed-node factor of a node referenced by conversations captured
+-- at the given times: @min cap (1 + weight * S)@, @S@ the sum of their
+-- recency boosts at the reference time. A conversation whose timestamp does
+-- not parse, or any conversation under 'NoRecency', counts 1.0 (as an
+-- undated node's recency factor). No conversation gives exactly 1.0.
+discussedFactor :: HistoryBoostConfig -> Recency -> [Maybe UTCTime] -> Double
+discussedFactor _ _ [] = 1.0
+discussedFactor cfg recency times =
+  min (hbCap cfg) (1 + hbWeight cfg * sum (map boostOf times))
+  where
+    boostOf (Just t) | RecencyAt tcfg now <- recency = recencyBoost tcfg (ageHours now t)
+    boostOf _ = 1.0
 
 -- | The relevance multiplier of a node: its recency boost when it is in the
 -- graph and carries a parsable capture timestamp, exactly 1.0 otherwise.

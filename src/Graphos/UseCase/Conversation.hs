@@ -16,9 +16,16 @@ module Graphos.UseCase.Conversation
   , addConversationsToState
   , historyView
   , withOverlaySummaries
+    -- * Reverse index: code node → conversations (conversation-reverse-index)
+  , conversationsForNode
+  , conversationIdsForNode
+  , invertReferences
+  , discussedTimes
   ) where
 
 import Data.List (sortOn)
+import Data.Ord (Down(..))
+import Data.Time (UTCTime)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
@@ -31,6 +38,7 @@ import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Confidence(..), F
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, addEdges)
 import Graphos.Domain.Context (ConversationNode(..), chatCommunityId, chatEdgesForConversation, conversationNodeToNode)
 import Graphos.Domain.Types.Node (nodeExtraCapturedAt)
+import Graphos.UseCase.Temporal (parseCaptureTimestamp)
 
 -- ───────────────────────────────────────────────
 -- Edge creation (pure, one-way)
@@ -64,10 +72,18 @@ data ConversationOverlay = ConversationOverlay
   { coConversations :: Map.Map NodeId ConversationNode  -- ^ Session conversations by id
   , coNodes         :: Map.Map NodeId Node              -- ^ Their graph nodes
   , coEdges         :: [Edge]                            -- ^ Their one-way conversation → code edges
+  , coReverse       :: Map.Map NodeId (Set.Set NodeId)
+    -- ^ Reverse index (conversation-reverse-index): node id → ids of the
+    -- conversations whose relevant-node list names it. Always the inversion
+    -- of 'coConversations' ('invertReferences'); updated by the same
+    -- functions that add conversations. It holds the recorded references,
+    -- whether or not the code graph currently has the node, so a node
+    -- deleted and re-created keeps its discussions. It is not graph edges:
+    -- code node degrees are unaffected.
   } deriving (Eq, Show)
 
 emptyOverlay :: ConversationOverlay
-emptyOverlay = ConversationOverlay Map.empty Map.empty []
+emptyOverlay = ConversationOverlay Map.empty Map.empty [] Map.empty
 
 -- | Ids of the overlay's conversation nodes.
 overlayIds :: ConversationOverlay -> Set.Set NodeId
@@ -86,6 +102,9 @@ addConversationToState conv overlay commMap =
         , coNodes         = Map.insert cid (conversationNodeToNode conv) (coNodes overlay)
         , coEdges         = filter ((/= cid) . edgeSource) (coEdges overlay)
                               ++ chatEdgesForConversation conv
+        , coReverse       = addReferences conv
+                              (maybe id removeReferences (Map.lookup cid (coConversations overlay))
+                                 (coReverse overlay))
         }
       members = Map.findWithDefault [] chatCommunityId commMap
       commMap' = if cid `elem` members
@@ -109,6 +128,10 @@ addConversationsToState convs overlay commMap =
         , coNodes         = Map.union (Map.map conversationNodeToNode new) (coNodes overlay)
         , coEdges         = filter ((`Set.notMember` ids) . edgeSource) (coEdges overlay)
                               ++ concatMap chatEdgesForConversation (Map.elems new)
+        , coReverse       = foldr addReferences
+                              (foldr removeReferences (coReverse overlay)
+                                 (Map.elems (Map.restrictKeys (coConversations overlay) ids)))
+                              (Map.elems new)
         }
       members = Map.findWithDefault [] chatCommunityId commMap
       newIds = firstOccurrences (Set.fromList members) (map convId convs)
@@ -133,6 +156,53 @@ historyView g overlay
 withOverlaySummaries :: ConversationOverlay -> [ConversationNode] -> [ConversationNode]
 withOverlaySummaries overlay =
   map (\c -> Map.findWithDefault c (convId c) (coConversations overlay))
+
+-- ───────────────────────────────────────────────
+-- Reverse index (pure, conversation-reverse-index)
+-- ───────────────────────────────────────────────
+
+-- | Node id → ids of the conversations referencing it, computed from scratch.
+-- 'coReverse' always equals @invertReferences (Map.elems (coConversations o))@.
+invertReferences :: [ConversationNode] -> Map.Map NodeId (Set.Set NodeId)
+invertReferences = foldr addReferences Map.empty
+
+addReferences :: ConversationNode -> Map.Map NodeId (Set.Set NodeId) -> Map.Map NodeId (Set.Set NodeId)
+addReferences conv idx =
+  foldr (\nid -> Map.insertWith Set.union nid (Set.singleton (convId conv))) idx
+        (convRelevantNodes conv)
+
+removeReferences :: ConversationNode -> Map.Map NodeId (Set.Set NodeId) -> Map.Map NodeId (Set.Set NodeId)
+removeReferences conv idx =
+  foldr (Map.update (\s -> let s' = Set.delete (convId conv) s
+                            in if Set.null s' then Nothing else Just s'))
+        idx (convRelevantNodes conv)
+
+-- | Ids of the conversations referencing a node (ascending id): one map lookup.
+conversationIdsForNode :: NodeId -> ConversationOverlay -> Set.Set NodeId
+conversationIdsForNode nid = Map.findWithDefault Set.empty nid . coReverse
+
+-- | The conversations referencing a node, newest first (by parsed
+-- timestamp; undated ones last; ties by id, descending). The cost depends on
+-- the number of referencing conversations only.
+conversationsForNode :: NodeId -> ConversationOverlay -> [ConversationNode]
+conversationsForNode nid overlay =
+  sortOn newestFirst
+    [ c | cid <- Set.toList (conversationIdsForNode nid overlay)
+        , Just c <- [Map.lookup cid (coConversations overlay)] ]
+  where
+    newestFirst c = Down (parseCaptureTimestamp (convTimestamp c), convTimestamp c, convId c)
+
+-- | For every node referenced by a conversation, other than a conversation
+-- itself, the parsed capture times of the conversations referencing it
+-- ('Nothing' for an unparsable timestamp): the input of the discussed-node
+-- boost of history-aware selection.
+discussedTimes :: ConversationOverlay -> Map.Map NodeId [Maybe UTCTime]
+discussedTimes overlay =
+  Map.map (map timeOf . Set.toList)
+          (coReverse overlay `Map.withoutKeys` Map.keysSet (coConversations overlay))
+  where
+    times = Map.map (parseCaptureTimestamp . convTimestamp) (coConversations overlay)
+    timeOf cid = Map.findWithDefault Nothing cid times
 
 -- ───────────────────────────────────────────────
 -- Conversation queries (pure)

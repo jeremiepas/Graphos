@@ -112,6 +112,11 @@ module Graphos.Domain.Config
   , defaultTemporalConfig
   , validateTemporalConfig
 
+     -- * Discussed-node boost (conversation-reverse-index)
+  , HistoryBoostConfig(..)
+  , defaultHistoryBoostConfig
+  , validateHistoryBoostConfig
+
      -- * Declarative import resolution
   , ResolveKind(..)
   , ResolveConfig(..)

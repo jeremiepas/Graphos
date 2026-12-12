@@ -388,7 +388,7 @@ main = do
       case cfgMCP config' of
          Just graphPath -> do
            hPutStrLn stderr $ "[graphos] Starting MCP server with " ++ graphPath
-           startMCPServerFromFileWith (gcMcp graphosCfg) (gcTemporal graphosCfg) (mcpMemoryDir outputDir)
+           startMCPServerFromFileWith (gcMcp graphosCfg) (gcTemporal graphosCfg) (gcHistoryBoost graphosCfg) (mcpMemoryDir outputDir)
              (fromMaybe stdout mcpOut) graphPath
          Nothing ->
            -- Watch mode: run initial pipeline, then watch for changes

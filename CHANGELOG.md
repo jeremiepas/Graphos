@@ -38,6 +38,20 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **Which conversations discussed this node?** The MCP server keeps a
+  reverse index from node id to the conversations that reference it, kept
+  with the conversations (updated by `add_conversation` in the same state
+  change, rebuilt from the memory directory at startup) and never as graph
+  edges, so code node degrees are unchanged. `conversation_history` accepts
+  `node_id` and returns those conversations newest first, filtered by
+  `query` when given; `query` is now required only without `node_id`, and
+  the result lists `conversation_ids`. With `include_history=true`,
+  `select_context` boosts a code node's relevance by
+  `min(cap, 1 + weight * S)`, `S` the summed recency boosts of the
+  conversations referencing it, configured under `history_boost:` in
+  `graphos.yaml` (defaults `weight: 0.25`, `cap: 2.0`; `cap < 1` is
+  rejected). History-excluded selection is unchanged
+  (openspec change `conversation-reverse-index`, #11).
 - **C, Scala, Elixir, Svelte and Vue are parsed; C/C++ `#include` becomes
   an `imports` edge.** `tree-sitter-c` (ABI 11, `99151b1`) is compiled in, so
   `.c` files stop logging `No grammar for c` and give functions, structs,
