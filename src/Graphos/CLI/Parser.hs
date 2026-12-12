@@ -3,6 +3,7 @@ module Graphos.CLI.Parser
   ( -- * Command type
     Command(..)
   , ViewSubcommand(..)
+  , ViewDiffTarget(..)
   , LandscapeOpts(..)
   , ClusterEvalOpts(..)
     -- * Parsers
@@ -28,6 +29,7 @@ module Graphos.CLI.Parser
   , mergeOpts
   , ingestOpts
   , subgraphOpts
+  , viewOpts
   , SubgraphArgs(..)
   , diffOpts
   , DiffArgs(..)
@@ -57,6 +59,9 @@ import System.IO (hPutStrLn, stderr)
 import Graphos.Domain.Types (FileType)
 import Graphos.UseCase.Query.Render (CommonQueryOpts(..), CypherFormat(..), parseCypherFormat)
 import Graphos.UseCase.Scaffold (InstallSkillTarget(..))
+import Graphos.UseCase.OpenSpecView.Changes (ChangeStatus, parseChangeStatus)
+import Graphos.UseCase.OpenSpecView.Artifacts (ArtifactDepth(..), parseArtifactDepth)
+import Graphos.UseCase.OpenSpecView.Dashboard (defaultStaleDays)
 import Graphos.Domain.Config (Granularity(..), defaultGraphosConfig, defaultIngestConfig)
 import Graphos.Domain.Config.Detection (DetectionMode(..))
 import Graphos.Domain.HtmlMode (HtmlExportMode(..), defaultHtmlEmbedThreshold, parseHtmlExportMode)
@@ -111,12 +116,24 @@ data Command
   | InstallSkill InstallSkillTarget
   deriving (Show, Eq)
 
--- | Subcommands for the OpenSpec artifact viewer.
+-- | Subcommands for the OpenSpec view (openspec change @openspec-view@).
 data ViewSubcommand
-  = ViewChanges FilePath
-  | ViewArtifacts FilePath
-  | ViewDiff FilePath FilePath
-  | ViewDashboard FilePath
+  = ViewChanges FilePath [ChangeStatus] Bool Bool
+    -- ^ changes root, status filter (empty: all), include archived, JSON
+  | ViewArtifacts FilePath String ArtifactDepth
+    -- ^ changes root, change directory or name, depth
+  | ViewDiff ViewDiffTarget Bool
+    -- ^ what to diff, strict (exit 1 on a structural mismatch)
+  | ViewDashboard FilePath Int
+    -- ^ changes root, staleness threshold in days
+  deriving (Show, Eq)
+
+-- | The specs @graphos view diff@ compares.
+data ViewDiffTarget
+  = DiffFiles FilePath FilePath
+    -- ^ a delta spec file and a main spec file
+  | DiffChange FilePath String FilePath
+    -- ^ changes root, change directory or name, main specs root
   deriving (Show, Eq)
 
 pipelineOpts :: Parser PipelineConfig
@@ -635,29 +652,68 @@ impactOpts = ImpactCmd
   <*> switch (long "gate" <> help "Exit non-zero unless the change is admissible and all specs hold")
 
 viewOpts :: Parser Command
-viewOpts = hsubparser
-  ( command "changes" (info (fmap ViewCmd viewChangesOpts) (progDesc "List changes and their task status"))
-  <> command "artifacts" (info (fmap ViewCmd viewArtifactsOpts) (progDesc "Show artifacts for a single change"))
-  <> command "diff" (info (fmap ViewCmd viewDiffOpts) (progDesc "Diff two spec files (delta and main)"))
-  <> command "dashboard" (info (fmap ViewCmd viewDashboardOpts) (progDesc "Show aggregate state dashboard"))
+viewOpts = subparser
+  ( command "changes" (info (fmap ViewCmd viewChangesOpts <**> helper)
+      (progDesc "List changes with status, task counts and last-modified time (most recent first)"
+       <> footer "Examples: graphos view changes | graphos view changes --status in-progress --json | graphos view changes --archived"))
+  <> command "artifacts" (info (fmap ViewCmd viewArtifactsOpts <**> helper)
+      (progDesc "Show a change's proposal, specs, design and tasks with their status (done/pending/not-applicable)"
+       <> footer "Examples: graphos view artifacts openspec-view --depth summary | graphos view artifacts openspec/changes/openspec-view --depth sections"))
+  <> command "diff" (info (fmap ViewCmd viewDiffOpts <**> helper)
+      (progDesc "Diff delta specs against main specs: added/modified/removed requirements and a validation section"
+       <> footer "Examples: graphos view diff --change openspec-view | graphos view diff DELTA/spec.md openspec/specs/cap/spec.md --strict"))
+  <> command "dashboard" (info (fmap ViewCmd viewDashboardOpts <**> helper)
+      (progDesc "Aggregate dashboard: counts by status, specs, tasks, artifact completeness, per-change progress and risks"
+       <> footer "Examples: graphos view dashboard | graphos view dashboard --stale-days 14"))
   )
+
+changesRootOpt :: Parser FilePath
+changesRootOpt = strOption
+  (long "root" <> value "openspec/changes" <> showDefault <> metavar "ROOT"
+   <> help "Directory containing change folders")
 
 viewChangesOpts :: Parser ViewSubcommand
 viewChangesOpts = ViewChanges
-  <$> strOption (long "root" <> value "openspec/changes" <> metavar "ROOT" <> help "Directory containing change folders (default: openspec/changes)")
+  <$> changesRootOpt
+  <*> many (option (eitherReader parseChangeStatus)
+        (long "status" <> metavar "STATUS"
+         <> help "Keep only changes with this status: in-progress, complete, archived, no-tasks (repeatable)"))
+  <*> switch (long "archived" <> help "Also list archived changes (implied by --status archived)")
+  <*> switch (long "json" <> help "Emit JSON in the shape of `openspec list --json`")
 
 viewArtifactsOpts :: Parser ViewSubcommand
 viewArtifactsOpts = ViewArtifacts
-  <$> argument str (metavar "CHANGE_DIR" <> help "Path to a single change directory")
+  <$> changesRootOpt
+  <*> argument str (metavar "CHANGE" <> help "A change directory, or a change name looked up under ROOT and ROOT/archive")
+  <*> option (eitherReader parseArtifactDepth)
+        (long "depth" <> value DepthFull <> metavar "DEPTH"
+         <> help "summary (titles and status), full (whole content, default) or sections (content by ## section)")
 
 viewDiffOpts :: Parser ViewSubcommand
 viewDiffOpts = ViewDiff
-  <$> argument str (metavar "DELTA" <> help "Delta spec file (newer)")
-  <*> argument str (metavar "MAIN" <> help "Main spec file (baseline)")
+  <$> (filesTarget <|> changeTarget)
+  <*> switch (long "strict" <> help "Exit 1 when the validation section reports a structural mismatch")
+  where
+    filesTarget = DiffFiles
+      <$> argument str (metavar "DELTA" <> help "Delta spec file (newer)")
+      <*> argument str (metavar "MAIN" <> help "Main spec file (baseline)")
+    changeTarget = DiffChange
+      <$> changesRootOpt
+      <*> strOption (long "change" <> metavar "CHANGE"
+            <> help "Diff every delta spec of this change (directory or name) against the main specs")
+      <*> strOption (long "specs-root" <> value "openspec/specs" <> showDefault <> metavar "DIR"
+            <> help "Directory holding the main specs (<cap>/spec.md)")
 
 viewDashboardOpts :: Parser ViewSubcommand
 viewDashboardOpts = ViewDashboard
-  <$> strOption (long "root" <> value "openspec/changes" <> metavar "ROOT" <> help "Directory containing change folders (default: openspec/changes)")
+  <$> changesRootOpt
+  <*> option (eitherReader positiveDays)
+        (long "stale-days" <> value defaultStaleDays <> showDefault <> metavar "N"
+         <> help "Flag a change not modified for N days as stale")
+  where
+    positiveDays s = case readMaybe s of
+      Just n | n > 0 -> Right n
+      _ -> Left ("--stale-days expects a positive integer, got '" ++ s ++ "'")
 
 migrateGraphOpts :: Parser Command
 migrateGraphOpts = MigrateGraphCmd

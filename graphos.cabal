@@ -83,6 +83,11 @@ library
                     Graphos.Domain.IntentCheck
                     Graphos.Domain.Impact
                     Graphos.UseCase.SpecCheck
+                    Graphos.UseCase.OpenSpecView.Common
+                    Graphos.UseCase.OpenSpecView.Changes
+                    Graphos.UseCase.OpenSpecView.Artifacts
+                    Graphos.UseCase.OpenSpecView.SpecDiff
+                    Graphos.UseCase.OpenSpecView.Dashboard
                     Graphos.UseCase.SpecExtract
                     Graphos.UseCase.SpecAdjudicate
                     Graphos.UseCase.IntentCheck
@@ -383,15 +388,18 @@ library
       , cryptohash-sha1      >= 0.11
      , text-short            >= 0.1
      , unix                  >= 2.8
+     , openspec-view
 
 -- ───────────────────────────────────────────────
 -- openspec-view is an external package (graphos-studio repository)
 -- ───────────────────────────────────────────────
 -- It used to be a `base`-only sub-library here. It now lives in its own
 -- cabal package in the graphos-studio repository, fetched through
--- cabal.project's `source-repository-package` stanza, so the `graphos`
--- executable depends on it as a normal package instead of an in-repo
--- sub-library (openspec change split-graphos-studio, decision D3).
+-- cabal.project's `source-repository-package` stanza, so `graphos`
+-- depends on it as a normal package instead of an in-repo sub-library
+-- (openspec change split-graphos-studio, decision D3). The library's
+-- Graphos.UseCase.OpenSpecView.* modules build the `graphos view` command
+-- on top of its change reader (openspec change openspec-view).
 
 -- ───────────────────────────────────────────────
 -- Executable
@@ -404,7 +412,6 @@ executable graphos
   build-depends:
       base
     , graphos
-    , openspec-view
     , optparse-applicative >= 0.17
     , text
     , containers
@@ -542,6 +549,7 @@ test-suite graphos-test
     Graphos.Domain.ScaffoldSpec
     Graphos.UseCase.ScaffoldSpec
     Graphos.CLI.ParserSpec
+    Graphos.UseCase.OpenSpecViewSpec
     Graphos.Regression.ContextNoiseRegressionSpec
     Graphos.Infrastructure.Export.HTMLSpec
     Graphos.Infrastructure.Export.JGFSpec

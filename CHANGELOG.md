@@ -26,6 +26,30 @@
   `community_hierarchy` section (per level: cluster count, MQ, parent of every
   cluster) and `GRAPH_REPORT.md` one line per level. With the default options
   nothing changes (openspec change `bunch-hierarchy`).
+- **`graphos view` covers the whole OpenSpec workspace state.** `view changes`
+  now prints `lastModified`, filters with a repeatable `--status`
+  (`in-progress`, `complete`, `archived`, `no-tasks`), lists archived changes
+  with `--archived`, and prints the `openspec list --json` shape with `--json`
+  (its `changes` array equals `openspec list --json`'s on this repository).
+  `view artifacts` takes a change name as well as a directory, marks each
+  artifact `done`, `pending` or `not-applicable` (a spec is expected for every
+  capability the proposal names) and prints at `--depth summary|full|sections`.
+  `view diff` applies delta specs as OpenSpec 1.13.0 does (ADDED / MODIFIED /
+  REMOVED, bullet form included / RENAMED; exact name matching with
+  case/spacing near-misses reported; a MODIFIED block that drops a scenario
+  is flagged; unmentioned requirements are unchanged, where it used to report
+  every one of them as removed), shows requirement ids and a line diff for
+  modified requirements, diffs a whole change with `--change`, and ends with
+  a validation section (`--strict` exits 1 on a mismatch; already-synced
+  no-ops are warnings). `view
+  dashboard` adds the archived count, spec count, artifact completeness,
+  `lastModified` per change and risks for tasks without artifacts, artifacts
+  without tasks, pending artifacts and stale changes (`--stale-days`, default
+  30). The logic lives in `Graphos.UseCase.OpenSpecView.*` on top of the
+  `openspec-view` package's task reader; `lastModified` is computed here
+  because that package pads milliseconds on the wrong side (32 ms printed as
+  `.320`). Conventions are documented in `docs/reference/cli.md` (openspec
+  change `openspec-view`).
 - **`.xml` files are detected, one `File` node each.** `pom.xml`, Android
   layouts and manifests now appear in the graph and in the coverage report
   as file-level nodes (no element structure). They count as detected files
