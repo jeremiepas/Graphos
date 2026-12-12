@@ -52,6 +52,7 @@ fakeLLM callsRef perText = LLMPort
       mapM perText ts >>= pure . mapM id
   , lpAnalyzeImage = error "not used"
   , lpValidateUrl = pure
+  , lpSummarize = \_ _ -> pure (Left "no summarizer")
   }
 
 spec :: Spec

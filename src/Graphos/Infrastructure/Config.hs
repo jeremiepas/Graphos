@@ -9,6 +9,8 @@ module Graphos.Infrastructure.Config
   , loadConfigSilent
   , loadConfigFrom
   , loadConfigWithGlobal
+  , loadConfigLayered
+  , loadConfigFromPresent
   , globalConfigPath
 
     -- * Resolution helpers
@@ -30,6 +32,8 @@ module Graphos.Infrastructure.Config
 import Control.Exception (catch, SomeException(..))
 import Control.Monad (when)
 import Data.Aeson (Value(..))
+import qualified Data.Aeson.Key as Key
+import qualified Data.Aeson.KeyMap as KeyMap
 import Data.Aeson.Types (parseEither)
 import qualified Data.ByteString as BS
 import Data.Map.Strict (Map)
@@ -71,9 +75,11 @@ import Graphos.Domain.Config ( PdfExtractionMode(..)
                                , TemporalConfig(..)
                                , HistoryBoostConfig(..)
                                , SemanticSearchConfig(..)
+                               , SummarizationConfig(..)
                                , validateEmbeddingConfig
    , defaultGraphosConfig
    , mergeGraphosConfig
+   , mergeGraphosConfigPresent
    )
 
 import Graphos.Domain.Config.Detection (DetectionConfig(..))
@@ -111,6 +117,7 @@ data ConfigFile = ConfigFile
    , cfTemporal          :: Maybe TemporalConfig
    , cfHistoryBoost      :: Maybe HistoryBoostConfig
    , cfSemanticSearch    :: Maybe SemanticSearchConfig
+   , cfSummarization     :: Maybe SummarizationConfig
    } deriving (Eq, Show)
 
 instance FromJSON ConfigFile where
@@ -140,6 +147,7 @@ instance FromJSON ConfigFile where
      <*> v .:? "temporal"
      <*> v .:? "history_boost"
      <*> v .:? "semantic_search"
+     <*> v .:? "summarization"
 
 -- ───────────────────────────────────────────────
 -- Loading
@@ -177,12 +185,20 @@ loadConfigWithGlobal = loadConfigWithGlobal' True
 loadConfigWithGlobal' :: Bool -> FilePath -> IO GraphosConfig
 loadConfigWithGlobal' verbose projectPath = do
   globalPath <- globalConfigPath
+  loadConfigLayered verbose globalPath projectPath
+
+-- | Load a global and a project config file and merge them (project over
+-- global). A data-egress section ('egressSections') written in the project
+-- file wins even when it equals the defaults, so an explicit project
+-- opt-out is never replaced by a global opt-in.
+loadConfigLayered :: Bool -> FilePath -> FilePath -> IO GraphosConfig
+loadConfigLayered verbose globalPath projectPath = do
   globalCfg <- loadConfigFrom globalPath
-  projectCfg <- loadConfigFrom projectPath
+  (projectCfg, projectSections) <- loadConfigFromPresent projectPath
   if globalCfg == defaultGraphosConfig && projectCfg == defaultGraphosConfig
     then pure defaultGraphosConfig
     else do
-      let merged = mergeGraphosConfig globalCfg projectCfg
+      let merged = mergeGraphosConfigPresent projectSections globalCfg projectCfg
       when (verbose && globalCfg /= defaultGraphosConfig) $
         putStrLn $ "[config] Global: " ++ globalPath
       when (verbose && projectCfg /= defaultGraphosConfig) $
@@ -203,15 +219,22 @@ loadConfigWithGlobal' verbose projectPath = do
 --     @min_boost@, or @min_boost > max_boost@);
 --   * an invalid @history_boost:@ section (a negative @weight@, or @cap < 1@).
 --   * an invalid @semantic_search:@ section (a negative or non-finite weight).
+--   * an invalid @summarization:@ section (an unknown provider, or
+--     @max_tokens@ / @timeout_seconds@ below 1).
 --
 -- Validation runs on the raw parsed document ('configSectionErrors') so a
 -- mistyped extractor/resolve entry is never silently dropped in favour of the
 -- compiled-in defaults.
 loadConfigFrom :: FilePath -> IO GraphosConfig
-loadConfigFrom path = do
+loadConfigFrom path = fst <$> loadConfigFromPresent path
+
+-- | 'loadConfigFrom' plus the top-level sections the file sets (keys with a
+-- non-null value); empty when the file is absent or falls back to defaults.
+loadConfigFromPresent :: FilePath -> IO (GraphosConfig, [String])
+loadConfigFromPresent path = do
   exists <- doesFileExist path
   if not exists
-    then pure defaultGraphosConfig
+    then pure (defaultGraphosConfig, [])
     else do
       result <- catch
         (do content <- BS.readFile path
@@ -223,7 +246,7 @@ loadConfigFrom path = do
       case result of
         Left err -> do
           putStrLn $ "[config] " ++ path ++ ": " ++ err ++ " — using defaults"
-          pure defaultGraphosConfig
+          pure (defaultGraphosConfig, [])
         Right value ->
           case configSectionErrors value of
             [] ->
@@ -231,8 +254,8 @@ loadConfigFrom path = do
                 Left err -> do
                   putStrLn $ "[config] " ++ path ++ ": YAML parse error: "
                     ++ err ++ " — using defaults"
-                  pure defaultGraphosConfig
-                Right cfgFile -> applyConfigFile cfgFile
+                  pure (defaultGraphosConfig, [])
+                Right cfgFile -> (\c -> (c, presentSections value)) <$> applyConfigFile cfgFile
             errs -> do
               mapM_ (\msg -> hPutStrLn stderr $ "[config] " ++ path ++ ": " ++ msg) errs
               hPutStrLn stderr $ "[config] " ++ path
@@ -250,6 +273,11 @@ loadConfigFrom path = do
         Right () ->
           pure $ mergeConfig (resolveConfigPaths (takeDirectory path) cfgFile)
                              defaultGraphosConfig
+
+-- | The top-level keys of a config document whose value is not null.
+presentSections :: Value -> [String]
+presentSections (Object o) = [ T.unpack (Key.toText k) | (k, v) <- KeyMap.toList o, v /= Null ]
+presentSections _ = []
 
 -- | Resolve runtime-grammar paths from a config file relative to that file's
 -- directory (custom-extractors 4.1). Absolute paths and @~@-prefixed paths are
@@ -347,6 +375,9 @@ mergeConfig cfgFile defaults = GraphosConfig
   , gcSemanticSearch = case cfSemanticSearch cfgFile of
       Just s  -> s
       Nothing -> gcSemanticSearch defaults
+  , gcSummarization = case cfSummarization cfgFile of
+      Just s  -> s
+      Nothing -> gcSummarization defaults
   }
 
 -- ───────────────────────────────────────────────

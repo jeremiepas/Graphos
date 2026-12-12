@@ -331,6 +331,7 @@ productionLLMPort = LLMPort
           }
         Left err -> pure $ Left err
   , lpValidateUrl = validateUrl
+  , lpSummarize = OpenAI.summarizeWithLLM
   }
 
 -- | Convert Infrastructure ImageKind to Port ImageKind.
