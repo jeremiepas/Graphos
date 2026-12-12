@@ -13,6 +13,7 @@ module Graphos.UseCase.Extract.Core
   , callEdgesVersion
   , fileCacheFingerprint
   , isStubExtraction
+  , stubRouteExtraction
   , StubCoverage(..)
   , stubCoverage
   , stubDominanceThreshold
@@ -32,12 +33,12 @@ module Graphos.UseCase.Extract.Core
 
 import Control.Concurrent (newQSemN, waitQSemN, signalQSemN)
 import Control.Concurrent.Async (concurrently, mapConcurrently, mapConcurrently_)
-import Control.Exception (SomeAsyncException, SomeException, bracket_, displayException, evaluate, fromException, tryJust)
+import Control.Exception (IOException, SomeAsyncException, SomeException, bracket_, displayException, evaluate, fromException, try, tryJust)
 import Control.Monad (forM, forM_, unless, void, when)
 import Data.List (nub, nubBy, sortBy, intercalate, maximumBy)
 import Data.Ord (comparing)
 import Data.Bits ((.|.))
-import qualified Data.List as List (foldl')
+import qualified Data.List as List (foldl', partition)
 import qualified Data.Map.Strict as Map
 import Data.IORef (IORef, newIORef, readIORef, atomicModifyIORef')
 import qualified Data.Text as T
@@ -48,7 +49,7 @@ import System.Directory (canonicalizePath, doesFileExist)
 import System.FilePath (takeExtension, takeFileName, (</>))
 import Data.Char (toLower)
 import System.Mem (performGC)
-import System.Posix.Files (getFileStatus, fileSize, modificationTime)
+import System.Posix.Files (FileStatus, getFileStatus, fileSize, modificationTime)
 
 import Graphos.Domain.Config (PdfExtractionMode(..), ResolveConfig(..))
 import Graphos.Domain.Types (PipelineConfig(..), Extraction(..), ExtractionError(..), emptyExtraction, extractionFromLists, Detection(..), FileCategory(..), FileClass(..), isSourceClass, ExtractorMode(..), ExtractorConfig(..), ecMode, GraphosConfig(..), gcExtractors, gcGranularity, gcVision, gcPdfExtraction, gcResolve, Granularity(..), VisionConfig(..)  , NodeId, Node(..), Edge(..), EdgeId(..), FileType(..)  , bitNodeKind, bitNodeExtra, bitNodeSource, relationToText, setFieldPresent)
@@ -58,7 +59,8 @@ import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..), AnnotatedPattern)
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..), CommandGate(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
-import Graphos.Domain.Graph (makeStubNode)
+import Graphos.Domain.Graph (makeStubNode, makeFileLevelNode)
+import Graphos.Domain.Config.Extraction (isFileLevelFile, exceedsDataFileCap, maxDataFileBytes)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId)
 import Graphos.Infrastructure.Extract.Resolve
   ( resolveExtraction, resolveOverrideWarnings, resolveTotal
@@ -241,13 +243,20 @@ extractAll appEnv config detection mProvenance = do
 
     extractTS :: FilePath -> IO ()
     extractTS fp = do
-      ext <- isolateFileExtraction lp fp (T.pack (grammarForFile config fp)) $
-               extractViaTreeSitterFFI appEnv (granularityForFile config fp) (grammarSelectionForFile config fp) fp
-      -- A failed extraction is never written to the cache: a transient error
-      -- must not pin a stub for the content (parity with the command path).
-      when (null (extractionErrors ext)) $
-        fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
-      produce ext
+      mOversized <- oversizedDataFile fp
+      case mOversized of
+        Just size -> do
+          -- Not cached: the cap is not part of the fingerprint.
+          logInfo (oversizedDataFileMessage fp size)
+          produce (extractionFromLists [makeStubNode fp] [])
+        Nothing -> do
+          ext <- isolateFileExtraction lp fp (T.pack (grammarForFile config fp)) $
+                   extractViaTreeSitterFFI appEnv (granularityForFile config fp) (grammarSelectionForFile config fp) fp
+          -- A failed extraction is never written to the cache: a transient error
+          -- must not pin a stub for the content (parity with the command path).
+          when (null (extractionErrors ext)) $
+            fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
+          produce ext
 
     -- One command-mode extension at a time (a batch invocation spans only the
     -- files of one declared command). Successful outputs are cached; failures
@@ -340,7 +349,7 @@ extractAll appEnv config detection mProvenance = do
 
         mapM_ (\fp -> do
           logDebug $ T.pack $ "  [stub] " ++ fp
-          let ext = extractionFromLists [makeStubNode fp] []
+          let ext = stubRouteExtraction fp
           fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
           produce ext
           logProgress
@@ -747,9 +756,13 @@ granularityName GranularityFile     = "file"
 -- many were routed to a real extractor (tree-sitter or LSP) versus fell
 -- through to 'ExtractStub' because no 'defaultExtractors'/config entry
 -- matched their extension, broken down by extension for the stubbed half.
+-- Files of a declared file-level format ('isFileLevelFile', e.g. @.xml@) on
+-- the stub route are counted as detected and in 'scFileLevel', never as
+-- stubbed: their single @File@ node is the intended representation.
 data StubCoverage = StubCoverage
   { scDetected     :: Int
   , scStructural   :: Int
+  , scFileLevel    :: Int
   , scStubbedByExt :: [(String, Int)]
   } deriving (Eq, Show)
 
@@ -759,9 +772,19 @@ stubCoverage :: [FilePath] -> [FilePath] -> StubCoverage
 stubCoverage structuralFiles stubFiles = StubCoverage
   { scDetected     = length structuralFiles + length stubFiles
   , scStructural   = length structuralFiles
+  , scFileLevel    = length fileLevel
   , scStubbedByExt = Map.toAscList $ Map.fromListWith (+)
-      [ (takeExtension fp, 1 :: Int) | fp <- stubFiles ]
+      [ (takeExtension fp, 1 :: Int) | fp <- stubbed ]
   }
+  where
+    (fileLevel, stubbed) = List.partition isFileLevelFile stubFiles
+
+-- | The extraction of a file on the 'ExtractStub' route: one @File@ node for
+-- a declared file-level format ('isFileLevelFile'), the bare stub otherwise.
+stubRouteExtraction :: FilePath -> Extraction
+stubRouteExtraction fp
+  | isFileLevelFile fp = extractionFromLists [makeFileLevelNode fp] []
+  | otherwise          = extractionFromLists [makeStubNode fp] []
 
 -- | Fraction of stubbed code files above which 'stubCoverageWarning' states
 -- that the graph likely under-represents the corpus.
@@ -777,7 +800,8 @@ dominantStubExt sc = case scStubbedByExt sc of
 -- | Render the INFO-level stub-coverage warning (extraction-quality:
 -- "Stub extraction is a visible, reported outcome"), or 'Nothing' when no
 -- code file was stubbed. Appends a dominance clause when the stubbed share
--- exceeds 'stubDominanceThreshold'.
+-- (of the detected files that are not file-level) exceeds
+-- 'stubDominanceThreshold'.
 stubCoverageWarning :: StubCoverage -> Maybe String
 stubCoverageWarning sc
   | null (scStubbedByExt sc) = Nothing
@@ -787,9 +811,13 @@ stubCoverageWarning sc
         ++ dominanceSuffix
   where
     totalStubbed = sum (map snd (scStubbedByExt sc))
+    -- File-level files (.xml) are neither structural nor stubbed: leaving
+    -- them in the denominator would dilute the stubbed share (50 pom.xml
+    -- next to 40 stubbed and 10 structural files would read 40% not 80%).
+    codeCandidates = scDetected sc - scFileLevel sc
     dominanceSuffix
-      | scDetected sc > 0
-      , fromIntegral totalStubbed / fromIntegral (scDetected sc) > stubDominanceThreshold
+      | codeCandidates > 0
+      , fromIntegral totalStubbed / fromIntegral codeCandidates > stubDominanceThreshold
       , Just dom <- dominantStubExt sc
       = " -- the graph likely under-represents this corpus; dominant stubbed type: " ++ dom
       | otherwise = ""
@@ -817,9 +845,11 @@ stubCoverageWarning sc
 -- opaque at @function@ granularity, and a call to an imported name carries a
 -- pending call record (function-call-graph), so a cached extraction from
 -- before that change is never reused. @2@: calls nested in another call's
--- arguments or receiver are emitted too (function-call-graph D5).
+-- arguments or receiver are emitted too (function-call-graph D5). @3@: a
+-- binding of a nameless function is the caller of the calls inside it, and
+-- a nameless function is never a caller (anonymous-and-module-level-callers).
 callEdgesVersion :: String
-callEdgesVersion = "2"
+callEdgesVersion = "3"
 
 extractionConfigFingerprint :: PipelineConfig -> IO Text
 extractionConfigFingerprint config = do
@@ -934,6 +964,24 @@ fileStamp raw = do
       pure $ show (fileSize st) ++ "@"
         ++ show (realToFrac (modificationTime st) :: Double)
 
+-- | The size of a data file above 'maxDataFileBytes' (see
+-- 'exceedsDataFileCap'), or 'Nothing' for any other file or one whose size
+-- cannot be read (the extractor then reports the problem itself).
+oversizedDataFile :: FilePath -> IO (Maybe Integer)
+oversizedDataFile fp
+  | not (exceedsDataFileCap fp (maxDataFileBytes + 1)) = pure Nothing
+  | otherwise = do
+      r <- try (getFileStatus fp) :: IO (Either IOException FileStatus)
+      pure $ case r of
+        Right st | exceedsDataFileCap fp (fromIntegral (fileSize st)) -> Just (fromIntegral (fileSize st))
+        _ -> Nothing
+
+-- | INFO line for a data file skipped by 'oversizedDataFile'.
+oversizedDataFileMessage :: FilePath -> Integer -> Text
+oversizedDataFileMessage fp size = T.pack $
+  "  [extract] " ++ fp ++ ": " ++ show size ++ " bytes exceeds the "
+    ++ show maxDataFileBytes ++ "-byte data file limit, stub node only"
+
 -- | Classify whether an Extraction represents a stub (single file node, no edges).
 isStubExtraction :: Extraction -> Bool
 isStubExtraction ext =
@@ -963,11 +1011,17 @@ extractChangedFiles appEnv config changedFiles = do
   let (tsFiles, lspFiles, commandFiles, stubFiles) = partitionByExtractor config changedFiles
 
   tsExtractions <- mapM (\fp -> do
-    ext <- isolateFileExtraction lp fp (T.pack (grammarForFile config fp)) $
-             extractViaTreeSitterFFI appEnv (granularityForFile config fp) (grammarSelectionForFile config fp) fp
-    when (null (extractionErrors ext)) $
-      fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
-    pure ext) tsFiles
+    mOversized <- oversizedDataFile fp
+    case mOversized of
+      Just size -> do
+        logInfo (oversizedDataFileMessage fp size)
+        pure (extractionFromLists [makeStubNode fp] [])
+      Nothing -> do
+        ext <- isolateFileExtraction lp fp (T.pack (grammarForFile config fp)) $
+                 extractViaTreeSitterFFI appEnv (granularityForFile config fp) (grammarSelectionForFile config fp) fp
+        when (null (extractionErrors ext)) $
+          fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
+        pure ext) tsFiles
   mapM_ (\ext -> epPushExtractionStreaming ep config ext) tsExtractions
 
   let fileGroups = groupByLSPServer (epLanguageServerCommands ep) lspFiles
@@ -1000,7 +1054,7 @@ extractChangedFiles appEnv config changedFiles = do
 
   stubExtractions <- mapM (\fp -> do
     logDebug $ T.pack $ "  [stub] " ++ fp
-    let ext = extractionFromLists [makeStubNode fp] []
+    let ext = stubRouteExtraction fp
     fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
     pure ext
     ) stubFiles

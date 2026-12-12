@@ -567,12 +567,14 @@ instance NFData CallQueryResult
 -- | Breadth-first traversal over the edges of one relation, in one
 -- direction, bounded by @depth@. Each reached node is returned once, with
 -- its distance and the highest confidence among the edges that reached it at
--- that distance. The start node is never part of the result. Edges of any
--- other relation are ignored; @keep@ filters the edges of the relation (the
--- @--edges@ mode).
+-- that distance. The start node is never part of the result. An edge of
+-- another relation is followed only when it records @rel@ as absorbed
+-- ('edgeCarries': a call collapsed into the @contains@ edge of the same pair,
+-- anonymous-and-module-level-callers D4); every other edge is ignored.
+-- @keep@ filters the followed edges (the @--edges@ mode).
 relationTraversal :: Relation -> CallDirection -> (Edge -> Bool) -> Int -> NodeId -> Graph -> [(NodeId, Int, Double)]
 relationTraversal rel dir keep depth start g =
-  let es = [ e | e <- Map.elems (gEdges g), edgeRelation e == rel, keep e ]
+  let es = [ e | e <- Map.elems (gEdges g), edgeCarries rel e, keep e ]
       step e = case dir of
         Callees -> (edgeSource e, (edgeTarget e, unConfidence (edgeConfidence e)))
         Callers -> (edgeTarget e, (edgeSource e, unConfidence (edgeConfidence e)))
@@ -591,10 +593,11 @@ relationTraversal rel dir keep depth start g =
 
 -- | @callers@ / @callees@ of a resolved node: 'relationTraversal' over
 -- @calls@ edges, rendered as rows sorted by distance then label. 'NoCallEdges'
--- when the graph holds no @calls@ edge at all.
+-- when the graph holds no call edge at all, counting a call absorbed by an
+-- edge of another relation ('edgeCarries').
 callQuery :: CallDirection -> (Edge -> Bool) -> Int -> NodeId -> Graph -> CallQueryResult
 callQuery dir keep depth start g
-  | not (any ((== Calls) . edgeRelation) (Map.elems (gEdges g))) = NoCallEdges
+  | not (any (edgeCarries Calls) (Map.elems (gEdges g))) = NoCallEdges
   | otherwise =
       CallRows $ sortOn (\r -> (crDistance r, crLabel r, crNodeId r))
         [ CallRow

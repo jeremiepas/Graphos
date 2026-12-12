@@ -9,20 +9,21 @@ import Control.Concurrent.MVar (newMVar)
 import Control.Monad (forM, forM_, when)
 import Data.Maybe (isJust, fromMaybe)
 import Data.Char (toLower)
-import Data.Aeson (encode, decode)
+import Data.Aeson (encode)
 import qualified Data.ByteString.Lazy as BL
 import System.IO (stdout, BufferMode(..), hSetBuffering, hPutStr, hPutStrLn, hFlush)
 import qualified Data.Text.IO as TIO
 import System.IO (stderr)
+import Data.Time (getCurrentTime)
 import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import System.Process (createProcess, proc, waitForProcess)
 import qualified System.Process as Process
 import System.Environment (getArgs, getExecutablePath, withArgs, lookupEnv, getEnvironment)
 import Text.Read (readMaybe)
 import System.FilePath ((</>), isAbsolute)
-import qualified Data.Time.Clock as TCC (getCurrentTime)
-import qualified Data.Time.Format as TTF (formatTime, defaultTimeLocale)
-import Graphos.Infrastructure.Export.HTML (renderResearchHtml)
+import Graphos.CLI.Research (runResearch, ResearchRun(..))
+import Graphos.CLI.GraphOutputs (runSubgraph, runDiff, stdinSeeds)
+import Graphos.CLI.Cypher (runCypher)
 
 import Graphos.CLI.Parser
 import Graphos.UseCase.ClusterEval
@@ -37,18 +38,18 @@ import Graphos.Domain.Community.Partition (mjScore)
 import Graphos.UseCase.Cluster (joinCommunitiesToNodes)
 import Graphos.Domain.Community.Bunch (BunchConfig(..), defaultBunchConfig)
 import Graphos.Infrastructure.FileSystem.AtomicWrite (writeFileAtomic)
-import OpenSpecView.ChangeList (readAllChangeInfos, ChangeInfo(..))
-import OpenSpecView.ArtifactView (displayChangeArtifacts)
-import OpenSpecView.SpecDiff (diffPaths, renderSpecDiff)
-import OpenSpecView.StateDashboard (showDashboard)
+import Graphos.UseCase.OpenSpecView.Changes
+  (listChanges, filterByStatus, selectStatuses, renderChangeRows, changeRowsJSON)
+import Graphos.UseCase.OpenSpecView.Artifacts (readArtifactView, renderArtifactView, resolveChangeDir)
+import Graphos.UseCase.OpenSpecView.SpecDiff
+  (SpecDiffReport(..), diffSpecFiles, diffChangeSpecs, renderSpecDiffReports)
+import Graphos.UseCase.OpenSpecView.Dashboard (readDashboard, renderDashboard)
 import Graphos.UseCase.IntentCheck (runIntentCheck, renderIntentReport, reportVerdict, violatedSpecs, runProbes, irRows, ProbeSummary(..))
 import Graphos.UseCase.Impact (runImpact, renderImpactReport, reportAdmissible, runImpactGate)
 import Graphos.Domain.Impact (Discharge(..), stableSignature)
 import Graphos.Domain.IntentCheck (parseSpecDocument, witnesses)
 import Graphos.Domain.Types (PipelineConfig(..), Node(..), Edge(..), relationToText, edgeConfidence, Confidence(..), Detection(..), emptyExclusionCounts, defaultConfig, Analysis(..), NullModel(..))
-import qualified Graphos.Domain.Types.Graph as LG (LabeledGraph(..))
-import Graphos.UseCase.Subgraph (extractSubgraph, SubgraphConfig(..))
-import Graphos.Infrastructure.Export.JSON (exportSubgraphJSON, exportGraphWithLabels)
+import Graphos.Infrastructure.Export.JSON (exportGraphWithLabels)
 import Graphos.Domain.Types.Pipeline (Neo4jPushMode(..), MemgraphPushMode(..))
 import Graphos.UseCase.Pipeline (runPipeline, runClusterOnlyPipeline, runIncrementalPipeline, runSingleFilePipeline, PipelineResult(..), SingleFileResult(..))
 import Graphos.Infrastructure.Wiring (productionAppEnvWithConfig, productionLLMPort, productionSourceReaderPort)
@@ -59,22 +60,20 @@ import Graphos.Infrastructure.SpecParse (parseSpecCorpus)
 import qualified Graphos.UseCase.SpecAdjudicate as SpecAdjudicate
 import Graphos.Domain.Config (defaultLabelingConfig)
 import Graphos.UseCase.Query (queryGraphWithIndexScoredScoped, symbolLookup, neighborhoodExpansion, resolveNodeArg, NodeResolution(..), QueryResponse(..), findSuggestions, CallDirection(..), CallRow(..), CallQueryResult(..), callQuery)
-import Graphos.Domain.Query.Cypher.Parser (parseStatement)
-import Graphos.Domain.Query.Cypher.AST (CypherStatement(..))
-import Graphos.Domain.Query.Cypher.Eval (evaluateStatement)
-import qualified Graphos.Domain.Query.Cypher.Eval as MutEval (mrGraph)
-import Graphos.UseCase.Query.Research (buildResearchViewIO)
-import Graphos.Domain.Community (computeCompositions)
 import Graphos.UseCase.Merge (mergeGraphsAndAnalyze, MergeResult(..))
 import qualified Graphos.UseCase.Merge as Merge (mrGraph)
-import Graphos.Domain.Graph (Graph, gNodes, gEdges, gAdjFwd, gAdjBack, neighbors, degree)
+import Graphos.Domain.Graph (gNodes, gEdges, neighbors, degree)
 import Graphos.Domain.Graph.Query (shortestPath)
 import Graphos.Domain.Graph.Analysis (articulationPoints, toCachedFGL)
 import Graphos.Domain.Graph.Index (communityOfNode, pathGlobFilter)
-import Graphos.UseCase.Query.Refine (RefineConfig(..), refineResponse, EdgeMode(..))
+import Graphos.UseCase.Query.Refine (RefineConfig(..), refineResponse, EdgeMode(..), ExplorerFilter, isExplorerFilterActive, applyExplorerFilter, mixedOnlyWarning)
+import Graphos.UseCase.Query.Explorer
+  ( ExplorerContext(..), explorerContext, ExplorerOpts, explorerOptsFromCli
+  , ExplorerError(..), explorerErrorText, aroundNode, clusterDetail
+  , filterSymbolResult, filterNeighborsResult
+  , renderAroundJSON, renderAroundText, renderClusterJSON, renderClusterText )
 import Graphos.UseCase.Source (readNodeSource, renderSourceText, renderSourceJSON, sourceSucceeded, sourceWarnings)
-import Graphos.UseCase.Query.Render (CommonQueryOpts(..), renderQueryResponseText, renderQueryResponseJSON, renderSymbolResultText, renderSymbolResultJSON, renderNeighborsResultText, renderNeighborsResultJSON, renderPathResultJSON, renderExplainResultJSON, renderAmbiguousText, renderAmbiguousJSON, renderNotFoundText, renderNotFoundJSON, renderCallResultText, renderCallResultJSON, renderMutationResultText, renderMutationResultJSON)
-import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
+import Graphos.UseCase.Query.Render (CommonQueryOpts(..), renderQueryResponseText, renderQueryResponseJSON, renderSymbolResultText, renderSymbolResultJSON, renderNeighborsResultText, renderNeighborsResultJSON, renderPathResultJSON, renderExplainResultJSON, renderAmbiguousText, renderAmbiguousJSON, renderNotFoundText, renderNotFoundJSON, renderCallResultText, renderCallResultJSON)
 import Graphos.Domain.Community (detectCommunities, scoreAllCohesion, Resolution(..), MergeStrategy(..), resolutionEcho)
 import Graphos.Infrastructure.LSP.Capabilities (LanguageServerInfo(..), discoverLanguageServers)
 import Graphos.Infrastructure.Logging (LogLevel(..), defaultLogEnv, LogEnv(..), logInfo, logDebug, logError)
@@ -93,7 +92,7 @@ import Graphos.Domain.Config.Clustering (ClusteringConfig(..), validClusteringCo
 import Graphos.Infrastructure.Config (loadConfig, loadConfigSilent, generateDefaultConfig, writeConfigYaml, configDocComments)
 import Graphos.Infrastructure.System.Memory (readMemInfo)
 import Graphos.Infrastructure.Server.Static (startServeServer)
-import Graphos.Infrastructure.Server.MCP (startMCPServerFromFileOn)
+import Graphos.Infrastructure.Server.MCP (startMCPServerFromFileWith)
 import Graphos.Infrastructure.FileSystem.Watcher (watchDirectory, watchSources, defaultGraphosWatchConfig, resolveWatchPaths)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -388,7 +387,7 @@ main = do
       case cfgMCP config' of
          Just graphPath -> do
            hPutStrLn stderr $ "[graphos] Starting MCP server with " ++ graphPath
-           startMCPServerFromFileOn (fromMaybe stdout mcpOut) graphPath
+           startMCPServerFromFileWith (gcMcp graphosCfg) (gcTemporal graphosCfg) (fromMaybe stdout mcpOut) graphPath
          Nothing ->
            -- Watch mode: run initial pipeline, then watch for changes
            if cfgWatch config'
@@ -466,7 +465,7 @@ main = do
                      Just cypher -> logInfo env $ T.pack $ "  Neo4j: " ++ cypher
                      Nothing     -> pure ()
 
-    QueryCmd question mode qopts -> do
+    QueryCmd question mode qopts fopts -> withExplorerFilter fopts $ \ef -> do
       -- In JSON mode raise the threshold so INFO/DEBUG never reach stdout
       -- (defaultLogEnv routes non-error levels to stdout), keeping the JSON a
       -- single clean document; errors still go to stderr.
@@ -478,9 +477,12 @@ main = do
       case loadResult of
         Left err -> (if cqoJson qopts then hPutStrLn stderr else putStrLn) $ "Error: " ++ T.unpack err
         Right loaded -> do
+           let ctx = explorerContext loaded
+           warnMixedOnly ef ctx
            let g = lrGraph loaded
                idx = lrIndex loaded
-               scoredResp0 = queryGraphWithIndexScoredScoped g idx (toCachedFGL g) question mode budget (cqoPath qopts)
+               scoredResp0 = applyExplorerFilter ef (gNodes g) idx (ecCompositions ctx)
+                           $ queryGraphWithIndexScoredScoped g idx (toCachedFGL g) question mode budget (cqoPath qopts)
                scoredResp = case cqoMaxNodes qopts of
                  Just n | n > 0 -> scoredResp0 { qrespNodes = take n (qrespNodes scoredResp0) }
                  _ -> scoredResp0
@@ -493,41 +495,11 @@ main = do
             then putStrLn $ T.unpack $ renderQueryResponseJSON refinedResp
             else putStrLn $ T.unpack $ renderQueryResponseText budget refinedResp
 
-    CypherCmd queryText allowWrite copts -> do
-      env <- defaultLogEnv (if cqoJson copts then LogError else LogInfo)
-      let graphPath = cqoGraphPath copts
-          budget    = cqoBudget copts
-      logInfo env $ "Cypher: " <> queryText
-      loadResult <- loadGraphOpt (cqoStrictGraph copts) graphPath
-      case loadResult of
-        Left err -> (if cqoJson copts then hPutStrLn stderr else putStrLn) $ "Error: " ++ T.unpack err
-        Right loaded -> do
-          let g = lrGraph loaded
-              idx = lrIndex loaded
-          case parseStatement queryText of
-            Left err -> (if cqoJson copts then hPutStrLn stderr else putStrLn) $ "Cypher error: " ++ T.unpack err
-            Right st -> case st of
-              MutStatement _ | not allowWrite -> do
-                let msg = "Write statements require --write (or cypher_mutate MCP / POST /api/cypher/mutate); this surface is read-only"
-                (if cqoJson copts then hPutStrLn stderr else putStrLn) $ "Cypher error: " ++ msg
-              _ -> case evaluateStatement budget st g idx of
-                Left err -> (if cqoJson copts then hPutStrLn stderr else putStrLn) $ "Cypher error: " ++ T.unpack err
-                Right mr -> do
-                  let useJson = cqoJson copts
-                  if useJson
-                    then putStrLn $ T.unpack $ renderMutationResultJSON mr
-                    else putStrLn $ T.unpack $ renderMutationResultText budget mr
-                  when allowWrite $ case st of
-                    MutStatement _ -> do
-                      res <- persistMutatedGraph graphPath loaded (MutEval.mrGraph mr)
-                      case res of
-                        Left err -> hPutStrLn stderr $ "Persist error: " ++ T.unpack err
-                        Right backup -> do
-                          putStrLn $ "Persisted to " ++ graphPath ++ " (backup: " ++ backup ++ ")"
-                          putStrLn "Note: the next extraction run overwrites graph.json and discards mutations."
-                    _ -> pure ()
+    CypherCmd queryText allowWrite mFormat copts ->
+      runCypher stdout stderr queryText allowWrite mFormat copts >>= exitWith
 
-    PathCmd from to popts -> do
+    PathCmd from to popts fopts -> withExplorerFilter fopts $ \ef -> do
+      noOpFilterNote "path" ef
       env <- defaultLogEnv (if cqoJson popts then LogError else LogInfo)
       let graphPath = cqoGraphPath popts
       logInfo env $ "Path: " <> from <> " -> " <> to
@@ -578,7 +550,8 @@ main = do
                         go ns
                   go path
 
-    ExplainCmd node eopts -> do
+    ExplainCmd node eopts fopts -> withExplorerFilter fopts $ \ef -> do
+      noOpFilterNote "explain" ef
       let graphPath = cqoGraphPath eopts
       (if cqoJson eopts then hPutStrLn stderr else putStrLn) $ "[graphos] Explain: " ++ T.unpack node
       loadResult <- loadGraphOpt (cqoStrictGraph eopts) graphPath
@@ -628,28 +601,32 @@ main = do
                         putStrLn $ "  --" ++ relLabel ++ "--> " ++ T.unpack (toText (nodeLabel nb)) ++ confLabel
                       Nothing -> pure ()
 
-    SymbolsCmd name symOpts -> do
+    SymbolsCmd name symOpts fopts -> withExplorerFilter fopts $ \ef -> do
       loadResult <- loadGraphOpt (cqoStrictGraph symOpts) (cqoGraphPath symOpts)
       case loadResult of
         Left err -> putStrLn $ "Error: " ++ T.unpack err
         Right loaded -> do
+          let ctx = explorerContext loaded
+          warnMixedOnly ef ctx
           let g = lrGraph loaded
               idx = lrIndex loaded
-              result = symbolLookup name g idx
+              result = filterSymbolResult ctx ef (symbolLookup name g idx)
           if cqoJson symOpts
             then putStrLn $ T.unpack $ renderSymbolResultJSON result
             else putStrLn $ T.unpack $ renderSymbolResultText (cqoBudget symOpts) result
 
-    NeighborsCmd nodeArg depth nbrOpts -> do
+    NeighborsCmd nodeArg depth nbrOpts fopts -> withExplorerFilter fopts $ \ef -> do
       loadResult <- loadGraphOpt (cqoStrictGraph nbrOpts) (cqoGraphPath nbrOpts)
       case loadResult of
         Left err -> (if cqoJson nbrOpts then hPutStrLn stderr else putStrLn) $ "Error: " ++ T.unpack err
         Right loaded -> do
+          let ctx = explorerContext loaded
+          warnMixedOnly ef ctx
           let g = lrGraph loaded
               idx = lrIndex loaded
           case resolveNodeArg nodeArg g idx of
             ResolvedSingle nid -> do
-              let result = neighborhoodExpansion nid depth g idx
+              let result = filterNeighborsResult ctx ef (neighborhoodExpansion nid depth g idx)
               if cqoJson nbrOpts
                 then putStrLn $ T.unpack $ renderNeighborsResultJSON result
                 else putStrLn $ T.unpack $ renderNeighborsResultText (cqoBudget nbrOpts) result
@@ -662,6 +639,14 @@ main = do
                 then putStrLn $ T.unpack $ renderNotFoundJSON nodeArg
                 else putStrLn $ T.unpack $ renderNotFoundText nodeArg
               exitWith (ExitFailure 1)
+
+    AroundCmd nodeArg depth aopts fopts -> withExplorerFilter fopts $ \ef ->
+      runExplorerQuery aopts ef depth
+        (\ctx eo -> aroundNode ctx eo nodeArg) renderAroundJSON renderAroundText
+
+    ClusterCmd cid copts fopts -> withExplorerFilter fopts $ \ef ->
+      runExplorerQuery copts ef 1
+        (\ctx eo -> clusterDetail ctx eo cid) renderClusterJSON renderClusterText
 
     CallersCmd nodeArg depth callOpts -> runCallQuery Callers nodeArg depth callOpts
 
@@ -699,50 +684,27 @@ main = do
                     else hPutStr stderr (T.unpack (renderSourceText result))
                 if sourceSucceeded result then pure () else exitWith (ExitFailure 1)
 
-    ResearchCmd termsArg seedsArg graphPath _doHtml doJson termsFileArg labelArg _researchMode commonOpts -> do
+    ResearchCmd rargs commonOpts -> do
+      -- research-view: stdout carries only the ResearchView JSON (with
+      -- --json); progress and errors go to stderr.
       hSetBuffering stdout NoBuffering
       graphosCfg <- loadConfigSilent
-      loadResult <- loadGraphOpt (cqoStrictGraph commonOpts) graphPath
+      loadResult <- loadGraphOpt (cqoStrictGraph commonOpts) (cqoGraphPath commonOpts)
       case loadResult of
-        Left err -> hPutStrLn stderr $ "Error: " ++ T.unpack err
+        Left err -> do
+          hPutStrLn stderr $ "Error: " ++ T.unpack err
+          exitWith (ExitFailure 1)
         Right loaded -> do
-          let g = lrGraph loaded
-              idx = lrIndex loaded
-              commMap = lrCommunities loaded
-              comps = computeCompositions g commMap
-              edgeMode = Just (cqoEdges commonOpts)
-          termsFileTerms <- case termsFileArg of
-            Nothing -> pure []
-            Just path -> do
-              exists <- doesFileExist path
-              if exists
-                then do
-                  content <- TIO.readFile path
-                  pure $ filter (not . T.null) (T.lines content)
-                else do
-                  hPutStrLn stderr $ "Error: terms file not found: " ++ path
-                  exitWith (ExitFailure 1)
-          let terms = termsArg <> termsFileTerms
-              dedupedTerms = go mempty terms
-               where
-                  go _ [] = []
-                  go seen (t:rest)
-                    | Map.member t seen = go seen rest
-                    | otherwise = t : go (Map.insert t () seen) rest
-          rv <- buildResearchViewIO g idx commMap comps dedupedTerms seedsArg edgeMode
-          ts <- TTF.formatTime TTF.defaultTimeLocale "%Y%m%dT%H%M%S" <$> TCC.getCurrentTime
-          -- Effective output directory (multi-source-graphs 2.2): research
-          -- HTML lands next to the graph it was built from (config `output:`
-          -- honored; CLI research has no -o, so the config value always wins).
-          let outDir = effectiveOutputDir graphosCfg
-              lbl = maybe ts id labelArg
-              base = "research-" ++ lbl
-              htmlPath = outDir </> (base ++ ".html")
-          createDirectoryIfMissing True outDir
-          writeFile htmlPath (T.unpack (renderResearchHtml rv))
-          hPutStrLn stderr $ "Wrote research HTML to " ++ htmlPath
-          when doJson $ do
-            BL.putStr (encode rv)
+          -- Effective output directory (multi-source-graphs 2.2): the config
+          -- `output:` value, else graphos-out/; --output overrides the path.
+          outcome <- runResearch (effectiveOutputDir graphosCfg) rargs commonOpts loaded
+          case outcome of
+            Left err -> do
+              hPutStrLn stderr $ "Error: " ++ T.unpack err
+              exitWith (ExitFailure 1)
+            Right run -> do
+              forM_ (rrHtmlPath run) $ \p -> hPutStrLn stderr $ "Wrote research HTML to " ++ p
+              forM_ (rrJson run) $ \js -> BL.putStr js >> putStrLn ""
 
     PushCmd graphPath uri user password pushMode topN -> do
       putStrLn $ "[graphos] Push: loading " ++ graphPath
@@ -1022,31 +984,9 @@ main = do
                 then exitWith (ExitFailure 1)
                 else exitSuccess
 
-    SubgraphCmd graphPath mConfigPath outPath boundaryHops noDerive -> do
-      case mConfigPath of
-        Nothing -> do
-          hPutStrLn stderr "[graphos] subgraph: --config is required (JSON: named subsystems with path patterns)"
-          exitWith (ExitFailure 1)
-        Just configPath -> do
-          putStrLn $ "[graphos] Subgraph: loading " ++ graphPath
-          loadResult <- loadGraphFromFile graphPath
-          case loadResult of
-            Left err -> do
-              putStrLn $ "Error: " ++ T.unpack err
-              exitWith (ExitFailure 1)
-            Right loaded -> do
-              mCfg <- decode <$> BL.readFile configPath
-              case mCfg of
-                Nothing -> do
-                  hPutStrLn stderr $ "[graphos] subgraph: failed to parse config: " ++ configPath
-                  exitWith (ExitFailure 1)
-                Just cfg -> do
-                  let subCfg = cfg { scMaxHops = boundaryHops, scIncludeDerived = not noDerive }
-                      sub = extractSubgraph (toLabeledGraph (lrGraph loaded)) subCfg
-                  putStrLn $ "[graphos] Subgraph: " ++ show (Map.size (LG.gNodes sub))
-                           ++ " nodes, " ++ show (Map.size (LG.gEdges sub)) ++ " edges"
-                  exportSubgraphJSON sub outPath
-                  putStrLn $ "[graphos] Subgraph written to " ++ outPath
+    SubgraphCmd sa -> runSubgraph stdout stderr stdinSeeds sa >>= exitWith
+
+    DiffCmd da -> runDiff stdout stderr da >>= exitWith
 
     LServers -> do
       putStrLn "[graphos] Discovering available LSP servers..."
@@ -1186,22 +1126,41 @@ main = do
             then BL.putStr (encode (sweepJSON r)) >> putStrLn ""
             else TIO.putStr (sweepMarkdown r)
     ViewCmd sub -> do
+      let viewFail msg = hPutStrLn stderr ("view: " ++ msg) >> exitWith (ExitFailure 1)
       case sub of
-        ViewChanges root -> do
-          infos <- readAllChangeInfos root
-          putStrLn (renderChangesList infos)
-        ViewArtifacts dir -> displayChangeArtifacts dir
-        ViewDiff delta basePath -> do
-          result <- diffPaths delta basePath
+        ViewChanges root statuses withArchive asJson -> do
+          let (keep, readArchive) = selectStatuses statuses withArchive
+          listed <- listChanges readArchive root
+          case listed of
+            Left err -> viewFail err
+            Right rows -> do
+              let kept = filterByStatus keep rows
+              if asJson
+                then BL.putStr (encode (changeRowsJSON kept)) >> putStrLn ""
+                else putStr (renderChangeRows kept)
+        ViewArtifacts root change depth -> do
+          resolved <- resolveChangeDir root change
+          case resolved of
+            Left err -> viewFail err
+            Right dir -> readArtifactView dir >>= putStr . renderArtifactView depth
+        ViewDiff target strict -> do
+          result <- case target of
+            DiffFiles delta mainPath -> fmap (: []) <$> diffSpecFiles delta mainPath
+            DiffChange root change specsRoot -> do
+              resolved <- resolveChangeDir root change
+              case resolved of
+                Left err -> pure (Left err)
+                Right dir -> diffChangeSpecs specsRoot dir
           case result of
-            Left err -> do
-              hPutStrLn stderr ("diff: " ++ err)
-              exitWith (ExitFailure 1)
-            Right changes -> putStrLn (renderSpecDiff specName changes)
-              where specName = reverse (takeWhile (/= '/') (reverse delta))
-        ViewDashboard root -> do
-          out <- showDashboard root
-          putStrLn out
+            Left err -> viewFail err
+            Right reports -> do
+              putStr (renderSpecDiffReports reports)
+              when (strict && any (not . null . sdIssues) reports) $
+                exitWith (ExitFailure 1)
+        ViewDashboard root staleDays -> do
+          now <- getCurrentTime
+          dash <- readDashboard now staleDays root
+          either viewFail (putStr . renderDashboard) dash
 
   where
     opts = info (commandOpts <**> helper)
@@ -1228,6 +1187,46 @@ main = do
 -- ───────────────────────────────────────────────
 -- Helpers
 -- ───────────────────────────────────────────────
+
+-- | @--mixed-only@ on a graph without compositions: say so on stderr (stdout
+-- stays a single JSON document) and filter nothing.
+warnMixedOnly :: ExplorerFilter -> ExplorerContext -> IO ()
+warnMixedOnly ef ctx =
+  mapM_ (\w -> hPutStrLn stderr ("Warning: " ++ T.unpack w)) (mixedOnlyWarning ef (ecCompositions ctx))
+
+-- | Filter flags are accepted by @path@ / @explain@ (uniform acceptance) but
+-- do not apply: a path or a single node is not a result set to narrow.
+noOpFilterNote :: String -> ExplorerFilter -> IO ()
+noOpFilterNote cmd ef = when (isExplorerFilterActive ef) $
+  hPutStrLn stderr $ "Note: --filetype/--kind/--mixed-only do not apply to `" ++ cmd ++ "`; ignored"
+
+-- | @graphos around@ / @graphos cluster@ (explorer-queries): load, run the
+-- orchestration, print one document (JSON) or a summary (text). An unknown
+-- node or community, or an ambiguous node, exits 1 with the reason on stderr
+-- and nothing on stdout.
+runExplorerQuery
+  :: CommonQueryOpts -> ExplorerFilter -> Int
+  -> (ExplorerContext -> ExplorerOpts -> Either ExplorerError a)
+  -> (a -> T.Text) -> (Int -> a -> T.Text) -> IO ()
+runExplorerQuery opts ef depth run renderJson renderText = do
+  loadResult <- loadGraphOpt (cqoStrictGraph opts) (cqoGraphPath opts)
+  case loadResult of
+    Left err -> do
+      hPutStrLn stderr $ "Error: " ++ T.unpack err
+      exitWith (ExitFailure 1)
+    Right loaded -> do
+      let ctx = explorerContext loaded
+      warnMixedOnly ef ctx
+      let eo = explorerOptsFromCli opts ef depth
+      case run ctx eo of
+        Left err -> do
+          hPutStrLn stderr $ "Error: " ++ T.unpack (explorerErrorText err)
+          case err of
+            NodeAmbiguous cands | not (cqoJson opts) -> hPutStr stderr (T.unpack (renderAmbiguousText cands))
+            _ -> pure ()
+          exitWith (ExitFailure 1)
+        Right r -> putStrLn $ T.unpack $
+          if cqoJson opts then renderJson r else renderText (cqoBudget opts) r
 
 -- | @graphos callers@ / @graphos callees@ (function-call-graph): resolve the
 -- argument like every node-argument command, then follow `calls` edges. A
@@ -1275,38 +1274,6 @@ runCallQuery dir nodeArg depth opts = do
           case result of
             NoCallEdges -> exitWith (ExitFailure 1)
             CallRows _  -> pure ()
-
--- | Convert the rich 'Graph' (edges keyed by endpoint pair) into the plain
--- 'LabeledGraph' used by the pure subgraph module.
-toLabeledGraph :: Graph -> LG.LabeledGraph
-toLabeledGraph gr = LG.LabeledGraph
-  { LG.gNodes   = gNodes gr
-  , LG.gEdges   = Map.fromList [(edgeId e, e) | e <- Map.elems (gEdges gr)]
-  , LG.gAdjFwd  = gAdjFwd gr
-  , LG.gAdjBack = gAdjBack gr
-  }
-
-
--- ───────────────────────────────────────────────
--- openspec view changes — compact change listing
--- ───────────────────────────────────────────────
-
-renderChangesList :: [ChangeInfo] -> String
-renderChangesList infos =
-  unlines $
-    [ "OpenSpec Changes"
-    , "----------------"
-    , ""
-    ]
-    ++ map renderRow infos
-    ++ [""]
-  where
-    rpad :: Int -> String -> String
-    rpad n s = let l = length s in if l >= n then s else replicate (n - l) ' ' ++ s
-    renderRow ci =
-      changeName ci ++ "  "
-      ++ rpad 12 (changeStatus ci) ++ "  "
-      ++ rpad 6 (show (changeCompleted ci) ++ "/" ++ show (changeTotal ci))
 
 
 -- ───────────────────────────────────────────────

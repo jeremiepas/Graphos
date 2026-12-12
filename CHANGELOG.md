@@ -2,7 +2,70 @@
 
 ## Unreleased
 
+### Fixed
+- **Office documents are extracted from their converted markdown.**
+  `.docx`/`.pptx`/`.xlsx` files were converted to markdown and then the
+  original ZIP was re-read as text, so every office document became one
+  empty `stub (read error)` node. The converted markdown is now extracted in
+  memory with the document parser: the file node's `doc_body` holds the text,
+  `.docx` heading styles become `Header` nodes, `.pptx` slides `Slide N` and
+  `.xlsx` sheets `Sheet N` headers, all keyed on the office file's path. A file
+  that does not convert still gives one stub and a warning. Graphs of
+  corpora with office documents gain these nodes (openspec change
+  `office-and-xml-extraction`, #163).
+
 ### Added
+- **`graphos view` covers the whole OpenSpec workspace state.** `view changes`
+  now prints `lastModified`, filters with a repeatable `--status`
+  (`in-progress`, `complete`, `archived`, `no-tasks`), lists archived changes
+  with `--archived`, and prints the `openspec list --json` shape with `--json`
+  (its `changes` array equals `openspec list --json`'s on this repository).
+  `view artifacts` takes a change name as well as a directory, marks each
+  artifact `done`, `pending` or `not-applicable` (a spec is expected for every
+  capability the proposal names) and prints at `--depth summary|full|sections`.
+  `view diff` applies delta specs as OpenSpec 1.13.0 does (ADDED / MODIFIED /
+  REMOVED, bullet form included / RENAMED; exact name matching with
+  case/spacing near-misses reported; a MODIFIED block that drops a scenario
+  is flagged; unmentioned requirements are unchanged, where it used to report
+  every one of them as removed), shows requirement ids and a line diff for
+  modified requirements, diffs a whole change with `--change`, and ends with
+  a validation section (`--strict` exits 1 on a mismatch; already-synced
+  no-ops are warnings). `view
+  dashboard` adds the archived count, spec count, artifact completeness,
+  `lastModified` per change and risks for tasks without artifacts, artifacts
+  without tasks, pending artifacts and stale changes (`--stale-days`, default
+  30). The logic lives in `Graphos.UseCase.OpenSpecView.*` on top of the
+  `openspec-view` package's task reader; `lastModified` is computed here
+  because that package pads milliseconds on the wrong side (32 ms printed as
+  `.320`). Conventions are documented in `docs/reference/cli.md` (openspec
+  change `openspec-view`).
+- **`.xml` files are detected, one `File` node each.** `pom.xml`, Android
+  layouts and manifests now appear in the graph and in the coverage report
+  as file-level nodes (no element structure). They count as detected files
+  but never as stubbed ones (new `File-level only:` line in the report when
+  any is present), so Android/Maven repositories do not trip the
+  stub-coverage warning. Drop `.xml` from `file_extensions.code` to opt out
+  (#163).
+- **`.json` files are detected by default pipeline runs.** `.json` had a
+  default extractor (file granularity) but was missing from the default
+  `file_extensions.code`, so only directory-only detection saw it. Each JSON
+  file now adds one node; on this repository that is 25 nodes. The
+  directory-only fallback list is now derived from `file_extensions`
+  defaults instead of being a second hand-kept copy, which also makes it
+  detect `.pl`/`.pm`/`.psgi` (#163).
+- **Haskell `calls` edges.** The Haskell extractor reads each top-level
+  function's body through its line range (type signature, comments, string
+  and character literals left out) and emits a `calls` edge (confidence 0.8)
+  to each function of the same file it names. A name declared in another file
+  becomes an edge when the caller's imports bring it in from exactly one
+  module of the corpus that declares it: qualified uses (`S.get`) are looked
+  up only in the module imported as `S`, import and `hiding` lists are
+  honoured, and an ambiguous or external name gives no edge. `graphos
+  callers` / `callees` now work on Haskell graphs. On this repository the
+  graph goes from 0 to 5,810 Haskell `calls` edges (3,159 same file, 2,651
+  cross file) with the same 25,378 nodes; 49 of a 50-edge sample are right.
+  Cached Haskell extractions are rebuilt (`haskellDecls=3` in the
+  fingerprint) (openspec change `haskell-call-edges`, #297).
 - **`graphos callers <node>` and `graphos callees <node>`.** Both resolve the
   node like `neighbors` and follow `calls` edges in one direction, up to
   `--depth` hops (default 1); each row carries the distance, the node's kind,

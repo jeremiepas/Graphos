@@ -186,6 +186,9 @@ matchGlob pattern path =
 -- | Match pattern segments against path segments.
 -- * matches exactly one segment
 -- ** matches zero or more segments
+--
+-- Linear-time star matching ('starMatch') with @**@ as the star token, so a
+-- failing pattern with several @**@ cannot backtrack exponentially.
 matchSegs :: [Text] -> [Text] -> Bool
 matchSegs = starMatch (== "**") segMatch
 
@@ -197,23 +200,32 @@ segMatch pat seg
   | T.null pat && T.null seg = True
   | otherwise = wildcardMatch (T.unpack pat) (T.unpack seg)
 
--- | Simple wildcard: * matches any characters within a segment.
+-- | Simple wildcard: * matches any characters within a segment, ? any one
+-- character. Uses 'starMatch', so it runs in O(|pattern| * |segment|) in the
+-- worst case (linear for typical patterns) instead of exponential
+-- backtracking on failing patterns such as @*?*!@.
 wildcardMatch :: String -> String -> Bool
-wildcardMatch = starMatch (== '*') (\p s -> p == s || p == '?')
+wildcardMatch = starMatch (== '*') (\p c -> p == '?' || p == c)
 
--- | Wildcard matching with backtracking to the last star only: on a
--- mismatch the most recent star absorbs one more element and matching
--- resumes after it. Earlier stars never need revisiting, so the cost is
--- O(|pattern| * |subject|) rather than exponential in the number of stars
--- (a client-supplied @scope@ reaches this through @/api/groups/evaluate@).
+-- | Generic star matcher (the classic two-pointer glob algorithm): a star
+-- token matches any (possibly empty) run of items, every other token
+-- consumes exactly one item it accepts. Only the most recent star is
+-- remembered, which is complete because a later star can absorb anything an
+-- earlier one could; worst case O(|pattern| * |input|).
 starMatch :: (p -> Bool) -> (p -> s -> Bool) -> [p] -> [s] -> Bool
-starMatch isStar eq = go Nothing
+starMatch isStar accepts pat input = go pat input Nothing
   where
-    go _ [] [] = True
-    go _ (p:ps) ss | isStar p = go (Just (ps, ss)) ps ss
-    go bt (p:ps) (s:ss) | eq p s = go bt ps ss
-    go (Just (ps', _:ss')) _ _ = go (Just (ps', ss')) ps' ss'
-    go _ _ _ = False
+    -- go remainingPattern remainingInput lastStar, where lastStar holds the
+    -- pattern after the most recent star and the input it was retried from.
+    go (p:ps) ss _
+      | isStar p = go ps ss (Just (ps, ss))
+    go (p:ps) (s:ss) bt
+      | accepts p s = go ps ss bt
+    go [] [] _ = True
+    go ps [] _ = all isStar ps
+    go _ (_:_) bt = case bt of
+      Just (sp, _:rest) -> go sp rest (Just (sp, rest))
+      _                 -> False
 
 -- ───────────────────────────────────────────────
 -- Direct BFS (no FGL conversion)

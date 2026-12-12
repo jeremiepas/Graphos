@@ -1,7 +1,7 @@
 cabal-version: 3.0
 name:          graphos
 -- Release policy §2: final cabal version MUST equal the released tag.
-version:       0.3.4.0
+version:       0.3.5.0
 synopsis:      Universal knowledge graph builder using LSP for language-agnostic AST extraction
 description:   Graphos turns any folder of code, docs, papers, or images into a navigable
                knowledge graph with community detection. Unlike tree-sitter based tools,
@@ -76,12 +76,18 @@ library
                     Graphos.Domain.Graph
                     Graphos.Domain.Graph.Core
                     Graphos.Domain.Graph.Query
+                    Graphos.Domain.Graph.Bounded
                     Graphos.Domain.Graph.Analysis
                     Graphos.Domain.Graph.Diff
                     Graphos.Domain.SpecCheck
                     Graphos.Domain.IntentCheck
                     Graphos.Domain.Impact
                     Graphos.UseCase.SpecCheck
+                    Graphos.UseCase.OpenSpecView.Common
+                    Graphos.UseCase.OpenSpecView.Changes
+                    Graphos.UseCase.OpenSpecView.Artifacts
+                    Graphos.UseCase.OpenSpecView.SpecDiff
+                    Graphos.UseCase.OpenSpecView.Dashboard
                     Graphos.UseCase.SpecExtract
                     Graphos.UseCase.SpecAdjudicate
                     Graphos.UseCase.IntentCheck
@@ -95,6 +101,7 @@ library
                      Graphos.Domain.Graph.Conflict
                       Graphos.Domain.Graph.Score
                      Graphos.Domain.Query.Research
+                     Graphos.Domain.Query.Explorer
                      Graphos.Domain.Query.Cypher.Mapping
                      Graphos.Domain.Query.Cypher.AST
                      Graphos.Domain.Query.Cypher.Parser
@@ -119,6 +126,7 @@ library
                       Graphos.UseCase.Pipeline.Incremental
                       Graphos.UseCase.Pipeline.Staging
                       Graphos.UseCase.Subgraph
+                      Graphos.UseCase.Diff
                      Graphos.UseCase.Detect
                       Graphos.UseCase.Extract
                       Graphos.UseCase.Extract.Haskell
@@ -148,6 +156,7 @@ library
                       Graphos.UseCase.Query.Refine
                       Graphos.UseCase.Query.Budget
                       Graphos.UseCase.Query.Research
+                      Graphos.UseCase.Query.Explorer
                       Graphos.UseCase.Query.Slice
                       Graphos.UseCase.Query.Groups
                        Graphos.UseCase.Query.Render
@@ -155,8 +164,10 @@ library
                       Graphos.UseCase.Detect.Paper
                       -- UseCase - Context optimization
                       Graphos.UseCase.SelectContext
+                      Graphos.UseCase.Temporal
                       Graphos.UseCase.FormatContext
                       Graphos.UseCase.Conversation
+                      Graphos.UseCase.LiveGraph
                       -- UseCase - Ports (dependency injection)
                       Graphos.UseCase.Port.ExtractionPort
                       Graphos.UseCase.Port.ExportPort
@@ -223,6 +234,7 @@ library
                      Graphos.Infrastructure.Export.JSON
                      Graphos.Infrastructure.Export.HTML
                      Graphos.Infrastructure.Export.Obsidian
+                     Graphos.Infrastructure.Export.Canvas
                       Graphos.Infrastructure.Export.Neo4j
                        Graphos.Infrastructure.Export.Memgraph
                        Graphos.Infrastructure.Export.GraphML
@@ -235,6 +247,7 @@ library
                       Graphos.Infrastructure.Server.MCP
                       Graphos.Infrastructure.Server.Static
                       Graphos.Infrastructure.Server.QueryAPI
+                      Graphos.Infrastructure.Server.ResearchAPI
                       Graphos.Infrastructure.Server.SliceAPI
                      -- Infrastructure - Tracking
                       Graphos.Infrastructure.Tracking.Cost
@@ -264,6 +277,8 @@ library
                        Graphos.Domain.Config.Cache
                        Graphos.Domain.Config.Ingest
                        Graphos.Domain.Config.Memory
+                       Graphos.Domain.Config.MCP
+                       Graphos.Domain.Config.Temporal
                        Graphos.Domain.Config.Observability
                        Graphos.Domain.Config.Output
                        Graphos.Domain.Config.Resolve
@@ -276,6 +291,11 @@ library
                      Graphos.Domain.Scaffold
                      -- CLI
                      Graphos.CLI.Parser
+                     Graphos.CLI.Research
+                     Graphos.CLI.GraphOutputs
+                     Graphos.CLI.Cypher
+                     -- Domain - research-view term palette (exposed for tests)
+                     Graphos.Domain.HexColor
 
   if flag(lean-critique)
     exposed-modules: Graphos.Infrastructure.Critique.Lean
@@ -286,7 +306,6 @@ library
     -- keeping them out of the .cabal file avoids non-portable relative paths.
 
   other-modules:
-                    Graphos.Domain.HexColor
                     Paths_graphos
 
   -- Vendored tree-sitter grammars (no Hackage package; ABI 11, see vendor/README.md).
@@ -370,15 +389,18 @@ library
       , cryptohash-sha1      >= 0.11
      , text-short            >= 0.1
      , unix                  >= 2.8
+     , openspec-view
 
 -- ───────────────────────────────────────────────
 -- openspec-view is an external package (graphos-studio repository)
 -- ───────────────────────────────────────────────
 -- It used to be a `base`-only sub-library here. It now lives in its own
 -- cabal package in the graphos-studio repository, fetched through
--- cabal.project's `source-repository-package` stanza, so the `graphos`
--- executable depends on it as a normal package instead of an in-repo
--- sub-library (openspec change split-graphos-studio, decision D3).
+-- cabal.project's `source-repository-package` stanza, so `graphos`
+-- depends on it as a normal package instead of an in-repo sub-library
+-- (openspec change split-graphos-studio, decision D3). The library's
+-- Graphos.UseCase.OpenSpecView.* modules build the `graphos view` command
+-- on top of its change reader (openspec change openspec-view).
 
 -- ───────────────────────────────────────────────
 -- Executable
@@ -391,7 +413,6 @@ executable graphos
   build-depends:
       base
     , graphos
-    , openspec-view
     , optparse-applicative >= 0.17
     , text
     , containers
@@ -423,6 +444,7 @@ test-suite graphos-test
     Graphos.Domain.Config.IngestSpec
     Graphos.Domain.Config.SourceSpec
     Graphos.Domain.Config.CacheSpec
+    Graphos.Domain.Config.TemporalSpec
     Graphos.Domain.Config.MemorySpec
     Graphos.Infrastructure.System.MemorySpec
     Graphos.Domain.Types.IngestSpec
@@ -453,6 +475,7 @@ test-suite graphos-test
      Graphos.UseCase.InferDocumentSpec
      Graphos.UseCase.DocLinkParitySpec
      Graphos.UseCase.Extract.HaskellSpec
+    Graphos.UseCase.Extract.HaskellCallsSpec
      Graphos.UseCase.SourceSpec
      Graphos.Infrastructure.FileSystem.SourceReaderSpec
     Graphos.UseCase.Extract.ImageSpec
@@ -461,9 +484,12 @@ test-suite graphos-test
     Graphos.UseCase.ClusterSpec
     Graphos.UseCase.ClusterEvalSpec
     Graphos.UseCase.Query.RefineSpec
+    Graphos.UseCase.Query.ExplorerSpec
     Graphos.UseCase.Query.RenderSpec
     Graphos.UseCase.SelectContextSpec
     Graphos.UseCase.SelectContextNoiseSpec
+    Graphos.UseCase.SelectContextTemporalSpec
+    Graphos.UseCase.TemporalSpec
     Graphos.UseCase.FormatContextSpec
     Graphos.UseCase.FormatContextBudgetSpec
     Graphos.UseCase.FormatContextHintsSpec
@@ -472,6 +498,7 @@ test-suite graphos-test
     Graphos.UseCase.ReportSpec
     Graphos.UseCase.StartupValidationSpec
     Graphos.Domain.Graph.ScoreSpec
+    Graphos.Domain.Graph.BoundedSpec
     Graphos.Domain.Graph.IndexSpec
      Graphos.Domain.Graph.CollisionSpec
      Graphos.Domain.Graph.NaturTransformationSpec
@@ -509,18 +536,23 @@ test-suite graphos-test
     Graphos.Infrastructure.LLM.EmbeddingCacheSpec
     Graphos.Infrastructure.Observability.SDKSpec
     Graphos.Infrastructure.Server.MCPQuerySpec
+    Graphos.Infrastructure.Server.MCPResilienceSpec
+    Graphos.Infrastructure.Server.MCPStateSpec
     Graphos.Infrastructure.Server.QueryAPISpec
     Graphos.Infrastructure.Server.SliceAPISpec
     Graphos.UseCase.Query.SliceSpec
     Graphos.UseCase.Query.GroupsSpec
     Graphos.Infrastructure.Server.StaticSpec
     Graphos.Infrastructure.FileSystem.OfficeConvertSpec
+    Graphos.Infrastructure.Extract.OfficeSpec
+    Graphos.UseCase.OfficeXmlExtractionSpec
      Graphos.Infrastructure.FileSystem.IgnoreSpec
      Graphos.Infrastructure.FileSystem.AtomicWriteSpec
      Graphos.Infrastructure.Scaffold.WriterSpec
     Graphos.Domain.ScaffoldSpec
     Graphos.UseCase.ScaffoldSpec
     Graphos.CLI.ParserSpec
+    Graphos.UseCase.OpenSpecViewSpec
     Graphos.Regression.ContextNoiseRegressionSpec
     Graphos.Infrastructure.Export.HTMLSpec
     Graphos.Infrastructure.Export.JGFSpec
@@ -528,7 +560,18 @@ test-suite graphos-test
     Graphos.Infrastructure.Export.PersistMutationSpec
     Graphos.Infrastructure.Export.ResearchHTMLSpec
     Graphos.UseCase.SubgraphSpec
+    Graphos.ConsumableFixtures
+    Graphos.UseCase.DiffSpec
+    Graphos.UseCase.SubgraphSeedSpec
+    Graphos.UseCase.Query.CypherFormatSpec
+    Graphos.Infrastructure.Export.CanvasSpec
+    Graphos.Infrastructure.Export.GraphMLSpec
+    Graphos.CLI.SubcommandHelpSpec
+    Graphos.CLI.GraphOutputsSpec
     Graphos.UseCase.ResearchSpec
+    Graphos.CLI.ResearchSpec
+    Graphos.Infrastructure.Server.ResearchAPISpec
+    Graphos.Domain.Query.ResearchSpec
     Graphos.UseCase.DetectSpec
     Graphos.UseCase.DetectClassificationSpec
     Graphos.Fidelity.ImportEdgesSpec
@@ -573,6 +616,7 @@ test-suite graphos-test
      , wai                  >= 3.2
      , http-types           >= 0.12
      , yaml                 >= 0.11
+     , zip-archive          >= 0.4
 
   if flag(lean-critique)
     cpp-options: -DLEAN_CRITIQUE

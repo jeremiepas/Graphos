@@ -1,7 +1,8 @@
 module Graphos.Infrastructure.Server.MCPQuerySpec where
 
 import Test.Hspec
-import Data.IORef (newIORef, readIORef)
+import System.IO.Temp (withSystemTempDirectory)
+import System.FilePath ((</>))
 import Data.Aeson (Value(..), Object, encode)
 import qualified Data.ByteString.Lazy as BSL
 import qualified Data.ByteString.Char8 as C8
@@ -149,23 +150,25 @@ spec = describe "MCP query handler JSON shape" $ do
 
   describe "handleCypherMutate" $ do
     it "applies a mutation in memory and returns the summary" $ do
-      ref <- newIORef (emptyMcpState queryGraph)
+     withSystemTempDirectory "mcp-query" $ \dir -> do
+      srv <- newSessionServer defaultMcpLimits (dir </> "memory") queryGraph Map.empty
       let args = mkArgs [("query", String "MERGE (m:Module {id: 'm9'})")]
-      result <- handleCypherMutate ref idx args
+      result <- handleCypherMutate srv args
       case result of
         Left err -> expectationFailure (T.unpack err)
         Right (Object obj) -> do
           KM.lookup (Key.fromText "summary") obj `shouldSatisfy` \case
             Just (Object sm) -> KM.lookup (Key.fromText "nodes_created") sm == Just (Number 1)
             _ -> False
-          st <- readIORef ref
+          st <- readMcpState srv
           Map.member "m9" (gNodes (mcpGraph st)) `shouldBe` True
         Right _ -> expectationFailure "expected JSON object"
 
     it "rejects an invalid statement" $ do
-      ref <- newIORef (emptyMcpState queryGraph)
+     withSystemTempDirectory "mcp-query" $ \dir -> do
+      srv <- newSessionServer defaultMcpLimits (dir </> "memory") queryGraph Map.empty
       let args = mkArgs [("query", String "WITH x RETURN x")]
-      result <- handleCypherMutate ref idx args
+      result <- handleCypherMutate srv args
       case result of
         Left err -> T.isInfixOf "parse error" err `shouldBe` True
         Right _  -> expectationFailure "expected Left"

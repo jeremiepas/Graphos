@@ -87,26 +87,35 @@ instance NFData Extraction
 -- @caller->call:importTarget@); the build stage retargets it to the
 -- definition named 'pcCallee' in the imported file when that file is in the
 -- corpus and declares exactly one definition of that name.
+--
+-- A record with 'pcCandidates' (haskell-call-edges D3/D4) has no edge yet:
+-- the extractor names every module the caller's imports make a candidate
+-- for the name, and the build stage adds the edge only when exactly one of
+-- those modules declares it. Tree-sitter records leave the list empty.
 data PendingCall = PendingCall
   { pcCaller       :: !NodeId  -- ^ node of the calling definition
   , pcImportTarget :: !NodeId  -- ^ target the extractor gave the edge (the import's module node)
   , pcCallee       :: !Text    -- ^ the callee's name in the imported file (original name of a renamed import)
+  , pcCandidates   :: ![NodeId]
+    -- ^ module nodes that may define the callee (Haskell name-matched
+    -- calls); empty for a record whose edge the extractor already emitted
   } deriving (Eq, Ord, Show, Generic)
 
 instance NFData PendingCall
 
 instance ToJSON PendingCall where
-  toJSON pc = object
+  toJSON pc = object $
     [ "caller" .= pcCaller pc
     , "target" .= pcImportTarget pc
     , "callee" .= pcCallee pc
-    ]
+    ] ++ [ "candidates" .= pcCandidates pc | not (null (pcCandidates pc)) ]
 
 instance FromJSON PendingCall where
   parseJSON = withObject "PendingCall" $ \v -> PendingCall
     <$> v .: "caller"
     <*> v .: "target"
     <*> v .: "callee"
+    <*> v .:? "candidates" .!= []
 
 -- | A non-fatal extraction failure for one file (custom-extractors 1.4).
 --

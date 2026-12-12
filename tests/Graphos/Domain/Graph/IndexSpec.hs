@@ -16,6 +16,38 @@ import Data.Text.Short (fromText)
 import Graphos.Domain.Types
 import Graphos.Domain.Graph (buildGraph, gNodes)
 import Graphos.Domain.Graph.Index
+import Control.Exception (evaluate)
+import System.Timeout (timeout)
+
+-- | The pre-fix exponential matcher, kept as the semantic reference.
+refMatchGlob :: Text -> Text -> Bool
+refMatchGlob pattern path = refSegs (T.splitOn "/" pattern) (T.splitOn "/" path)
+  where
+    refSegs [] [] = True
+    refSegs [] _ = False
+    refSegs ("**":ps) ss = refSegs ps ss || any (\k -> refSegs ("**":ps) (drop k ss)) [1..length ss]
+    refSegs (p:ps) (s:ss)
+      | T.null p && T.null s = refSegs ps ss
+      | refSeg p s           = refSegs ps ss
+      | otherwise            = False
+    refSegs _ _ = False
+    refSeg p s
+      | p == "*" = True
+      | T.null p && T.null s = True
+      | otherwise = refWild (T.unpack p) (T.unpack s)
+    refWild [] [] = True
+    refWild ('*':ps) ss = refWild ps ss || any (\k -> refWild ('*':ps) (drop k ss)) [1..length ss]
+    refWild (p:ps) (s:ss)
+      | p == s || p == '?' = refWild ps ss
+      | otherwise = False
+    refWild _ _ = False
+
+smallGlob :: Gen Text
+smallGlob = T.intercalate "/" <$> resize 4 (listOf1 seg)
+  where seg = frequency [(2, pure "**"), (2, pure "*"), (6, T.pack <$> resize 4 (listOf (elements "ab*?")))]
+
+smallPath :: Gen Text
+smallPath = T.intercalate "/" <$> resize 4 (listOf1 (T.pack <$> resize 4 (listOf (elements "ab"))))
 
 pathNode :: Text -> Text -> Node
 pathNode nid src = Node
@@ -118,23 +150,26 @@ spec = do
     it "matches ** between segments" $ do
       matchGlob "src/**/main.hs" "src/a/b/c/main.hs" `shouldBe` True
 
-    it "matches ? and * inside a segment, and ** for zero segments" $ do
-      matchGlob "src/m?in.*" "src/main.hs" `shouldBe` True
-      matchGlob "src/**/main.hs" "src/main.hs" `shouldBe` True
-      matchGlob "*spec.hs" "fooxspec.hs" `shouldBe` True
-      matchGlob "a*b*c" "axxbyyc" `shouldBe` True
-      matchGlob "a*b*c" "axxbyyd" `shouldBe` False
+    it "agrees with the reference backtracking matcher on small inputs" $
+      withMaxSuccess 3000 $ forAll smallGlob $ \pat -> forAll smallPath $ \path ->
+        matchGlob pat path === refMatchGlob pat path
 
-    -- These took seconds to hours with the suffix-retrying matcher.
-    it "rejects pathological patterns without exponential work" $ do
-      matchGlob (T.replicate 40 "**/" <> "zz") (T.intercalate "/" (replicate 30 "seg"))
-        `shouldBe` False
-      matchGlob (T.replicate 30 "*a" <> "b") (T.replicate 60 "a") `shouldBe` False
-      matchGlob "*spec.hs" (T.replicate 200 "x") `shouldBe` False
+    it "finishes fast on pathological failing patterns (no exponential backtracking)" $ do
+      let longSeg = T.replicate 40 "a"
+          longPath = T.intercalate "/" (replicate 30 longSeg)
+          cases =
+            [ ("**/*!", longPath)
+            , ("*?*!", longSeg)
+            , ("*a*a*a*b", longSeg)
+            , ("**/**/**/**/x", longPath)
+            , (T.replicate 20 "*a" <> "b", T.replicate 200 "a")
+            ]
+      r <- timeout 2000000 (evaluate (length (filter id [ matchGlob p x | (p, x) <- cases ])))
+      r `shouldBe` Just 0
 
-    it "agrees with the backtracking reference on small inputs" $ property $
-      forAll (smallGlob "ab*?/") $ \pat -> forAll (smallGlob "ab/") $ \path ->
-        matchGlob (T.pack pat) (T.pack path) == refMatchGlob (T.pack pat) (T.pack path)
+    it "still matches pathological-looking patterns that do match" $ do
+      matchGlob "**/*a*a*a*b" "x/y/aaaaab" `shouldBe` True
+      matchGlob "*?*!" "abc!" `shouldBe` True
 
   describe "buildLabelIndex / buildPathIndex order-insensitive equivalence" $ do
     it "buildLabelIndex is order-insensitively equal to reference" $ property $
@@ -246,31 +281,3 @@ newtype NodeMap = NodeMap { unNodeMap :: Map NodeId Node }
 instance Arbitrary NodeMap where
   arbitrary = NodeMap <$> genNodeMap
   {-# INLINE arbitrary #-}
--- | Short strings over a small alphabet, for the glob reference property.
-smallGlob :: String -> Gen String
-smallGlob alphabet = do
-  n <- choose (0, 7)
-  vectorOf n (elements alphabet)
-
--- | The previous, exponential matcher, kept as the reference semantics.
-refMatchGlob :: Text -> Text -> Bool
-refMatchGlob pattern path = segs (T.splitOn "/" pattern) (T.splitOn "/" path)
-  where
-    segs [] [] = True
-    segs [] _ = False
-    segs ("**":ps) ss = segs ps ss || any (\k -> segs ("**":ps) (drop k ss)) [1..length ss]
-    segs (p:ps) (x:xs)
-      | T.null p && T.null x = segs ps xs
-      | seg p x = segs ps xs
-      | otherwise = False
-    segs _ _ = False
-    seg p x
-      | p == "*" = True
-      | T.null p && T.null x = True
-      | otherwise = wc (T.unpack p) (T.unpack x)
-    wc [] [] = True
-    wc ('*':ps) ss = wc ps ss || any (\k -> wc ('*':ps) (drop k ss)) [1..length ss]
-    wc (p:ps) (x:xs)
-      | p == x || p == '?' = wc ps xs
-      | otherwise = False
-    wc _ _ = False
