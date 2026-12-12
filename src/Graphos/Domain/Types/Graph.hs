@@ -39,7 +39,7 @@ import qualified Data.Text as T
 import GHC.Generics (Generic)
 
 import Graphos.Domain.Types.Node (NodeId, Node(..))
-import Graphos.Domain.Types.Edge (EdgeId(..), Edge(..), Confidence)
+import Graphos.Domain.Types.Edge (EdgeId(..), Edge(..), Confidence, Relation)
 
 type CommunityId = Int
 
@@ -99,6 +99,13 @@ data PendingCall = PendingCall
   , pcCandidates   :: ![NodeId]
     -- ^ module nodes that may define the callee (Haskell name-matched
     -- calls); empty for a record whose edge the extractor already emitted
+  , pcRelation     :: !(Maybe Relation)
+    -- ^ 'Nothing': the import-bound record above. @Just Calls@ / @Just
+    -- References@: a COBOL @CALL "name"@ / @SET … TO ENTRY "name"@ site
+    -- (cobol-language-support D5). No edge exists yet; the build stage looks
+    -- the literal 'pcCallee' up among the programs of the corpus, nearest
+    -- scope first, and adds one edge of that relation. 'pcImportTarget' is
+    -- the caller's own file module node, unused.
   } deriving (Eq, Ord, Show, Generic)
 
 instance NFData PendingCall
@@ -109,6 +116,7 @@ instance ToJSON PendingCall where
     , "target" .= pcImportTarget pc
     , "callee" .= pcCallee pc
     ] ++ [ "candidates" .= pcCandidates pc | not (null (pcCandidates pc)) ]
+      ++ [ "relation" .= r | Just r <- [pcRelation pc] ]
 
 instance FromJSON PendingCall where
   parseJSON = withObject "PendingCall" $ \v -> PendingCall
@@ -116,6 +124,7 @@ instance FromJSON PendingCall where
     <*> v .: "target"
     <*> v .: "callee"
     <*> v .:? "candidates" .!= []
+    <*> v .:? "relation"
 
 -- | A non-fatal extraction failure for one file (custom-extractors 1.4).
 --

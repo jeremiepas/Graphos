@@ -639,6 +639,7 @@ test-suite graphos-test
     Graphos.UseCase.DetectSpec
     Graphos.Domain.ShebangSpec
     Graphos.Domain.CobolSpec
+    Graphos.UseCase.CobolCallResolutionSpec
     Graphos.UseCase.TerraformReferencesSpec
     Graphos.UseCase.DetectClassificationSpec
     Graphos.Fidelity.ImportEdgesSpec

@@ -1828,7 +1828,7 @@ withShellEdges file modNode outcomes commands ex
       [ shellCallEdge caller tgt | (caller, _, Just tgt) <- resolvedCalls ]
     pending = case sourcedModules of
       [] -> []
-      (m0 : _) -> nub [ PendingCall caller m0 name sourcedModules
+      (m0 : _) -> nub [ PendingCall caller m0 name sourcedModules Nothing
                       | (caller, name, Nothing) <- resolvedCalls ]
     nubOn f = Map.elems . Map.fromList . map (\x -> (f x, x))
 

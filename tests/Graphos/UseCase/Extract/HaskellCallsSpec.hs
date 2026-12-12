@@ -280,8 +280,8 @@ spec = describe "haskell-call-edges" $ do
 
     it "decodes a record written before the candidate list (no `candidates` key)" $ do
       Aeson.decode "{\"caller\":\"c\",\"target\":\"mod_M\",\"callee\":\"f\"}"
-        `shouldBe` Just (PendingCall "c" "mod_M" "f" [])
-      Aeson.encode (PendingCall "c" "mod_M" "f" [])
+        `shouldBe` Just (PendingCall "c" "mod_M" "f" [] Nothing)
+      Aeson.encode (PendingCall "c" "mod_M" "f" [] Nothing)
         `shouldBe` "{\"callee\":\"f\",\"caller\":\"c\",\"target\":\"mod_M\"}"
 
     it "gives the same calls through incrementalCorpus + resolveCorpus, whichever file changed" $ do

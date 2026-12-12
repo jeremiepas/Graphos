@@ -167,6 +167,7 @@ import qualified Graphos.Domain.Query.ResearchSpec
 import qualified Graphos.UseCase.DetectSpec
 import qualified Graphos.Domain.ShebangSpec
 import qualified Graphos.Domain.CobolSpec
+import qualified Graphos.UseCase.CobolCallResolutionSpec
 import qualified Graphos.UseCase.TerraformReferencesSpec
 import qualified Graphos.UseCase.DetectClassificationSpec
 import qualified Graphos.Fidelity.ImportEdgesSpec
@@ -343,6 +344,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.DetectSpec.spec
   Graphos.Domain.ShebangSpec.spec
   Graphos.Domain.CobolSpec.spec
+  Graphos.UseCase.CobolCallResolutionSpec.spec
   Graphos.UseCase.TerraformReferencesSpec.spec
   Graphos.UseCase.DetectClassificationSpec.spec
   Graphos.Fidelity.ImportEdgesSpec.spec

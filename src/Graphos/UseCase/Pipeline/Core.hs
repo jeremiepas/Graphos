@@ -655,6 +655,13 @@ runPipelineStages appEnv config = do
         ++ show (crsKept callResolution) ++ " kept on the imported module; "
         ++ show (crsInferred callResolution) ++ " name-matched call edge(s) added, "
         ++ show (crsDropped callResolution) ++ " name-matched record(s) without a single definition"
+      let cobolSites = crsScopedResolved callResolution + crsScopedAmbiguous callResolution
+                         + crsScopedExternal callResolution
+      when (cobolSites > 0) $
+        lpLogInfo lp $ T.pack $ "  COBOL call sites: "
+          ++ show (crsScopedResolved callResolution) ++ " resolved to a program, "
+          ++ show (crsScopedAmbiguous callResolution) ++ " ambiguous, "
+          ++ show (crsScopedExternal callResolution) ++ " external"
       let tfRefs = terraformReferenceCount extraction
       when (tfRefs > 0) $
         lpLogInfo lp $ T.pack $ "  Terraform references: " ++ show tfRefs ++ " edge(s) within module directories"
