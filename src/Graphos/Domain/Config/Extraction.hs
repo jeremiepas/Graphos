@@ -173,6 +173,7 @@ data ExtractorConfig = ExtractorConfig
   , ecTimeoutSeconds :: Maybe Int       -- ^ command mode: per-invocation timeout
   , ecGrammarPath    :: Maybe FilePath  -- ^ tree-sitter shared library loaded at runtime
   , ecQueries        :: Maybe FilePath  -- ^ directory of optional runtime .scm queries
+  , ecSourceFormat   :: Maybe Text      -- ^ COBOL only: @auto@, @fixed@ or @free@ (validated in "Graphos.Domain.Config.Validation")
   } deriving (Eq, Show, Generic)
 
 -- | Default timeout for one command-extractor invocation (seconds).
@@ -190,6 +191,7 @@ instance ToJSON ExtractorConfig where
     , maybeField "timeout"       (ecTimeoutSeconds ec)
     , maybeField "grammar_path"  (ecGrammarPath ec)
     , maybeField "queries"       (ecQueries ec)
+    , maybeField "source_format" (ecSourceFormat ec)
     ]
     where
       maybeField _ Nothing  = []
@@ -208,6 +210,7 @@ instance FromJSON ExtractorConfig where
     <*> v .:? "timeout"
     <*> optionalAlias v ["grammar_path", "grammarPath"]
     <*> v .:? "queries"
+    <*> optionalAlias v ["source_format", "sourceFormat"]
 
 -- | First present optional key among @keys@.
 optionalAlias :: FromJSON a => Object -> [Key] -> Parser (Maybe a)
@@ -224,11 +227,12 @@ lowerFirst []     = []
 lowerFirst (c:cs) = toLower c : cs
 
 -- | Grammar names of tree-sitter-mode entries served by a built-in extractor
--- rather than a compiled-in grammar binding: markdown documents and the
+-- rather than a compiled-in grammar binding: markdown documents, the
 -- script blocks of single-file components (@.svelte@, @.vue@), which are
--- parsed with the TypeScript / TSX grammars.
+-- parsed with the TypeScript / TSX grammars, and COBOL, read lexically
+-- (cobol-language-support).
 builtInExtractorGrammars :: [String]
-builtInExtractorGrammars = ["markdown", "svelte", "vue"]
+builtInExtractorGrammars = ["markdown", "svelte", "vue", "cobol"]
 
 -- | Default extractor assignments per extension.
 -- Languages where LSP is unreliable (TypeScript) prefer tree-sitter.
@@ -305,6 +309,12 @@ defaultExtractors = Map.fromList
   , ts ".tf"     "hcl"      "terraform"
   , ts ".tfvars" "hcl"      "terraform"
   , ts ".hcl"    "hcl"      "hcl"
+    -- COBOL: built-in lexical extraction of programs, paragraphs, COPY,
+    -- CALL and ENTRY (cobol-language-support; no ABI-11 grammar yet).
+    -- `source_format: auto | fixed | free` selects the source format.
+  , ts ".cob"    "cobol"    "cobol"
+  , ts ".cbl"    "cobol"    "cobol"
+  , ts ".cpy"    "cobol"    "cobol"
     -- JSON: tree-sitter parser; data files collapse to one node per file
     -- so lock files and config JSON do not inflate the graph
   , atFileGranularity (ts ".json" "json" "json")
@@ -330,6 +340,7 @@ defaultExtractors = Map.fromList
       , ecTimeoutSeconds = Nothing
       , ecGrammarPath    = Nothing
       , ecQueries        = Nothing
+      , ecSourceFormat   = Nothing
       })
     atFileGranularity (ext, ec) = (ext, ec { ecGranularity = Just GranularityFile })
 
@@ -462,6 +473,12 @@ defaultLSPServers = Map.fromList
   , (".svelte",lspServer "svelte-language-server" [] "svelte")
   -- NEW: Nix and JSON LSP servers
   , (".nix",   lspServer "nixd" [] "nix")
+    -- COBOL: SuperBOL (cobol-language-support). Programs and copybooks share
+    -- one session; the server reads dialect, source format and copybook
+    -- directories from a superbol.toml at the project root.
+  , (".cob",   lspServer "superbol-free" ["lsp"] "cobol")
+  , (".cbl",   lspServer "superbol-free" ["lsp"] "cobol")
+  , (".cpy",   lspServer "superbol-free" ["lsp"] "cobol")
   ]
 
 -- | Default language ID mapping for extensions.
@@ -543,6 +560,7 @@ defaultFileExtensions = FileExtensionConfig
                  , ".sbt"                        -- Scala build definitions (vendored tree-sitter-scala)
                  , ".sh", ".bash", ".zsh"        -- Shell (vendored tree-sitter-bash)
                  , ".tf", ".tfvars", ".hcl"      -- Terraform / HCL (vendored tree-sitter-hcl)
+                 , ".cob", ".cbl", ".cpy"        -- COBOL (built-in lexical extraction)
                  , ".json"                       -- JSON (vendored tree-sitter-json, file granularity)
                  , ".xml"                        -- XML: file-level node only (see 'fileLevelExtensions')
                  ]

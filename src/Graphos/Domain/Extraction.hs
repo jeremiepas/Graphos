@@ -72,6 +72,13 @@ data CommandOutcome
 -- every C/C++ file of the corpus keyed by its normalised path (no leading
 -- @./@, no @..@), mapped to the path as extracted. Both are in normalised
 -- form; a context saved before they existed reads back with both empty.
+--
+-- 'icCobolFiles' and 'icCobolFormats' serve COBOL (cobol-language-support):
+-- every COBOL file of the corpus in the path form of the extracted files
+-- (sorted), which the @COPY@ resolver indexes, and the source format chosen
+-- for each (@"fixed"@ / @"free"@, spec rules 1–5, from the extractor setting
+-- and the corpus majority). A context saved before they existed reads back
+-- with both empty.
 data ImportContext = ImportContext
   { icPythonRoots           :: ![FilePath]
   , icPythonRootsConfigured :: !Bool
@@ -79,6 +86,8 @@ data ImportContext = ImportContext
   , icCorpusBounds          :: ![FilePath]
   , icIncludeRoots          :: ![FilePath]
   , icIncludeFiles          :: !(Map.Map FilePath FilePath)
+  , icCobolFiles            :: ![FilePath]
+  , icCobolFormats          :: !(Map.Map FilePath Text)
   } deriving (Eq, Show, Generic)
 
 instance ToJSON ImportContext
@@ -91,6 +100,8 @@ instance FromJSON ImportContext where
     <*> o .: "icCorpusBounds"
     <*> o .:? "icIncludeRoots" .!= []
     <*> o .:? "icIncludeFiles" .!= Map.empty
+    <*> o .:? "icCobolFiles" .!= []
+    <*> o .:? "icCobolFormats" .!= Map.empty
 
 -- | The top-level names a directory offers to an absolute import: module
 -- files (@x.py@) and packages (a directory holding Python files, with or
@@ -106,7 +117,7 @@ instance FromJSON RootNames
 -- | No corpus knowledge: the Python resolver then discovers the roots of the
 -- importing file alone.
 emptyImportContext :: ImportContext
-emptyImportContext = ImportContext [] False Map.empty [] [] Map.empty
+emptyImportContext = ImportContext [] False Map.empty [] [] Map.empty [] Map.empty
 
 validateExtraction :: Extraction -> Either [Text] Extraction
 validateExtraction ext =

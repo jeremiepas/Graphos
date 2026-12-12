@@ -1,0 +1,29 @@
+# COBOL through the SuperBOL language server (cobol-language-support).
+# Used by docs/tutorials/cobol.md and by the `cobolcraft` CI job.
+#
+# Copy this file to the root of the COBOL project as graphos.yaml (graphos
+# reads ./graphos.yaml) and run `graphos .` there. Before running:
+#   * put the SuperBOL binary on PATH as `superbol-free`
+#     (scripts/fetch-superbol.sh does it and prints the COB_CONFIG_DIR to export);
+#   * export COB_CONFIG_DIR to the gnucobol-config directory of the VSIX,
+#     or SuperBOL reads every file as fixed format and names programs `_`;
+#   * copy examples/cobol/superbol.toml to the root of the COBOL project.
+extractors:
+  ".cob":
+    mode: lsp
+    language_id: cobol
+  ".cbl":
+    mode: lsp
+    language_id: cobol
+  ".cpy":
+    mode: lsp
+    language_id: cobol
+
+lsp:
+  ".cob":
+    command: superbol-free
+    args: ["lsp"]
+    language_id: cobol
+    call_hierarchy: "off"   # SuperBOL has no call hierarchy
+    timeout_seconds: 120
+    max_restarts: 1

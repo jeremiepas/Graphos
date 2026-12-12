@@ -273,6 +273,7 @@ spec = describe "custom extractors command runner (avi-1766 3.1-3.5)" $ do
           , ecTimeoutSeconds = Nothing
           , ecGrammarPath    = Nothing
           , ecQueries        = Nothing
+          , ecSourceFormat = Nothing
           }
 
     it "applies the documented defaults for omitted fields" $ do

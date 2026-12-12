@@ -293,6 +293,7 @@ spec = do
           , ecTimeoutSeconds = Just 30
           , ecGrammarPath = Nothing
           , ecQueries = Nothing
+          , ecSourceFormat = Nothing
           }
 
     it "parses runtime-grammar fields from snake_case keys" $
@@ -303,7 +304,7 @@ spec = do
 
     it "round-trips an extractor entry through encode/decode" $ do
       let ec = ExtractorConfig ExtractTreeSitter (Just "php") Nothing Nothing
-                 Nothing Nothing Nothing (Just "php.so") (Just "q/")
+                 Nothing Nothing Nothing (Just "php.so") (Just "q/") (Just "free")
       (decode (encode ec) :: Maybe ExtractorConfig) `shouldBe` Just ec
 
     it "maps every resolve kind to and from JSON" $ do
@@ -419,6 +420,22 @@ spec = do
       let errs = sectionErrors
             "{\"extractors\":{\".a\":{\"mode\":\"command\"},\".b\":{\"mode\":\"tree-sitter\"}}}"
       length errs `shouldBe` 2
+
+    it "accepts source_format on a cobol entry (cobol-language-support)" $
+      sectionErrors "{\"extractors\":{\".cbl\":{\"mode\":\"tree-sitter\",\"grammar\":\"cobol\",\
+        \\"language_id\":\"cobol\",\"source_format\":\"fixed\"}}}" `shouldBe` []
+
+    it "rejects an invalid source_format, naming the extension and the key" $ do
+      let errs = sectionErrors "{\"extractors\":{\".cob\":{\"mode\":\"tree-sitter\",\
+            \\"grammar\":\"cobol\",\"source_format\":\"variable\"}}}"
+      length errs `shouldBe` 1
+      concat errs `shouldContain` ".cob"
+      concat errs `shouldContain` "source_format"
+
+    it "rejects source_format on a grammar other than cobol" $ do
+      let errs = sectionErrors "{\"extractors\":{\".py\":{\"mode\":\"tree-sitter\",\
+            \\"grammar\":\"python\",\"source_format\":\"free\"}}}"
+      concat errs `shouldContain` "only valid with grammar \"cobol\""
 
     it "accepts every built-in extractor through the typed validator" $
       mapM_ (\(ext, ec) -> validateExtractorEntry ext ec `shouldBe` Right ())
