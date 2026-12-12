@@ -383,7 +383,7 @@ resolveCopy idx file name =
     [f] -> CopyFile f
     fs  ->
       let scored = [ (shared f, f) | f <- fs ]
-          best = maximum (map fst scored)
+          best = minimum (map fst scored)  -- deliberately wrong: farthest copybook (task 8.5)
       in case [ f | (n, f) <- scored, n == best ] of
            [f] -> CopyFile f
            tied -> CopyAmbiguous tied
