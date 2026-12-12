@@ -293,6 +293,7 @@ library
                      Graphos.Domain.Scaffold
                      -- CLI
                      Graphos.CLI.Parser
+                     Graphos.CLI.Readers
                      Graphos.CLI.Research
                      Graphos.CLI.GraphOutputs
                      Graphos.CLI.Cypher
@@ -545,6 +546,7 @@ test-suite graphos-test
     Graphos.Infrastructure.Server.MCPQuerySpec
     Graphos.Infrastructure.Server.MCPResilienceSpec
     Graphos.Infrastructure.Server.MCPStateSpec
+    Graphos.Infrastructure.Server.MCPConversationPersistenceSpec
     Graphos.Infrastructure.Server.QueryAPISpec
     Graphos.Infrastructure.Server.SliceAPISpec
     Graphos.UseCase.Query.SliceSpec

@@ -10,6 +10,8 @@ module Graphos.UseCase.LiveGraph
   , mkLiveGraph
   , refreshDerived
   , addConversationLive
+  , restoreConversations
+  , RestoreSummary(..)
   , isStructuralMutation
   , nodeCommunityIndex
   ) where
@@ -28,7 +30,7 @@ import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.Context (ConversationNode(..), chatCommunityId)
 import Graphos.UseCase.SelectContext
   ( SelectionContext, analysisBridges, prepareSelection, withSelectionCommunities )
-import Graphos.UseCase.Conversation (ConversationOverlay(..), emptyOverlay, addConversationToState, historyView)
+import Graphos.UseCase.Conversation (ConversationOverlay(..), emptyOverlay, addConversationToState, addConversationsToState, historyView)
 
 -- | One consistent snapshot of the server's graph state.
 data LiveGraph = LiveGraph
@@ -131,3 +133,42 @@ addConversationLive conv lg =
         , lgSelection = withSelectionCommunities commMap' analysis' (lgSelection lg)
         , lgHistorySelection = prepareSelection history' commMap' analysis'
         }
+
+-- | What 'restoreConversations' did.
+data RestoreSummary = RestoreSummary
+  { rsRestored     :: Int  -- ^ Conversations added to the overlay
+  , rsDroppedEdges :: Int  -- ^ References to node ids absent from the graph (no edge in the history view)
+  } deriving (Eq, Show)
+
+-- | The state with conversations from earlier sessions restored into the
+-- overlay and community 0 (mcp-conversation-persistence): the same record as
+-- a conversation added this session, its relevant-node list unchanged. As on
+-- the in-session path, 'historyView' leaves out the edges to node ids absent
+-- from the graph, so a node re-created later regains its edge; those
+-- dangling references are only counted. The code graph and everything
+-- derived from it are untouched, and so is the version: a restored state is
+-- the session's initial state.
+restoreConversations :: [ConversationNode] -> LiveGraph -> (LiveGraph, RestoreSummary)
+restoreConversations convs lg =
+  let convIds = Set.fromList (map convId convs)
+      known nid = Map.member nid (gNodes (lgGraph lg)) || Set.member nid convIds
+      dangling = length [ () | c <- convs, nid <- convRelevantNodes c, not (known nid) ]
+      (overlay', commMap') = addConversationsToState convs (lgOverlay lg) (lgCommunities lg)
+      analysis' = (lgAnalysis lg) { analysisCommunities = commMap' }
+      history' = historyView (lgGraph lg) overlay'
+      lg' | null convs = lg
+          | otherwise = lg
+              { lgOverlay = overlay'
+              , lgCommunities = commMap'
+              , lgAnalysis = analysis'
+              , lgNodeComm = foldl (\m c -> Map.insertWith min (convId c) chatCommunityId m)
+                                   (lgNodeComm lg) convs
+              , lgHistory = history'
+                -- The selection contexts follow the restored state, as in
+                -- 'addConversationLive' (context-selection-performance).
+              , lgSelection = withSelectionCommunities commMap' analysis' (lgSelection lg)
+              , lgHistorySelection = prepareSelection history' commMap' analysis'
+              }
+  in (lg', RestoreSummary { rsRestored = Map.size (coConversations overlay')
+                                         - Map.size (coConversations (lgOverlay lg))
+                          , rsDroppedEdges = dangling })

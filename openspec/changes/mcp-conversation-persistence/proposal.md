@@ -54,5 +54,6 @@ None.
   threading, `conversation_history`.
 - `src/Graphos/Infrastructure/FileSystem/Conversation.hs`: atomic write via
   `Infrastructure.FileSystem.AtomicWrite`, escaping, tolerant parsing.
-- `app/Main.hs`: pass `<outDir>/memory` to `startMCPServerFromFileIn`.
+- `app/Main.hs`: pass `<outDir>/memory` to `startMCPServerFromFileWith` (the
+  entry point it uses since #346; see design.md D3).
 - Tests: conversation round-trip and MCP restart specs.

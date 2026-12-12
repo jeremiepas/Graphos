@@ -136,7 +136,7 @@ MERGE (n:Node {id_hash: $id_hash}) ON CREATE SET n.id = $id
 |------|---------|-------------|
 | `--neo4j` | off | Enable Neo4j push |
 | `--neo4j-push <uri>` | required | Neo4j HTTP URI |
-| `--neo4j-push-mode` | auto | full/subgraph/community |
+| `--neo4j-push-mode MODE` | subgraph | `full` \| `subgraph` \| `community` |
 | `--neo4j-subgraph-size N` | 7 | Representatives per community |
 
 YAML:

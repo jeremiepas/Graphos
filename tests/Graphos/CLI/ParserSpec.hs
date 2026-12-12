@@ -1,15 +1,20 @@
 module Graphos.CLI.ParserSpec where
 
 import Test.Hspec
-import Data.List (isInfixOf)
+import Control.Monad (forM_)
+import Data.Char (isAsciiLower, isSpace)
+import Data.List (isInfixOf, isPrefixOf)
+import GHC.Conc (numCapabilities)
 import qualified Data.Text as T
 import Options.Applicative
 import Options.Applicative.Help (renderHelp, parserHelp)
 
-import Graphos.UseCase.Query.Render (defaultCommonQueryOpts, CommonQueryOpts(..))
+import Graphos.UseCase.Query.Render (defaultCommonQueryOpts, CommonQueryOpts(..), CypherFormat(..))
 import Graphos.UseCase.Query.Refine (EdgeMode(..))
 import Graphos.CLI.Parser
-import Graphos.Domain.Types (PipelineConfig(..), FileType(..))
+import Graphos.CLI.Readers
+import Graphos.Domain.Types (PipelineConfig(..), EdgeDensity(..), FileType(..))
+import Graphos.Domain.Types.Pipeline (Neo4jPushMode(..), MemgraphPushMode(..))
 import Graphos.UseCase.Query.Refine (ExplorerFilterOpts(..))
 import System.Exit (ExitCode(..))
 import Graphos.Domain.HtmlMode (HtmlExportMode(..), defaultHtmlEmbedThreshold)
@@ -38,6 +43,79 @@ parsePipeline args =
     Success cfg -> Right cfg
     Failure f   -> Left $ fst $ renderFailure f "run"
     CompletionInvoked _ -> Left "completion"
+
+-- | Full CLI parser as Main builds it, with wide help so every option renders
+-- on one line.
+widePrefs :: ParserPrefs
+widePrefs = prefs (columns 1000)
+
+parseCli :: [String] -> Either String Command
+parseCli args =
+  case execParserPure widePrefs (info (commandOpts <**> helper) idm) args of
+    Success cmd -> Right cmd
+    Failure f   -> Left $ fst $ renderFailure f "graphos"
+    CompletionInvoked _ -> Left "completion"
+
+-- | Rendered @--help@ of a subcommand path (@[]@ = the default build command).
+helpOf :: [String] -> String
+helpOf cmd = either id (const "") (parseCli (cmd ++ ["--help"]))
+
+-- | Option entries of a rendered help: each entry is the line starting with
+-- the option plus its continuation lines (optparse puts the description on
+-- the next line when the option column overflows).
+optionBlocks :: String -> [String]
+optionBlocks body = go (map (dropWhile isSpace) (lines body))
+  where
+    go (l : rest)
+      | "-" `isPrefixOf` l =
+          let (cont, rest') = break (\x -> null x || "-" `isPrefixOf` x) rest
+          in unwords (l : cont) : go rest'
+      | otherwise = go rest
+    go [] = []
+
+-- | The help entry documenting one option: it starts with the flag name.
+optionLines :: String -> String -> [String]
+optionLines flagName body = filter ((flagName ++ " ") `isPrefixOf`) (optionBlocks body)
+
+-- | @(flag, description)@ for every long option entry of a rendered help.
+helpOptions :: String -> [(String, String)]
+helpOptions body =
+  [ (takeWhile (not . isSpace) b, b) | b <- optionBlocks body, "--" `isPrefixOf` b ]
+
+-- | A word like @sparse|normal|dense@: a documented token vocabulary.
+looksLikeTokenList :: String -> Bool
+looksLikeTokenList w =
+  let w' = filter (`notElem` ("(),;:.'" :: String)) w
+      parts = splitOn '|' w'
+  in length parts >= 2 && all (\t -> not (null t) && all (\c -> isAsciiLower c || c == '-') t) parts
+  where
+    splitOn c xs = case break (== c) xs of
+      (a, [])     -> [a]
+      (a, _ : bs) -> a : splitOn c bs
+
+-- | Every subcommand path whose help the coverage test scans.
+allCommandPaths :: [[String]]
+allCommandPaths =
+  [] : [ [T.unpack n] | n <- subcommandNames, T.unpack n `notElem` noHelper ]
+  ++ [ ["clustereval", s] | s <- ["landscape", "score", "compare", "sweep"] ]
+  ++ [ ["view", s] | s <- ["changes", "artifacts", "diff", "dashboard"] ]
+
+-- | Subcommands built without @helper@: their @--help@ falls through to the
+-- top-level help, so scanning them would re-scan the build options.
+noHelper :: [String]
+noHelper = ["lservers", "migrate-graph"]
+
+-- | Options whose help lists tokens but whose value is validated outside the
+-- parser, so they are not 'EnumFlag's.
+registryExemptions :: [([String], String)]
+registryExemptions =
+  [ (["speccheck"], "--check") ]  -- many strOption; validated by the speccheck use case
+
+parseRunArgs :: EnumFlagEntry -> String -> Either String Command
+parseRunArgs e tok = parseCli (efeCommand e ++ efeArgs e ++ [efeFlag e, tok])
+
+entryName :: EnumFlagEntry -> String
+entryName e = unwords (["graphos"] ++ efeCommand e ++ [efeFlag e])
 
 isRight :: Either a b -> Bool
 isRight (Right _) = True
@@ -483,3 +561,221 @@ spec = do
 
     it "rejects a malformed --random-graph" $
       parseWith commandOpts ["clustereval", "landscape", "--random-graph", "foo:1"] `shouldSatisfy` isLeft
+
+  describe "enum flag vocabulary (cli-enum-flag-vocabulary)" $ do
+    describe "enumReader" $ do
+      let colour = EnumFlag "--colour" "COLOUR" [("red", 1 :: Int), ("dark-blue", 2)] [("Rouge", 1)]
+          run a = case execParserPure defaultPrefs (info (enumFlagOption colour idm) idm) ["--colour", a] of
+            Success v -> Right v
+            Failure f -> Left (fst (renderFailure f "t"))
+            CompletionInvoked _ -> Left "completion"
+      it "accepts a primary token" $ run "dark-blue" `shouldBe` Right 2
+      it "accepts an alias" $ run "Rouge" `shouldBe` Right 1
+      it "folds case on primaries and aliases" $ do
+        run "RED" `shouldBe` Right 1
+        run "Dark-Blue" `shouldBe` Right 2
+        run "rouge" `shouldBe` Right 1
+      it "names the flag, the value and every primary token on a miss" $
+        case run "green" of
+          Left msg -> msg `shouldSatisfy` isInfixOf "--colour: unknown value 'green'. Expected one of: red, dark-blue"
+          Right v  -> expectationFailure ("parsed to " ++ show v)
+      it "renders only primary tokens in help" $ enumHelp colour `shouldBe` "red|dark-blue"
+      it "ignores leading and trailing whitespace, quoting the value as typed on a miss" $ do
+        run " red" `shouldBe` Right 1
+        run "Dark-Blue \t" `shouldBe` Right 2
+        case run " green " of
+          Left msg -> msg `shouldSatisfy` isInfixOf "--colour: unknown value ' green '."
+          Right v  -> expectationFailure ("parsed to " ++ show v)
+      it "accepts --filetype ' code' as main's parseFileTypeName did" $
+        case parseWith queryOpts ["q", "--filetype", " code"] of
+          Right (QueryCmd _ _ _ fo) -> efoFiletype fo `shouldBe` Just CodeFile
+          other -> expectationFailure (show other)
+
+    forM_ enumFlagRegistry $ \e -> describe (entryName e) $ do
+      let body = helpOf (efeCommand e)
+          optLines = optionLines (efeFlag e ++ " " ++ efeMetavar e) body
+      it "parses every primary token" $
+        forM_ (efeTokens e) $ \tok -> parseRunArgs e tok `shouldSatisfy` isRight
+      it "documents every primary token in its --help body" $ do
+        optLines `shouldSatisfy` (not . null)
+        forM_ (efeTokens e) $ \tok -> concat optLines `shouldSatisfy` isInfixOf tok
+      it "renders its metavar in the usage line" $
+        body `shouldSatisfy` isInfixOf (efeFlag e ++ " " ++ efeMetavar e)
+      it "keeps aliases out of its --help body" $
+        forM_ (efeAliases e) $ \a -> concat optLines `shouldNotSatisfy` isInfixOf a
+      it "parses every alias to the same value as a primary token" $
+        forM_ (efeAliases e) $ \a ->
+          parseRunArgs e a `shouldSatisfy` \r -> isRight r && r `elem` map (parseRunArgs e) (efeTokens e)
+      it "rejects an unknown token, naming the flag and every primary token" $
+        case parseRunArgs e "no-such-token" of
+          Right _  -> expectationFailure "unknown token parsed"
+          Left msg -> do
+            msg `shouldSatisfy` isInfixOf (efeFlag e ++ ": unknown value 'no-such-token'")
+            forM_ (efeTokens e) $ \tok -> msg `shouldSatisfy` isInfixOf tok
+
+    it "registry covers every option whose help documents a token list" $ do
+      let detected =
+            [ (cmd, f) | cmd <- allCommandPaths, (f, line) <- helpOptions (helpOf cmd)
+                       , any looksLikeTokenList (words line) ]
+          registered (cmd, f) = any (\e -> efeCommand e == cmd && efeFlag e == f) enumFlagRegistry
+      length detected `shouldSatisfy` (>= length enumFlagRegistry)
+      [ unwords (cmd ++ [f]) | (cmd, f) <- detected
+                             , (cmd, f) `notElem` registryExemptions, not (registered (cmd, f)) ]
+        `shouldBe` []
+
+    describe "documented vocabulary" $ do
+      let density = fmap cfgEdgeDensity . parsePipeline
+      it "accepts --edge-density sparse, Sparse and SPARSE alike" $
+        forM_ ["sparse", "Sparse", "SPARSE"] $ \t -> density ["--edge-density", t] `shouldBe` Right Sparse
+      it "accepts --neo4j-push-mode full" $
+        fmap cfgNeo4jPushMode (parsePipeline ["--neo4j-push-mode", "full"]) `shouldBe` Right FullPush
+      it "accepts the memgraph vocabulary and its constructor alias" $ do
+        fmap cfgMemgraphPushMode (parsePipeline ["--memgraph-push-mode", "subgraph"]) `shouldBe` Right MemgraphSubgraph
+        parsePipeline ["--memgraph-push-mode", "MemgraphSubgraph"] `shouldBe` parsePipeline ["--memgraph-push-mode", "subgraph"]
+      it "push --mode accepts full|subgraph|community and FullPush" $ do
+        parseWith pushOpts ["--mode", "community"] `shouldSatisfy` \case
+          Right (PushCmd _ _ _ _ m _) -> m == CommunityPush
+          _ -> False
+        parseWith pushOpts ["--mode", "FullPush"] `shouldBe` parseWith pushOpts ["--mode", "full"]
+      it "merge accepts --edge-density dense" $
+        parseWith mergeOpts ["a", "b", "--edge-density", "dense"] `shouldSatisfy` \case
+          Right (MergeCmd _ _ _ d _ _ _ _ _) -> d == Dense
+          _ -> False
+      it "rejects --edge-density sparce with the vocabulary" $
+        case parseCli ["--edge-density", "sparce", "."] of
+          Right _  -> expectationFailure "sparce parsed"
+          Left msg -> forM_ ["--edge-density", "'sparce'", "sparse", "normal", "dense", "maximum"] $ \t ->
+                        msg `shouldSatisfy` isInfixOf t
+      it "usage shows --edge-density DENSITY, never ARG" $ do
+        helpOf [] `shouldSatisfy` isInfixOf "--edge-density DENSITY"
+        helpOf [] `shouldNotSatisfy` isInfixOf "--edge-density ARG"
+      it "--edge-density help shows sparse, not Sparse" $ do
+        let l = concat (optionLines "--edge-density DENSITY" (helpOf []))
+        l `shouldSatisfy` isInfixOf "sparse|normal|dense|maximum"
+        l `shouldNotSatisfy` isInfixOf "Sparse"
+
+    describe "vocabularies folded in from main (openspec-view, explorer-queries, cypher, html-mode)" $ do
+      it "--html-mode accepts embedded|auto|remote in any case" $ do
+        fmap cfgHtmlMode (parsePipeline ["--html-mode", "REMOTE"]) `shouldBe` Right HtmlModeRemote
+        fmap cfgHtmlMode (parsePipeline ["--html-mode", "Auto"]) `shouldBe` Right HtmlModeAuto
+        either id (const "") (parsePipeline ["--html-mode", "inline"])
+          `shouldSatisfy` isInfixOf "--html-mode: unknown value 'inline'. Expected one of: embedded, auto, remote"
+      it "usage shows --html-mode MODE and --html-embed-threshold BYTES" $ do
+        helpOf [] `shouldSatisfy` isInfixOf "--html-mode MODE"
+        helpOf [] `shouldSatisfy` isInfixOf "--html-embed-threshold BYTES"
+      it "cypher --format accepts every format, case-insensitively, and names them on a miss" $ do
+        let fmtOf args = case parseCli (["cypher", "MATCH (n) RETURN n", "--format"] ++ args) of
+              Right (CypherCmd _ _ f _) -> Right f
+              Right _ -> Left "not cypher"
+              Left e -> Left e
+        forM_ [("text", CypherText), ("json", CypherJSON), ("CSV", CypherCSV), ("Tsv", CypherTSV)] $ \(t, v) ->
+          fmtOf [t] `shouldBe` Right (Just v)
+        either id (const "") (fmtOf ["xml"])
+          `shouldSatisfy` isInfixOf "--format: unknown value 'xml'. Expected one of: text, json, csv, tsv"
+        helpOf ["cypher"] `shouldSatisfy` isInfixOf "--format FORMAT"
+      it "--filetype accepts every file type in any case on every explorer command" $ do
+        forM_ [["query", "q"], ["neighbors", "n"], ["around", "n"], ["cluster", "0"], ["path", "a", "b"]] $ \pre ->
+          parseCli (pre ++ ["--filetype", "Doc"]) `shouldSatisfy` isRight
+        case parseWith queryOpts ["q", "--filetype", "OFFICE"] of
+          Right (QueryCmd _ _ _ fo) -> efoFiletype fo `shouldBe` Just OfficeFile
+          other -> expectationFailure (show other)
+        either id (const "") (parseWith queryOpts ["q", "--filetype", "pdf"])
+          `shouldSatisfy` isInfixOf "--filetype: unknown value 'pdf'. Expected one of: code, doc, paper, image, video, audio, office"
+      it "view changes --status and view artifacts --depth use the view vocabularies" $ do
+        parseCli ["view", "changes", "--status", "In-Progress", "--status", "no-tasks"] `shouldSatisfy` isRight
+        either id (const "") (parseCli ["view", "changes", "--status", "done"])
+          `shouldSatisfy` isInfixOf "--status: unknown value 'done'. Expected one of: in-progress, complete, archived, no-tasks"
+        parseCli ["view", "artifacts", "c", "--depth", "SUMMARY"] `shouldSatisfy` isRight
+        either id (const "") (parseCli ["view", "artifacts", "c", "--depth", "all"])
+          `shouldSatisfy` isInfixOf "--depth: unknown value 'all'. Expected one of: summary, full, sections"
+        helpOf ["view", "changes"] `shouldSatisfy` isInfixOf "--status STATUS"
+        helpOf ["view", "artifacts"] `shouldSatisfy` isInfixOf "--depth DEPTH"
+      it "merge --resolution stays > 0 and the run --resolution stays optional" $ do
+        parseWith mergeOpts ["a", "b", "--resolution", "0"] `shouldSatisfy` isLeft
+        fmap cfgResolution (parsePipeline ["--resolution", "0.4"]) `shouldBe` Right (Just 0.4)
+        parsePipeline ["--resolution", "0"] `shouldSatisfy` isLeft
+
+    describe "default preservation" $ do
+      it "parsePipeline [] keeps every pre-change default" $
+        parsePipeline [] `shouldSatisfy` \case
+          Right c -> cfgEdgeDensity c == Normal && cfgNeo4jPushMode c == SubgraphPush
+            && cfgMemgraphPushMode c == MemgraphSubgraph && cfgNeo4jSubgraphSize c == 7
+            && cfgMemgraphSubgraphSize c == 7 && cfgResolution c == Nothing && cfgMinCommSize c == Nothing
+            && cfgMaxLeidenIterations c == Nothing && cfgThreads c == numCapabilities
+            && cfgMetricsPort c == Nothing && cfgOtelShutdownTimeout c == 10 && cfgTimeout c == Nothing
+            && cfgLspConcurrency c == 2 && cfgMaxSampledSources c == 500
+            && cfgExactBetweennessNodeCap c == 10000 && cfgMinifiedThreshold c == Nothing
+            && cfgGranularity c == Nothing && cfgDetectionMode c == Nothing
+            && cfgHtmlMode c == HtmlModeEmbedded && cfgHtmlEmbedThreshold c == defaultHtmlEmbedThreshold
+          Left _ -> False
+      it "push and push-memgraph keep their defaults" $ do
+        parseWith pushOpts [] `shouldBe`
+          Right (PushCmd "graphos-out/graph.json" "http://localhost:7474" "neo4j" "graphos_dev" SubgraphPush 7)
+        parseWith pushMemgraphOpts [] `shouldBe`
+          Right (PushMemgraphCmd "graphos-out/graph.json" "bolt://localhost:7688" "" "" MemgraphSubgraph 7)
+      it "serve, merge, query, neighbors and subgraph keep their defaults" $ do
+        parseServe [] `shouldBe` Right (Serve "graphos-out" Nothing "graphos-out/graph.json" 8080 False False "127.0.0.1")
+        parseWith mergeOpts ["a", "b"] `shouldBe` Right (MergeCmd "a" "b" "graphos-out" Normal 1.0 3 50 False False)
+        let noFilter = ExplorerFilterOpts Nothing Nothing False False False
+        parseWith queryOpts ["q"] `shouldBe` Right (QueryCmd "q" "bfs" defaultCommonQueryOpts noFilter)
+        parseWith neighborsOpts ["n"] `shouldBe` Right (NeighborsCmd "n" 2 defaultCommonQueryOpts noFilter)
+        parseWith subgraphOpts [] `shouldBe` Right (SubgraphCmd (SubgraphArgs "graphos-out/graph.json" Nothing "graphos-out/subgraph.json" 1 False [] Nothing 1 False Nothing))
+        parseWith diffOpts ["a", "b"] `shouldSatisfy` \case
+          Right (DiffCmd d) -> dfMaxRows d == 50
+          _ -> False
+
+    describe "numeric bounds (design D5)" $ do
+      let rejects args flagName = case parseCli args of
+            Right _  -> expectationFailure (unwords args ++ " parsed")
+            Left msg -> do
+              msg `shouldSatisfy` isInfixOf (flagName ++ " out of range")
+          accepts args = parseCli args `shouldSatisfy` isRight
+          positiveInts =
+            [ ([], "--threads"), ([], "--lsp-concurrency"), ([], "--max-leiden-iterations")
+            , ([], "--min-comm-size"), ([], "--timeout"), ([], "--otel-shutdown-timeout")
+            , ([], "--minified-threshold"), ([], "--max-sampled-sources")
+            , ([], "--exact-betweenness-node-cap"), ([], "--neo4j-subgraph-size")
+            , ([], "--memgraph-subgraph-size"), (["push"], "--subgraph-size")
+            , (["push-memgraph"], "--subgraph-size"), (["merge", "a", "b"], "--min-comm-size")
+            , (["merge", "a", "b"], "--max-leiden-iterations") ]
+          naturals =
+            [ (["query", "q"], "--budget"), (["query", "q"], "--label-width")
+            , (["query", "q"], "--max-nodes"), (["query", "q"], "--max-label-chars")
+            , (["neighbors", "n"], "--depth"), (["callers", "n"], "--depth")
+            , (["source", "n"], "--context"), (["subgraph"], "--boundary-hops")
+            , (["subgraph"], "--hops"), (["diff", "a", "b"], "--max-rows")
+            , ([], "--html-embed-threshold") ]
+      forM_ positiveInts $ \(pre, f) -> it (unwords (pre ++ [f]) ++ " is >= 1") $ do
+        rejects (pre ++ [f, "0"]) f
+        rejects (pre ++ [f ++ "=-1"]) f
+        accepts (pre ++ [f, "1"])
+      forM_ naturals $ \(pre, f) -> it (unwords (pre ++ [f]) ++ " is >= 0 (0 is legal)") $ do
+        rejects (pre ++ [f ++ "=-1"]) f
+        accepts (pre ++ [f, "0"])
+      it "--threads 0 and --threads=-1 name the range" $ do
+        rejects ["--threads", "0", "."] "--threads"
+        rejects ["--threads=-1", "."] "--threads"
+        either id (const "") (parseCli ["--threads", "0"]) `shouldSatisfy` isInfixOf "[1,"
+      it "ports are 1..65535" $ do
+        rejects ["serve", "--port", "99999"] "--port"
+        either id (const "") (parseCli ["serve", "--port", "99999"]) `shouldSatisfy` isInfixOf "[1,65535]"
+        rejects ["serve", "--port", "0"] "--port"
+        accepts ["serve", "--port", "65535"]
+        rejects ["--metrics", "65536"] "--metrics"
+        rejects ["--metrics", "0"] "--metrics"
+        accepts ["--metrics", "9190"]
+      it "--resolution is > 0" $ do
+        rejects ["--resolution", "0", "."] "--resolution"
+        rejects ["--resolution=-0.5"] "--resolution"
+        rejects ["merge", "a", "b", "--resolution", "0"] "--resolution"
+        accepts ["--resolution", "0.3"]
+        accepts ["merge", "a", "b", "--resolution", "2"]
+      it "query --max-nodes 0 --max-label-chars 0 is legal" $
+        accepts ["query", "term", "--max-nodes", "0", "--max-label-chars", "0"]
+      it "numeric options carry a metavar" $ do
+        let top = helpOf []
+        forM_ ["--threads N", "--resolution FLOAT", "--timeout SECONDS", "--otel-shutdown-timeout SECONDS", "--metrics PORT", "--min-comm-size N"] $ \t ->
+          top `shouldSatisfy` isInfixOf t
+        helpOf ["serve"] `shouldSatisfy` isInfixOf "--port PORT"
+        helpOf ["query"] `shouldSatisfy` isInfixOf "--budget N"
+        helpOf ["push"] `shouldSatisfy` isInfixOf "--subgraph-size N"

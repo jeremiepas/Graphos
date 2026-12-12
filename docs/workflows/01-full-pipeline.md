@@ -267,7 +267,7 @@ With `--no-cluster`, the pipeline runs stages 1–3, skips 4–5, and goes direc
 | `--no-community-merge` | merge on | Cluster stage: skip the merge-to-target half of the shape post-pass |
 | `--no-seeded-recluster` | seeding on | Cluster stage: from 100k nodes, re-cluster Step 5 from singletons |
 | `--community-graph` | off | Export stage: community-level graph |
-| `--edge-density N` | 0.0 | Infer stage: edge inference density |
+| `--edge-density DENSITY` | normal | Infer stage: edge inference density, one of `sparse`, `normal`, `dense`, `maximum` |
 | `--obsidian` | off | Export stage: Obsidian vault |
 | `--neo4j` | off | Export stage: Neo4j push |
 | `--svg` | off | Export stage: SVG export |

@@ -26,7 +26,7 @@ import Graphos.Domain.Graph.Analysis (toCachedFGL)
 import Graphos.Domain.Types ( Analysis(..), CommunityMap, Confidence(..), Edge(..), EdgeId(..)
                             , FileType(..), Node(..), Relation(..), extractionFromLists )
 import Graphos.Domain.Types.Node (setNodeExtraCapturedAt)
-import Graphos.UseCase.LiveGraph (LiveGraph(..), addConversationLive, mkLiveGraph, refreshDerived)
+import Graphos.UseCase.LiveGraph (LiveGraph(..), addConversationLive, mkLiveGraph, refreshDerived, restoreConversations)
 import Graphos.Domain.Graph.Index (buildIndexWithLabels)
 import Graphos.UseCase.Load (loadGraphFromFile, lrCohesion, lrCommunities, lrGraph)
 import Graphos.UseCase.SelectContext
@@ -299,7 +299,7 @@ spec = describe "SelectContext optimised selection equals the reference" $ do
                         | nid <- "ghost1" : Map.keys (gNodes g) ]
 
   describe "Live MCP state" $ do
-    it "keeps the code and history selection contexts equal to the reference across mutations" $
+    it "keeps the code and history selection contexts equal to the reference across mutations and restores" $
       property $ \c (c2 :: Case) ->
         let g = cGraph c
             comms = cComms c
@@ -311,13 +311,18 @@ spec = describe "SelectContext optimised selection equals the reference" $ do
               , convTokensUsed = 0 }
             live1 = addConversationLive conv live0
             live2 = refreshDerived True (cGraph c2) live1
+            -- A conversation from an earlier session restored at startup
+            -- (mcp-conversation-persistence) must reach both contexts too.
+            restored = conv { convId = "conv_yy", convTimestamp = "2026-04-10T090000Z" }
+            live3 = fst (restoreConversations [restored] live0)
+            live4 = fst (restoreConversations [restored] live2)
             check live =
               let codeCase = c { cGraph = lgGraph live, cComms = lgCommunities live
                                , cAnalysis = lgAnalysis live, cHistory = False }
                   histCase = codeCase { cGraph = lgHistory live, cHistory = True }
               in selectionOf codeCase (lgSelection live) === refSelectionOf codeCase
                  .&&. selectionOf histCase (lgHistorySelection live) === refSelectionOf histCase
-        in check live0 .&&. check live1 .&&. check live2
+        in check live0 .&&. check live1 .&&. check live2 .&&. check live3 .&&. check live4
 
   describe "Fixed graphs (regression fixtures)" $ do
     it "matches the reference on a 3,000-node graph for every complexity class" $ do

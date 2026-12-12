@@ -87,4 +87,4 @@ Both input directories must contain a valid `graphos-out/graph.json` from a prev
 | `--resolution N` | 1.0 | Leiden gamma for re-clustering |
 | `--min-comm-size N` | 3 | Minimum community size |
 | `--max-leiden-iterations N` | 50 | Max Leiden iterations |
-| `--edge-density N` | 0.0 | Edge inference density |
+| `--edge-density DENSITY` | normal | Edge inference density, one of `sparse`, `normal`, `dense`, `maximum` |

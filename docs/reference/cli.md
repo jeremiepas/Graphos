@@ -29,14 +29,17 @@ and exports to `graphos-out/`.
 | `--community-graph` | off | Write `community_graph.json` |
 | `--obsidian [DIR]` | off | Write an Obsidian vault |
 | `--neo4j`, `--neo4j-push URI` | off | Emit Cypher or push to Neo4j |
+| `--neo4j-push-mode MODE` | `subgraph` | `full`, `subgraph`, `community` |
 | `--memgraph`, `--memgraph-push URI` | off | Emit Cypher or push to Memgraph |
+| `--memgraph-push-mode MODE` | `subgraph` | `full`, `subgraph`, `community` |
 | `--label` | off | LLM-label communities |
 | `--embed` | off | Generate node embeddings |
 | `--svg`, `--graphml`, `--wiki` | off | Additional exports |
 | `--mcp GRAPH_JSON` | — | Start the MCP server instead of running the pipeline |
 | `--granularity LEVEL` | `function` | `fine`, `function`, or `file` |
+| `--detect-mode MODE` | `exclude` | Generated/vendored/minified files: `exclude`, `collapse`, `off` |
 | `--threads, -j N` | CPU count | Parallel extraction threads |
-| `--edge-density MODE` | `normal` | `sparse`, `normal`, `dense`, `maximum` |
+| `--edge-density DENSITY` | `normal` | `sparse`, `normal`, `dense`, `maximum` |
 | `--resolution FLOAT` | auto: `1.0` / `0.8` / `0.5` / `0.4` | Leiden resolution (higher = more, smaller communities; lower = fewer, larger); auto by graph size (< 1k, < 10k, < 100k, ≥ 100k nodes). No value splits a densely-connected subgraph: the size cap does |
 | `--min-comm-size N` | auto: `3` / `5` / `10` / `15` | Merge communities smaller than this |
 | `--max-leiden-iterations N` | auto: `50` / `30` / `20` / `12` | Leiden iteration cap |
@@ -45,7 +48,9 @@ and exports to `graphos-out/`.
 | `--community-count-target N` | `N/1000` from 100k nodes, none below | Merge the smallest communities until this many remain, never above the cap (`clustering.count_target`) |
 | `--no-community-merge` | merge on | Skip the merge-to-target half of the community-shape post-pass (`clustering.merge_to_target: false`) |
 | `--no-seeded-recluster` | seeding on | From 100k nodes, re-cluster Step 5 from singletons instead of the Step 4 partition (`clustering.seeded_recluster: false`) |
-| `--cluster-algorithm NAME` | `leiden` | `leiden` or `bunch` |
+| `--cluster-algorithm ALGO` | `leiden` | `leiden`, `bunch`, `agglomerative`, or `auto` |
+| `--linkage LINKAGE` | `single` | Agglomerative linkage: `single`, `average`, `complete` |
+| `--distance DISTANCE` | `cosine` | Agglomerative distance: `euclidean`, `manhattan`, `cosine` |
 | `--bunch-levels N\|auto` | `1` | Bunch: build up to `N` levels of clusters of clusters (level `k+1` is a Bunch search on the graph of the clusters of level `k`); `auto` goes on until a level has at most `--bunch-target-clusters` clusters or no longer coarsens. Config key `clustering.bunch.levels` |
 | `--bunch-target-clusters K` | `8` | Bunch: the stop rule of `--bunch-levels auto`. Config key `clustering.bunch.target_clusters` |
 | `--cluster-level L` | `1` | Bunch: the level whose clusters become the communities; beyond the last kept level, the last one is used and the log says so. Config key `clustering.bunch.level` |
@@ -73,6 +78,15 @@ giant community, but no value splits a densely-connected subgraph. Use the
 community-size cap (`--max-community-fraction`) to break up an oversized
 community.
 
+Enum-valued options accept exactly the tokens listed above, in any letter
+case; an unknown value is rejected with the list of accepted tokens. Numeric
+options are range-checked when parsed: counts such as `--threads` and the
+subgraph sizes must be at least 1, ports lie in 1..65535, `--resolution` must
+be greater than 0, and `--budget`, `--max-nodes`, `--max-label-chars`,
+`--context`, `--hops`, `--max-rows`, `--html-embed-threshold` and the `--depth`
+of `neighbors`, `callers` and `callees` accept 0; `around --depth` lies in
+1..10.
+
 ## Subcommands
 
 ### `query`
@@ -87,7 +101,7 @@ budget. Flags: `--dfs`, `--budget N` (default 2000), `--graph FILE`, `--json`,
 `graphos cypher QUERY [--write]` — run an openCypher/GQL statement. Reads with
 `MATCH`/`WHERE`/`RETURN`; mutations (`CREATE`/`MERGE`/`SET`/`REMOVE`/`DELETE`)
 require `--write`. Flags: `--graph FILE`, `--budget N`, `--json`,
-`--format text|json|csv|tsv`.
+`--format FORMAT` (`text`, `json`, `csv` or `tsv`).
 
 Output: `text` (default) is the historical human table (summary line,
 two-space columns, JSON-quoted values, `--budget` output truncation);
@@ -158,8 +172,8 @@ the cross-type edges and bridges are taken over the kept members only;
 ### Explorer filters
 
 `query`, `symbols`, `neighbors`, `around` and `cluster` accept post-filters that
-narrow the returned nodes without changing the search: `--filetype
-code|doc|paper|image|video|audio|office`, `--kind KIND` (exact node kind),
+narrow the returned nodes without changing the search: `--filetype TYPE`
+(`code`, `doc`, `paper`, `image`, `video`, `audio` or `office`), `--kind KIND` (exact node kind),
 `--mixed-only` (drop nodes whose community has `mixed_ratio` 0; ignored with a
 warning on a graph without compositions), `--code-only` (`--filetype code`) and
 `--doc-only` (`--filetype doc`). Edges touching a dropped node are dropped too.
@@ -175,7 +189,7 @@ gives the distance from NODE, the label, kind, source file and line range, and
 the confidence of the edge that reached it. Edges of any other relation are
 ignored. Flags: `--depth N` (hops to follow, default 1), `--graph FILE`,
 `--budget N`, `--json`, `--label-width N`, `--edges MODE` (`semantic`, the
-default, ignores edges under confidence 0.7), `--max-nodes N`, `--path GLOB`
+default, ignores edges under confidence 0.7; `all` keeps them), `--max-nodes N`, `--path GLOB`
 (keep rows whose source file matches).
 
 A graph that holds no `calls` edge cannot answer the question: the command says
@@ -210,7 +224,8 @@ the graph after editing the sources.
 ### `push`
 
 `graphos push` — push an existing `graph.json` to Neo4j without re-extracting.
-Flags: `--graph FILE`, `--uri URI`, credentials, push mode.
+Flags: `--graph FILE`, `--uri URI`, credentials, `--mode MODE` (`full`,
+`subgraph`, `community`; default `subgraph`), `--subgraph-size N`.
 
 ### `push-memgraph`
 
@@ -310,7 +325,7 @@ on every call. Every subcommand takes `--root ROOT` (default
   changes under `archive/`, on top of any `--status` filter. A change with no
   file sorts last. `--json` prints the `changes` array of
   `openspec list --json`.
-- `graphos view artifacts CHANGE [--depth summary|full|sections]` — the
+- `graphos view artifacts CHANGE [--depth DEPTH]` — the
   proposal, specs, design and tasks of one change, each `done`, `pending` or
   `not-applicable`. `CHANGE` is a path when it contains a `/` (`./docs`),
   otherwise a change name looked up under `ROOT`, then `ROOT/archive/` (with
@@ -408,8 +423,8 @@ A community page that reaches the 20,000-edge cap ends at that member and its
 
 ### `install-skill`
 
-`graphos install-skill` — install user-level AI assistant skills (for example
-opencode).
+`graphos install-skill --target TARGET` — install user-level AI assistant
+skills. Supported targets: `opencode`.
 
 ### `research`
 
