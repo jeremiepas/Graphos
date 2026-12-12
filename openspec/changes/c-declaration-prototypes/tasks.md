@@ -35,7 +35,7 @@
 - [x] 6.2 Check graph-size and time impact: node growth on each corpus is accounted for by declaration nodes and tentative definitions (no other node added or removed), and build wall time on tmux is within 15 % of 1.2; record the numbers in the PR description
 - [x] 6.3 Spot-check 20 random tmux `implements` edges and 20 include-resolved `calls` edges against the source; verify at most one wrong link and record the misses with their cause (overload, misparse, several programs)
 - [x] 6.4 Check #362 exposure: assert no node id is emitted by two different source files in the three graphs (a `jq` group-by over ids and `source_file`); record any collision in #362 instead of fixing it here
-- [ ] 6.5 Run the full suite (`cabal test`, devenv shell) and `openspec validate c-declaration-prototypes --strict`; both pass
+- [x] 6.5 Run the full suite (`cabal test`, devenv shell) and `openspec validate c-declaration-prototypes --strict`; both pass
 
 ## 7. Delivery
 
