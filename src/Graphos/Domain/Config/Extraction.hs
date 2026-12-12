@@ -227,11 +227,12 @@ lowerFirst []     = []
 lowerFirst (c:cs) = toLower c : cs
 
 -- | Grammar names of tree-sitter-mode entries served by a built-in extractor
--- rather than a compiled-in grammar binding: markdown documents and the
+-- rather than a compiled-in grammar binding: markdown documents, the
 -- script blocks of single-file components (@.svelte@, @.vue@), which are
--- parsed with the TypeScript / TSX grammars.
+-- parsed with the TypeScript / TSX grammars, and COBOL, read lexically
+-- (cobol-language-support).
 builtInExtractorGrammars :: [String]
-builtInExtractorGrammars = ["markdown", "svelte", "vue"]
+builtInExtractorGrammars = ["markdown", "svelte", "vue", "cobol"]
 
 -- | Default extractor assignments per extension.
 -- Languages where LSP is unreliable (TypeScript) prefer tree-sitter.
@@ -308,8 +309,8 @@ defaultExtractors = Map.fromList
   , ts ".tf"     "hcl"      "terraform"
   , ts ".tfvars" "hcl"      "terraform"
   , ts ".hcl"    "hcl"      "hcl"
-    -- COBOL (vendored tree-sitter-cobol): programs from the parse tree;
-    -- COPY, CALL and ENTRY sites read lexically (cobol-language-support).
+    -- COBOL: built-in lexical extraction of programs, paragraphs, COPY,
+    -- CALL and ENTRY (cobol-language-support; no ABI-11 grammar yet).
     -- `source_format: auto | fixed | free` selects the source format.
   , ts ".cob"    "cobol"    "cobol"
   , ts ".cbl"    "cobol"    "cobol"
@@ -559,7 +560,7 @@ defaultFileExtensions = FileExtensionConfig
                  , ".sbt"                        -- Scala build definitions (vendored tree-sitter-scala)
                  , ".sh", ".bash", ".zsh"        -- Shell (vendored tree-sitter-bash)
                  , ".tf", ".tfvars", ".hcl"      -- Terraform / HCL (vendored tree-sitter-hcl)
-                 , ".cob", ".cbl", ".cpy"        -- COBOL (vendored tree-sitter-cobol)
+                 , ".cob", ".cbl", ".cpy"        -- COBOL (built-in lexical extraction)
                  , ".json"                       -- JSON (vendored tree-sitter-json, file granularity)
                  , ".xml"                        -- XML: file-level node only (see 'fileLevelExtensions')
                  ]

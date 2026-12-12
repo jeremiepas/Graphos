@@ -293,8 +293,8 @@ shellExtensions = [".sh", ".bash", ".zsh"]
 hclExtensions :: [String]
 hclExtensions = [".tf", ".tfvars", ".hcl"]
 
--- | Extensions of COBOL files: parsed with the @cobol@ grammar and their
--- node ids keyed on the full file name ('sourceStem'), since a program and
+-- | Extensions of COBOL files: read by the built-in COBOL extractor and
+-- their node ids keyed on the full file name ('sourceStem'), since a program and
 -- a copybook often share a stem (cobol-language-support D3).
 cobolExtensions :: [String]
 cobolExtensions = [".cob", ".cbl", ".cpy"]

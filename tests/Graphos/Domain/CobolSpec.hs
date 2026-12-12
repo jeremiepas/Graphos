@@ -133,6 +133,45 @@ spec = describe "Graphos.Domain.Cobol" $ do
         [CobolSite SiteEndProgram "INNER" 8, CobolSite SiteEndProgram "outer" 9] 12 `shouldBe`
         [ ProgramSpan "Outer" 1 9 Nothing, ProgramSpan "Inner" 5 8 (Just 0) ]
 
+  describe "definitions" $ do
+    let defsOf f = cobolDefinitions f . T.unlines
+        labels f src = [ (plKind l, plName l, plLine l) | l <- cdLabels (defsOf f src) ]
+    it "reads PROGRAM-ID and FUNCTION-ID with their lines, quoted or not" $ do
+      let d = defsOf CobolFree
+            [ "IDENTIFICATION DIVISION.", "PROGRAM-ID. Server.", "PROCEDURE DIVISION."
+            , "    GOBACK.", "FUNCTION-ID. \"Pad\".", "END FUNCTION Pad." ]
+      map (\p -> (psName p, psLine p)) (cdPrograms d) `shouldBe` [("Server", 2)]
+      map (\p -> (psName p, psLine p)) (cdFunctions d) `shouldBe` [("Pad", 5)]
+    it "skips a template placeholder and a PROGRAM-ID in a comment" $
+      cdPrograms (defsOf CobolFree [ "PROGRAM-ID. $progid$.", "*> PROGRAM-ID. Old." ]) `shouldBe` []
+    it "reads sections and paragraphs that start a sentence in a procedure division" $
+      labels CobolFree
+        [ "WORKING-STORAGE SECTION."        -- 1: not in a procedure division
+        , "PROCEDURE DIVISION USING A"      -- 2
+        , "    B."                          -- 3: ends the header sentence
+        , "MAIN SECTION."                   -- 4
+        , "LOOP-1."                         -- 5
+        , "    DISPLAY A"                   -- 6
+        , "        B."                      -- 7: continues a sentence
+        , "    IF A"                        -- 8
+        , "        CONTINUE"                -- 9
+        , "    END-IF."                     -- 10: a statement
+        , "    GOBACK."                     -- 11: a statement
+        , "DONE SECTION 10."                -- 12
+        ] `shouldBe`
+        [ (LabelSection, "MAIN", 4), (LabelParagraph, "LOOP-1", 5), (LabelSection, "DONE", 12) ]
+    it "wants area A for a fixed-format label" $
+      labels CobolFixed
+        [ "000100 PROCEDURE DIVISION."
+        , "000200 PARA-A."
+        , "000300     NOT-A-LABEL."
+        ] `shouldBe` [ (LabelParagraph, "PARA-A", 2) ]
+    it "stops at the next program" $
+      labels CobolFree
+        [ "PROCEDURE DIVISION.", "P1.", "    GOBACK.", "END PROGRAM A."
+        , "IDENTIFICATION DIVISION.", "PROGRAM-ID. B.", "DATA DIVISION.", "FILE-X." ]
+        `shouldBe` [ (LabelParagraph, "P1", 2) ]
+
   describe "COPY resolution (import-resolution)" $ do
     let idx = copyIndex
           [ "src/server.cob", "src/_copybooks/state/DD-CLIENTS.cpy"

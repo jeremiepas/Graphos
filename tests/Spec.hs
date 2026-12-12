@@ -115,6 +115,7 @@ import qualified Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammarSpec
 import qualified Graphos.Infrastructure.Extract.ImportResolutionSpec
 import qualified Graphos.Infrastructure.Extract.ResolveConfigSpec
 import qualified Graphos.Infrastructure.Extract.CommandExtractorSpec
+import qualified Graphos.Infrastructure.Extract.CobolSpec
 import qualified Graphos.Infrastructure.Extract.TreeSitterSpec
 import qualified Graphos.Infrastructure.LSP.ClientSpec
 import qualified Graphos.Infrastructure.LSP.TransportSpec
@@ -293,6 +294,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.Extract.ImportResolutionSpec.spec
   Graphos.Infrastructure.Extract.ResolveConfigSpec.spec
   Graphos.Infrastructure.Extract.CommandExtractorSpec.spec
+  Graphos.Infrastructure.Extract.CobolSpec.spec
   Graphos.Infrastructure.Extract.TreeSitterSpec.spec
   Graphos.Infrastructure.LSP.ClientSpec.spec
   Graphos.Infrastructure.LSP.TransportSpec.spec

@@ -1,10 +1,10 @@
 {-# LANGUAGE OverloadedStrings #-}
--- | COBOL source handling that needs no parser (cobol-language-support, design
--- D1 "Hybrid extraction" and D2): the source-format choice, a lexical scanner
--- for @COPY@, @CALL "…"@, @SET … TO ENTRY "…"@ and @END PROGRAM@ sites, and the
--- program spans rebuilt from @END PROGRAM@ markers. The tree-sitter grammar
--- gives the programs; these functions give everything its error regions can
--- swallow. Pure: the extract stage hands in file text.
+-- | COBOL source reading without a parser (cobol-language-support, design D1
+-- "Lexical extraction" and D2): the source-format choice, a lexical scanner
+-- for @COPY@, @CALL "…"@, @SET … TO ENTRY "…"@ and @END PROGRAM@ sites, the
+-- @PROGRAM-ID@ / @FUNCTION-ID@ definitions and procedure-division labels, and
+-- the program spans rebuilt from @END PROGRAM@ markers. Pure: the extract stage
+-- hands in file text.
 --
 -- Line numbers are 1-based throughout.
 module Graphos.Domain.Cobol
@@ -19,6 +19,11 @@ module Graphos.Domain.Cobol
   , SiteKind(..)
   , CobolSite(..)
   , cobolSites
+    -- * Definitions
+  , LabelKind(..)
+  , ProcedureLabel(..)
+  , CobolDefinitions(..)
+  , cobolDefinitions
     -- * Program spans
   , ProgramStart(..)
   , ProgramSpan(..)
@@ -125,7 +130,7 @@ data CobolSite = CobolSite
   } deriving (Eq, Show)
 
 -- | A token of the code area: a word or a string literal, with its line.
-data Token = TWord !Text !Int | TString !Text !Int | TOther !Int
+data Token = TWord !Text !Int | TString !Text !Int | TPeriod !Int | TOther !Int
   deriving (Eq, Show)
 
 -- | The sites of a file, in source order. Comments (@*>@, fixed-format
@@ -133,15 +138,8 @@ data Token = TWord !Text !Int | TString !Text !Int | TOther !Int
 -- area and the text past column 72 are skipped, and a keyword inside a string
 -- literal is not a keyword. @CALL identifier@ (a dynamic call) is not a site.
 cobolSites :: CobolFormat -> Text -> [CobolSite]
-cobolSites fmt src = go (concat (zipWith (\n l -> tokenize (codeArea n l)) [1 ..] (T.lines src)))
+cobolSites fmt src = go (concat [ toks | (_, _, toks) <- codeLines fmt src ])
   where
-    codeArea :: Int -> Text -> (Int, Text)
-    codeArea n line = (n, case fmt of
-      CobolFree -> line
-      CobolFixed
-        | T.length line >= 7 && T.index line 6 `elem` ("*/" :: String) -> ""
-        | otherwise -> T.take 65 (T.drop 7 line))
-
     go toks = case toks of
       (TWord k ln : TWord n _ : rest)
         | kw k == "COPY" -> CobolSite SiteCopy n ln : go rest
@@ -155,6 +153,19 @@ cobolSites fmt src = go (concat (zipWith (\n l -> tokenize (codeArea n l)) [1 ..
       (_ : rest) -> go rest
       [] -> []
     kw = T.map toUpper
+
+-- | The code area of every line: its number, the indentation of the code
+-- area, and its tokens. In fixed format, comment-indicator lines are empty and
+-- the sequence area and the text past column 72 are dropped.
+codeLines :: CobolFormat -> Text -> [(Int, Int, [Token])]
+codeLines fmt src = [ (n, indent area, tokenize (n, area)) | (n, line) <- zip [1 ..] (T.lines src), let area = codeArea line ]
+  where
+    codeArea line = case fmt of
+      CobolFree -> line
+      CobolFixed
+        | T.length line >= 7 && T.index line 6 `elem` ("*/" :: String) -> ""
+        | otherwise -> T.take 65 (T.drop 7 line)
+    indent = T.length . T.takeWhile (== ' ')
 
 -- | Tokens of one line of code area: words, string literals and other
 -- characters, cut at a @*>@ comment outside a literal. A line whose first
@@ -174,17 +185,96 @@ tokenize (ln, line)
           let (w, rest) = span isWordChar s
           in TWord (T.pack w) ln : scan rest
       | isSpace c || c == ',' || c == ';' = scan cs
+      | c == '.' && all isSpace (take 1 cs) = TPeriod ln : scan cs
       | otherwise = TOther ln : scan cs
     -- A COBOL word: letters, digits, hyphens and underscores. A period ends a
     -- sentence and is never part of a word.
     isWordChar ch = isAlphaNum ch || ch == '-' || ch == '_'
 
 -- ───────────────────────────────────────────────
+-- Definitions
+-- ───────────────────────────────────────────────
+
+-- | A label of the procedure division.
+data LabelKind = LabelSection | LabelParagraph
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | A section or paragraph header: its kind, name and line.
+data ProcedureLabel = ProcedureLabel
+  { plKind :: !LabelKind
+  , plName :: !Text
+  , plLine :: !Int
+  } deriving (Eq, Show)
+
+-- | What a file defines: programs (@PROGRAM-ID. name@), functions
+-- (@FUNCTION-ID. name@), and the section and paragraph headers of each
+-- procedure division, in source order.
+data CobolDefinitions = CobolDefinitions
+  { cdPrograms  :: ![ProgramStart]
+  , cdFunctions :: ![ProgramStart]
+  , cdLabels    :: ![ProcedureLabel]
+  } deriving (Eq, Show)
+
+-- | Read the definitions of a file. A @PROGRAM-ID@ or @FUNCTION-ID@ must be
+-- followed by a period and a name or literal (a template placeholder such as
+-- @$progid$@ is not a program). A label is a header line that starts a
+-- sentence inside a procedure division: @name SECTION [n].@ or @name.@ alone
+-- on its line, the name not a statement (@GOBACK@, @EXIT@, @CONTINUE@,
+-- @ELSE@, @END-…@); in fixed format it must start in area A (columns 8–11).
+cobolDefinitions :: CobolFormat -> Text -> CobolDefinitions
+cobolDefinitions fmt src = finish (foldl' step (False, False, [], [], []) (codeLines fmt src))
+  where
+    finish (_, _, ps, fs, ls) = CobolDefinitions (reverse ps) (reverse fs) (reverse ls)
+
+    -- state: (in a procedure division, a sentence is open, programs, functions, labels)
+    step st@(inProc, open, ps, fs, ls) (n, ind, toks)
+      | null toks = st
+      | otherwise =
+          let defn = definitionOf toks
+              ps' = case defn of Just ("PROGRAM-ID", name) -> ProgramStart name n : ps; _ -> ps
+              fs' = case defn of Just ("FUNCTION-ID", name) -> ProgramStart name n : fs; _ -> fs
+              startsProc = case toks of
+                (TWord a _ : TWord b _ : _) -> kw a == "PROCEDURE" && kw b == "DIVISION"
+                _ -> False
+              endsProc = case toks of
+                (TWord a _ : TWord b _ : _) ->
+                  (kw a `elem` ["IDENTIFICATION", "ID"] && kw b == "DIVISION")
+                  || (kw a == "END" && kw b `elem` ["PROGRAM", "FUNCTION"])
+                _ -> False
+              label | inProc && not open && not startsProc && areaA ind = labelOf n toks
+                    | otherwise = Nothing
+              ls' = maybe ls (: ls) label
+              inProc' = (inProc || startsProc) && not endsProc && null defn
+              open' = case last toks of TPeriod _ -> False; _ -> True
+          in (inProc', open', ps', fs', ls')
+
+    areaA ind = fmt == CobolFree || ind < 4
+
+    definitionOf toks = case toks of
+      (TWord k _ : TPeriod _ : nameTok : _) | kw k `elem` ["PROGRAM-ID", "FUNCTION-ID"] ->
+        (,) (kw k) <$> nameOf nameTok
+      (_ : rest) -> definitionOf rest
+      [] -> Nothing
+    nameOf (TWord w _) = Just w
+    nameOf (TString s _) | not (T.null (T.strip s)) = Just (T.strip s)
+    nameOf _ = Nothing
+
+    labelOf n toks = case toks of
+      [TWord name _, TWord s _, TPeriod _] | kw s == "SECTION" -> Just (ProcedureLabel LabelSection name n)
+      [TWord name _, TWord s _, TWord p _, TPeriod _] | kw s == "SECTION", T.all isDigit p ->
+        Just (ProcedureLabel LabelSection name n)
+      [TWord name _, TPeriod _] | not (isStatement name) -> Just (ProcedureLabel LabelParagraph name n)
+      _ -> Nothing
+    isStatement w = let u = kw w in "END-" `T.isPrefixOf` u
+      || u `elem` ["GOBACK", "EXIT", "CONTINUE", "ELSE", "DECLARATIVES", "THEN"]
+    kw = T.map toUpper
+
+-- ───────────────────────────────────────────────
 -- Program spans
 -- ───────────────────────────────────────────────
 
--- | A program as the parse tree gives it: its name and the line of its
--- @IDENTIFICATION DIVISION@ (or @PROGRAM-ID@ paragraph).
+-- | A program or function definition: its name and the line of its
+-- @PROGRAM-ID@ / @FUNCTION-ID@ paragraph.
 data ProgramStart = ProgramStart
   { psName :: !Text
   , psLine :: !Int
@@ -199,8 +289,7 @@ data ProgramSpan = ProgramSpan
   , spParent :: !(Maybe Int)
   } deriving (Eq, Show)
 
--- | Rebuild nesting from @END PROGRAM@ markers (design D3). The parse tree
--- lists programs flat; a program runs from its start to the @END PROGRAM@ that
+-- | Rebuild nesting from @END PROGRAM@ markers (design D3). A program runs from its start to the @END PROGRAM@ that
 -- names it (name compared without case), and contains every program that
 -- starts inside it. A program with no later marker ends on the line before
 -- the next program that does not nest in it, or on the last line. The result

@@ -323,12 +323,17 @@ spec = describe "COBOL corpus oracle (cobol-corpus-validation)" $ do
         g1 <- loadGraph (d1 </> "graph.json")
         g2 <- loadGraph (d2 </> "graph.json")
         let rootN = normalise root
-            commOf g = Map.fromListWith min
-              [ (relPath rootN (T.unpack (toText (nodeSourceFile n))), c)
-              | n <- Map.elems (gNodes g), isCobol (T.unpack (toText (nodeSourceFile n)))
+            -- The community of every source file (COBOL or not: a COBOL
+            -- file that calls the C++ functions of cpp/ may share a module
+            -- with them alone); external placeholders are not files.
+            commOfAll g = Map.fromListWith min
+              [ (relPath rootN (T.unpack sf), c)
+              | n <- Map.elems (gNodes g), let sf = toText (nodeSourceFile n)
+              , not (T.null sf), not ("external:" `T.isPrefixOf` sf)
               , Just c <- [nodeCommunityId n] ]
+            commOf = Map.filterWithKey (\f _ -> isCobol f) . commOfAll
             c1 = commOf g1
-            filesOf = Map.fromListWith (++) [ (c, [f]) | (f, c) <- Map.toList c1 ]
+            filesOf = Map.fromListWith (++) [ (c, [f]) | (f, c) <- Map.toList (commOfAll g1) ]
             facts = graphFacts rootN g1
             connected = Set.fromList (concat [ [a, b] | (a, b) <- Set.toList (Set.unions
                           [gfCopyPairs facts, gfCallPairs facts]) ])

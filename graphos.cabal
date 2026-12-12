@@ -324,7 +324,7 @@ library
                      Graphos.Domain.ComponentScript
                      Graphos.Domain.Shebang
                      Graphos.Domain.Cobol
-                     Graphos.Infrastructure.Extract.TreeSitter.Cobol
+                     Graphos.Infrastructure.Extract.Cobol
                      -- CLI
                      Graphos.CLI.Parser
                      Graphos.CLI.Readers
@@ -587,6 +587,7 @@ test-suite graphos-test
     Graphos.Infrastructure.Extract.ImportResolutionSpec
     Graphos.Infrastructure.Extract.ResolveConfigSpec
     Graphos.Infrastructure.Extract.CommandExtractorSpec
+    Graphos.Infrastructure.Extract.CobolSpec
     Graphos.Infrastructure.Extract.TreeSitterSpec
     Graphos.Infrastructure.LSP.ClientSpec
     Graphos.Infrastructure.LSP.TransportSpec

@@ -441,7 +441,7 @@ configDocComments = unlines
   , "#     timeout: 60         # seconds per invocation (default 60)"
   , ""
   , "# ──── COBOL ───────────────────────────────────"
-  , "# .cob, .cbl and .cpy are parsed by tree-sitter (grammar cobol). Their source"
+  , "# .cob, .cbl and .cpy are read by the built-in COBOL extractor. Their source"
   , "# format is detected per file; `source_format: fixed` or `free` pins it."
   , "# For the SuperBOL language server instead (superbol-free lsp; it reads"
   , "# dialect, format and copybook directories from a superbol.toml and needs"
