@@ -67,6 +67,26 @@
   Ranking takes about 18 ms for 10,000 nodes × 768 dimensions, excluding the
   embedding request. `select_context` and `query_graph` are unchanged
   (openspec change `semantic-node-search`, #7).
+- **C/C++ table entries are symbols, and module-level constants carry their
+  shape.** A C or C++ declaration with an initialiser at file scope (also
+  under an include guard, in a namespace, an `extern "C"` block or a
+  template) gives one node per initialised declarator, named through its
+  declarator chain (`int &ref = x` is `ref`, `void (*cb)(int) = 0` is
+  `cb`), `Constant` when the declaration is `const`/`constexpr` or the
+  pointer nearest the name is `*const`, `Variable` otherwise; prototypes,
+  `extern` declarations, tentative definitions, locals, class members and
+  declarations the parser misreads around a macro stay out, and nothing
+  changes at `file` granularity. Module-level
+  `Constant`/`Variable` nodes of C, C++, TypeScript, JavaScript, Go and
+  Rust carry `extra.declared_type` (the written type) and
+  `extra.initializer_kind` (`aggregate`, `array`, `string`, `number`,
+  `boolean`, `function`, `call`, `reference`, `other`), next to their
+  existing `extra` keys. On tmux every `const struct cmd_entry
+  cmd_<name>_entry` of the 61 `cmd-*.c` command files is a node, so a
+  `jq` query over `graph.json` groups the command family
+  (`docs/reference/graph-json.md`). The extraction fingerprint gains
+  `declShapes=2`, so cached extractions are redone once
+  (openspec change `declaration-symbol-shapes`, #164 section 3).
 - **C, Scala, Elixir, Svelte and Vue are parsed; C/C++ `#include` becomes
   an `imports` edge.** `tree-sitter-c` (ABI 11, `99151b1`) is compiled in, so
   `.c` files stop logging `No grammar for c` and give functions, structs,
