@@ -175,6 +175,15 @@ over it still exceeded the 200 ms target at 100k nodes.
   record update must rebuild `lgSelection`/`lgHistorySelection` as well.
 - [Memory] → the lowercased labels (and, when `include_history` is used, the
   history view's) stay in memory with the state: a few MB at 100k nodes.
+- [Every `add_conversation` re-prepares the history context] →
+  `addConversationLive` keeps the code-graph context (only its community data
+  is rebuilt) but prepares a new context over the new history view, whose
+  lowercased labels, timestamps and successor table are rebuilt on the next
+  `include_history=true` call — a whole-graph cost (a few hundred ms at 100k
+  nodes) per recorded conversation, noticeable in chatty sessions. Follow-up:
+  extend the history context incrementally from the code context plus the
+  overlay's nodes and edges. `refreshDerived` with an empty overlay shares the
+  code context instead of preparing a second one.
 - [First call after a state change pays the preparation] → measured as the
   "prepare" line of the benchmark.
 - [Reference machine differs from CI] → targets are checked on the recorded

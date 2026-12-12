@@ -111,25 +111,26 @@ genNode nid = do
 
 instance Arbitrary Case where
   arbitrary = do
-    n <- chooseInt (1, 90)
+    n <- chooseInt (0, 90)
     let ids = [ T.pack ("n" ++ show i) | i <- [1 .. n] ]
         ghosts = ["ghost1", "ghost2"]
     nodes <- mapM genNode ids
-    m <- chooseInt (0, 3 * n)
+    -- Self-loops and the empty graph included
+    m <- if n == 0 then pure 0 else chooseInt (0, 3 * n)
     edges <- vectorOf m $ do
       s <- elements ids
       t <- elements ids
       c <- choose (0, 1)
       pure (mkEdge c s t)
     directed <- frequency [(4, pure False), (1, pure True)]
-    let g = buildGraph directed (extractionFromLists nodes [ e | e <- edges, edgeSource e /= edgeTarget e ])
+    let g = buildGraph directed (extractionFromLists nodes edges)
     -- Communities 0..5: a node may be in none, one or two (chat community 0
     -- included); stale ids and duplicates occur
     memberships <- mapM (\i -> do
                            k <- frequency [(1, pure 0), (6, pure 1), (2, pure 2)]
                            cs <- vectorOf k (chooseInt (0, 5))
                            pure [ (c, [i]) | c <- cs ]) (ids ++ ghosts)
-    dup <- elements ids
+    dup <- elements (ids ++ ghosts)
     emptyComm <- arbitrary
     let comms0 = Map.fromListWith (flip (++)) (concat memberships)
         comms1 = Map.insertWith (flip (++)) 3 [dup] comms0

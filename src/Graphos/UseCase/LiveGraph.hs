@@ -28,7 +28,7 @@ import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.Context (ConversationNode(..), chatCommunityId)
 import Graphos.UseCase.SelectContext
   ( SelectionContext, analysisBridges, prepareSelection, withSelectionCommunities )
-import Graphos.UseCase.Conversation (ConversationOverlay, emptyOverlay, addConversationToState, historyView)
+import Graphos.UseCase.Conversation (ConversationOverlay(..), emptyOverlay, addConversationToState, historyView)
 
 -- | One consistent snapshot of the server's graph state.
 data LiveGraph = LiveGraph
@@ -93,6 +93,7 @@ refreshDerived structural g' lg =
       (cfg', analysis')
         | structural = (toCachedFGL g', analyze g' commMap' (lgCohesion lg))
         | otherwise  = (lgCachedFGL lg, (lgAnalysis lg) { analysisCommunities = commMap' })
+      selection' = prepareSelection g' commMap' analysis'
   in lg { lgGraph = g'
         , lgIndex = buildIndexWithLabels g' commMap' (lgCommunityLabels lg)
         , lgCachedFGL = cfg'
@@ -102,8 +103,12 @@ refreshDerived structural g' lg =
         , lgBridges = Set.fromList (analysisBridges g' analysis')
         , lgHistory = history'
         , lgVersion = lgVersion lg + 1
-        , lgSelection = prepareSelection g' commMap' analysis'
-        , lgHistorySelection = prepareSelection history' commMap' analysis'
+        , lgSelection = selection'
+          -- Without conversations the history view is the code graph
+          -- ('historyView' returns it unchanged): share its context
+        , lgHistorySelection = if Map.null (coNodes (lgOverlay lg))
+                                 then selection'
+                                 else prepareSelection history' commMap' analysis'
         }
   where
     history' = historyView g' (lgOverlay lg)
