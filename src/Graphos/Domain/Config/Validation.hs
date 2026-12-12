@@ -14,6 +14,8 @@ module Graphos.Domain.Config.Validation
   , resolveSectionErrors
   , lspSectionErrors
   , temporalSectionErrors
+  , historyBoostSectionErrors
+  , semanticSearchSectionErrors
 
     -- * Single-entry validation
   , validateExtractorEntry
@@ -30,7 +32,8 @@ import qualified Data.Text as T
 
 import Graphos.Domain.Config.Extraction
 import Graphos.Domain.Config.Resolve
-import Graphos.Domain.Config.Temporal (TemporalConfig, validateTemporalConfig)
+import Graphos.Domain.Config.Temporal (TemporalConfig, validateTemporalConfig, HistoryBoostConfig, validateHistoryBoostConfig)
+import Graphos.Domain.Config.SemanticSearch (SemanticSearchConfig, validateSemanticSearchConfig)
 
 -- ───────────────────────────────────────────────
 -- Raw section validation
@@ -42,6 +45,8 @@ configSectionErrors :: Value -> [String]
 configSectionErrors (Object o) =
   extractorSectionErrors o ++ resolveSectionErrors o ++ lspSectionErrors o
     ++ temporalSectionErrors o
+    ++ historyBoostSectionErrors o
+    ++ semanticSearchSectionErrors o
 configSectionErrors _          = []
 
 -- | Validate the @extractors:@ mapping: every entry must decode and satisfy
@@ -86,6 +91,25 @@ temporalSectionErrors o = case KeyMap.lookup "temporal" o of
   Just v    -> case (parseEither parseJSON v :: Either String TemporalConfig) of
     Left err  -> ["temporal: " ++ oneLine err]
     Right cfg -> either pure (const []) (validateTemporalConfig cfg)
+
+-- | Validate the @history_boost:@ section (conversation-reverse-index): it
+-- must decode and satisfy @weight >= 0@ and @cap >= 1@.
+historyBoostSectionErrors :: Object -> [String]
+historyBoostSectionErrors o = case KeyMap.lookup "history_boost" o of
+  Nothing   -> []
+  Just Null -> []
+  Just v    -> case (parseEither parseJSON v :: Either String HistoryBoostConfig) of
+    Left err  -> ["history_boost: " ++ oneLine err]
+    Right cfg -> either pure (const []) (validateHistoryBoostConfig cfg)
+-- | Validate the @semantic_search:@ section (semantic-node-search): it must
+-- decode and every weight must be a finite number @>= 0@.
+semanticSearchSectionErrors :: Object -> [String]
+semanticSearchSectionErrors o = case KeyMap.lookup "semantic_search" o of
+  Nothing   -> []
+  Just Null -> []
+  Just v    -> case (parseEither parseJSON v :: Either String SemanticSearchConfig) of
+    Left err  -> ["semantic_search: " ++ oneLine err]
+    Right cfg -> either pure (const []) (validateSemanticSearchConfig cfg)
 
 -- | Decode one section entry and run its typed validator, prefixing decode
 -- failures with @section["extension"]:@ so the message names the entry.

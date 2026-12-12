@@ -46,8 +46,9 @@ import Text.Printf (printf)
 
 import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.Config.Temporal (defaultTemporalConfig)
+import Graphos.Domain.Config.SemanticSearch (defaultSemanticSearchConfig)
 import Graphos.Domain.Context (ContextBudget, QueryComplexity (..), SelectedContext (..), budgetForComplexity)
-import Graphos.Domain.Graph (Graph, buildGraph, gAdjFwd, gEdges, gNodes)
+import Graphos.Domain.Graph (Graph, buildGraph, gAdjFwd, gEdges, gEmbeddings, gNodes)
 import Graphos.Domain.Types
   ( Analysis, CommunityMap, Confidence (..), Edge (..), EdgeId (..), FileType (..), Node (..)
   , Relation (..), extractionFromLists )
@@ -58,6 +59,8 @@ import Graphos.UseCase.SelectContext
   ( Recency (..), SelectionContext, classifyComplexity, prepareSelection, selectContextBoundedAt
   , selectContextClassified )
 import qualified Graphos.UseCase.SelectContextReference as Ref
+import Graphos.UseCase.LiveGraph (nodeCommunityIndex)
+import Graphos.UseCase.SemanticSearch (QueryEmbedding (..), SearchHit (..), SearchMode (..), SearchResult (..), semanticSearch)
 
 -- ───────────────────────────────────────────────
 -- Deterministic generator (splitmix64)
@@ -289,7 +292,9 @@ main = do
     printf "\n== synthetic graph: %d nodes, %d edges, %d communities (build %.0f ms, analysis %.0f ms)\n"
       (Map.size (gNodes g)) (Map.size (gEdges g)) (Map.size comms) tBuild tAnalysis
     runQueries opts g comms analysis [ (Just c, q) | (c, q) <- syntheticQueries ]
-    when (optEmbedding opts) (embeddingTiming (optRuns opts) n)
+    when (optEmbedding opts) $ do
+      embeddingTiming (optRuns opts) n
+      semanticSearchTiming (optRuns opts) g comms
   case optGraph opts of
     Nothing -> pure ()
     Just path -> do
@@ -349,3 +354,29 @@ embeddingTiming runs n = do
         in take 10 (sortOn (Down . snd) [ (i, cosineSimilarity q' v) | (i, v) <- zip [0 :: Int ..] (V.toList vecs) ])
   (med, best, _) <- measure runs (\k -> evaluate (sum (map fst (rankTop k))))
   printf "   brute-force embedding ranking (%d x %d, top 10): %.1f / %.1f ms\n" n dim med best
+
+-- | The @search_semantic@ ranking (semantic-node-search, task 4.1): hybrid
+-- mode over the synthetic graph with a 768-dimension vector on every node,
+-- the query vector given (the embedding request is outside the timed
+-- region), ten results. Text mode on the same graph for comparison.
+semanticSearchTiming :: Int -> Graph -> CommunityMap -> IO ()
+semanticSearchTiming runs g0 comms = do
+  let dim = 768
+      ids = Map.keys (gNodes g0)
+      n = length ids
+      vecs = Map.fromList
+        [ (nid, VU.generate dim (\j -> fst (unit (Seed (fromIntegral (i * dim + j)))) - 0.5))
+        | (i, nid) <- zip [0 :: Int ..] ids ]
+      g = g0 { gEmbeddings = Just vecs }
+      nodeComm = nodeCommunityIndex comms
+      query = VU.generate dim (\j -> fst (unit (Seed (fromIntegral (n * dim + j)))) - 0.5)
+      search mode k =
+        let q' = VU.map (+ fromIntegral k * 1e-12) query
+            r = semanticSearch defaultSemanticSearchConfig nodeComm g mode (QueryVector q')
+                  "how does the parse token cache work" 10
+        in length (show (srModeUsed r)) + sum [ T.length (nodeId (shNode h)) + round (shScore h * 1000) | h <- srHits r ]
+  _ <- evaluate (Map.foldl' (\acc v -> acc + VU.sum v) 0 vecs + fromIntegral (Map.size nodeComm))
+  (medH, bestH, _) <- measure runs (\k -> evaluate (search HybridMode k))
+  (medT, bestT, _) <- measure runs (\k -> evaluate (search TextMode k))
+  printf "   search_semantic ranking (%d x %d, top 10): hybrid %.1f / %.1f ms, text %.1f / %.1f ms\n"
+    n dim medH bestH medT bestT

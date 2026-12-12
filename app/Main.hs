@@ -92,7 +92,7 @@ import Graphos.Domain.Config.Clustering (ClusteringConfig(..), validClusteringCo
 import Graphos.Infrastructure.Config (loadConfig, loadConfigSilent, generateDefaultConfig, writeConfigYaml, configDocComments)
 import Graphos.Infrastructure.System.Memory (readMemInfo)
 import Graphos.Infrastructure.Server.Static (startServeServer)
-import Graphos.Infrastructure.Server.MCP (startMCPServerFromFileWith, mcpMemoryDir)
+import Graphos.Infrastructure.Server.MCP (startMCPServerFromFileWith, mcpMemoryDir, SemanticSearchSetup(..))
 import Graphos.Infrastructure.FileSystem.Watcher (watchDirectory, watchSources, defaultGraphosWatchConfig, resolveWatchPaths)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -388,7 +388,11 @@ main = do
       case cfgMCP config' of
          Just graphPath -> do
            hPutStrLn stderr $ "[graphos] Starting MCP server with " ++ graphPath
-           startMCPServerFromFileWith (gcMcp graphosCfg) (gcTemporal graphosCfg) (mcpMemoryDir outputDir)
+           startMCPServerFromFileWith (gcMcp graphosCfg) (gcTemporal graphosCfg) (gcHistoryBoost graphosCfg)
+             SemanticSearchSetup { sssConfig = gcSemanticSearch graphosCfg
+                                 , sssEmbedding = gcEmbedding graphosCfg
+                                 , sssPort = Just productionLLMPort }
+             (mcpMemoryDir outputDir)
              (fromMaybe stdout mcpOut) graphPath
          Nothing ->
            -- Watch mode: run initial pipeline, then watch for changes

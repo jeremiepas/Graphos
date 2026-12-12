@@ -5,6 +5,13 @@
 -- value ('refreshDerived', 'addConversationLive'), so a reader holding one
 -- value always sees a graph and an index, FGL cache, community map and
 -- analysis that agree with each other.
+--
+-- The overlay carries the reverse index node → conversations
+-- (conversation-reverse-index), and 'lgDiscussed' derives from it the
+-- discussed-node data of history-aware selection: both follow every
+-- producer ('mkLiveGraph', 'addConversationLive', 'restoreConversations'
+-- rebuild or extend them; 'refreshDerived' keeps them, since a code-graph
+-- mutation does not change what conversations referenced).
 module Graphos.UseCase.LiveGraph
   ( LiveGraph(..)
   , mkLiveGraph
@@ -14,12 +21,14 @@ module Graphos.UseCase.LiveGraph
   , RestoreSummary(..)
   , isStructuralMutation
   , nodeCommunityIndex
+  , discussedBoost
   ) where
 
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
+import Data.Time (UTCTime)
 
 import Graphos.Domain.Types (NodeId, CommunityId, CommunityMap, CohesionMap, Analysis(..))
 import Graphos.Domain.Graph (Graph, gNodes)
@@ -28,9 +37,10 @@ import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
 import Graphos.Domain.Graph.Mutation (MutationSummary(..))
 import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.Context (ConversationNode(..), chatCommunityId)
+import Graphos.Domain.Config.Temporal (HistoryBoostConfig)
 import Graphos.UseCase.SelectContext
-  ( SelectionContext, analysisBridges, prepareSelection, withSelectionCommunities )
-import Graphos.UseCase.Conversation (ConversationOverlay(..), emptyOverlay, addConversationToState, addConversationsToState, historyView)
+  ( SelectionContext, DiscussedBoost(..), analysisBridges, prepareSelection, withSelectionCommunities )
+import Graphos.UseCase.Conversation (ConversationOverlay(..), emptyOverlay, addConversationToState, addConversationsToState, historyView, discussedTimes)
 
 -- | One consistent snapshot of the server's graph state.
 data LiveGraph = LiveGraph
@@ -52,7 +62,16 @@ data LiveGraph = LiveGraph
   , lgHistorySelection :: SelectionContext
     -- ^ Prepared context selection over 'lgHistory'. Rebuilt wherever
     -- 'lgGraph', 'lgHistory', 'lgCommunities' or 'lgAnalysis' change
+  , lgDiscussed       :: ~(Map.Map NodeId [Maybe UTCTime])
+    -- ^ @'discussedTimes' 'lgOverlay'@ (conversation-reverse-index): per node
+    -- referenced by a conversation, the capture times of the conversations
+    -- referencing it. Built on first history-aware selection after the
+    -- overlay changed
   }
+
+-- | The discussed-node boost of history-aware selection over this state.
+discussedBoost :: HistoryBoostConfig -> LiveGraph -> DiscussedBoost
+discussedBoost cfg lg = DiscussedBoost cfg (lgDiscussed lg)
 
 -- | A live state from a loaded graph and its precomputed structures.
 mkLiveGraph :: Graph -> GraphIndex -> CachedFGL -> CommunityMap -> Map.Map CommunityId Text
@@ -65,7 +84,8 @@ mkLiveGraph g idx cfg commMap labels cohesion analysis = LiveGraph
   , lgOverlay = emptyOverlay, lgHistory = g, lgVersion = 0
   , lgSelection = selection
     -- The history view is the code graph until a conversation is recorded
-  , lgHistorySelection = selection }
+  , lgHistorySelection = selection
+  , lgDiscussed = Map.empty }
   where
     selection = prepareSelection g commMap analysis
 
@@ -86,7 +106,10 @@ isStructuralMutation s =
 -- change (@structural = True@) the FGL cache and the analysis are rebuilt as
 -- well and node ids deleted from the graph are pruned from every community;
 -- a property-only change keeps them. The history view is re-derived over the
--- new graph, and the version is bumped.
+-- new graph, and the version is bumped. The overlay, its reverse index and
+-- 'lgDiscussed' are kept: they record what conversations referenced, so a
+-- node deleted here keeps its discussions (it simply cannot be selected) and
+-- a node re-created later is boosted and looked up again.
 refreshDerived :: Bool -> Graph -> LiveGraph -> LiveGraph
 refreshDerived structural g' lg =
   let deleted = Map.keysSet (gNodes (lgGraph lg)) `Set.difference` Map.keysSet (gNodes g')
@@ -132,6 +155,7 @@ addConversationLive conv lg =
           -- The code graph is unchanged: keep its labels, timestamps and adjacency
         , lgSelection = withSelectionCommunities commMap' analysis' (lgSelection lg)
         , lgHistorySelection = prepareSelection history' commMap' analysis'
+        , lgDiscussed = discussedTimes overlay'
         }
 
 -- | What 'restoreConversations' did.
@@ -168,6 +192,7 @@ restoreConversations convs lg =
                 -- 'addConversationLive' (context-selection-performance).
               , lgSelection = withSelectionCommunities commMap' analysis' (lgSelection lg)
               , lgHistorySelection = prepareSelection history' commMap' analysis'
+              , lgDiscussed = discussedTimes overlay'
               }
   in (lg', RestoreSummary { rsRestored = Map.size (coConversations overlay')
                                          - Map.size (coConversations (lgOverlay lg))

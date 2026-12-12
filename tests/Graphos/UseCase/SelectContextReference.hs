@@ -91,11 +91,11 @@ selectContextBoundedAt recency cap includeHistory g commMap analysis query budge
       factor = recencyFactor recency g
   in case classifyComplexity query g of
      Focused ->
-       communityAware factor cap g effectiveCommMap analysis query budget
+       communityAwareIn (listedIn commMap) factor cap g effectiveCommMap analysis query budget
      ModuleLevel ->
-       communityAware factor cap g effectiveCommMap analysis query budget
+       communityAwareIn (listedIn commMap) factor cap g effectiveCommMap analysis query budget
      CrossModule ->
-       pathBased factor cap g effectiveCommMap analysis query budget
+       pathBasedIn (listedIn commMap) factor cap g effectiveCommMap analysis query budget
      Architectural ->
        architectural factor cap g effectiveCommMap analysis budget
      Exploratory ->
@@ -172,7 +172,18 @@ selectCommunityAware g commMap analysis query budget =
 
 communityAware :: (NodeId -> Double) -> Int -> Graph -> CommunityMap -> Analysis -> Text -> ContextBudget
                -> (SelectedContext, Int)
-communityAware factor cap g commMap analysis query budget =
+communityAware factor cap g commMap = communityAwareIn (listedIn commMap) factor cap g commMap
+
+-- | Whether a node is listed in some community of the full map (chat
+-- community included).
+listedIn :: CommunityMap -> NodeId -> Bool
+listedIn commMap nid = any (nid `elem`) (Map.elems commMap)
+
+-- | 'communityAware' told whether a node is listed in any community of the
+-- full map (the given map may have the chat community filtered out).
+communityAwareIn :: (NodeId -> Bool) -> (NodeId -> Double) -> Int -> Graph -> CommunityMap -> Analysis -> Text
+                 -> ContextBudget -> (SelectedContext, Int)
+communityAwareIn listed factor cap g commMap analysis query budget =
   let terms = filter ((> 2) . T.length) (T.words (T.toLower query))
       -- Find best matching nodes (match score weighted by recency)
       scored = rankMatches factor g terms
@@ -192,7 +203,12 @@ communityAware factor cap g commMap analysis query budget =
               -- Candidate pool under the expansion cap: the best match first,
               -- then the community members in stored order (no unconditional
               -- god-node force-inclusion)
-              pool = capList cap (if null commMembers then [] else nubOrd (best : commMembers))
+              -- Deliberate change (conversation-reverse-index review): a
+              -- best match listed in no community at all used to give an
+              -- empty selection; it is now selected alone, as in the engine.
+              -- A match listed only in a community the view leaves out (the
+              -- chat community without history) still selects nothing.
+              pool = capList cap (if null commMembers && listed best then [] else nubOrd (best : commMembers))
               -- Apply node budget (ties keep ascending id order)
               nodesInBudget = take (cbMaxNodes budget)
                             $ sortOn (\nid -> Down $ relevanceScore nid g terms * factor nid)
@@ -283,7 +299,11 @@ selectPathBased g commMap analysis query budget =
 
 pathBased :: (NodeId -> Double) -> Int -> Graph -> CommunityMap -> Analysis -> Text -> ContextBudget
           -> (SelectedContext, Int)
-pathBased factor cap g commMap analysis query budget =
+pathBased factor cap g commMap = pathBasedIn (listedIn commMap) factor cap g commMap
+
+pathBasedIn :: (NodeId -> Bool) -> (NodeId -> Double) -> Int -> Graph -> CommunityMap -> Analysis -> Text
+            -> ContextBudget -> (SelectedContext, Int)
+pathBasedIn listed factor cap g commMap analysis query budget =
   let terms = filter ((> 2) . T.length) (T.words (T.toLower query))
       -- Find best matching nodes (we need at least 2 for a path)
       scored = rankMatches factor g terms
@@ -291,10 +311,10 @@ pathBased factor cap g commMap analysis query budget =
   in case startNodes of
        [] -> (emptySelectedContext budget, 0)
        [_] -> -- Only one match, fall back to community-aware
-         communityAware factor cap g commMap analysis query budget
+         communityAwareIn listed factor cap g commMap analysis query budget
        (from:to:_) -> -- Path between top 2 matches
           case shortestPath g from to of
-            Nothing -> communityAware factor cap g commMap analysis query budget
+            Nothing -> communityAwareIn listed factor cap g commMap analysis query budget
             Just path ->
               let -- The path, then the immediate neighbours of its nodes,
                   -- under the expansion cap

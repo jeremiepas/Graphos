@@ -36,7 +36,8 @@ import Graphos.Domain.Config.Ingest (IngestConfig(..), defaultIngestConfig, merg
 import Graphos.Domain.Config.Cache (CacheConfig(..), defaultCacheConfig)
 import Graphos.Domain.Config.Memory (MemoryConfig(..), defaultMemoryConfig)
 import Graphos.Domain.Config.MCP (MCPConfig(..), defaultMCPConfig, mergeMCPConfig)
-import Graphos.Domain.Config.Temporal (TemporalConfig(..), defaultTemporalConfig)
+import Graphos.Domain.Config.Temporal (TemporalConfig(..), defaultTemporalConfig, HistoryBoostConfig(..), defaultHistoryBoostConfig)
+import Graphos.Domain.Config.SemanticSearch (SemanticSearchConfig(..), defaultSemanticSearchConfig)
 import Graphos.Domain.Config.Observability (ObservabilityConfig(..), defaultObservabilityConfig, mergeObservabilityConfig)
 import qualified Graphos.Domain.Config.Output
 import Graphos.Domain.Config.Resolve (ResolveConfig, defaultResolveConfigs)
@@ -75,6 +76,8 @@ data GraphosConfig = GraphosConfig
    , gcOutput           :: Maybe FilePath                -- ^ Graph output directory override (Nothing = "graphos-out")
    , gcMcp              :: MCPConfig                     -- ^ MCP per-request limits (mcp.maxRequestNodes, mcp.requestTimeout)
    , gcTemporal         :: TemporalConfig                -- ^ Recency weighting of dated nodes in context selection
+   , gcHistoryBoost     :: HistoryBoostConfig            -- ^ Discussed-node boost of history-aware context selection
+   , gcSemanticSearch   :: SemanticSearchConfig          -- ^ Weights of the MCP search_semantic ranking
    } deriving (Eq, Show, Generic)
 
 -- | Default Graphos configuration (used when no config file is found).
@@ -103,6 +106,8 @@ defaultGraphosConfig = GraphosConfig
    , gcOutput           = Nothing
    , gcMcp              = defaultMCPConfig
    , gcTemporal         = defaultTemporalConfig
+   , gcHistoryBoost     = defaultHistoryBoostConfig
+   , gcSemanticSearch   = defaultSemanticSearchConfig
    }
 
 -- ───────────────────────────────────────────────
@@ -170,6 +175,12 @@ mergeGraphosConfig global project = GraphosConfig
    , gcTemporal = if gcTemporal project == defaultTemporalConfig
                     then gcTemporal global
                     else gcTemporal project
+   , gcHistoryBoost = if gcHistoryBoost project == defaultHistoryBoostConfig
+                        then gcHistoryBoost global
+                        else gcHistoryBoost project
+   , gcSemanticSearch = if gcSemanticSearch project == defaultSemanticSearchConfig
+                          then gcSemanticSearch global
+                          else gcSemanticSearch project
    }
 -- ───────────────────────────────────────────────
 -- Output directory resolution
@@ -218,4 +229,6 @@ instance ToJSON GraphosConfig where
     , "output"          .= gcOutput cfg
     , "mcp"             .= gcMcp cfg
     , "temporal"        .= gcTemporal cfg
+    , "history_boost"   .= gcHistoryBoost cfg
+    , "semantic_search" .= gcSemanticSearch cfg
     ]

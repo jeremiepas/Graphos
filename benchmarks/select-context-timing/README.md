@@ -25,6 +25,10 @@ preferential attachment), 1% of the nodes dated; rare words planted on 1, 8
 and 6 + 6 nodes give the focused, module-level and cross-module queries.
 Each size also times a brute-force embedding ranking (768-dimension cosine
 against every node, top 10) for the `semantic-node-search` HNSW decision.
+It then times the `search_semantic` ranking itself
+(`Graphos.UseCase.SemanticSearch.semanticSearch`, semantic-node-search) in
+hybrid and text mode, with a 768-dimension vector on every node and the
+query vector given: the embedding request is outside the timed region.
 
 Graph loading, analysis and output formatting are outside the timed region.
 Each run forces the result; two warm-up runs precede the timed runs, and a GC
@@ -39,6 +43,7 @@ devenv shell -- cabal bench select-context-timing --benchmark-options="--graph g
 ```
 
 Options: `--sizes N…`, `--runs K` (default 11), `--graph FILE`,
-`--no-reference` (skip the slow pre-change arm), `--no-embedding`.
+`--no-reference` (skip the slow pre-change arm), `--no-embedding` (skip both
+embedding timings).
 
 Not built by `cabal build all` or `cabal test`.

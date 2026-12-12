@@ -202,6 +202,18 @@ An invalid `temporal:` section fails config loading.
 
 > **Scope today.** Recency weighting applies to every conversation in the history view that `select_context` reads with `include_history=true`: those recorded with `add_conversation` in this session and those from earlier sessions, which the server restores from `<output>/memory/` as graph nodes at startup (mcp-conversation-persistence). Graphs built from code carry no capture timestamps, so code nodes always keep a factor of 1.0.
 
+### Discussed-node boost
+
+With `include_history=true`, a code node referenced by past conversations (their `source_nodes`) has its relevance multiplied by `min(cap, 1 + weight * S)`, where `S` is the sum of those conversations' recency boosts at the call's reference time (an undated conversation counts 1.0). A heavily and recently discussed node therefore ranks higher, but never by more than `cap`. Nodes no conversation references keep 1.0, and with `include_history=false` no boost applies at all. Tune it in `graphos.yaml`:
+
+```yaml
+history_boost:
+  weight: 0.25   # >= 0, finite
+  cap: 2.0       # >= 1, finite
+```
+
+An invalid `history_boost:` section (a negative or infinite `weight`, `cap < 1` or infinite) fails config loading.
+
 In the relevance-weighted (exploratory) strategy, the reported `match_score` is the sum of the top three weighted relevance scores. The community-aware and path-based strategies still report the raw match-score sum, and only their ranking is weighted.
 
 ### Performance

@@ -59,9 +59,19 @@ Expose the knowledge graph as an MCP (Model Context Protocol) server, allowing A
 
 **Why this design**: Code node degrees are never affected by conversations. Community detection is never influenced by chat history. Chat memory is optional and non-polluting.
 
+**Code → conversations without back-edges**: the server keeps a reverse index from each node id to the conversations that reference it, beside the conversations (not in the code graph). `conversation_history node_id=<id>` reads it to answer "which conversations discussed this node?", newest first, and `select_context include_history=true` uses it to boost the code nodes that keep coming up: `min(cap, 1 + weight * sum of their conversations' recency boosts)`, tuned under `history_boost:` in `graphos.yaml`:
+
+```yaml
+history_boost:
+  weight: 0.25   # >= 0, finite
+  cap: 2.0       # >= 1, finite; 1 disables the boost
+```
+
+A conversation whose timestamp does not parse counts 1.0 in the sum.
+
 ---
 
-## Tool Inventory (11 Tools)
+## Tool Inventory (12 Tools)
 
 | # | Tool | Purpose | Key Params |
 |---|------|---------|------------|
@@ -75,7 +85,8 @@ Expose the knowledge graph as an MCP (Model Context Protocol) server, allowing A
 | 8 | `bridge_nodes` | Articulation points | (none) |
 | 9 | `select_context` | LLM context selection | question, budget, include_history, verbose |
 | 10 | `add_conversation` | Persist exchange memory | question, answer_summary, source_nodes |
-| 11 | `conversation_history` | Search past exchanges | query, limit |
+| 11 | `conversation_history` | Search past exchanges, or the ones that discussed a node | query, node_id, limit |
+| 12 | `search_semantic` | Hybrid text + embedding node search, text fallback | query, mode, limit |
 
 ---
 
@@ -83,9 +94,9 @@ Expose the knowledge graph as an MCP (Model Context Protocol) server, allowing A
 
 ### Read-Only Graph Navigation
 
-`query_graph`, `get_node`, `get_neighbors`, `get_community`, `god_nodes`, `graph_stats`, `shortest_path`, `bridge_nodes`
+`query_graph`, `get_node`, `get_neighbors`, `get_community`, `god_nodes`, `graph_stats`, `shortest_path`, `bridge_nodes`, `search_semantic`
 
-These tools are safe, idempotent, and never modify the graph.
+These tools are safe, idempotent, and never modify the graph. `search_semantic` sends one request to the configured embedding endpoint per call in `hybrid` or `embedding` mode when the graph has embeddings; see [the reference](../reference/mcp-tools.md#14-search_semantic).
 
 ### Context Selection
 
