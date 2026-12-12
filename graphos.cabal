@@ -323,6 +323,7 @@ library
                      Graphos.Domain.Scaffold
                      Graphos.Domain.ComponentScript
                      Graphos.Domain.Shebang
+                     Graphos.Domain.Cobol
                      -- CLI
                      Graphos.CLI.Parser
                      Graphos.CLI.Readers
@@ -637,6 +638,7 @@ test-suite graphos-test
     Graphos.Domain.Query.ResearchSpec
     Graphos.UseCase.DetectSpec
     Graphos.Domain.ShebangSpec
+    Graphos.Domain.CobolSpec
     Graphos.UseCase.TerraformReferencesSpec
     Graphos.UseCase.DetectClassificationSpec
     Graphos.Fidelity.ImportEdgesSpec
