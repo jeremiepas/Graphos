@@ -61,7 +61,7 @@ Expose the knowledge graph as an MCP (Model Context Protocol) server, allowing A
 
 ---
 
-## Tool Inventory (11 Tools)
+## Tool Inventory (12 Tools)
 
 | # | Tool | Purpose | Key Params |
 |---|------|---------|------------|
@@ -76,6 +76,7 @@ Expose the knowledge graph as an MCP (Model Context Protocol) server, allowing A
 | 9 | `select_context` | LLM context selection | question, budget, include_history, verbose |
 | 10 | `add_conversation` | Persist exchange memory | question, answer_summary, source_nodes |
 | 11 | `conversation_history` | Search past exchanges | query, limit |
+| 12 | `search_semantic` | Hybrid text + embedding node search, text fallback | query, mode, limit |
 
 ---
 
@@ -83,9 +84,9 @@ Expose the knowledge graph as an MCP (Model Context Protocol) server, allowing A
 
 ### Read-Only Graph Navigation
 
-`query_graph`, `get_node`, `get_neighbors`, `get_community`, `god_nodes`, `graph_stats`, `shortest_path`, `bridge_nodes`
+`query_graph`, `get_node`, `get_neighbors`, `get_community`, `god_nodes`, `graph_stats`, `shortest_path`, `bridge_nodes`, `search_semantic`
 
-These tools are safe, idempotent, and never modify the graph.
+These tools are safe, idempotent, and never modify the graph. `search_semantic` sends one request to the configured embedding endpoint per call in `hybrid` or `embedding` mode when the graph has embeddings; see [the reference](../reference/mcp-tools.md#14-search_semantic).
 
 ### Context Selection
 

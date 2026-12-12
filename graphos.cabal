@@ -183,6 +183,7 @@ library
                       -- UseCase - Context optimization
                       Graphos.UseCase.SelectContext
                       Graphos.UseCase.Temporal
+                      Graphos.UseCase.SemanticSearch
                       Graphos.UseCase.FormatContext
                       Graphos.UseCase.Conversation
                       Graphos.UseCase.LiveGraph
@@ -300,6 +301,7 @@ library
                        Graphos.Domain.Config.Memory
                        Graphos.Domain.Config.MCP
                        Graphos.Domain.Config.Temporal
+                       Graphos.Domain.Config.SemanticSearch
                        Graphos.Domain.Config.Observability
                        Graphos.Domain.Config.Output
                        Graphos.Domain.Config.Resolve
@@ -476,6 +478,7 @@ test-suite graphos-test
     Graphos.Domain.Config.SourceSpec
     Graphos.Domain.Config.CacheSpec
     Graphos.Domain.Config.TemporalSpec
+    Graphos.Domain.Config.SemanticSearchSpec
     Graphos.Domain.Config.MemorySpec
     Graphos.Infrastructure.System.MemorySpec
     Graphos.Domain.Types.IngestSpec
@@ -525,6 +528,7 @@ test-suite graphos-test
     Graphos.UseCase.SelectContextNoiseSpec
     Graphos.UseCase.SelectContextTemporalSpec
     Graphos.UseCase.TemporalSpec
+    Graphos.UseCase.SemanticSearchSpec
     Graphos.UseCase.FormatContextSpec
     Graphos.UseCase.FormatContextBudgetSpec
     Graphos.UseCase.FormatContextHintsSpec
@@ -576,6 +580,7 @@ test-suite graphos-test
     Graphos.Infrastructure.Server.MCPQuerySpec
     Graphos.Infrastructure.Server.MCPResilienceSpec
     Graphos.Infrastructure.Server.MCPStateSpec
+    Graphos.Infrastructure.Server.MCPSemanticSearchSpec
     Graphos.Infrastructure.Server.MCPConversationPersistenceSpec
     Graphos.Infrastructure.Server.QueryAPISpec
     Graphos.Infrastructure.Server.SliceAPISpec

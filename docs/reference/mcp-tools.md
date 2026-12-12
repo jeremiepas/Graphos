@@ -435,6 +435,73 @@ Search past conversation exchanges matching a query. Answers from the live state
 
 ---
 
+### 14. `search_semantic`
+
+Rank the code graph's nodes against a free-text query, so a conceptual question ("how does authentication work") finds `LoginService` although no label shares a word with it. Each node gets three component scores, each in `[0, 1]`:
+
+- `text_score`: the share of query terms (lower-cased alphanumeric runs longer than two characters) found as substrings of the node label. This is plain substring matching, and terms of two characters or fewer are dropped: `query="db"` in `text` mode returns no results;
+- `embedding_score`: the cosine between the query vector and the node vector from the `embeddings.json` sidecar, clamped below at 0. The query is embedded with one request to the configured `embedding:` endpoint and model, with `embedding.queryPrefix` prepended (the document prefix is not applied to queries). A node without a vector scores 0 here;
+- `community_score`: 1 when the node shares a community with one of the five best nodes by text-plus-embedding score, else 0.
+
+`score = text_weight * text_score + embedding_weight * embedding_score + community_weight * community_score`, with weights `1.0 / 0.7 / 0.3` by default (see `semantic_search:` below). Nodes scoring 0 are left out; ties are broken by node id ascending. Conversation nodes (community 0) are never candidates. The tool searches the live code graph, so it sees `cypher_mutate` changes.
+
+**Parameters**:
+| Name | Type | Required | Default | Description |
+|------|------|----------|---------|-------------|
+| query | string | **yes** | — | Free-text query |
+| mode | string | no | "hybrid" | `hybrid` (all three components), `embedding` (embedding score plus community bonus) or `text` (text score only) |
+| limit | integer | no | 10 | Max results (clamped to `mcp.maxRequestNodes`) |
+| maxRequestNodes | integer | no | 5000 | Lower the per-call node cap |
+| requestTimeoutMs | integer | no | 30000 | Lower the timeout for this call |
+
+An unknown `mode` or a missing `query` is a JSON-RPC error naming the argument.
+
+**Fallback**: a search that needs embeddings runs in text mode instead, and says why, when:
+
+| `fallback_reason` | Cause |
+|-------------------|-------|
+| `no_embeddings` | the graph has no embeddings sidecar (built without `--embed`); no request is sent |
+| `embeddings_disabled` | `semantic_search.embed_queries` is `false`, or the server has no query embedder (library entry points other than `graphos --mcp`); no request is sent |
+| `provider_error` | the embedding request failed (endpoint unreachable, HTTP error, malformed response) or returned a vector with a zero norm or a non-finite component |
+| `dimension_mismatch` | the query vector's dimension differs from the stored vectors' (another model than the one the sidecar was built with) |
+
+A fallback is a normal result, never an error. A sidecar built with a different model of the same dimension cannot be detected: keep `embedding.model` equal to the model the graph was embedded with.
+
+**Returns**:
+```json
+{
+  "mode_requested": "hybrid",
+  "mode_used": "hybrid",
+  "returned": 2,
+  "results": [
+    {"id": "src/Auth.hs::LoginService", "label": "LoginService", "kind": "Class",
+     "source_file": "src/Auth.hs", "community_id": 3, "score": 0.93,
+     "text_score": 0.0, "embedding_score": 0.9, "community_score": 1.0},
+    {"id": "src/Auth.hs::SessionStore", "label": "SessionStore", "kind": "Class",
+     "source_file": "src/Auth.hs", "community_id": 3, "score": 0.86,
+     "text_score": 0.0, "embedding_score": 0.8, "community_score": 1.0}
+  ]
+}
+```
+
+`fallback_reason` is present only when `mode_used` differs from `mode_requested`. If the call runs past its timeout (`requestTimeoutMs`) while the query is being embedded, the call returns `{truncated: true, timed_out: true, partial}` on time, and `partial` holds the text-mode ranking with `fallback_reason: "embedding_timeout"`.
+
+Weights live in `graphos.yaml` (each a finite number `>= 0`, not all 0; an invalid section fails config loading):
+
+```yaml
+semantic_search:
+  text_weight: 1.0
+  embedding_weight: 0.7
+  community_weight: 0.3
+  embed_queries: true   # false: never send query text to the embedding provider
+```
+
+With `embed_queries: false` the server keeps the graph's vectors but makes no query-time request: every search is text-ranked with `fallback_reason: "embeddings_disabled"`.
+
+Ranking is a brute-force pass over the node vectors: about 18 ms for 10,000 nodes with 768-dimension vectors, 99 ms for 50,000 and 196 ms for 100,000, excluding the embedding request (`cabal bench select-context-timing`).
+
+---
+
 ## Protocol Details
 
 ## Node Metadata
@@ -538,6 +605,7 @@ What bounds each tool:
 | `cypher_mutate` | rows (`budget` clamped) | evaluation only; applying the result is never interrupted |
 | `god_nodes` | `top_n` clamped | yes |
 | `conversation_history` | `limit` clamped (default 10) | yes |
+| `search_semantic` | `limit` clamped (default 10) | yes; a timeout during the embedding request returns the text ranking as `partial` |
 | `get_node`, `graph_stats` | not needed (constant-size output) | yes |
 | `shortest_path` | none: the output is one path | yes |
 | `bridge_nodes` | 50 listed, from the precomputed analysis | yes |

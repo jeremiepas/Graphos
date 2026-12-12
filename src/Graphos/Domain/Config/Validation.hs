@@ -14,6 +14,7 @@ module Graphos.Domain.Config.Validation
   , resolveSectionErrors
   , lspSectionErrors
   , temporalSectionErrors
+  , semanticSearchSectionErrors
 
     -- * Single-entry validation
   , validateExtractorEntry
@@ -31,6 +32,7 @@ import qualified Data.Text as T
 import Graphos.Domain.Config.Extraction
 import Graphos.Domain.Config.Resolve
 import Graphos.Domain.Config.Temporal (TemporalConfig, validateTemporalConfig)
+import Graphos.Domain.Config.SemanticSearch (SemanticSearchConfig, validateSemanticSearchConfig)
 
 -- ───────────────────────────────────────────────
 -- Raw section validation
@@ -41,7 +43,7 @@ import Graphos.Domain.Config.Temporal (TemporalConfig, validateTemporalConfig)
 configSectionErrors :: Value -> [String]
 configSectionErrors (Object o) =
   extractorSectionErrors o ++ resolveSectionErrors o ++ lspSectionErrors o
-    ++ temporalSectionErrors o
+    ++ temporalSectionErrors o ++ semanticSearchSectionErrors o
 configSectionErrors _          = []
 
 -- | Validate the @extractors:@ mapping: every entry must decode and satisfy
@@ -86,6 +88,16 @@ temporalSectionErrors o = case KeyMap.lookup "temporal" o of
   Just v    -> case (parseEither parseJSON v :: Either String TemporalConfig) of
     Left err  -> ["temporal: " ++ oneLine err]
     Right cfg -> either pure (const []) (validateTemporalConfig cfg)
+
+-- | Validate the @semantic_search:@ section (semantic-node-search): it must
+-- decode and every weight must be a finite number @>= 0@.
+semanticSearchSectionErrors :: Object -> [String]
+semanticSearchSectionErrors o = case KeyMap.lookup "semantic_search" o of
+  Nothing   -> []
+  Just Null -> []
+  Just v    -> case (parseEither parseJSON v :: Either String SemanticSearchConfig) of
+    Left err  -> ["semantic_search: " ++ oneLine err]
+    Right cfg -> either pure (const []) (validateSemanticSearchConfig cfg)
 
 -- | Decode one section entry and run its typed validator, prefixing decode
 -- failures with @section["extension"]:@ so the message names the entry.

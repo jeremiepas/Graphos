@@ -77,7 +77,13 @@ past the truncation point) share one cache entry.
 
 Optional asymmetric prefixes for bi-encoders like LFM2.5:
 `embedding.docPrefix` (e.g. `"document: "`) is prepended to every embedded
-text; `embedding.queryPrefix` (e.g. `"query: "`) applies to query-time text.
+text; `embedding.queryPrefix` (e.g. `"query: "`) applies to query-time text:
+the MCP `search_semantic` tool embeds its query as `queryPrefix + query`,
+without the document prefix, with the same `embedding:` model and endpoint
+(see [MCP tools](../reference/mcp-tools.md#14-search_semantic)). Under
+`graphos --mcp` that is one request per search to the configured provider
+once the graph has vectors; set `semantic_search.embed_queries: false` to
+keep the vectors but send no query text (searches are then text-ranked).
 Empty defaults preserve unprefixed behavior, and both prefixes participate in
 the cache key and persisted source-hash.
 

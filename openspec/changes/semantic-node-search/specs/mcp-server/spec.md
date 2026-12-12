@@ -11,6 +11,10 @@ Tool `search_semantic` SHALL accept `query :: String` (required), `mode :: Strin
 - **WHEN** client calls `search_semantic` with `mode="embedding"` while the embedding provider is unreachable
 - **THEN** the server SHALL return text-ranked nodes with `mode_used = "text"` and `fallback_reason = "provider_error"`, not a JSON-RPC error
 
+#### Scenario: Provider slower than the request deadline
+- **WHEN** client calls `search_semantic` in `hybrid` mode with `requestTimeoutMs=200` while the embedding provider does not answer within that time
+- **THEN** the server SHALL answer once the deadline passes with `timed_out = true` and a `partial` holding the text-mode ranking with `fallback_reason = "embedding_timeout"`
+
 #### Scenario: Invalid mode
 - **WHEN** client calls `search_semantic` with `mode="fuzzy"`
 - **THEN** the server SHALL return an error naming `mode` and the accepted values
