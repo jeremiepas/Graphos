@@ -20,7 +20,10 @@ import Control.Exception (SomeException, finally, try)
 import Control.Monad (void, when)
 import Data.ByteString (ByteString)
 import Data.Dynamic (toDyn, fromDynamic)
-import Data.Maybe (isJust)
+import Data.Maybe (fromMaybe, isJust)
+import qualified Data.ByteString as BS
+import qualified Data.Text.Encoding as TE
+import qualified Data.Text.Encoding.Error as TEE
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Map.Strict as Map
@@ -36,7 +39,9 @@ import Graphos.Domain.Config (ResolveConfig(..), ResolveKind(..), SourceConfig(.
 import Graphos.Domain.Extraction (ImportContext(..), emptyImportContext)
 import System.FilePath (dropTrailingPathSeparator, isAbsolute, normalise, takeExtension, (</>))
 import System.Directory (canonicalizePath)
-import Data.List (nub, stripPrefix)
+import Data.List (nub, sort, stripPrefix)
+import Graphos.Domain.Cobol (CobolFormat(..), FormatSetting(..), chooseFormat, corpusMajority, formatEvidence, isCobolPath, parseFormatSetting)
+import Graphos.Domain.Config.Extraction (ExtractorConfig(..))
 import Data.Char (toLower)
 
 import Graphos.UseCase.AppEnv (AppEnv(..))
@@ -382,12 +387,31 @@ importContextFor config files = do
   let repoRoots | any isAbsolute cFiles = nub (absInput : sourceRoots)
                 | otherwise             = [input]
       (incRoots, incFiles) = includeContext repoRoots cFiles
-  pure pyCtx { icIncludeRoots = incRoots, icIncludeFiles = incFiles }
+  -- COBOL (cobol-language-support): the corpus COBOL files for the COPY
+  -- resolver, and the source format of each (spec rules 1-5). The majority
+  -- of rule 4 is taken over the files rules 2-3 decide.
+  cobolTexts <- mapM (\f -> (,) f <$> readCobolHead f) cobolFiles
+  let settingOf f = fromMaybe FormatAuto $ do
+        ec <- Map.lookup (map toLower (takeExtension f)) (gcExtractors gcfg)
+        v <- ecSourceFormat ec
+        either (const Nothing) Just (parseFormatSetting v)
+      majority = corpusMajority [ formatEvidence t | (_, t) <- cobolTexts ]
+      formatText CobolFree  = "free"
+      formatText CobolFixed = "fixed"
+      cobolFormats = Map.fromList
+        [ (f, formatText (chooseFormat (settingOf f) majority t)) | (f, t) <- cobolTexts ]
+  pure pyCtx { icIncludeRoots = incRoots, icIncludeFiles = incFiles
+             , icCobolFiles = sort cobolFiles, icCobolFormats = cobolFormats }
   where
     gcfg = cfgGraphosConfig config
     input = dropTrailingPathSeparator (cfgInputPath config)
     pyFiles = filter (\f -> takeExtension f `elem` [".py", ".pyw"]) files
     cFiles = filter (\f -> map toLower (takeExtension f) `elem` cFamilyExtensions) files
+    cobolFiles = filter isCobolPath files
+    -- The first 64 KiB are enough for the 50 non-blank lines the format
+    -- rules read; an unreadable file has no evidence.
+    readCobolHead f = either (const T.empty) (TE.decodeUtf8With TEE.lenientDecode . BS.take 65536)
+      <$> (try (BS.readFile f) :: IO (Either SomeException ByteString))
     clean = dropTrailingPathSeparator . normalise
     canonicalOr p = either (const (clean p)) id
       <$> (try (canonicalizePath p) :: IO (Either SomeException FilePath))

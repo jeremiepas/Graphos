@@ -616,7 +616,7 @@ discoverPythonContext bounds files = do
 -- every script directory (see 'pythonRootsFor'), read off @files@.
 pythonContext :: [FilePath] -> Bool -> [FilePath] -> [FilePath] -> ImportContext
 pythonContext bounds configured roots files =
-  ImportContext roots configured names (map dropTrailingPathSeparator bounds) [] Map.empty
+  ImportContext roots configured names (map dropTrailingPathSeparator bounds) [] Map.empty [] Map.empty
   where
     pyFiles = filter isPythonFile files
     initDirs = Set.fromList [ takeDirectory f | f <- pyFiles, takeFileName f == "__init__.py" ]
