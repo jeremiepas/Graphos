@@ -293,7 +293,8 @@ spec = do
           , lrCommunities = commMap, lrCohesion = Map.empty, lrGodNodes = []
           , lrCommunityLabels = labels, lrCompositions = comps
           , lrCommunityAggregates = [], lrDegradedRelations = 0
-          , lrDegradedFileTypes = 0, lrSkippedNodes = 0, lrSkippedEdges = 0 }
+          , lrDegradedFileTypes = 0, lrSkippedNodes = 0, lrSkippedEdges = 0
+          , lrCommunityHierarchy = Nothing }
         comp = CommunityComposition
           { ccCodeCount = 2, ccDocCount = 0, ccOtherCount = 0
           , ccDominantKind = Nothing, ccMixedRatio = 0, ccCodeDocEdges = 0 }

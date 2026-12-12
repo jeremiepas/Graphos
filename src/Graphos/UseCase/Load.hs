@@ -63,6 +63,7 @@ data LoadResult = LoadResult
   , lrDegradedFileTypes   :: Int
   , lrSkippedNodes        :: Int
   , lrSkippedEdges        :: Int
+  , lrCommunityHierarchy  :: Maybe CommunityHierarchy  -- ^ @community_hierarchy@ (bunch-hierarchy); 'Nothing' when absent
   } deriving (Eq, Show)
 
 -- | Supported major schema versions.
@@ -216,6 +217,7 @@ parseGraphFileLegacy strict path km = do
   godNodes    <- parseSection "god_nodes" km ([] :: [GodNode])
   labels      <- parseSection "community_labels" km (empty :: Map Int Text)
   compositions <- parseCompositions strict km
+  hierarchy   <- parseCommunityHierarchy strict km
   aggregates  <- parseSection "community_aggregates" km ([] :: [CommunityAggregate])
   embeddingsPath <- optionalText "embeddings_path" km
   let extraction = extractionFromLists nodes edges
@@ -238,6 +240,7 @@ parseGraphFileLegacy strict path km = do
     , lrDegradedFileTypes   = degradedTypes
     , lrSkippedNodes        = skippedNodes
     , lrSkippedEdges        = skippedEdges
+    , lrCommunityHierarchy  = hierarchy
     }
 
 -- | Parse an optional top-level section; absent keys default to the given value.
@@ -261,6 +264,19 @@ parseCompositions strict km = case KM.lookup (Key.fromText "compositions") km of
     Success cs -> Right (Just cs)
     Error e
       | strict    -> Left $ "graph.json: failed to parse \"compositions\": " <> T.pack e
+      | otherwise -> Right Nothing
+
+-- | The optional @community_hierarchy@ section (bunch-hierarchy). Absent
+-- when no Bunch hierarchy was built, which loads as 'Nothing'. No query needs
+-- it, so outside strict mode an unreadable one is dropped like an unreadable
+-- @compositions@; strict mode rejects it.
+parseCommunityHierarchy :: Bool -> KM.KeyMap Value -> Either Text (Maybe CommunityHierarchy)
+parseCommunityHierarchy strict km = case KM.lookup (Key.fromText "community_hierarchy") km of
+  Nothing -> Right Nothing
+  Just v  -> case fromJSON v of
+    Success h -> Right (Just h)
+    Error e
+      | strict    -> Left $ "graph.json: failed to parse \"community_hierarchy\": " <> T.pack e
       | otherwise -> Right Nothing
 
 -- | Validate the schema version against supported major versions.
@@ -344,6 +360,7 @@ hoistedSections graphos =
       , ("community_labels", "community_labels")
       , ("community_aggregates", "community_aggregates")
       , ("compositions", "compositions")
+      , ("community_hierarchy", "community_hierarchy")
       , ("embeddings_path", "embeddings_path")
       , ("null_model", "null_model")
       , ("schema_version", "schema_version")

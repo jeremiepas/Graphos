@@ -58,7 +58,7 @@ fixtureLoad =
        , lrCohesion = Map.empty, lrGodNodes = [], lrCommunityLabels = Map.empty
        , lrCompositions = Nothing, lrCommunityAggregates = []
        , lrDegradedRelations = 0, lrDegradedFileTypes = 0
-       , lrSkippedNodes = 0, lrSkippedEdges = 0 }
+       , lrSkippedNodes = 0, lrSkippedEdges = 0, lrCommunityHierarchy = Nothing }
 
 runApi :: Method -> BS.ByteString -> IO (Status, BSL.ByteString)
 runApi method path = do

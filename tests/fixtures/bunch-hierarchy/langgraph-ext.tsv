@@ -1,0 +1,423 @@
+# LangGraph Postgres, SDK and CLI, commit 3e3dbd4: the file-level MDG Bunch folds from graphos-out graph.json
+# (graphos 0.3.1.0, build of 2026-12-01; default relations, unit weights). 216 MDG files (79 of them Python modules
+# with a module node, the proposal's count), 203 unordered pairs. Level 1 of the build (seed 0): 25 clusters, MQ 9.5521.
+# Rows: file<TAB>path<TAB>level-1 cluster (files in ascending path order = MDG index), pair<TAB>i<TAB>j<TAB>weight.
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/__init__.py	0
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/capabilities.py	1
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/initializer.py	0
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/report.py	2
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/__init__.py	3
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/_delta_fixtures.py	4
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_copy_thread.py	0
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_delete_for_runs.py	2
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_delete_thread.py	5
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_delta_channel_history.py	4
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_get_tuple.py	5
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_list.py	2
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_prune.py	1
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_put.py	4
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_put_writes.py	2
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/test_utils.py	6
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/validate.py	5
+file	libs/checkpoint-postgres/langgraph/checkpoint/postgres/__init__.py	7
+file	libs/checkpoint-postgres/langgraph/checkpoint/postgres/_ainternal.py	8
+file	libs/checkpoint-postgres/langgraph/checkpoint/postgres/_internal.py	7
+file	libs/checkpoint-postgres/langgraph/checkpoint/postgres/aio.py	1
+file	libs/checkpoint-postgres/langgraph/checkpoint/postgres/base.py	1
+file	libs/checkpoint-postgres/langgraph/checkpoint/postgres/shallow.py	7
+file	libs/checkpoint-postgres/langgraph/store/postgres/__init__.py	9
+file	libs/checkpoint-postgres/langgraph/store/postgres/aio.py	9
+file	libs/checkpoint-postgres/langgraph/store/postgres/base.py	8
+file	libs/checkpoint-sqlite/langgraph/cache/sqlite/__init__.py	10
+file	libs/checkpoint-sqlite/langgraph/checkpoint/sqlite/__init__.py	5
+file	libs/checkpoint-sqlite/langgraph/checkpoint/sqlite/_delta.py	3
+file	libs/checkpoint-sqlite/langgraph/checkpoint/sqlite/aio.py	1
+file	libs/checkpoint-sqlite/langgraph/checkpoint/sqlite/utils.py	6
+file	libs/checkpoint-sqlite/langgraph/store/sqlite/__init__.py	10
+file	libs/checkpoint-sqlite/langgraph/store/sqlite/aio.py	4
+file	libs/checkpoint-sqlite/langgraph/store/sqlite/base.py	1
+file	libs/checkpoint/langgraph/cache/base/__init__.py	2
+file	libs/checkpoint/langgraph/cache/memory/__init__.py	2
+file	libs/checkpoint/langgraph/cache/redis/__init__.py	4
+file	libs/checkpoint/langgraph/checkpoint/base/__init__.py	1
+file	libs/checkpoint/langgraph/checkpoint/base/id.py	4
+file	libs/checkpoint/langgraph/checkpoint/memory/__init__.py	3
+file	libs/checkpoint/langgraph/checkpoint/serde/__init__.py	5
+file	libs/checkpoint/langgraph/checkpoint/serde/_msgpack.py	10
+file	libs/checkpoint/langgraph/checkpoint/serde/base.py	7
+file	libs/checkpoint/langgraph/checkpoint/serde/encrypted.py	10
+file	libs/checkpoint/langgraph/checkpoint/serde/event_hooks.py	1
+file	libs/checkpoint/langgraph/checkpoint/serde/jsonplus.py	6
+file	libs/checkpoint/langgraph/checkpoint/serde/types.py	1
+file	libs/checkpoint/langgraph/store/base/__init__.py	8
+file	libs/checkpoint/langgraph/store/base/batch.py	9
+file	libs/checkpoint/langgraph/store/base/embed.py	4
+file	libs/checkpoint/langgraph/store/memory/__init__.py	5
+file	libs/cli/generate_schema.py	11
+file	libs/cli/langgraph_cli/__init__.py	4
+file	libs/cli/langgraph_cli/__main__.py	12
+file	libs/cli/langgraph_cli/_ignore.py	13
+file	libs/cli/langgraph_cli/analytics.py	14
+file	libs/cli/langgraph_cli/archive.py	13
+file	libs/cli/langgraph_cli/cli.py	12
+file	libs/cli/langgraph_cli/config.py	15
+file	libs/cli/langgraph_cli/constants.py	14
+file	libs/cli/langgraph_cli/dependency_tracking.py	6
+file	libs/cli/langgraph_cli/deploy.py	6
+file	libs/cli/langgraph_cli/deployment_metrics.py	6
+file	libs/cli/langgraph_cli/docker.py	10
+file	libs/cli/langgraph_cli/exec.py	10
+file	libs/cli/langgraph_cli/host_backend.py	6
+file	libs/cli/langgraph_cli/image_reference.py	6
+file	libs/cli/langgraph_cli/progress.py	12
+file	libs/cli/langgraph_cli/schemas.py	11
+file	libs/cli/langgraph_cli/templates.py	12
+file	libs/cli/langgraph_cli/util.py	12
+file	libs/cli/langgraph_cli/uv_lock.py	15
+file	libs/cli/langgraph_cli/version.py	14
+file	libs/langgraph/bench/__init__.py	4
+file	libs/langgraph/bench/__main__.py	1
+file	libs/langgraph/bench/fanout_to_subgraph.py	10
+file	libs/langgraph/bench/pydantic_state.py	1
+file	libs/langgraph/bench/react_agent.py	4
+file	libs/langgraph/bench/sequential.py	3
+file	libs/langgraph/bench/serde_allowlist.py	10
+file	libs/langgraph/bench/wide_dict.py	10
+file	libs/langgraph/bench/wide_state.py	0
+file	libs/langgraph/langgraph/_internal/__init__.py	4
+file	libs/langgraph/langgraph/_internal/_cache.py	6
+file	libs/langgraph/langgraph/_internal/_config.py	1
+file	libs/langgraph/langgraph/_internal/_constants.py	3
+file	libs/langgraph/langgraph/_internal/_fields.py	5
+file	libs/langgraph/langgraph/_internal/_future.py	6
+file	libs/langgraph/langgraph/_internal/_pydantic.py	10
+file	libs/langgraph/langgraph/_internal/_queue.py	6
+file	libs/langgraph/langgraph/_internal/_replay.py	1
+file	libs/langgraph/langgraph/_internal/_retry.py	6
+file	libs/langgraph/langgraph/_internal/_runnable.py	2
+file	libs/langgraph/langgraph/_internal/_scratchpad.py	1
+file	libs/langgraph/langgraph/_internal/_serde.py	5
+file	libs/langgraph/langgraph/_internal/_timeout.py	1
+file	libs/langgraph/langgraph/_internal/_typing.py	2
+file	libs/langgraph/langgraph/callbacks.py	0
+file	libs/langgraph/langgraph/channels/__init__.py	5
+file	libs/langgraph/langgraph/channels/any_value.py	10
+file	libs/langgraph/langgraph/channels/base.py	0
+file	libs/langgraph/langgraph/channels/binop.py	3
+file	libs/langgraph/langgraph/channels/delta.py	0
+file	libs/langgraph/langgraph/channels/ephemeral_value.py	4
+file	libs/langgraph/langgraph/channels/last_value.py	0
+file	libs/langgraph/langgraph/channels/named_barrier_value.py	3
+file	libs/langgraph/langgraph/channels/topic.py	2
+file	libs/langgraph/langgraph/channels/untracked_value.py	0
+file	libs/langgraph/langgraph/config.py	1
+file	libs/langgraph/langgraph/constants.py	10
+file	libs/langgraph/langgraph/errors.py	6
+file	libs/langgraph/langgraph/func/__init__.py	4
+file	libs/langgraph/langgraph/graph/__init__.py	3
+file	libs/langgraph/langgraph/graph/_branch.py	10
+file	libs/langgraph/langgraph/graph/_node.py	1
+file	libs/langgraph/langgraph/graph/message.py	10
+file	libs/langgraph/langgraph/graph/state.py	4
+file	libs/langgraph/langgraph/graph/ui.py	10
+file	libs/langgraph/langgraph/managed/__init__.py	1
+file	libs/langgraph/langgraph/managed/base.py	5
+file	libs/langgraph/langgraph/managed/is_last_step.py	5
+file	libs/langgraph/langgraph/pregel/__init__.py	4
+file	libs/langgraph/langgraph/pregel/_algo.py	0
+file	libs/langgraph/langgraph/pregel/_call.py	10
+file	libs/langgraph/langgraph/pregel/_checkpoint.py	2
+file	libs/langgraph/langgraph/pregel/_config.py	3
+file	libs/langgraph/langgraph/pregel/_draw.py	4
+file	libs/langgraph/langgraph/pregel/_executor.py	4
+file	libs/langgraph/langgraph/pregel/_io.py	10
+file	libs/langgraph/langgraph/pregel/_log.py	2
+file	libs/langgraph/langgraph/pregel/_loop.py	0
+file	libs/langgraph/langgraph/pregel/_messages.py	6
+file	libs/langgraph/langgraph/pregel/_read.py	0
+file	libs/langgraph/langgraph/pregel/_remote_run_stream.py	10
+file	libs/langgraph/langgraph/pregel/_retry.py	3
+file	libs/langgraph/langgraph/pregel/_runner.py	4
+file	libs/langgraph/langgraph/pregel/_task_status.py	6
+file	libs/langgraph/langgraph/pregel/_tools.py	0
+file	libs/langgraph/langgraph/pregel/_utils.py	6
+file	libs/langgraph/langgraph/pregel/_validate.py	0
+file	libs/langgraph/langgraph/pregel/_write.py	10
+file	libs/langgraph/langgraph/pregel/debug.py	1
+file	libs/langgraph/langgraph/pregel/main.py	1
+file	libs/langgraph/langgraph/pregel/protocol.py	2
+file	libs/langgraph/langgraph/pregel/remote.py	10
+file	libs/langgraph/langgraph/pregel/types.py	3
+file	libs/langgraph/langgraph/runtime.py	4
+file	libs/langgraph/langgraph/stream/__init__.py	10
+file	libs/langgraph/langgraph/stream/_convert.py	3
+file	libs/langgraph/langgraph/stream/_mux.py	2
+file	libs/langgraph/langgraph/stream/_types.py	6
+file	libs/langgraph/langgraph/stream/run_stream.py	2
+file	libs/langgraph/langgraph/stream/stream_channel.py	10
+file	libs/langgraph/langgraph/stream/transformers.py	2
+file	libs/langgraph/langgraph/types.py	1
+file	libs/langgraph/langgraph/typing.py	6
+file	libs/langgraph/langgraph/utils/__init__.py	1
+file	libs/langgraph/langgraph/utils/config.py	5
+file	libs/langgraph/langgraph/utils/runnable.py	4
+file	libs/langgraph/langgraph/version.py	4
+file	libs/langgraph/langgraph/warnings.py	6
+file	libs/prebuilt/langgraph/prebuilt/__init__.py	10
+file	libs/prebuilt/langgraph/prebuilt/_tool_call_stream.py	4
+file	libs/prebuilt/langgraph/prebuilt/_tool_call_transformer.py	5
+file	libs/prebuilt/langgraph/prebuilt/chat_agent_executor.py	4
+file	libs/prebuilt/langgraph/prebuilt/interrupt.py	2
+file	libs/prebuilt/langgraph/prebuilt/tool_node.py	1
+file	libs/prebuilt/langgraph/prebuilt/tool_validator.py	3
+file	libs/sdk-py/langgraph_sdk/__init__.py	0
+file	libs/sdk-py/langgraph_sdk/_async/__init__.py	5
+file	libs/sdk-py/langgraph_sdk/_async/assistants.py	16
+file	libs/sdk-py/langgraph_sdk/_async/client.py	16
+file	libs/sdk-py/langgraph_sdk/_async/cron.py	17
+file	libs/sdk-py/langgraph_sdk/_async/http.py	5
+file	libs/sdk-py/langgraph_sdk/_async/runs.py	5
+file	libs/sdk-py/langgraph_sdk/_async/store.py	5
+file	libs/sdk-py/langgraph_sdk/_async/stream.py	18
+file	libs/sdk-py/langgraph_sdk/_async/threads.py	19
+file	libs/sdk-py/langgraph_sdk/_shared/__init__.py	10
+file	libs/sdk-py/langgraph_sdk/_shared/types.py	16
+file	libs/sdk-py/langgraph_sdk/_shared/utilities.py	19
+file	libs/sdk-py/langgraph_sdk/_sync/__init__.py	3
+file	libs/sdk-py/langgraph_sdk/_sync/assistants.py	3
+file	libs/sdk-py/langgraph_sdk/_sync/client.py	3
+file	libs/sdk-py/langgraph_sdk/_sync/cron.py	3
+file	libs/sdk-py/langgraph_sdk/_sync/http.py	3
+file	libs/sdk-py/langgraph_sdk/_sync/runs.py	3
+file	libs/sdk-py/langgraph_sdk/_sync/store.py	3
+file	libs/sdk-py/langgraph_sdk/_sync/stream.py	20
+file	libs/sdk-py/langgraph_sdk/_sync/threads.py	19
+file	libs/sdk-py/langgraph_sdk/auth/__init__.py	2
+file	libs/sdk-py/langgraph_sdk/auth/exceptions.py	2
+file	libs/sdk-py/langgraph_sdk/auth/types.py	21
+file	libs/sdk-py/langgraph_sdk/cache.py	4
+file	libs/sdk-py/langgraph_sdk/client.py	19
+file	libs/sdk-py/langgraph_sdk/encryption/__init__.py	22
+file	libs/sdk-py/langgraph_sdk/encryption/types.py	22
+file	libs/sdk-py/langgraph_sdk/errors.py	5
+file	libs/sdk-py/langgraph_sdk/priority/__init__.py	0
+file	libs/sdk-py/langgraph_sdk/priority/types.py	0
+file	libs/sdk-py/langgraph_sdk/runtime.py	21
+file	libs/sdk-py/langgraph_sdk/schema.py	17
+file	libs/sdk-py/langgraph_sdk/sse.py	23
+file	libs/sdk-py/langgraph_sdk/stream/__init__.py	6
+file	libs/sdk-py/langgraph_sdk/stream/controller.py	24
+file	libs/sdk-py/langgraph_sdk/stream/decoders.py	18
+file	libs/sdk-py/langgraph_sdk/stream/errors.py	20
+file	libs/sdk-py/langgraph_sdk/stream/multi_cursor_buffer.py	1
+file	libs/sdk-py/langgraph_sdk/stream/subscription.py	24
+file	libs/sdk-py/langgraph_sdk/stream/sync_controller.py	20
+file	libs/sdk-py/langgraph_sdk/stream/transport/__init__.py	4
+file	libs/sdk-py/langgraph_sdk/stream/transport/base.py	4
+file	libs/sdk-py/langgraph_sdk/stream/transport/http.py	23
+file	libs/sdk-py/langgraph_sdk/stream/transport/sync_http.py	23
+file	libs/sdk-py/langgraph_sdk/stream/transport/sync_ws.py	4
+file	libs/sdk-py/langgraph_sdk/stream/transport/ws.py	4
+pair	17	19	1
+pair	17	21	1
+pair	17	22	1
+pair	17	37	1
+pair	17	42	1
+pair	17	46	1
+pair	18	20	1
+pair	18	22	1
+pair	18	24	1
+pair	18	25	1
+pair	19	22	1
+pair	19	25	1
+pair	20	21	1
+pair	20	22	1
+pair	20	37	1
+pair	20	42	1
+pair	20	46	1
+pair	21	22	1
+pair	21	37	1
+pair	21	46	1
+pair	22	37	1
+pair	22	42	1
+pair	22	46	1
+pair	23	24	1
+pair	23	25	1
+pair	24	25	1
+pair	24	47	1
+pair	24	48	1
+pair	25	47	1
+pair	47	200	1
+pair	51	68	1
+pair	53	57	1
+pair	54	56	1
+pair	54	71	1
+pair	55	57	1
+pair	55	59	1
+pair	55	61	1
+pair	55	72	1
+pair	56	58	1
+pair	56	61	1
+pair	57	58	1
+pair	57	59	1
+pair	57	61	1
+pair	57	63	1
+pair	57	64	1
+pair	57	67	1
+pair	57	69	1
+pair	57	70	1
+pair	57	72	1
+pair	58	61	1
+pair	58	63	1
+pair	58	68	1
+pair	58	71	1
+pair	59	61	1
+pair	60	61	1
+pair	61	62	1
+pair	61	63	1
+pair	61	64	1
+pair	61	65	1
+pair	61	66	1
+pair	61	67	1
+pair	61	70	1
+pair	63	64	1
+pair	68	71	1
+pair	168	180	1
+pair	168	190	1
+pair	168	194	1
+pair	168	195	1
+pair	168	196	1
+pair	168	198	1
+pair	168	199	1
+pair	169	170	1
+pair	169	171	1
+pair	169	172	1
+pair	169	173	1
+pair	169	174	1
+pair	169	175	1
+pair	169	177	1
+pair	170	171	1
+pair	170	173	1
+pair	170	180	1
+pair	170	194	1
+pair	170	201	1
+pair	171	172	1
+pair	171	173	1
+pair	171	174	1
+pair	171	175	1
+pair	171	177	1
+pair	171	179	1
+pair	171	180	1
+pair	171	194	1
+pair	172	173	1
+pair	172	180	1
+pair	172	194	1
+pair	172	201	1
+pair	173	174	1
+pair	173	175	1
+pair	173	176	1
+pair	173	177	1
+pair	173	180	1
+pair	173	194	1
+pair	173	197	1
+pair	173	201	1
+pair	173	202	1
+pair	174	180	1
+pair	174	194	1
+pair	174	201	1
+pair	175	180	1
+pair	175	194	1
+pair	175	201	1
+pair	176	177	1
+pair	176	180	1
+pair	176	201	1
+pair	176	204	1
+pair	176	205	1
+pair	176	206	1
+pair	176	208	1
+pair	176	210	1
+pair	177	180	1
+pair	177	194	1
+pair	177	201	1
+pair	179	183	1
+pair	180	182	1
+pair	180	183	1
+pair	180	184	1
+pair	180	185	1
+pair	180	186	1
+pair	180	187	1
+pair	180	188	1
+pair	180	189	1
+pair	180	194	1
+pair	180	201	1
+pair	180	204	1
+pair	180	209	1
+pair	180	212	1
+pair	180	213	1
+pair	180	214	1
+pair	180	215	1
+pair	181	182	1
+pair	181	183	1
+pair	181	184	1
+pair	181	185	1
+pair	181	186	1
+pair	181	187	1
+pair	181	189	1
+pair	182	183	1
+pair	182	185	1
+pair	182	194	1
+pair	182	201	1
+pair	183	184	1
+pair	183	185	1
+pair	183	186	1
+pair	183	187	1
+pair	183	189	1
+pair	183	194	1
+pair	184	185	1
+pair	184	194	1
+pair	184	201	1
+pair	185	186	1
+pair	185	187	1
+pair	185	188	1
+pair	185	189	1
+pair	185	194	1
+pair	185	197	1
+pair	185	201	1
+pair	185	202	1
+pair	186	194	1
+pair	186	201	1
+pair	187	194	1
+pair	187	201	1
+pair	188	189	1
+pair	188	201	1
+pair	188	205	1
+pair	188	206	1
+pair	188	208	1
+pair	188	209	1
+pair	188	210	1
+pair	189	194	1
+pair	189	201	1
+pair	190	191	1
+pair	190	192	1
+pair	192	199	1
+pair	192	200	1
+pair	195	196	1
+pair	195	198	1
+pair	198	199	1
+pair	201	202	1
+pair	202	212	1
+pair	202	213	1
+pair	204	208	1
+pair	204	210	1
+pair	206	209	1
+pair	208	209	1
+pair	209	210	1
+pair	210	211	1
+pair	210	212	1
+pair	210	213	1
+pair	210	214	1
+pair	210	215	1
+pair	211	212	1
+pair	211	213	1
+pair	211	214	1
+pair	211	215	1

@@ -27,6 +27,7 @@ graphFileTopLevelKeys =
   , "god_nodes"
   , "community_aggregates"
   , "compositions"
+  , "community_hierarchy"
   , "community_labels"
   , "embeddings_path"
   ]

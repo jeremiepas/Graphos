@@ -78,6 +78,7 @@ loadResultFrom g commMap = LoadResult
   , lrDegradedFileTypes   = 0
   , lrSkippedNodes        = 0
   , lrSkippedEdges        = 0
+  , lrCommunityHierarchy  = Nothing
   }
 
 pagingMembers :: [Text]

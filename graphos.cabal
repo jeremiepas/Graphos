@@ -110,6 +110,7 @@ library
                     Graphos.Domain.Community.Composition
                     Graphos.Domain.Community.MQ
                     Graphos.Domain.Community.Bunch
+                    Graphos.Domain.Community.BunchHierarchy
                     Graphos.Domain.Community.Partition
                     Graphos.Domain.Community.Agglomerative
                     Graphos.Domain.Community.Landscape
@@ -459,6 +460,7 @@ test-suite graphos-test
     Graphos.Domain.Community.AgglomerativeSpec
     Graphos.Domain.Community.MQSpec
     Graphos.Domain.Community.BunchSpec
+    Graphos.Domain.Community.BunchHierarchySpec
     Graphos.Domain.Community.LandscapeSpec
     Graphos.Domain.RandomSpec
     Graphos.Domain.LabelingSpec

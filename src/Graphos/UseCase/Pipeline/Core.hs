@@ -87,6 +87,7 @@ import Graphos.UseCase.CallResolution (resolvePendingCalls, CallResolutionStats(
 import Graphos.UseCase.Cluster
   ( joinCommunitiesToNodes, computeCommunityAggregates, runClustering, partitionQuality
   , clusterAlgorithmFromConfig, capPartition, isBunchPartition, stepFiveClustering
+  , autoHierarchyNote
   , ClusterAlgorithm(..), AutoSettings(..)
   )
 import Graphos.UseCase.ClusterEval
@@ -850,6 +851,8 @@ clusterGraph appEnv graph config _embeddingsPath = do
       opIncCounter op "graphos_pipeline_steps_total" 1
       opSetGauge op "graphos_communities" (fromIntegral $ Map.size commMap)
       opDebugTraceSpan op "cluster" (StartTime clusterStart) (EndTime clusterEnd) (Map.fromList [("communities", T.pack $ show $ Map.size commMap)])
+      -- bunch-hierarchy: level options dropped when auto selects another algorithm
+      forM_ (autoHierarchyNote rawAlgo algo) $ \note -> lpLogInfo lp ("  " <> note)
 
       let seCfg = (gcSemanticEdges (cfgGraphosConfig config)) { seEnabled = not (cfgNoSemanticEdges config) }
           force = cfgForceSemanticEdges config
@@ -883,7 +886,8 @@ clusterGraph appEnv graph config _embeddingsPath = do
           -- MDG relations by 'stepFiveClustering'.
           quality
             | isBunchPartition rawQuality = rawQuality
-            | otherwise = partitionQuality (cqAlgorithm rawQuality) enrichedGraph' finalComm (cqSkip rawQuality)
+            | otherwise = (partitionQuality (cqAlgorithm rawQuality) enrichedGraph' finalComm (cqSkip rawQuality))
+                            { cqHierarchy = cqHierarchy rawQuality }
           anal = (analyzeGraph enrichedGraph' finalComm finalCohes)
                    { analysisPartitionQuality = Just quality
                    , analysisClusterEval = fmap sweepReport sweepResult }
@@ -894,6 +898,8 @@ clusterGraph appEnv graph config _embeddingsPath = do
         lpLogInfo lp $ T.pack $ "  Bunch: " ++ show (length (briRuns r)) ++ " search run(s) over "
                              ++ show (sum (briRuns r)) ++ " files, refinement " ++ show (briMoves r)
                              ++ " moves in " ++ show (briPasses r) ++ " passes"
+      forM_ (cqHierarchy quality) $ \h ->
+        mapM_ (lpLogInfo lp . ("  " <>)) (hrLog h)
       when capActive $
         forM_ (oversizedCommunities enrichedGraph' rawComm frac) $ \(cid, cnt) ->
           lpLogWarn lp $ T.pack $ "Oversized community " ++ show cid ++ " (" ++ show cnt ++ " nodes) exceeds cap " ++ show frac ++ " of graph; splitting into sub-communities"
@@ -962,6 +968,7 @@ writeClusterOutput ep iw clusterOut embeddingsPath = do
   epWriteGodNodes ep iw (analysisGodNodes (coAnalysis clusterOut))
   epWriteCommunityAggregates ep iw (coAggregates clusterOut)
   epWriteCompositions ep iw (gCompositions (coEnrichedGraph clusterOut))
+  epWriteCommunityHierarchy ep iw (analysisPartitionQuality (coAnalysis clusterOut) >>= cqHierarchy >>= hrSection)
   epWriteEmbeddingsPath ep iw (fmap T.pack embeddingsPath)
   epWriteAnalysisTail ep iw (coLabels clusterOut)
   epFlushWriter ep iw

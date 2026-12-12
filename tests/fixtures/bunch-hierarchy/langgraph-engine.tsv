@@ -1,0 +1,635 @@
+# LangGraph engine, commit 3e3dbd4: the file-level MDG Bunch folds from graphos-out graph.json (graphos 0.3.1.0,
+# build of 2026-12-01; default relations, unit weights). 128 files, 503 unordered pairs (509 directed import pairs).
+# Level 1 of the build (--cluster-algorithm bunch --seed 0): 45 clusters, MQ 10.5771.
+# Rows: file<TAB>path<TAB>level-1 cluster (files in ascending path order = MDG index), pair<TAB>i<TAB>j<TAB>weight.
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/__init__.py	0
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/capabilities.py	1
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/initializer.py	0
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/report.py	1
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/__init__.py	2
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/_delta_fixtures.py	3
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_copy_thread.py	4
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_delete_for_runs.py	2
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_delete_thread.py	4
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_delta_channel_history.py	3
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_get_tuple.py	4
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_list.py	4
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_prune.py	4
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_put.py	2
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/spec/test_put_writes.py	5
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/test_utils.py	4
+file	libs/checkpoint-conformance/langgraph/checkpoint/conformance/validate.py	4
+file	libs/checkpoint-sqlite/langgraph/cache/sqlite/__init__.py	6
+file	libs/checkpoint-sqlite/langgraph/checkpoint/sqlite/__init__.py	7
+file	libs/checkpoint-sqlite/langgraph/checkpoint/sqlite/_delta.py	8
+file	libs/checkpoint-sqlite/langgraph/checkpoint/sqlite/aio.py	8
+file	libs/checkpoint-sqlite/langgraph/checkpoint/sqlite/utils.py	7
+file	libs/checkpoint-sqlite/langgraph/store/sqlite/__init__.py	9
+file	libs/checkpoint-sqlite/langgraph/store/sqlite/aio.py	9
+file	libs/checkpoint-sqlite/langgraph/store/sqlite/base.py	9
+file	libs/checkpoint/langgraph/cache/base/__init__.py	6
+file	libs/checkpoint/langgraph/cache/memory/__init__.py	6
+file	libs/checkpoint/langgraph/cache/redis/__init__.py	6
+file	libs/checkpoint/langgraph/checkpoint/base/__init__.py	10
+file	libs/checkpoint/langgraph/checkpoint/base/id.py	3
+file	libs/checkpoint/langgraph/checkpoint/memory/__init__.py	10
+file	libs/checkpoint/langgraph/checkpoint/serde/__init__.py	11
+file	libs/checkpoint/langgraph/checkpoint/serde/_msgpack.py	12
+file	libs/checkpoint/langgraph/checkpoint/serde/base.py	6
+file	libs/checkpoint/langgraph/checkpoint/serde/encrypted.py	13
+file	libs/checkpoint/langgraph/checkpoint/serde/event_hooks.py	13
+file	libs/checkpoint/langgraph/checkpoint/serde/jsonplus.py	13
+file	libs/checkpoint/langgraph/checkpoint/serde/types.py	5
+file	libs/checkpoint/langgraph/store/base/__init__.py	14
+file	libs/checkpoint/langgraph/store/base/batch.py	14
+file	libs/checkpoint/langgraph/store/base/embed.py	14
+file	libs/checkpoint/langgraph/store/memory/__init__.py	14
+file	libs/langgraph/langgraph/_internal/__init__.py	15
+file	libs/langgraph/langgraph/_internal/_cache.py	15
+file	libs/langgraph/langgraph/_internal/_config.py	16
+file	libs/langgraph/langgraph/_internal/_constants.py	17
+file	libs/langgraph/langgraph/_internal/_fields.py	18
+file	libs/langgraph/langgraph/_internal/_future.py	19
+file	libs/langgraph/langgraph/_internal/_pydantic.py	18
+file	libs/langgraph/langgraph/_internal/_queue.py	20
+file	libs/langgraph/langgraph/_internal/_replay.py	21
+file	libs/langgraph/langgraph/_internal/_retry.py	15
+file	libs/langgraph/langgraph/_internal/_runnable.py	22
+file	libs/langgraph/langgraph/_internal/_scratchpad.py	23
+file	libs/langgraph/langgraph/_internal/_serde.py	12
+file	libs/langgraph/langgraph/_internal/_timeout.py	24
+file	libs/langgraph/langgraph/_internal/_typing.py	25
+file	libs/langgraph/langgraph/callbacks.py	21
+file	libs/langgraph/langgraph/channels/__init__.py	26
+file	libs/langgraph/langgraph/channels/any_value.py	26
+file	libs/langgraph/langgraph/channels/base.py	25
+file	libs/langgraph/langgraph/channels/binop.py	27
+file	libs/langgraph/langgraph/channels/delta.py	27
+file	libs/langgraph/langgraph/channels/ephemeral_value.py	25
+file	libs/langgraph/langgraph/channels/last_value.py	25
+file	libs/langgraph/langgraph/channels/named_barrier_value.py	28
+file	libs/langgraph/langgraph/channels/topic.py	25
+file	libs/langgraph/langgraph/channels/untracked_value.py	26
+file	libs/langgraph/langgraph/config.py	29
+file	libs/langgraph/langgraph/constants.py	17
+file	libs/langgraph/langgraph/errors.py	28
+file	libs/langgraph/langgraph/func/__init__.py	24
+file	libs/langgraph/langgraph/graph/__init__.py	30
+file	libs/langgraph/langgraph/graph/_branch.py	31
+file	libs/langgraph/langgraph/graph/_node.py	11
+file	libs/langgraph/langgraph/graph/message.py	30
+file	libs/langgraph/langgraph/graph/state.py	18
+file	libs/langgraph/langgraph/graph/ui.py	29
+file	libs/langgraph/langgraph/managed/__init__.py	32
+file	libs/langgraph/langgraph/managed/base.py	33
+file	libs/langgraph/langgraph/managed/is_last_step.py	32
+file	libs/langgraph/langgraph/pregel/__init__.py	34
+file	libs/langgraph/langgraph/pregel/_algo.py	17
+file	libs/langgraph/langgraph/pregel/_call.py	24
+file	libs/langgraph/langgraph/pregel/_checkpoint.py	27
+file	libs/langgraph/langgraph/pregel/_config.py	7
+file	libs/langgraph/langgraph/pregel/_draw.py	17
+file	libs/langgraph/langgraph/pregel/_executor.py	19
+file	libs/langgraph/langgraph/pregel/_io.py	35
+file	libs/langgraph/langgraph/pregel/_log.py	35
+file	libs/langgraph/langgraph/pregel/_loop.py	21
+file	libs/langgraph/langgraph/pregel/_messages.py	36
+file	libs/langgraph/langgraph/pregel/_read.py	24
+file	libs/langgraph/langgraph/pregel/_remote_run_stream.py	37
+file	libs/langgraph/langgraph/pregel/_retry.py	16
+file	libs/langgraph/langgraph/pregel/_runner.py	23
+file	libs/langgraph/langgraph/pregel/_task_status.py	38
+file	libs/langgraph/langgraph/pregel/_tools.py	36
+file	libs/langgraph/langgraph/pregel/_utils.py	34
+file	libs/langgraph/langgraph/pregel/_validate.py	33
+file	libs/langgraph/langgraph/pregel/_write.py	31
+file	libs/langgraph/langgraph/pregel/debug.py	38
+file	libs/langgraph/langgraph/pregel/main.py	20
+file	libs/langgraph/langgraph/pregel/protocol.py	36
+file	libs/langgraph/langgraph/pregel/remote.py	37
+file	libs/langgraph/langgraph/pregel/types.py	39
+file	libs/langgraph/langgraph/runtime.py	11
+file	libs/langgraph/langgraph/stream/__init__.py	40
+file	libs/langgraph/langgraph/stream/_convert.py	41
+file	libs/langgraph/langgraph/stream/_mux.py	40
+file	libs/langgraph/langgraph/stream/_types.py	40
+file	libs/langgraph/langgraph/stream/run_stream.py	41
+file	libs/langgraph/langgraph/stream/stream_channel.py	42
+file	libs/langgraph/langgraph/stream/transformers.py	40
+file	libs/langgraph/langgraph/types.py	15
+file	libs/langgraph/langgraph/typing.py	11
+file	libs/langgraph/langgraph/utils/__init__.py	29
+file	libs/langgraph/langgraph/utils/config.py	29
+file	libs/langgraph/langgraph/utils/runnable.py	22
+file	libs/langgraph/langgraph/version.py	43
+file	libs/langgraph/langgraph/warnings.py	39
+file	libs/prebuilt/langgraph/prebuilt/__init__.py	44
+file	libs/prebuilt/langgraph/prebuilt/_tool_call_stream.py	42
+file	libs/prebuilt/langgraph/prebuilt/_tool_call_transformer.py	42
+file	libs/prebuilt/langgraph/prebuilt/chat_agent_executor.py	30
+file	libs/prebuilt/langgraph/prebuilt/interrupt.py	39
+file	libs/prebuilt/langgraph/prebuilt/tool_node.py	30
+file	libs/prebuilt/langgraph/prebuilt/tool_validator.py	44
+pair	0	2	1
+pair	0	16	1
+pair	1	3	1
+pair	1	16	1
+pair	1	28	1
+pair	2	16	1
+pair	2	28	1
+pair	3	16	1
+pair	4	6	1
+pair	4	7	1
+pair	4	8	1
+pair	4	9	1
+pair	4	10	1
+pair	4	11	1
+pair	4	12	1
+pair	4	13	1
+pair	4	14	1
+pair	5	9	1
+pair	5	15	1
+pair	5	28	1
+pair	5	29	1
+pair	5	37	1
+pair	6	15	1
+pair	6	16	1
+pair	6	28	1
+pair	7	15	1
+pair	7	16	1
+pair	7	28	1
+pair	8	15	1
+pair	8	16	1
+pair	8	28	1
+pair	9	15	1
+pair	9	16	1
+pair	9	28	1
+pair	9	29	1
+pair	9	37	1
+pair	10	15	1
+pair	10	16	1
+pair	10	28	1
+pair	11	15	1
+pair	11	16	1
+pair	11	28	1
+pair	12	15	1
+pair	12	16	1
+pair	12	28	1
+pair	13	15	1
+pair	13	16	1
+pair	13	28	1
+pair	14	15	1
+pair	14	16	1
+pair	14	28	1
+pair	14	37	1
+pair	15	28	1
+pair	15	29	1
+pair	17	25	1
+pair	17	33	1
+pair	18	19	1
+pair	18	21	1
+pair	18	28	1
+pair	18	36	1
+pair	19	20	1
+pair	19	28	1
+pair	20	21	1
+pair	20	28	1
+pair	20	36	1
+pair	21	28	1
+pair	21	33	1
+pair	22	23	1
+pair	22	24	1
+pair	23	24	1
+pair	23	38	1
+pair	23	39	1
+pair	24	38	1
+pair	25	26	1
+pair	25	27	1
+pair	25	33	1
+pair	25	36	1
+pair	25	71	1
+pair	25	76	1
+pair	25	90	1
+pair	25	102	1
+pair	26	33	1
+pair	27	33	1
+pair	28	29	1
+pair	28	30	1
+pair	28	33	1
+pair	28	34	1
+pair	28	36	1
+pair	28	37	1
+pair	28	44	1
+pair	28	50	1
+pair	28	54	1
+pair	28	62	1
+pair	28	70	1
+pair	28	71	1
+pair	28	76	1
+pair	28	82	1
+pair	28	84	1
+pair	28	86	1
+pair	28	90	1
+pair	28	96	1
+pair	28	98	1
+pair	28	101	1
+pair	28	102	1
+pair	28	104	1
+pair	28	114	1
+pair	29	84	1
+pair	32	36	1
+pair	32	54	1
+pair	33	34	1
+pair	33	36	1
+pair	34	36	1
+pair	35	36	1
+pair	36	37	1
+pair	36	38	1
+pair	36	114	1
+pair	37	61	1
+pair	37	62	1
+pair	37	84	1
+pair	38	39	1
+pair	38	40	1
+pair	38	41	1
+pair	38	52	1
+pair	38	68	1
+pair	38	71	1
+pair	38	74	1
+pair	38	76	1
+pair	38	82	1
+pair	38	90	1
+pair	38	102	1
+pair	38	106	1
+pair	38	124	1
+pair	38	126	1
+pair	43	114	1
+pair	44	45	1
+pair	44	52	1
+pair	44	82	1
+pair	44	84	1
+pair	44	90	1
+pair	44	91	1
+pair	44	92	1
+pair	44	94	1
+pair	44	101	1
+pair	44	102	1
+pair	44	104	1
+pair	44	117	1
+pair	45	50	1
+pair	45	52	1
+pair	45	61	1
+pair	45	68	1
+pair	45	69	1
+pair	45	71	1
+pair	45	75	1
+pair	45	76	1
+pair	45	77	1
+pair	45	82	1
+pair	45	83	1
+pair	45	84	1
+pair	45	86	1
+pair	45	88	1
+pair	45	90	1
+pair	45	91	1
+pair	45	92	1
+pair	45	94	1
+pair	45	95	1
+pair	45	96	1
+pair	45	99	1
+pair	45	100	1
+pair	45	101	1
+pair	45	102	1
+pair	45	104	1
+pair	45	106	1
+pair	45	114	1
+pair	45	126	1
+pair	46	56	1
+pair	46	76	1
+pair	46	114	1
+pair	47	87	1
+pair	47	95	1
+pair	48	76	1
+pair	48	102	1
+pair	49	102	1
+pair	50	90	1
+pair	51	114	1
+pair	52	56	1
+pair	52	70	1
+pair	52	71	1
+pair	52	73	1
+pair	52	76	1
+pair	52	83	1
+pair	52	92	1
+pair	52	94	1
+pair	52	98	1
+pair	52	100	1
+pair	52	102	1
+pair	52	114	1
+pair	52	118	1
+pair	52	124	1
+pair	52	126	1
+pair	52	127	1
+pair	53	79	1
+pair	53	80	1
+pair	53	82	1
+pair	53	90	1
+pair	53	95	1
+pair	53	114	1
+pair	54	71	1
+pair	54	76	1
+pair	54	102	1
+pair	55	71	1
+pair	55	76	1
+pair	55	83	1
+pair	55	92	1
+pair	55	94	1
+pair	55	98	1
+pair	55	102	1
+pair	55	114	1
+pair	56	59	1
+pair	56	60	1
+pair	56	61	1
+pair	56	62	1
+pair	56	63	1
+pair	56	64	1
+pair	56	65	1
+pair	56	66	1
+pair	56	67	1
+pair	56	71	1
+pair	56	74	1
+pair	56	76	1
+pair	56	82	1
+pair	56	84	1
+pair	56	88	1
+pair	56	90	1
+pair	56	95	1
+pair	56	100	1
+pair	56	101	1
+pair	56	102	1
+pair	56	114	1
+pair	56	115	1
+pair	56	124	1
+pair	57	90	1
+pair	57	102	1
+pair	57	114	1
+pair	58	59	1
+pair	58	60	1
+pair	58	61	1
+pair	58	62	1
+pair	58	63	1
+pair	58	64	1
+pair	58	65	1
+pair	58	66	1
+pair	58	67	1
+pair	59	60	1
+pair	59	70	1
+pair	60	61	1
+pair	60	62	1
+pair	60	63	1
+pair	60	64	1
+pair	60	65	1
+pair	60	66	1
+pair	60	67	1
+pair	60	70	1
+pair	60	76	1
+pair	60	82	1
+pair	60	84	1
+pair	60	86	1
+pair	60	88	1
+pair	60	90	1
+pair	60	99	1
+pair	60	101	1
+pair	60	102	1
+pair	61	62	1
+pair	61	70	1
+pair	61	76	1
+pair	61	84	1
+pair	61	90	1
+pair	61	91	1
+pair	61	114	1
+pair	62	70	1
+pair	62	76	1
+pair	62	84	1
+pair	62	90	1
+pair	62	91	1
+pair	62	102	1
+pair	63	70	1
+pair	63	71	1
+pair	63	76	1
+pair	64	70	1
+pair	64	71	1
+pair	64	76	1
+pair	64	86	1
+pair	65	70	1
+pair	65	76	1
+pair	66	70	1
+pair	66	82	1
+pair	66	102	1
+pair	67	70	1
+pair	67	82	1
+pair	67	90	1
+pair	68	75	1
+pair	68	77	1
+pair	68	83	1
+pair	68	102	1
+pair	68	106	1
+pair	68	114	1
+pair	68	117	1
+pair	69	71	1
+pair	69	72	1
+pair	69	73	1
+pair	69	76	1
+pair	69	77	1
+pair	69	82	1
+pair	69	86	1
+pair	69	88	1
+pair	69	90	1
+pair	69	91	1
+pair	69	95	1
+pair	69	97	1
+pair	69	101	1
+pair	69	102	1
+pair	69	120	1
+pair	70	73	1
+pair	70	76	1
+pair	70	82	1
+pair	70	87	1
+pair	70	88	1
+pair	70	90	1
+pair	70	94	1
+pair	70	95	1
+pair	70	97	1
+pair	70	100	1
+pair	70	102	1
+pair	70	104	1
+pair	70	113	1
+pair	70	114	1
+pair	70	120	1
+pair	70	124	1
+pair	70	126	1
+pair	71	81	1
+pair	71	83	1
+pair	71	92	1
+pair	71	100	1
+pair	71	114	1
+pair	71	115	1
+pair	71	120	1
+pair	72	75	1
+pair	72	76	1
+pair	72	124	1
+pair	73	76	1
+pair	73	100	1
+pair	73	114	1
+pair	74	76	1
+pair	74	106	1
+pair	74	114	1
+pair	74	115	1
+pair	75	76	1
+pair	75	91	1
+pair	75	120	1
+pair	75	124	1
+pair	75	126	1
+pair	76	79	1
+pair	76	81	1
+pair	76	92	1
+pair	76	100	1
+pair	76	114	1
+pair	76	115	1
+pair	76	120	1
+pair	76	124	1
+pair	78	80	1
+pair	78	124	1
+pair	79	80	1
+pair	79	82	1
+pair	79	84	1
+pair	79	86	1
+pair	79	90	1
+pair	79	99	1
+pair	79	102	1
+pair	81	98	1
+pair	81	102	1
+pair	82	83	1
+pair	82	86	1
+pair	82	88	1
+pair	82	89	1
+pair	82	90	1
+pair	82	92	1
+pair	82	94	1
+pair	82	95	1
+pair	82	102	1
+pair	82	106	1
+pair	82	114	1
+pair	83	92	1
+pair	83	100	1
+pair	83	102	1
+pair	83	114	1
+pair	84	86	1
+pair	84	90	1
+pair	84	102	1
+pair	86	88	1
+pair	86	92	1
+pair	86	100	1
+pair	86	102	1
+pair	86	114	1
+pair	87	90	1
+pair	87	95	1
+pair	88	89	1
+pair	88	90	1
+pair	88	101	1
+pair	88	102	1
+pair	88	114	1
+pair	90	91	1
+pair	90	92	1
+pair	90	96	1
+pair	90	98	1
+pair	90	101	1
+pair	90	102	1
+pair	90	103	1
+pair	90	106	1
+pair	90	114	1
+pair	91	97	1
+pair	91	102	1
+pair	91	103	1
+pair	91	114	1
+pair	92	98	1
+pair	92	99	1
+pair	92	100	1
+pair	92	102	1
+pair	92	103	1
+pair	92	114	1
+pair	93	104	1
+pair	93	114	1
+pair	94	95	1
+pair	94	102	1
+pair	94	103	1
+pair	94	106	1
+pair	94	114	1
+pair	95	96	1
+pair	95	102	1
+pair	95	114	1
+pair	96	101	1
+pair	96	102	1
+pair	96	114	1
+pair	97	102	1
+pair	97	103	1
+pair	97	126	1
+pair	98	102	1
+pair	98	103	1
+pair	99	102	1
+pair	99	114	1
+pair	100	102	1
+pair	100	114	1
+pair	101	102	1
+pair	101	114	1
+pair	102	103	1
+pair	102	106	1
+pair	102	109	1
+pair	102	110	1
+pair	102	111	1
+pair	102	113	1
+pair	102	114	1
+pair	102	115	1
+pair	102	120	1
+pair	103	104	1
+pair	103	114	1
+pair	103	115	1
+pair	104	114	1
+pair	105	114	1
+pair	105	120	1
+pair	106	114	1
+pair	106	115	1
+pair	106	124	1
+pair	106	126	1
+pair	107	110	1
+pair	107	111	1
+pair	107	112	1
+pair	107	113	1
+pair	108	110	1
+pair	108	111	1
+pair	108	114	1
+pair	109	110	1
+pair	109	111	1
+pair	109	112	1
+pair	109	113	1
+pair	110	111	1
+pair	110	113	1
+pair	110	123	1
+pair	111	112	1
+pair	111	113	1
+pair	112	113	1
+pair	112	122	1
+pair	112	123	1
+pair	114	120	1
+pair	114	124	1
+pair	114	126	1
+pair	115	124	1
+pair	120	124	1
+pair	120	125	1
+pair	120	127	1
+pair	121	123	1
+pair	121	124	1
+pair	121	126	1
+pair	121	127	1
+pair	122	123	1
+pair	124	126	1

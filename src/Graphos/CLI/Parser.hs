@@ -71,6 +71,8 @@ import Graphos.Domain.Config.Clustering
   , parseLinkageName
   , parseDistanceName
   , defaultAnnealing
+  , BunchLevels(..)
+  , parseBunchLevels
   )
 import Graphos.Domain.Community.Landscape (RandomGraphSpec, parseRandomGraphSpec)
 import qualified Data.Text as T
@@ -229,6 +231,9 @@ clusteringOverridesOpts = ClusteringOverrides
   <*> optional (option (eitherReader parseDistanceName) (long "distance" <> metavar "DISTANCE" <> help "Agglomerative distance: euclidean|manhattan|cosine (default: cosine)"))
   <*> optional (option (boundedIntReader "--cluster-divisor" 1 maxBound) (long "cluster-divisor" <> metavar "Q" <> help "Agglomerative cut divisor: K = ceil(F / Q) (default: 25)"))
   <*> optional (option (boundedIntReader "--agglomerative-max-files" 0 maxBound) (long "agglomerative-max-files" <> metavar "N" <> help "Agglomerative hard ceiling: file count above which Leiden runs instead (default: 10000)"))
+  <*> optional (option bunchLevelsReader (long "bunch-levels" <> metavar "N|auto" <> help "Bunch: build up to N levels of clusters of clusters, or 'auto' to stop at --bunch-target-clusters (default: 1; overrides clustering.bunch.levels)"))
+  <*> optional (option (boundedIntReader "--bunch-target-clusters" 1 maxBound) (long "bunch-target-clusters" <> metavar "K" <> help "Bunch: with --bunch-levels auto, stop once a level has at most K clusters (default: 8)"))
+  <*> optional (option (boundedIntReader "--cluster-level" 1 maxBound) (long "cluster-level" <> metavar "L" <> help "Bunch: the hierarchy level whose clusters become the communities; the last level when L is beyond it (default: 1)"))
 
 -- | Integer reader rejecting values outside @[lo, hi]@.
 boundedIntReader :: String -> Int -> Int -> ReadM Int
@@ -236,6 +241,12 @@ boundedIntReader flagName lo hi = eitherReader $ \s -> case readMaybe s of
   Just v | v >= lo && v <= hi -> Right v
          | otherwise -> Left (unwords [flagName, "out of range", "[" ++ show lo ++ "," ++ (if hi == maxBound then "∞" else show hi) ++ "]:", s])
   Nothing -> Left (unwords ["not a valid integer:", s])
+
+-- | Reader for @--bunch-levels N|auto@ (bunch-hierarchy), @N >= 1@.
+bunchLevelsReader :: ReadM BunchLevels
+bunchLevelsReader = eitherReader $ \s -> case parseBunchLevels s of
+  Right (BunchLevelsN n) | n < 1 -> Left ("--bunch-levels out of range [1,∞] or auto: " ++ s)
+  r -> r
 
 -- | Reader for @--bunch-sa T0,ALPHA@ (or @on@ for the paper's 100,0.99).
 annealingReader :: ReadM (Double, Double)

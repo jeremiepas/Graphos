@@ -161,7 +161,7 @@ startMCPServer g idx cfg commMap analysis = do
 -- that did not load from a file (persistence unavailable).
 emptyLoadResult :: Graph -> GraphIndex -> CachedFGL -> LoadResult
 emptyLoadResult g idx cfg = LoadResult
-  g idx cfg Map.empty Map.empty [] Map.empty Nothing [] 0 0 0 0
+  g idx cfg Map.empty Map.empty [] Map.empty Nothing [] 0 0 0 0 Nothing
 
 -- | Live MCP server state: the original LoadResult (for persistence
 -- carry-over), the source path, and the live graph state — the (possibly

@@ -1,0 +1,864 @@
+# langchain-core 1.8.6, commit b76f7c3: the file-level MDG Bunch folds from graphos-out graph.json (graphos 0.3.1.0,
+# build of 2026-12-01; default relations, unit weights). 188 files, 672 unordered pairs (704 directed import pairs).
+# Level 1 of the build (seed 0): 65 clusters, MQ 17.5682.
+# Rows: file<TAB>path<TAB>level-1 cluster (files in ascending path order = MDG index), pair<TAB>i<TAB>j<TAB>weight.
+file	libs/core/langchain_core/__init__.py	0
+file	libs/core/langchain_core/_api/__init__.py	1
+file	libs/core/langchain_core/_api/beta_decorator.py	2
+file	libs/core/langchain_core/_api/deprecation.py	3
+file	libs/core/langchain_core/_api/internal.py	2
+file	libs/core/langchain_core/_api/path.py	1
+file	libs/core/langchain_core/_import_utils.py	4
+file	libs/core/langchain_core/_security/__init__.py	5
+file	libs/core/langchain_core/_security/_exceptions.py	5
+file	libs/core/langchain_core/_security/_policy.py	5
+file	libs/core/langchain_core/_security/_ssrf_protection.py	5
+file	libs/core/langchain_core/_security/_transport.py	5
+file	libs/core/langchain_core/agents.py	6
+file	libs/core/langchain_core/caches.py	7
+file	libs/core/langchain_core/callbacks/__init__.py	8
+file	libs/core/langchain_core/callbacks/base.py	6
+file	libs/core/langchain_core/callbacks/file.py	9
+file	libs/core/langchain_core/callbacks/manager.py	10
+file	libs/core/langchain_core/callbacks/stdout.py	6
+file	libs/core/langchain_core/callbacks/streaming_stdout.py	6
+file	libs/core/langchain_core/callbacks/usage.py	11
+file	libs/core/langchain_core/chat_history.py	1
+file	libs/core/langchain_core/chat_loaders.py	12
+file	libs/core/langchain_core/chat_sessions.py	12
+file	libs/core/langchain_core/cross_encoders.py	13
+file	libs/core/langchain_core/decisions/__init__.py	14
+file	libs/core/langchain_core/decisions/base.py	14
+file	libs/core/langchain_core/decisions/types.py	14
+file	libs/core/langchain_core/document_loaders/__init__.py	15
+file	libs/core/langchain_core/document_loaders/base.py	15
+file	libs/core/langchain_core/document_loaders/blob_loaders.py	16
+file	libs/core/langchain_core/document_loaders/langsmith.py	15
+file	libs/core/langchain_core/documents/__init__.py	17
+file	libs/core/langchain_core/documents/base.py	16
+file	libs/core/langchain_core/documents/compressor.py	17
+file	libs/core/langchain_core/documents/transformers.py	17
+file	libs/core/langchain_core/embeddings/__init__.py	18
+file	libs/core/langchain_core/embeddings/embeddings.py	18
+file	libs/core/langchain_core/embeddings/fake.py	18
+file	libs/core/langchain_core/env.py	0
+file	libs/core/langchain_core/example_selectors/__init__.py	19
+file	libs/core/langchain_core/example_selectors/base.py	19
+file	libs/core/langchain_core/example_selectors/length_based.py	19
+file	libs/core/langchain_core/example_selectors/semantic_similarity.py	20
+file	libs/core/langchain_core/exceptions.py	21
+file	libs/core/langchain_core/globals.py	7
+file	libs/core/langchain_core/indexing/__init__.py	22
+file	libs/core/langchain_core/indexing/api.py	22
+file	libs/core/langchain_core/indexing/base.py	22
+file	libs/core/langchain_core/indexing/in_memory.py	22
+file	libs/core/langchain_core/language_models/__init__.py	23
+file	libs/core/langchain_core/language_models/_compat_bridge.py	24
+file	libs/core/langchain_core/language_models/_finish_reason.py	24
+file	libs/core/langchain_core/language_models/_utils.py	25
+file	libs/core/langchain_core/language_models/base.py	7
+file	libs/core/langchain_core/language_models/chat_model_stream.py	24
+file	libs/core/langchain_core/language_models/chat_models.py	26
+file	libs/core/langchain_core/language_models/fake.py	23
+file	libs/core/langchain_core/language_models/fake_chat_models.py	8
+file	libs/core/langchain_core/language_models/llms.py	7
+file	libs/core/langchain_core/language_models/model_profile.py	23
+file	libs/core/langchain_core/load/__init__.py	27
+file	libs/core/langchain_core/load/_validation.py	28
+file	libs/core/langchain_core/load/dump.py	28
+file	libs/core/langchain_core/load/load.py	29
+file	libs/core/langchain_core/load/mapping.py	29
+file	libs/core/langchain_core/load/serializable.py	28
+file	libs/core/langchain_core/messages/__init__.py	4
+file	libs/core/langchain_core/messages/ai.py	30
+file	libs/core/langchain_core/messages/base.py	31
+file	libs/core/langchain_core/messages/block_translators/__init__.py	13
+file	libs/core/langchain_core/messages/block_translators/anthropic.py	32
+file	libs/core/langchain_core/messages/block_translators/bedrock.py	32
+file	libs/core/langchain_core/messages/block_translators/bedrock_converse.py	13
+file	libs/core/langchain_core/messages/block_translators/google_genai.py	33
+file	libs/core/langchain_core/messages/block_translators/google_vertexai.py	33
+file	libs/core/langchain_core/messages/block_translators/groq.py	13
+file	libs/core/langchain_core/messages/block_translators/langchain_v0.py	25
+file	libs/core/langchain_core/messages/block_translators/openai.py	13
+file	libs/core/langchain_core/messages/chat.py	34
+file	libs/core/langchain_core/messages/content.py	13
+file	libs/core/langchain_core/messages/function.py	34
+file	libs/core/langchain_core/messages/human.py	35
+file	libs/core/langchain_core/messages/modifier.py	31
+file	libs/core/langchain_core/messages/notification.py	35
+file	libs/core/langchain_core/messages/system.py	31
+file	libs/core/langchain_core/messages/tool.py	31
+file	libs/core/langchain_core/messages/utils.py	31
+file	libs/core/langchain_core/output_parsers/__init__.py	36
+file	libs/core/langchain_core/output_parsers/_refusal.py	37
+file	libs/core/langchain_core/output_parsers/base.py	38
+file	libs/core/langchain_core/output_parsers/format_instructions.py	37
+file	libs/core/langchain_core/output_parsers/json.py	37
+file	libs/core/langchain_core/output_parsers/list.py	36
+file	libs/core/langchain_core/output_parsers/openai_functions.py	39
+file	libs/core/langchain_core/output_parsers/openai_tools.py	40
+file	libs/core/langchain_core/output_parsers/pydantic.py	21
+file	libs/core/langchain_core/output_parsers/string.py	41
+file	libs/core/langchain_core/output_parsers/transform.py	36
+file	libs/core/langchain_core/output_parsers/xml.py	36
+file	libs/core/langchain_core/outputs/__init__.py	39
+file	libs/core/langchain_core/outputs/chat_generation.py	42
+file	libs/core/langchain_core/outputs/chat_result.py	42
+file	libs/core/langchain_core/outputs/generation.py	42
+file	libs/core/langchain_core/outputs/llm_result.py	43
+file	libs/core/langchain_core/outputs/run_info.py	43
+file	libs/core/langchain_core/prompt_values.py	44
+file	libs/core/langchain_core/prompts/__init__.py	45
+file	libs/core/langchain_core/prompts/base.py	38
+file	libs/core/langchain_core/prompts/chat.py	44
+file	libs/core/langchain_core/prompts/dict.py	27
+file	libs/core/langchain_core/prompts/few_shot.py	45
+file	libs/core/langchain_core/prompts/few_shot_with_templates.py	45
+file	libs/core/langchain_core/prompts/image.py	44
+file	libs/core/langchain_core/prompts/loading.py	41
+file	libs/core/langchain_core/prompts/message.py	46
+file	libs/core/langchain_core/prompts/prompt.py	45
+file	libs/core/langchain_core/prompts/string.py	47
+file	libs/core/langchain_core/prompts/structured.py	44
+file	libs/core/langchain_core/rate_limiters.py	26
+file	libs/core/langchain_core/retrievers.py	48
+file	libs/core/langchain_core/runnables/__init__.py	49
+file	libs/core/langchain_core/runnables/base.py	49
+file	libs/core/langchain_core/runnables/branch.py	50
+file	libs/core/langchain_core/runnables/config.py	51
+file	libs/core/langchain_core/runnables/configurable.py	50
+file	libs/core/langchain_core/runnables/fallbacks.py	50
+file	libs/core/langchain_core/runnables/graph.py	52
+file	libs/core/langchain_core/runnables/graph_ascii.py	52
+file	libs/core/langchain_core/runnables/graph_mermaid.py	52
+file	libs/core/langchain_core/runnables/graph_png.py	52
+file	libs/core/langchain_core/runnables/history.py	53
+file	libs/core/langchain_core/runnables/passthrough.py	54
+file	libs/core/langchain_core/runnables/retry.py	10
+file	libs/core/langchain_core/runnables/router.py	49
+file	libs/core/langchain_core/runnables/schema.py	55
+file	libs/core/langchain_core/runnables/utils.py	50
+file	libs/core/langchain_core/stores.py	21
+file	libs/core/langchain_core/structured_query.py	4
+file	libs/core/langchain_core/sys_info.py	51
+file	libs/core/langchain_core/tools/__init__.py	56
+file	libs/core/langchain_core/tools/base.py	56
+file	libs/core/langchain_core/tools/convert.py	56
+file	libs/core/langchain_core/tools/render.py	56
+file	libs/core/langchain_core/tools/retriever.py	57
+file	libs/core/langchain_core/tools/simple.py	56
+file	libs/core/langchain_core/tools/structured.py	57
+file	libs/core/langchain_core/tracers/__init__.py	58
+file	libs/core/langchain_core/tracers/_compat.py	59
+file	libs/core/langchain_core/tracers/_streaming.py	60
+file	libs/core/langchain_core/tracers/base.py	58
+file	libs/core/langchain_core/tracers/context.py	11
+file	libs/core/langchain_core/tracers/core.py	61
+file	libs/core/langchain_core/tracers/evaluation.py	58
+file	libs/core/langchain_core/tracers/event_stream.py	55
+file	libs/core/langchain_core/tracers/langchain.py	58
+file	libs/core/langchain_core/tracers/log_stream.py	60
+file	libs/core/langchain_core/tracers/memory_stream.py	60
+file	libs/core/langchain_core/tracers/root_listeners.py	51
+file	libs/core/langchain_core/tracers/run_collector.py	59
+file	libs/core/langchain_core/tracers/schemas.py	58
+file	libs/core/langchain_core/tracers/stdout.py	58
+file	libs/core/langchain_core/utils/__init__.py	62
+file	libs/core/langchain_core/utils/_gateway.py	61
+file	libs/core/langchain_core/utils/_merge.py	34
+file	libs/core/langchain_core/utils/_signature.py	53
+file	libs/core/langchain_core/utils/aiter.py	3
+file	libs/core/langchain_core/utils/env.py	62
+file	libs/core/langchain_core/utils/formatting.py	47
+file	libs/core/langchain_core/utils/function_calling.py	63
+file	libs/core/langchain_core/utils/html.py	21
+file	libs/core/langchain_core/utils/image.py	62
+file	libs/core/langchain_core/utils/input.py	9
+file	libs/core/langchain_core/utils/interactive_env.py	46
+file	libs/core/langchain_core/utils/iter.py	54
+file	libs/core/langchain_core/utils/json.py	40
+file	libs/core/langchain_core/utils/json_schema.py	63
+file	libs/core/langchain_core/utils/mustache.py	47
+file	libs/core/langchain_core/utils/pydantic.py	50
+file	libs/core/langchain_core/utils/strings.py	62
+file	libs/core/langchain_core/utils/usage.py	30
+file	libs/core/langchain_core/utils/utils.py	30
+file	libs/core/langchain_core/utils/uuid.py	55
+file	libs/core/langchain_core/vectorstores/__init__.py	20
+file	libs/core/langchain_core/vectorstores/base.py	48
+file	libs/core/langchain_core/vectorstores/in_memory.py	64
+file	libs/core/langchain_core/vectorstores/utils.py	64
+file	libs/core/langchain_core/version.py	0
+pair	0	1	1
+pair	0	39	1
+pair	0	187	1
+pair	1	2	1
+pair	1	3	1
+pair	1	5	1
+pair	1	6	1
+pair	1	16	1
+pair	1	21	1
+pair	1	48	1
+pair	1	49	1
+pair	1	56	1
+pair	1	59	1
+pair	1	64	1
+pair	1	90	1
+pair	1	108	1
+pair	1	109	1
+pair	1	111	1
+pair	1	112	1
+pair	1	114	1
+pair	1	169	1
+pair	2	4	1
+pair	2	118	1
+pair	2	122	1
+pair	3	4	1
+pair	3	64	1
+pair	3	69	1
+pair	3	122	1
+pair	3	131	1
+pair	3	166	1
+pair	6	14	1
+pair	6	25	1
+pair	6	28	1
+pair	6	32	1
+pair	6	36	1
+pair	6	40	1
+pair	6	46	1
+pair	6	50	1
+pair	6	61	1
+pair	6	67	1
+pair	6	88	1
+pair	6	100	1
+pair	6	107	1
+pair	6	121	1
+pair	6	140	1
+pair	6	147	1
+pair	6	162	1
+pair	6	183	1
+pair	7	8	1
+pair	7	9	1
+pair	7	11	1
+pair	8	9	1
+pair	8	10	1
+pair	8	11	1
+pair	9	10	1
+pair	9	11	1
+pair	12	15	1
+pair	12	16	1
+pair	12	17	1
+pair	12	18	1
+pair	12	19	1
+pair	12	66	1
+pair	12	67	1
+pair	13	45	1
+pair	13	54	1
+pair	13	56	1
+pair	13	59	1
+pair	13	100	1
+pair	13	121	1
+pair	14	15	1
+pair	14	16	1
+pair	14	17	1
+pair	14	18	1
+pair	14	19	1
+pair	14	20	1
+pair	14	34	1
+pair	14	49	1
+pair	14	54	1
+pair	14	56	1
+pair	14	57	1
+pair	14	58	1
+pair	14	59	1
+pair	14	141	1
+pair	14	142	1
+pair	14	144	1
+pair	14	145	1
+pair	14	146	1
+pair	15	17	1
+pair	15	18	1
+pair	15	19	1
+pair	15	32	1
+pair	15	67	1
+pair	15	100	1
+pair	15	124	1
+pair	15	150	1
+pair	15	151	1
+pair	15	154	1
+pair	15	156	1
+pair	16	172	1
+pair	17	18	1
+pair	17	32	1
+pair	17	45	1
+pair	17	67	1
+pair	17	100	1
+pair	17	120	1
+pair	17	122	1
+pair	17	124	1
+pair	17	126	1
+pair	17	132	1
+pair	17	133	1
+pair	17	151	1
+pair	17	155	1
+pair	17	160	1
+pair	17	161	1
+pair	17	167	1
+pair	17	182	1
+pair	17	184	1
+pair	18	162	1
+pair	19	67	1
+pair	19	100	1
+pair	20	67	1
+pair	20	68	1
+pair	20	100	1
+pair	20	151	1
+pair	21	67	1
+pair	21	124	1
+pair	21	131	1
+pair	22	23	1
+pair	23	67	1
+pair	25	26	1
+pair	25	27	1
+pair	26	27	1
+pair	26	121	1
+pair	26	124	1
+pair	27	67	1
+pair	28	29	1
+pair	28	30	1
+pair	28	31	1
+pair	29	31	1
+pair	29	32	1
+pair	29	33	1
+pair	29	47	1
+pair	29	121	1
+pair	30	33	1
+pair	31	32	1
+pair	31	148	1
+pair	32	33	1
+pair	32	34	1
+pair	32	35	1
+pair	32	43	1
+pair	32	47	1
+pair	32	48	1
+pair	32	49	1
+pair	32	108	1
+pair	32	120	1
+pair	32	144	1
+pair	32	150	1
+pair	32	152	1
+pair	32	154	1
+pair	32	184	1
+pair	32	185	1
+pair	33	66	1
+pair	34	121	1
+pair	35	124	1
+pair	36	37	1
+pair	36	38	1
+pair	36	43	1
+pair	36	184	1
+pair	36	185	1
+pair	37	124	1
+pair	39	155	1
+pair	40	41	1
+pair	40	42	1
+pair	40	43	1
+pair	40	111	1
+pair	40	112	1
+pair	41	42	1
+pair	41	43	1
+pair	41	121	1
+pair	42	116	1
+pair	43	183	1
+pair	44	47	1
+pair	44	67	1
+pair	44	87	1
+pair	44	89	1
+pair	44	92	1
+pair	44	94	1
+pair	44	95	1
+pair	44	96	1
+pair	44	99	1
+pair	44	108	1
+pair	44	137	1
+pair	44	150	1
+pair	44	152	1
+pair	44	175	1
+pair	45	54	1
+pair	45	56	1
+pair	45	59	1
+pair	46	47	1
+pair	46	48	1
+pair	46	49	1
+pair	47	48	1
+pair	47	183	1
+pair	48	49	1
+pair	48	120	1
+pair	48	121	1
+pair	50	53	1
+pair	50	54	1
+pair	50	56	1
+pair	50	57	1
+pair	50	58	1
+pair	50	59	1
+pair	50	60	1
+pair	50	87	1
+pair	50	90	1
+pair	51	52	1
+pair	51	55	1
+pair	51	56	1
+pair	51	67	1
+pair	51	68	1
+pair	51	100	1
+pair	51	163	1
+pair	51	164	1
+pair	53	56	1
+pair	53	59	1
+pair	53	67	1
+pair	53	77	1
+pair	53	78	1
+pair	53	80	1
+pair	54	56	1
+pair	54	59	1
+pair	54	67	1
+pair	54	100	1
+pair	54	106	1
+pair	54	118	1
+pair	54	121	1
+pair	54	131	1
+pair	54	187	1
+pair	55	56	1
+pair	55	67	1
+pair	56	58	1
+pair	56	60	1
+pair	56	61	1
+pair	56	67	1
+pair	56	78	1
+pair	56	80	1
+pair	56	95	1
+pair	56	100	1
+pair	56	101	1
+pair	56	106	1
+pair	56	119	1
+pair	56	121	1
+pair	56	124	1
+pair	56	135	1
+pair	56	140	1
+pair	56	149	1
+pair	56	163	1
+pair	56	165	1
+pair	56	169	1
+pair	56	178	1
+pair	56	181	1
+pair	57	59	1
+pair	57	121	1
+pair	58	67	1
+pair	58	100	1
+pair	58	121	1
+pair	59	61	1
+pair	59	67	1
+pair	59	100	1
+pair	59	106	1
+pair	59	121	1
+pair	59	124	1
+pair	59	165	1
+pair	61	63	1
+pair	61	64	1
+pair	61	66	1
+pair	61	103	1
+pair	61	108	1
+pair	61	110	1
+pair	61	115	1
+pair	61	152	1
+pair	61	155	1
+pair	61	156	1
+pair	61	185	1
+pair	62	63	1
+pair	62	64	1
+pair	62	66	1
+pair	63	66	1
+pair	63	67	1
+pair	63	100	1
+pair	64	65	1
+pair	64	66	1
+pair	64	131	1
+pair	64	156	1
+pair	64	185	1
+pair	66	69	1
+pair	66	106	1
+pair	66	122	1
+pair	66	127	1
+pair	67	68	1
+pair	67	69	1
+pair	67	70	1
+pair	67	71	1
+pair	67	72	1
+pair	67	73	1
+pair	67	74	1
+pair	67	76	1
+pair	67	78	1
+pair	67	79	1
+pair	67	80	1
+pair	67	81	1
+pair	67	82	1
+pair	67	83	1
+pair	67	84	1
+pair	67	85	1
+pair	67	86	1
+pair	67	87	1
+pair	67	89	1
+pair	67	90	1
+pair	67	93	1
+pair	67	95	1
+pair	67	98	1
+pair	67	99	1
+pair	67	101	1
+pair	67	106	1
+pair	67	109	1
+pair	67	111	1
+pair	67	115	1
+pair	67	122	1
+pair	67	131	1
+pair	67	145	1
+pair	67	146	1
+pair	67	150	1
+pair	67	152	1
+pair	67	154	1
+pair	67	155	1
+pair	67	169	1
+pair	67	181	1
+pair	68	69	1
+pair	68	70	1
+pair	68	80	1
+pair	68	86	1
+pair	68	87	1
+pair	68	155	1
+pair	68	164	1
+pair	68	175	1
+pair	68	180	1
+pair	68	181	1
+pair	69	71	1
+pair	69	73	1
+pair	69	74	1
+pair	69	76	1
+pair	69	77	1
+pair	69	78	1
+pair	69	79	1
+pair	69	80	1
+pair	69	81	1
+pair	69	82	1
+pair	69	83	1
+pair	69	84	1
+pair	69	85	1
+pair	69	86	1
+pair	69	87	1
+pair	69	109	1
+pair	69	162	1
+pair	69	164	1
+pair	69	173	1
+pair	70	71	1
+pair	70	72	1
+pair	70	73	1
+pair	70	74	1
+pair	70	75	1
+pair	70	76	1
+pair	70	78	1
+pair	70	80	1
+pair	71	72	1
+pair	71	80	1
+pair	72	80	1
+pair	73	80	1
+pair	74	75	1
+pair	74	80	1
+pair	76	80	1
+pair	77	80	1
+pair	78	80	1
+pair	78	87	1
+pair	79	87	1
+pair	79	164	1
+pair	80	82	1
+pair	80	85	1
+pair	80	86	1
+pair	80	87	1
+pair	80	181	1
+pair	81	87	1
+pair	81	164	1
+pair	82	84	1
+pair	82	87	1
+pair	83	87	1
+pair	84	86	1
+pair	85	87	1
+pair	86	87	1
+pair	86	95	1
+pair	86	141	1
+pair	86	164	1
+pair	87	106	1
+pair	87	122	1
+pair	87	140	1
+pair	87	178	1
+pair	88	90	1
+pair	88	92	1
+pair	88	93	1
+pair	88	94	1
+pair	88	95	1
+pair	88	96	1
+pair	88	97	1
+pair	88	98	1
+pair	88	99	1
+pair	89	92	1
+pair	89	95	1
+pair	90	98	1
+pair	90	100	1
+pair	90	106	1
+pair	90	108	1
+pair	90	121	1
+pair	90	124	1
+pair	91	92	1
+pair	92	94	1
+pair	92	98	1
+pair	92	100	1
+pair	92	175	1
+pair	93	98	1
+pair	94	100	1
+pair	94	178	1
+pair	95	98	1
+pair	95	100	1
+pair	95	175	1
+pair	95	178	1
+pair	96	100	1
+pair	96	178	1
+pair	97	98	1
+pair	97	114	1
+pair	98	99	1
+pair	98	100	1
+pair	98	121	1
+pair	98	124	1
+pair	99	136	1
+pair	100	101	1
+pair	100	102	1
+pair	100	103	1
+pair	100	104	1
+pair	100	105	1
+pair	100	150	1
+pair	100	152	1
+pair	100	154	1
+pair	100	155	1
+pair	100	156	1
+pair	101	102	1
+pair	101	103	1
+pair	101	104	1
+pair	101	164	1
+pair	103	104	1
+pair	103	164	1
+pair	104	105	1
+pair	106	108	1
+pair	106	109	1
+pair	106	113	1
+pair	106	117	1
+pair	106	118	1
+pair	107	108	1
+pair	107	109	1
+pair	107	110	1
+pair	107	111	1
+pair	107	112	1
+pair	107	114	1
+pair	107	116	1
+pair	107	117	1
+pair	107	144	1
+pair	108	109	1
+pair	108	113	1
+pair	108	114	1
+pair	108	117	1
+pair	108	122	1
+pair	108	124	1
+pair	108	178	1
+pair	109	110	1
+pair	109	111	1
+pair	109	113	1
+pair	109	114	1
+pair	109	115	1
+pair	109	116	1
+pair	109	117	1
+pair	109	118	1
+pair	109	162	1
+pair	109	173	1
+pair	110	117	1
+pair	110	121	1
+pair	110	124	1
+pair	111	114	1
+pair	111	115	1
+pair	111	116	1
+pair	111	117	1
+pair	112	116	1
+pair	112	117	1
+pair	113	117	1
+pair	113	121	1
+pair	114	116	1
+pair	115	173	1
+pair	116	117	1
+pair	116	124	1
+pair	117	118	1
+pair	117	162	1
+pair	117	168	1
+pair	117	173	1
+pair	117	177	1
+pair	118	122	1
+pair	118	162	1
+pair	120	121	1
+pair	120	124	1
+pair	120	144	1
+pair	120	165	1
+pair	120	184	1
+pair	121	122	1
+pair	121	123	1
+pair	121	124	1
+pair	121	126	1
+pair	121	131	1
+pair	121	132	1
+pair	121	134	1
+pair	121	136	1
+pair	121	137	1
+pair	121	141	1
+pair	121	142	1
+pair	121	145	1
+pair	121	146	1
+pair	121	154	1
+pair	121	156	1
+pair	122	123	1
+pair	122	124	1
+pair	122	125	1
+pair	122	126	1
+pair	122	127	1
+pair	122	131	1
+pair	122	132	1
+pair	122	133	1
+pair	122	134	1
+pair	122	135	1
+pair	122	136	1
+pair	122	140	1
+pair	122	149	1
+pair	122	154	1
+pair	122	156	1
+pair	122	158	1
+pair	122	160	1
+pair	122	165	1
+pair	122	166	1
+pair	122	174	1
+pair	122	178	1
+pair	123	124	1
+pair	123	136	1
+pair	123	178	1
+pair	124	125	1
+pair	124	126	1
+pair	124	131	1
+pair	124	132	1
+pair	124	133	1
+pair	124	134	1
+pair	124	136	1
+pair	124	141	1
+pair	124	155	1
+pair	124	158	1
+pair	124	184	1
+pair	125	127	1
+pair	125	136	1
+pair	125	178	1
+pair	126	136	1
+pair	126	178	1
+pair	127	128	1
+pair	127	129	1
+pair	127	130	1
+pair	127	132	1
+pair	127	178	1
+pair	131	132	1
+pair	131	136	1
+pair	131	160	1
+pair	131	165	1
+pair	131	178	1
+pair	132	136	1
+pair	132	166	1
+pair	132	174	1
+pair	132	178	1
+pair	133	136	1
+pair	134	136	1
+pair	135	136	1
+pair	135	154	1
+pair	136	141	1
+pair	136	154	1
+pair	136	156	1
+pair	136	165	1
+pair	136	178	1
+pair	140	141	1
+pair	140	142	1
+pair	140	143	1
+pair	140	144	1
+pair	140	145	1
+pair	140	146	1
+pair	140	169	1
+pair	141	142	1
+pair	141	143	1
+pair	141	145	1
+pair	141	146	1
+pair	141	165	1
+pair	141	169	1
+pair	141	178	1
+pair	142	145	1
+pair	142	146	1
+pair	142	178	1
+pair	144	146	1
+pair	145	165	1
+pair	146	165	1
+pair	146	178	1
+pair	147	150	1
+pair	147	153	1
+pair	147	155	1
+pair	147	156	1
+pair	147	160	1
+pair	147	161	1
+pair	148	153	1
+pair	148	155	1
+pair	148	159	1
+pair	148	160	1
+pair	149	154	1
+pair	149	156	1
+pair	150	152	1
+pair	150	153	1
+pair	150	155	1
+pair	150	156	1
+pair	150	158	1
+pair	150	159	1
+pair	150	160	1
+pair	150	161	1
+pair	151	153	1
+pair	151	155	1
+pair	151	159	1
+pair	152	160	1
+pair	152	163	1
+pair	153	155	1
+pair	153	160	1
+pair	154	156	1
+pair	154	157	1
+pair	154	166	1
+pair	154	182	1
+pair	155	160	1
+pair	156	157	1
+pair	156	160	1
+pair	158	160	1
+pair	159	160	1
+pair	160	161	1
+pair	161	172	1
+pair	162	166	1
+pair	162	167	1
+pair	162	168	1
+pair	162	171	1
+pair	162	172	1
+pair	162	174	1
+pair	162	178	1
+pair	162	179	1
+pair	162	181	1
+pair	169	176	1
+pair	169	178	1
+pair	178	181	1
+pair	183	184	1
+pair	183	185	1
+pair	185	186	1
