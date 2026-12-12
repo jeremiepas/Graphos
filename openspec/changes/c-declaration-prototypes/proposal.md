@@ -43,10 +43,14 @@ None.
 ### Modified Capabilities
 
 - `extraction`: C/C++ prototypes, `extern` declarations and tentative definitions become symbol
-  nodes (modifies #353's "Top-level C and C++ declarations with initialisers are symbols", which
-  excluded them); declaration ↔ definition linking.
+  nodes (replaces #353's "Top-level C and C++ declarations with initialisers are symbols", which
+  excluded them and whose "Prototype is not a symbol" scenario cannot be carried over, by "Top-level
+  C and C++ declarations are symbols"); declaration ↔ definition linking.
 - `call-graph`: C/C++ calls to a name declared in an included header resolve to its definition (or
   declaration) in the built graph.
+- `identifier-resolution`: a name shared by a C/C++ definition and the declarations linked to it
+  resolves to the definition, so `graphos callers <function>` keeps working on C code now that a
+  header prototype is a second node of the same name.
 
 `import-resolution` is read, not changed: the pass follows the `imports` edges its C/C++ include
 requirement already produces.

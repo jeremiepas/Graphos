@@ -137,6 +137,13 @@ node id or identifier). Flags: `--graph FILE`, `--budget N`, `--json`,
 name. Flags: `--depth N`, `--graph FILE`, `--budget N`, `--json`,
 `--label-width N`, `--edges MODE`.
 
+A display name resolves by exact node id, then exact label, then
+case-insensitive label. A C/C++ function or variable whose other nodes of the
+same name are declarations linked to it (an `implements` edge from it to each
+prototype or `extern` declaration) resolves to that definition, so
+`graphos callers window_find_by_id` names the function of `window.c`, not its
+prototype in `tmux.h`; any other name with several nodes is ambiguous.
+
 ### `around`
 
 `graphos around NODE` — a node's structural neighbourhood in one document: the

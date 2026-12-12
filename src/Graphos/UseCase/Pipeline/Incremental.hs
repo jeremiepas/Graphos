@@ -34,7 +34,6 @@ import Graphos.Domain.Config (SemanticEdgesConfig(..))
 import Graphos.Domain.Graph (buildGraph, gNodes, gEdges, Graph, gDirected, gCompositions, gEmbeddings, gEmbeddingsPath, gAdjFwd, gAdjBack, subgraph)
 import Graphos.Domain.Graph.Core (mergeExtractions)
 import Graphos.Infrastructure.Extract.ImportResolution (loadPathsConfigs, ResolutionStats(..))
-import Graphos.UseCase.CallResolution (CallResolutionStats(..))
 import Graphos.Domain.Community (Resolution(..), buildReverseIndex, scoreAllCohesion, computeCompositions, resolutionEcho)
 import Graphos.Domain.Community.Shape (resolveResolution, shapeCommunities, ShapeReport(..))
 import Graphos.UseCase.AppEnv (AppEnv(..))
@@ -59,7 +58,8 @@ import Graphos.UseCase.Pipeline.Core
   , withHeapGuard
   , pipelineErrorHandler
   , generateGraphEmbeddings
-  , resolveCorpus
+  , resolveCorpusWithLinks
+  , callResolutionLogLine
   )
 import Graphos.Infrastructure.System.Memory (readMemInfo)
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
@@ -107,7 +107,7 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
   -- cross-file callees) run over the merged corpus, since the callee of a
   -- changed file's call usually lives in an unchanged file.
   pathsConfigs <- loadPathsConfigs corpus
-  let (resolvedCorpus, resolution, callResolution) = resolveCorpus pathsConfigs corpus
+  let (resolvedCorpus, resolution, declLinks, callResolution) = resolveCorpusWithLinks pathsConfigs corpus
       graph = buildGraphFromExtractions directed [resolvedCorpus]
       addedA = [nid | nid <- Map.keys (gNodes graph)
                    , case retained of
@@ -115,11 +115,7 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
                        Nothing  -> True ]
   lpLogInfo lp $ T.pack $ "  [watch] Corpus import resolution: "
     ++ show (rsExtension resolution + rsAlias resolution + rsPaths resolution)
-    ++ " import target(s) resolved; cross-file call resolution: "
-    ++ show (crsResolved callResolution) ++ " call(s) retargeted to their definition, "
-    ++ show (crsKept callResolution) ++ " kept on the imported module; "
-    ++ show (crsInferred callResolution) ++ " name-matched call edge(s) added, "
-    ++ show (crsDropped callResolution) ++ " name-matched record(s) without a single definition"
+    ++ " import target(s) resolved; " ++ callResolutionLogLine declLinks callResolution
 
   -- Wire-incremental-update 5.2: when embeddings are enabled, generate
   -- embeddings for the merged graph through the content-addressed cache.

@@ -35,7 +35,7 @@ import Data.List (sortBy, groupBy)
 import Data.Ord (comparing)
 import Data.Text (Text)
 import qualified Data.Text as T
-import Data.Text.Short (fromText)
+import Data.Text.Short (fromText, toText)
 import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe, listToMaybe)
 import Data.Aeson (object, (.=), Value(..), toJSON)
 import qualified Data.Aeson.Key as Key
@@ -47,7 +47,7 @@ import qualified Data.Set as Set
 
 import Graphos.Domain.Config (Granularity(..))
 import Graphos.Domain.Types
-  ( Node(..), Edge(..), Extraction(..), extractionFromLists, PendingCall(..)
+  ( Node(..), Edge(..), Extraction(..), extractionFromLists, PendingCall(..), PendingScope(..)
   , NodeId, FileType(..), Relation(..), Confidence(..), EdgeId(..)
   , bitNodeKind, bitNodeLineStart, bitNodeLineEnd
   , bitNodeSignature, bitNodeExtra )
@@ -154,6 +154,9 @@ apiSurfaceTypes =
      -- C / C++ (declaration-symbol-shapes): a file- or namespace-level
      -- `init_declarator`, renamed by 'normalizeTree'
   , cConstantDeclaratorType, cVariableDeclaratorType
+     -- C / C++ (c-declaration-prototypes): a file- or namespace-level
+     -- function prototype, renamed by 'normalizeTree'
+  , cFunctionDeclaratorType
      -- Scala (vendored tree-sitter-scala 211bb72, node-types.json)
   , "object_definition", "trait_definition"
      -- Elixir: `call` nodes renamed by 'normalizeTree'
@@ -550,10 +553,29 @@ tsNodesToExtraction sf gran budget rawRoots
   | isHclTree rawRoots = hclExtraction sf gran budget rawRoots
   | otherwise =
   let nodes = map normalizeTree rawRoots
-      (raws, contains, imports) =
+      (rawsAll, containsAll, imports) =
         foldr (\n (r, c, i) ->
           let (ns, ces, ies) = traverseNode sf gran budget Nothing False n
           in (r ++ ns, c ++ ces, i ++ ies)) ([], [], []) nodes
+
+      -- C/C++ declaration marks (c-declaration-prototypes), keyed like
+      -- 'annMap'; empty for every other language.
+      markMap = Map.fromList
+        [ ((bid, tsnStartRow n), marks)
+        | n <- concatMap (allDefinitions gran) nodes
+        , let marks = cDeclarationMarks n
+        , not (null marks)
+        , Just bid <- [definitionBaseId sf gran n] ]
+      -- D3: a declaration of a name the file defines (a forward
+      -- declaration), or repeating an earlier declaration, is not emitted,
+      -- so a file never holds two nodes of one name and kind family.
+      bareKeys = Set.fromList
+        [ (bid, tsnStartRow n)
+        | n <- concatMap (allDefinitions gran) nodes, isBareCDeclarator n
+        , Just bid <- [definitionBaseId sf gran n] ]
+      dropped = forwardDeclarations markMap bareKeys rawsAll
+      raws = [ r | r <- rawsAll, not (Set.member (rnBaseId r, rnLine r) dropped) ]
+      contains = [ e | e <- containsAll, not (Set.member (ceTarget e) dropped) ]
 
       -- Phase 2: resolve per-file collisions → (RawNode, finalId)
       resolved = resolveCollisions sf raws
@@ -586,7 +608,7 @@ tsNodesToExtraction sf gran budget rawRoots
         , not (null shape)
         , let bid = makeNodeId sf (T.pack (tsTypeToKind (tsnType n))) (emittedIdentifier sf gran n) ]
       notables = notableTriples sf gran nodes
-      graphNodes = [ rnFinalNode annMap shapeMap r fid | (r, fid) <- resolved ]
+      graphNodes = [ rnFinalNode annMap shapeMap markMap r fid | (r, fid) <- resolved ]
                  ++ importTargetNodes sf [ t | (_src, t) <- imports ]
                  ++ notableNodes notables
       nodeIds = Set.fromList (map nodeId graphNodes)
@@ -596,8 +618,21 @@ tsNodesToExtraction sf gran budget rawRoots
                     , let t' = remap t
                     , s' `Set.member` nodeIds, t' `Set.member` nodeIds ]
       callEdges = [ mkCallEdge s' t' | (s', t', _) <- callTriples ]
-      pendingCalls = Set.toList $ Set.fromList
-        [ PendingCall s' t' name [] | (s', t', Just name) <- callTriples ]
+      -- c-declaration-prototypes D5: in a C/C++ file, an unqualified call
+      -- to a name the file neither defines nor binds is looked up through
+      -- the file's includes by the build stage; no edge yet.
+      moduleIds = [ remap2 (bid, tsnStartRow r)
+                  | r <- nodes, tsnType r == "translation_unit"
+                  , Just bid <- [definitionBaseId sf gran r] ]
+      includeCalls =
+        [ PendingCall s' m callee [] ScopeIncludes
+        | m : _ <- [filter (`Set.member` nodeIds) moduleIds]
+        , (s, callee) <- unboundCallSites sf gran nodes
+        , let s' = remap2 s
+        , s' `Set.member` nodeIds ]
+      pendingCalls = Set.toList $ Set.fromList $
+        [ PendingCall s' t' name [] ScopeImport | (s', t', Just name) <- callTriples ]
+        ++ includeCalls
       annRefEdges = [ mkReferencesEdge 1.0 s' tid
                     | (srcKey, tid) <- annotationRefPairs sf gran nodes
                     , let s' = remap2 srcKey
@@ -923,10 +958,40 @@ collectCallsCtx sf gran roots = CallsCtx
 -- same-named local bindings in two functions (@const cb = () => ...@ at
 -- @fine@) stay two sources instead of merging into the last one.
 callEdgeTriples :: SourceFile -> Granularity -> [TSNodeInfo] -> [((NodeId, Int), NodeId, Maybe Text)]
-callEdgeTriples sf gran roots = concatMap (walk Nothing False False) roots
+callEdgeTriples sf gran roots =
+  [ (src, tgt, orig)
+  | (src, callee, qualified) <- callSites sf gran roots
+  , Just (tgt, orig) <- [resolveCallee ctx qualified callee] ]
   where
     ctx = collectCallsCtx sf gran roots
 
+-- | The calls 'callEdgeTriples' leaves without a target whose callee is
+-- unqualified: the (caller key, callee name) pairs a C/C++ file looks up
+-- through its includes (c-declaration-prototypes D5). @obj.f()@,
+-- @p->f()@ and @ns::f()@ are qualified and never listed.
+unboundCallSites :: SourceFile -> Granularity -> [TSNodeInfo] -> [((NodeId, Int), Text)]
+unboundCallSites sf gran roots =
+  Set.toList $ Set.fromList
+    [ (src, callee)
+    | (src, callee, False) <- callSites sf gran roots
+    , isNothing (resolveCallee ctx False callee) ]
+  where
+    ctx = collectCallsCtx sf gran roots
+
+-- | A callee's target in the file: an import binding (with its name in the
+-- imported file) or a same-file definition. A qualified callee skips the
+-- import bindings: @this.cache.save()@ is not a call to an imported @save@.
+resolveCallee :: CallsCtx -> Bool -> Text -> Maybe (NodeId, Maybe Text)
+resolveCallee ctx qualified callee =
+  case (if qualified then Nothing else Map.lookup callee (callsCtxImports ctx)) of
+    Just i  -> Just (i, Just (Map.findWithDefault callee callee (callsCtxImportNames ctx)))
+    Nothing -> fmap (\l -> (l, Nothing)) (Map.lookup callee (callsCtxLocal ctx))
+
+-- | Every call site of the tree, as (enclosing caller key, callee name,
+-- whether the callee is qualified), walked as 'callEdgeTriples' describes.
+callSites :: SourceFile -> Granularity -> [TSNodeInfo] -> [((NodeId, Int), Text, Bool)]
+callSites sf gran = concatMap (walk Nothing False False)
+  where
     -- @wrapped@: @n@ is the @method@ field of a Ruby @method_call@ (see above).
     walk enc wrapped opaque n =
       let tType   = tsnType n
@@ -935,11 +1000,10 @@ callEdgeTriples sf gran roots = concatMap (walk Nothing False False) roots
           enc'    = if emitted && isCallerNode n
                       then maybe enc (\bid -> Just (bid, tsnStartRow n)) (definitionBaseId sf gran n)
                       else enc
-          here    = [ (src, tgt, orig)
+          here    = [ (src, callee, qualified)
                     | isCall, not wrapped
                     , Just src <- [enc]
-                    , Just (callee, qualified) <- [calleeOf n]
-                    , Just (tgt, orig) <- [resolveCallee qualified callee] ]
+                    , Just (callee, qualified) <- [calleeOf n] ]
           gate    = descendInto gran emitted n
           kids    = if gate || gran == GranularityFunction
                       then concatMap (\k -> walk enc' (wrapperOf n k) (opaque || not gate) k) (tsnChildren n)
@@ -947,13 +1011,6 @@ callEdgeTriples sf gran roots = concatMap (walk Nothing False False) roots
       in here ++ kids
 
     wrapperOf parent k = tsnType parent == "method_call" && tsnFieldName k == Just "method"
-
-    -- A qualified callee skips the import bindings: @this.cache.save()@ is
-    -- not a call to an imported @save@.
-    resolveCallee qualified callee =
-      case (if qualified then Nothing else Map.lookup callee (callsCtxImports ctx)) of
-        Just i  -> Just (i, Just (Map.findWithDefault callee callee (callsCtxImportNames ctx)))
-        Nothing -> fmap (\l -> (l, Nothing)) (Map.lookup callee (callsCtxLocal ctx))
 
 -- | Whether an emitted node can be the source of a @calls@ edge
 -- (anonymous-and-module-level-callers D1): a module, a function boundary
@@ -1201,6 +1258,55 @@ mergeExtraKeys kvs existing =
   let base = case existing of Just (Object o) -> o; _ -> KM.empty
   in Just (Object (foldr (\(k, v) acc -> KM.insert (Key.fromText k) (String v) acc) base kvs))
 
+-- | Merge keys into a node's @extra@ object, keeping the keys it already
+-- carries.
+mergeExtraValues :: [(Text, Value)] -> Maybe Value -> Maybe Value
+mergeExtraValues [] existing = existing
+mergeExtraValues kvs existing =
+  let base = case existing of Just (Object o) -> o; _ -> KM.empty
+  in Just (Object (foldr (\(k, v) acc -> KM.insert (Key.fromText k) v acc) base kvs))
+
+-- | The (base id, line) keys of the raw nodes a C/C++ file does not emit
+-- (c-declaration-prototypes D3). Among the nodes of one label and kind
+-- family (@Function@; @Variable@ / @Constant@) that a declarator without
+-- initialiser gave (prototypes, @extern@ declarations, tentative
+-- definitions):
+--
+--   * all are dropped when the file also emits that name from a definition
+--     with a body or an initialiser (a forward declaration of a function the
+--     file defines; @static const T tbl[];@ ahead of @static const T tbl[] =
+--     {…};@);
+--   * otherwise a tentative definition wins over the declarations
+--     (@extern int x;@ then @int x;@ in one file keeps @int x;@), and of
+--     several the earliest by line is kept (a repeated prototype).
+--
+-- So a file never holds two nodes of one name and kind family that it did
+-- not hold before declarations were nodes, and every node id emitted before
+-- is unchanged. Per file and order-independent. Only nodes of declarators
+-- without initialiser are ever dropped.
+forwardDeclarations :: Map.Map (NodeId, Int) [(Text, Value)] -> Set.Set (NodeId, Int) -> [RawNode]
+                    -> Set.Set (NodeId, Int)
+forwardDeclarations markMap bareKeys rs
+  | Set.null bareKeys = Set.empty
+  | otherwise = Set.fromList (map keyOf (concatMap droppedOf (Map.elems groups)))
+  where
+    keyOf r = (rnBaseId r, rnLine r)
+    isBare r = Set.member (keyOf r) bareKeys
+    isDecl r = maybe False (\ms -> lookup "declaration" ms == Just (Bool True)) (Map.lookup (keyOf r) markMap)
+    family r = case fmap toText (nodeKind (rnNode r)) of
+      Just "Function" -> Just (0 :: Int)
+      Just k | k `elem` ["Variable", "Constant"] -> Just 1
+      _ -> Nothing
+    groups = Map.fromListWith (++)
+      [ ((toText (nodeLabel (rnNode r)), f), [r]) | r <- rs, Just f <- [family r] ]
+    droppedOf grp
+      | not (any isBare grp)   = []
+      | any (not . isBare) grp = bare
+      | otherwise = case sortBy (comparing rnLine) (filter (not . isDecl) bare) of
+          (_ : later) -> later ++ filter isDecl bare
+          []          -> drop 1 (sortBy (comparing rnLine) bare)
+      where bare = filter isBare grp
+
 -- | The binding forms of a tree that stand at module or namespace level and
 -- are emitted at @gran@ (declaration-symbol-shapes): the walk does not enter
 -- a function body ('functionBoundaryTypes') nor a Rust @impl@ / @trait@
@@ -1397,12 +1503,13 @@ mkReferencesEdge conf src tgt =
 -- ───────────────────────────────────────────────
 
 rnFinalNode :: Map.Map (NodeId, Int) [Annotation] -> Map.Map (NodeId, Int) [(Text, Text)]
-            -> RawNode -> NodeId -> Node
-rnFinalNode annMap shapeMap r fid =
+            -> Map.Map (NodeId, Int) [(Text, Value)] -> RawNode -> NodeId -> Node
+rnFinalNode annMap shapeMap markMap r fid =
   let anns = Map.findWithDefault [] (rnBaseId r, rnLine r) annMap
       shape = Map.findWithDefault [] (rnBaseId r, rnLine r) shapeMap
+      marks = Map.findWithDefault [] (rnBaseId r, rnLine r) markMap
       base = rnNode r
-      extra' = mergeExtraKeys shape (mergeAnnotationExtra anns (nodeExtra base))
+      extra' = mergeExtraValues marks (mergeExtraKeys shape (mergeAnnotationExtra anns (nodeExtra base)))
   in base
        { nodeId = fid
        , nodeExtra = extra'
@@ -1623,6 +1730,7 @@ tsTypeToKind t = case t of
   -- C / C++ (declaration-symbol-shapes, synthetic types, see 'normalizeTree')
   "c_constant_declarator" -> "Constant"
   "c_variable_declarator" -> "Variable"
+  "c_function_declarator" -> "Function"  -- c-declaration-prototypes
   -- Scala
   "object_definition" -> "Object"
   "trait_definition" -> "Trait"
@@ -1698,52 +1806,151 @@ cFileScopeTypes =
   , "namespace_definition", "declaration_list", "linkage_specification"
   , "template_declaration" ]
 
--- | Rename every @init_declarator@ of a C / C++ @declaration@ that stands at
--- file scope or in a namespace (D1): 'cConstantDeclaratorType' when the
--- declaration carries a @const@ or @constexpr@ qualifier (@const char *p@,
--- a pointer to const, included) or the pointer nearest the name is
--- @*const@ (@char *const q@), 'cVariableDeclaratorType' otherwise. The name
--- comes from the declarator chain only ('cDeclaratorName') and is attached
--- as the declarator's @name@ field. A declaration holding a parse error outside its initialisers, or
--- whose declarator is named by a keyword, is a macro the parser misread and
--- is left alone. A declarator without an initialiser
--- (a prototype, an @extern@ declaration, a tentative definition, @b@ of
--- @int a = 1, b;@) keeps its type and is not emitted. Function bodies and
--- class bodies are never entered, so locals and members stay out at every
+-- | Rename every declarator of a C / C++ @declaration@ that stands at file
+-- scope or in a namespace (declaration-symbol-shapes D1,
+-- c-declaration-prototypes D1-D2):
+--
+--   * an @init_declarator@, and a bare declarator that is not a function
+--     (an @extern@ object, a tentative definition, @b@ of @int a = 1, b;@),
+--     becomes 'cConstantDeclaratorType' when the declaration carries a
+--     @const@ or @constexpr@ qualifier (@const char *p@, a pointer to const,
+--     included) or the pointer nearest the name is @*const@ (@char *const
+--     q@), 'cVariableDeclaratorType' otherwise;
+--   * a bare declarator whose name sits directly in a function declarator
+--     (@int f(void);@, @char *xstrdup(const char *);@, not the function
+--     pointer @void (*cb)(int);@) becomes 'cFunctionDeclaratorType', and its
+--     text the declaration's text up to the declarator plus the declarator
+--     (its signature, @char *xstrdup(const char *)@).
+--
+-- The name comes from the declarator chain only ('cDeclaratorChain') and is
+-- attached as the declarator's @name@ field. A prototype, and a bare object
+-- declarator of an @extern@ declaration (or of the one-declaration form
+-- @extern "C" int x;@), gets a 'cDeclarationMarkType' child; any declarator of
+-- a @static@ declaration gets a 'cInternalLinkageMarkType' child, and so does
+-- a @static@ file-scope @function_definition@. A declaration holding a parse
+-- error outside its initialisers, or whose declarator is named by a keyword,
+-- is a macro the parser misread and is left alone. Function bodies and class
+-- bodies are never entered, so locals and members stay out at every
 -- granularity. The declaration's @type@ specifier is copied, childless, onto
--- each renamed declarator under the @type@ field ('cDeclaredTypeType'), for
--- its declared type.
+-- each renamed object declarator under the @type@ field
+-- ('cDeclaredTypeType'), for its declared type.
 markCFileScope :: TSNodeInfo -> TSNodeInfo
 markCFileScope scope = scope { tsnChildren = map visit (tsnChildren scope) }
   where
+    -- `extern "C" int x;`: the linkage specification's body is the one
+    -- declaration, which is then an extern declaration.
+    externBody c = tsnType scope == "linkage_specification" && tsnFieldName c == Just "body"
     visit c
-      | tsnType c == "declaration"      = markDeclaration c
-      | tsnType c `elem` cFileScopeTypes = markCFileScope c
-      | otherwise                        = c
-    markDeclaration d
+      | tsnType c == "declaration"         = markDeclaration (externBody c) c
+      | tsnType c == "function_definition" = markDefinition c
+      | tsnType c `elem` cFileScopeTypes   = markCFileScope c
+      | otherwise                          = c
+    markDefinition f
+      | "static" `elem` storageClasses f = f { tsnChildren = tsnChildren f ++ [markNode f cInternalLinkageMarkType] }
+      | otherwise = f
+    markDeclaration externC d
       | misparsed d = d
       | otherwise =
-          let typeCopy = [ t { tsnType = cDeclaredTypeType, tsnFieldName = Just "type"
+          let storage = storageClasses d
+              isExtern = externC || "extern" `elem` storage
+              linkMark = [ markNode d cInternalLinkageMarkType | "static" `elem` storage ]
+              typeCopy = [ t { tsnType = cDeclaredTypeType, tsnFieldName = Just "type"
                              , tsnText = specifierHeader t, tsnChildren = [] }
                          | Just t <- [childByField "type" d] ]
+              objectType nearestPointer =
+                if isConstQualified d || maybe False isConstQualified nearestPointer
+                  then cConstantDeclaratorType else cVariableDeclaratorType
+              nameNode nameLeaf = nameLeaf { tsnFieldName = Just "name", tsnChildren = [] }
+              named nameLeaf = normalizeText (tsnText nameLeaf) `notElem` cKeywords
+              -- The declaration's text before its first declarator: its
+              -- specifiers (`static char *`'s `static char`).
+              specText = case [ k | k <- tsnChildren d, tsnFieldName k == Just "declarator" ] of
+                (k0 : _) | (pre, rest) <- T.breakOn (tsnText k0) (tsnText d), not (T.null rest) -> T.strip pre
+                _ -> ""
               rename k
                 | tsnType k == "init_declarator"
-                , Just (nameLeaf, nearestPointer) <- cDeclaratorName k
-                , normalizeText (tsnText nameLeaf) `notElem` cKeywords =
-                    let declType = if isConstQualified d || maybe False isConstQualified nearestPointer
-                                     then cConstantDeclaratorType else cVariableDeclaratorType
-                        nameNode = nameLeaf { tsnFieldName = Just "name", tsnChildren = [] }
-                    in k { tsnType = declType, tsnChildren = nameNode : typeCopy ++ tsnChildren k }
+                , Just (nameLeaf, nearestPointer, _) <- childByField "declarator" k >>= cDeclaratorChain
+                , named nameLeaf =
+                    k { tsnType = objectType nearestPointer
+                      , tsnChildren = nameNode nameLeaf : typeCopy ++ tsnChildren k ++ linkMark }
+                | tsnFieldName k == Just "declarator"
+                , not (hasMissing d)
+                , Just (nameLeaf, nearestPointer, isFunction) <- cDeclaratorChain k
+                , named nameLeaf
+                  -- `T A::f(…);` declares no prototype at namespace scope:
+                  -- a member is declared in its class, so a qualified
+                  -- prototype is a macro the parser misread
+                , not (isFunction && qualifiedChain k) =
+                    if isFunction
+                      then k { tsnType = cFunctionDeclaratorType
+                             , tsnText = T.strip (specText <> " " <> tsnText k)
+                             , tsnChildren = nameNode nameLeaf : tsnChildren k
+                                             ++ markNode k cBareDeclaratorMarkType
+                                             : markNode k cDeclarationMarkType : linkMark }
+                      else k { tsnType = objectType nearestPointer
+                             , tsnChildren = nameNode nameLeaf : typeCopy ++ tsnChildren k
+                                             ++ markNode k cBareDeclaratorMarkType
+                                             : [ markNode k cDeclarationMarkType | isExtern ] ++ linkMark }
                 | otherwise = k
           in d { tsnChildren = map rename (tsnChildren d) }
+    storageClasses n = [ T.strip (tsnText c) | c <- tsnChildren n, tsnType c == "storage_class_specifier" ]
+    qualifiedChain n = tsnType n `elem` ["qualified_identifier", "scoped_identifier"]
+                       || maybe False qualifiedChain (childByField "declarator" n)
+    markNode at ty = at { tsnType = ty, tsnFieldName = Nothing, tsnText = "", tsnIsNamed = False, tsnChildren = [] }
     -- A parse error in the declaration's specifiers or declarators (not in
     -- an initialiser: tmux's `.usage = "…" CMD_TARGET_SESSION_USAGE` holds
-    -- one, and its entry is still a real definition).
+    -- one, and its entry is still a real definition): an ERROR node, or a
+    -- token the parser inserted as MISSING, which is the only zero-width node
+    -- a declaration holds (gtest's `T A::f(…)` followed by a lock-annotation
+    -- macro and a body parses as a declaration closed by a missing `;`).
     misparsed n = tsnType n == "ERROR" || any misparsed (filter (not . isValue) (tsnChildren n))
+    -- c-declaration-prototypes: a declaration without initialiser is also
+    -- misread when the parser inserted a MISSING token, the only zero-width
+    -- node a declaration holds (gtest's `T A::f(…)` followed by a
+    -- lock-annotation macro and a body parses as a declaration closed by a
+    -- missing `;`). Only bare declarators are held to it, so no node emitted
+    -- before that change is dropped.
+    hasMissing n = zeroWidth n || any hasMissing (filter (not . isValue) (tsnChildren n))
+    zeroWidth n = tsnStartRow n == tsnEndRow n && tsnStartCol n == tsnEndCol n
     isValue c = tsnFieldName c == Just "value"
     isConstQualified n = any (\q -> tsnType q == "type_qualifier"
                                     && T.strip (tsnText q) `elem` ["const", "constexpr"])
                              (tsnChildren n)
+
+-- | Synthetic node type of a C/C++ file- or namespace-level function
+-- prototype (c-declaration-prototypes D1), see 'markCFileScope'.
+cFunctionDeclaratorType :: String
+cFunctionDeclaratorType = "c_function_declarator"
+
+-- | Synthetic, unnamed and childless child of a renamed C/C++ declarator that
+-- declares without defining: a prototype or an @extern@ object without
+-- initialiser. Read back as @extra.declaration = true@ ('cDeclarationMarks').
+cDeclarationMarkType :: String
+cDeclarationMarkType = "c_declaration_mark"
+
+-- | Synthetic, unnamed and childless child of a renamed C/C++ declarator or
+-- file-scope function definition whose storage class is @static@. Read back
+-- as @extra.linkage = "internal"@ ('cDeclarationMarks').
+cInternalLinkageMarkType :: String
+cInternalLinkageMarkType = "c_internal_linkage_mark"
+
+-- | Synthetic, unnamed and childless child of a renamed C/C++ declarator
+-- without initialiser (a prototype, an @extern@ declaration, a tentative
+-- definition), for the per-file filter 'forwardDeclarations'; no @extra@ key.
+cBareDeclaratorMarkType :: String
+cBareDeclaratorMarkType = "c_bare_declarator_mark"
+
+-- | Whether a node is a renamed C/C++ declarator without initialiser.
+isBareCDeclarator :: TSNodeInfo -> Bool
+isBareCDeclarator n = any (\c -> tsnType c == cBareDeclaratorMarkType) (tsnChildren n)
+
+-- | The @extra@ keys of a node's declaration marks ('markCFileScope'); empty
+-- for every node that carries none, which is every non-C/C++ node.
+cDeclarationMarks :: TSNodeInfo -> [(Text, Value)]
+cDeclarationMarks n =
+  [ ("declaration", Bool True) | has cDeclarationMarkType ]
+  ++ [ ("linkage", String "internal") | has cInternalLinkageMarkType ]
+  where has t = any (\c -> tsnType c == t) (tsnChildren n)
 
 -- | The declared type of a C / C++ declaration as written before its
 -- declarators: a specifier with a body is cut before the body
@@ -1756,37 +1963,41 @@ specifierHeader t = case childByField "body" t of
     in if isJust (childByField "name" t) then header else header <> " <anonymous>"
   _ -> tsnText t
 
--- | The name of a C / C++ @init_declarator@, found through its declarator
--- chain only — never in its @value@ — with the pointer declarator nearest
--- the name, if any. The chain descends a @declarator@ field
--- (@pointer_declarator@, @array_declarator@, @function_declarator@) or, for
--- the field-less layers (@reference_declarator@ @&r@,
--- @parenthesized_declarator@ @(*cb)@), the first named child that is a name
--- or a declarator. 'Nothing' when the chain ends elsewhere (a
--- @template_function@ or a structured binding): such a declarator is not
--- emitted.
-cDeclaratorName :: TSNodeInfo -> Maybe (TSNodeInfo, Maybe TSNodeInfo)
-cDeclaratorName k = childByField "declarator" k >>= go Nothing
+-- | The name a C / C++ declarator declares, found through its declarator
+-- chain only — never in an initialiser — with the pointer declarator nearest
+-- the name, if any, and whether the name stands directly in a function
+-- declarator (a prototype: @f@ of @int f(void)@ and of @char *f(void)@, not
+-- @cb@ of @void (*cb)(int)@, whose nearest layer is the pointer). The chain
+-- descends a @declarator@ field (@pointer_declarator@, @array_declarator@,
+-- @function_declarator@) or, for the field-less layers (@reference_declarator@
+-- @&r@, @parenthesized_declarator@ @(*cb)@), the first named child that is a
+-- name or a declarator; parenthesised layers are transparent to the function
+-- test (@int (f)(void)@ is a prototype). 'Nothing' when the chain ends
+-- elsewhere (a @template_function@ or a structured binding): such a
+-- declarator is not emitted.
+cDeclaratorChain :: TSNodeInfo -> Maybe (TSNodeInfo, Maybe TSNodeInfo, Bool)
+cDeclaratorChain = go Nothing Nothing
   where
-    go ptr n
+    go ptr layer n
       -- `Query::mode_` is named `mode_`, as a member function defined out of
       -- its class is ('extractIdentifier').
       | tsnType n `elem` ["qualified_identifier", "scoped_identifier"]
-      , Just nm <- childByField "name" n = go ptr nm
-      | tsnType n `elem` nameLeaves = Just (n, ptr)
+      , Just nm <- childByField "name" n = go ptr layer nm
+      | tsnType n `elem` nameLeaves = Just (n, ptr, layer == Just "function_declarator")
       | otherwise =
           let ptr' = case tsnType n of
                 "pointer_declarator"       -> Just n
                 "parenthesized_declarator" -> ptr
                 _                          -> Nothing
+              layer' = if tsnType n == "parenthesized_declarator" then layer else Just (tsnType n)
           in case childByField "declarator" n of
-               Just c -> go ptr' c
+               Just c -> go ptr' layer' c
                Nothing
                  | tsnType n `elem` ["reference_declarator", "parenthesized_declarator"] ->
                      case filter (\c -> tsnIsNamed c && (tsnType c `elem` nameLeaves
                                                          || "_declarator" `T.isSuffixOf` T.pack (tsnType c)))
                                  (tsnChildren n) of
-                       (c : _) -> go ptr' c
+                       (c : _) -> go ptr' layer' c
                        []      -> Nothing
                  | otherwise -> Nothing
     nameLeaves = [ "identifier", "field_identifier", "qualified_identifier", "scoped_identifier"

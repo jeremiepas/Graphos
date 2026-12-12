@@ -103,7 +103,7 @@ import System.FilePath (dropTrailingPathSeparator, splitDirectories, takeBaseNam
 import Graphos.Domain.Types
   ( Node(..), Edge(..), Extraction(..), NodeId, FileType(..), Relation(..)
   , Confidence(..), EdgeId(..), bitNodeKind, bitNodeExtra, setFieldPresent
-  , PendingCall(..)
+  , PendingCall(..), PendingScope(..)
   )
 import Graphos.Domain.Extraction (ImportContext(..), RootNames(..))
 import Graphos.Domain.Config (Granularity(..))
@@ -1828,7 +1828,7 @@ withShellEdges file modNode outcomes commands ex
       [ shellCallEdge caller tgt | (caller, _, Just tgt) <- resolvedCalls ]
     pending = case sourcedModules of
       [] -> []
-      (m0 : _) -> nub [ PendingCall caller m0 name sourcedModules
+      (m0 : _) -> nub [ PendingCall caller m0 name sourcedModules ScopeCandidates
                       | (caller, name, Nothing) <- resolvedCalls ]
     nubOn f = Map.elems . Map.fromList . map (\x -> (f x, x))
 

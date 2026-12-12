@@ -1,6 +1,18 @@
-## MODIFIED Requirements
+## REMOVED Requirements
 
 ### Requirement: Top-level C and C++ declarations with initialisers are symbols
+**Reason**: Its scope ("with initialisers") and its scenario "Prototype is not a symbol" excluded
+prototypes, `extern` declarations and tentative definitions on purpose (declaration-symbol-shapes
+D1); this change makes them symbols, so the requirement is replaced as a whole rather than
+modified in place.
+**Migration**: Superseded by "Top-level C and C++ declarations are symbols" below, which keeps
+every rule and scenario of this requirement for declarations with an initialiser (same nodes, same
+ids, same shapes) and adds the declarations without one. Cached extractions are re-extracted once
+through the `cDeclarations` fingerprint entry.
+
+## ADDED Requirements
+
+### Requirement: Top-level C and C++ declarations are symbols
 
 At function and fine granularity, tree-sitter extraction of a C or C++ file SHALL emit one node per
 declarator of every declaration that stands at file scope or directly in a namespace, whether or not
@@ -19,14 +31,21 @@ marks SHALL be:
   SHALL carry `extra.declaration = true`; an object declarator with an initialiser, or without
   initialiser and without `extern` (a C tentative definition, a C++ definition), is a definition and
   SHALL NOT carry the mark;
-- a node of a declaration whose storage class is `static` SHALL carry `extra.linkage = "internal"`;
-  no other node SHALL carry the `linkage` key.
+- a node of a declaration whose storage class is `static`, and the node of a file-scope function
+  definition whose storage class is `static`, SHALL carry `extra.linkage = "internal"`; no other
+  node SHALL carry the `linkage` key.
 
-A declarator marked as a declaration SHALL NOT produce a node when the same file emits a node of the
-same label that is not a declaration (a forward declaration of a function the file defines), nor
-when an earlier declarator of the file already produced a declaration node of that label (a repeated
-prototype). A declaration with a parse error in its specifiers or declarators, or whose declarator
-is named by a C/C++ keyword, SHALL NOT produce a node. Declarations inside function bodies and
+Within one file and one kind family (`Function`; `Variable` / `Constant`), a declarator without
+initialiser SHALL NOT produce a node when the same file emits a node of the same label from a
+function definition or an initialised declarator (a forward declaration of a function the file
+defines; a tentative definition `static const T tbl[];` ahead of `static const T tbl[] = { … };`).
+Of several declarators without initialiser of one label and family, a tentative definition SHALL
+win over the declarations, and the earliest SHALL be the one emitted (a repeated prototype; `extern
+int x;` followed by `int x;` emits `int x;`). So every node id emitted before this requirement stays
+emitted, for the same declaration. A declaration with a parse error in its specifiers or
+declarators, or whose declarator is named by a C/C++ keyword, SHALL NOT produce a node; nor SHALL a
+declarator without initialiser of a declaration holding a token the parser inserted as missing, nor
+a prototype whose name is qualified (`T A::f(…);`, which declares no namespace-scope function). Declarations inside function bodies and
 member declarations inside class, struct or union bodies SHALL NOT produce nodes at function
 granularity. At file granularity none of these nodes SHALL be emitted. Preprocessor macros
 (`#define`) SHALL NOT produce nodes.
@@ -63,6 +82,14 @@ granularity. At file granularity none of these nodes SHALL be emitted. Preproces
 - **WHEN** a `.c` file contains `static void helper(void);` and later `static void helper(void) { }`
 - **THEN** exactly one node `helper` is emitted, the definition, without `extra.declaration`
 
+#### Scenario: Tentative definition ahead of its initialised definition
+- **WHEN** `input.c` contains `static const struct input_transition input_state_ground_table[];` and later `static const struct input_transition input_state_ground_table[] = { … };`
+- **THEN** exactly one node `input_state_ground_table` is emitted, the initialised one, with the id it had before declarations were symbols
+
+#### Scenario: Declaration closed by a missing token
+- **WHEN** a `.cc` file contains `std::string OsStackTraceGetter::CurrentStackTrace(int max_depth, int skip_count)` followed by `GTEST_LOCK_EXCLUDED_(mutex_) { … }`, which the parser reads as a declaration closed by a missing `;`
+- **THEN** no node `CurrentStackTrace` is emitted
+
 #### Scenario: Prototype misread because of an attribute macro
 - **WHEN** a `.h` file contains `void printflike(1, 2) cfg_add_cause(const char *, ...);` and the parser reports an error in that declaration
 - **THEN** no node is emitted for that declaration
@@ -71,11 +98,13 @@ granularity. At file granularity none of these nodes SHALL be emitted. Preproces
 - **WHEN** a function body declares `int n = 0;`, a struct body declares `int (*fn)(void);` and extraction runs at function granularity
 - **THEN** no node `n` and no node `fn` is emitted
 
+#### Scenario: Local variable excluded
+- **WHEN** a function body declares `int n = 0;` and extraction runs at function granularity
+- **THEN** no node `n` is emitted
+
 #### Scenario: Macro-only header
 - **WHEN** a `.h` file contains only `#define TAILQ_FIRST(head) ((head)->tqh_first)` inside an include guard
 - **THEN** the file produces its module node and no other node
-
-## ADDED Requirements
 
 ### Requirement: C and C++ declarations link to their definition
 

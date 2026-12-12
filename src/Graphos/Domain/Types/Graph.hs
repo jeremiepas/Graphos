@@ -4,6 +4,7 @@ module Graphos.Domain.Types.Graph
     Extraction(..)
   , ExtractionError(..)
   , PendingCall(..)
+  , PendingScope(..)
   , emptyExtraction
   , extractionFromLists
   , extNodes
@@ -92,16 +93,38 @@ instance NFData Extraction
 -- the extractor names every module the caller's imports make a candidate
 -- for the name, and the build stage adds the edge only when exactly one of
 -- those modules declares it. Tree-sitter records leave the list empty.
+--
+-- A record of scope 'ScopeIncludes' (c-declaration-prototypes D5) has no
+-- edge yet either: a C/C++ call to a name the file neither defines nor
+-- binds. 'pcImportTarget' is the caller file's module node; the build stage
+-- looks the name up in the transitive closure of that file's in-corpus
+-- @#include@ targets.
 data PendingCall = PendingCall
   { pcCaller       :: !NodeId  -- ^ node of the calling definition
-  , pcImportTarget :: !NodeId  -- ^ target the extractor gave the edge (the import's module node)
+  , pcImportTarget :: !NodeId  -- ^ target the extractor gave the edge (the import's module node; the caller's module node for 'ScopeIncludes')
   , pcCallee       :: !Text    -- ^ the callee's name in the imported file (original name of a renamed import)
   , pcCandidates   :: ![NodeId]
     -- ^ module nodes that may define the callee (Haskell name-matched
     -- calls); empty for a record whose edge the extractor already emitted
+  , pcScope        :: !PendingScope
+    -- ^ how the build stage resolves the record
   } deriving (Eq, Ord, Show, Generic)
 
 instance NFData PendingCall
+
+-- | How a 'PendingCall' is resolved (c-declaration-prototypes D5).
+data PendingScope
+  = ScopeImport      -- ^ edge emitted to the import's module node, retargeted to its single definition
+  | ScopeCandidates  -- ^ no edge yet; exactly one of 'pcCandidates' must declare the name
+  | ScopeIncludes    -- ^ no edge yet; looked up through the caller file's include closure
+  deriving (Eq, Ord, Show, Enum, Bounded, Generic)
+
+instance NFData PendingScope
+
+-- | The scope a record written without a @scope@ key had: the candidate
+-- list told the two older scopes apart.
+impliedScope :: [NodeId] -> PendingScope
+impliedScope cs = if null cs then ScopeImport else ScopeCandidates
 
 instance ToJSON PendingCall where
   toJSON pc = object $
@@ -109,13 +132,27 @@ instance ToJSON PendingCall where
     , "target" .= pcImportTarget pc
     , "callee" .= pcCallee pc
     ] ++ [ "candidates" .= pcCandidates pc | not (null (pcCandidates pc)) ]
+      ++ [ "scope" .= scopeName (pcScope pc) | pcScope pc /= impliedScope (pcCandidates pc) ]
+    where
+      scopeName s = case s of
+        ScopeImport     -> "import" :: Text
+        ScopeCandidates -> "candidates"
+        ScopeIncludes   -> "includes"
 
 instance FromJSON PendingCall where
-  parseJSON = withObject "PendingCall" $ \v -> PendingCall
-    <$> v .: "caller"
-    <*> v .: "target"
-    <*> v .: "callee"
-    <*> v .:? "candidates" .!= []
+  parseJSON = withObject "PendingCall" $ \v -> do
+    caller <- v .: "caller"
+    target <- v .: "target"
+    callee <- v .: "callee"
+    cands  <- v .:? "candidates" .!= []
+    scope  <- v .:? "scope"
+    sc <- case scope :: Maybe Text of
+      Nothing           -> pure (impliedScope cands)
+      Just "import"     -> pure ScopeImport
+      Just "candidates" -> pure ScopeCandidates
+      Just "includes"   -> pure ScopeIncludes
+      Just other        -> fail ("unknown pending call scope " ++ T.unpack other)
+    pure (PendingCall caller target callee cands sc)
 
 -- | A non-fatal extraction failure for one file (custom-extractors 1.4).
 --

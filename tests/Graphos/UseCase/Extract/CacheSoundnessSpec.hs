@@ -44,7 +44,7 @@ import Graphos.Infrastructure.Wiring (productionFileSystemPort)
 import Graphos.UseCase.Extract.Core
   ( extractionConfigFingerprint, fileCacheFingerprint, partitionByExtractor, callEdgesVersion
   , scriptAwareFingerprint, shellSourcesVersion, terraformModulesVersion, corpusDigest, watchCacheable
-  , declarationShapesVersion )
+  , declarationShapesVersion, cDeclarationsVersion )
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..))
 
 -- ───────────────────────────────────────────────
@@ -114,7 +114,8 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     fp <- fingerprintOf (pipeline defaultGraphosConfig)
     -- The fingerprint of 0.3.2 has no `callEdges=` entry at all.
     fp `shouldSatisfy` T.isInfixOf (T.pack ("callEdges=" ++ callEdgesVersion))
-    callEdgesVersion `shouldBe` "4"
+    -- 5: C/C++ include-scoped pending call records (c-declaration-prototypes).
+    callEdgesVersion `shouldBe` "5"
 
   -- shell-script-extraction: the bash grammar, the shell id scheme and the
   -- source resolution all change the output of unchanged files.
@@ -170,6 +171,19 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     -- so a cached `.ts` / `.c` extraction is re-extracted once.
     fp `shouldSatisfy` T.isInfixOf (T.pack ("declShapes=" ++ declarationShapesVersion))
     declarationShapesVersion `shouldBe` "2"
+
+  it "carries the C declaration version, so C/C++ caches from before declaration nodes miss (c-declaration-prototypes 5.1)" $ do
+    fp <- fingerprintOf (pipeline defaultGraphosConfig)
+    -- A fingerprint written before this change (callEdges=4, no
+    -- `cDeclarations=` entry) differs from this one, so a cached `.c` / `.h`
+    -- extraction without prototype nodes or include-scoped calls is
+    -- re-extracted once.
+    fp `shouldSatisfy` T.isInfixOf (T.pack ("cDeclarations=" ++ cDeclarationsVersion))
+    fp `shouldSatisfy` T.isInfixOf "callEdges=5"
+    fp `shouldNotSatisfy` T.isInfixOf "callEdges=4"
+    cDeclarationsVersion `shouldBe` "1"
+    declarationShapesVersion `shouldBe` "2"
+    fp `shouldSatisfy` T.isInfixOf "idScheme=6"
 
   it "identical configs fingerprint identically" $ do
     let cfg = pipeline (withCommandExtractor ["perl-extract", "{file}"])

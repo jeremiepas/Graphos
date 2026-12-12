@@ -820,7 +820,7 @@ haskellCallsWith filePath content resolvedImports =
         , BodyToken Nothing callee <- Set.toList toks
         , callee /= caller, callee `Set.member` localFns ]
       pending =
-        [ PendingCall (idOf caller) firstMod (T.pack (btName tok)) mods
+        [ PendingCall (idOf caller) firstMod (T.pack (btName tok)) mods ScopeCandidates
         | (caller, toks) <- Map.toList fnBodies
         , tok <- Set.toList toks
         , btQualifier tok /= Nothing || not (btName tok `Set.member` localFns)
