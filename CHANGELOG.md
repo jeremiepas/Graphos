@@ -10,9 +10,13 @@
   `from one import b` then `b()` (also `from one import b as g`, relative
   `from .mod import f`) ends on `b` in `one.py`, and `import pkg.mod as m`
   then `m.f()` (or `pkg.mod.f()`, `import one` then `one.b()`) ends on `f`
-  in `pkg/mod.py`. A name bound by two imports, by an external or
+  in `pkg/mod.py`. An import in a function body binds inside that function
+  only, and a definition of the file still wins over a module-level import
+  of the same name. A name bound by two imports, by an external or
   unresolved import, or only through a shorter module prefix gives no
-  edge. Cached extractions are redone (`callEdgesVersion` 5) (#361).
+  edge. Each file's imports are resolved once for both the import edges
+  and the calls. Cached extractions are redone (`callEdgesVersion` 5)
+  (#361).
 - **The `mcp:` configuration serialises with its graphos.yaml key names.**
   Its JSON encoding dropped one letter too many from each field
   (`axRequestNodes`, `equestTimeout`); it now writes `maxRequestNodes`,

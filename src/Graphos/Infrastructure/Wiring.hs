@@ -54,7 +54,7 @@ import qualified Graphos.Infrastructure.LSP.Client as LSP
 import qualified Graphos.Infrastructure.LSP.Protocol as LSPProtocol
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtractionWith)
-import Graphos.Infrastructure.Extract.TreeSitter.Imports (withImportEdges, importCallBindings, discoverPythonContext, pythonContext, includeContext, cFamilyExtensions)
+import Graphos.Infrastructure.Extract.TreeSitter.Imports (importsFor, discoverPythonContext, pythonContext, includeContext, cFamilyExtensions)
 import qualified Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar as RG
 import qualified Graphos.Infrastructure.Extract.Command as Cmd
 import qualified Graphos.Infrastructure.Export.Neo4j as Neo4j
@@ -454,11 +454,12 @@ parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath conte
               mapM_ (\q -> void (RG.runRuntimeQuery lang content q))
                     (RG.runtimeQueryList queries)
             Nothing -> pure ()
-          -- Python import bindings reach the call resolution of the
-          -- conversion (issue #361); the import edges then add the module
-          -- nodes those calls end on.
-          bindings <- importCallBindings ctx grammar filePath nodes
-          extraction <- withImportEdges ctx grammar filePath nodes
+          -- One resolution of the file's imports gives the Python import
+          -- bindings the call resolution of the conversion reads (issue
+          -- #361) and the import edges, which add the module nodes those
+          -- calls end on.
+          (bindings, addImportEdges) <- importsFor ctx grammar filePath nodes
+          extraction <- addImportEdges
             (tsNodesToExtractionWith bindings (extractedSourceFile filePath) gran defaultTruncationBudget nodes)
           pure (Just extraction)
 

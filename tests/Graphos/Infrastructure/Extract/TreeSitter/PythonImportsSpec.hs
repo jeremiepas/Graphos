@@ -31,7 +31,7 @@ import Graphos.Domain.Community.MQ (Weighting(..))
 import Graphos.Domain.Extraction (ImportContext(..), emptyImportContext)
 import Graphos.Domain.Graph (buildGraph, mergeExtractions)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (TSNodeInfo, parseWithGrammar, mkSourceFile, defaultTruncationBudget)
-import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction, CallBindings(..))
+import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction, CallBindings(..), ScopedBindings(..))
 import Graphos.Infrastructure.Extract.TreeSitter.Imports
 import Graphos.Infrastructure.FileSystem.Cache (saveCachedFingerprinted)
 import Graphos.Infrastructure.Logging (LogLevel(..))
@@ -521,7 +521,8 @@ spec = describe "Python imports (python-import-resolution)" $ do
       withSystemTempDirectory "graphos-pycalls" $ \tmp -> do
         writeTree tmp callTree
         pairs <- callPairsOf tmp
-        pairs `shouldBe` sort
+        -- shadowing and function scopes have their own cases below
+        [ p | p@(f, _, _, _) <- pairs, f `notElem` ["shadow.py", "speedups.py", "scope.py"] ] `shouldBe` sort
           [ ("one.py", "a", "one.py", "b")                  -- same file, as before
           , ("two.py", "d", "one.py", "b")                  -- from one import b; b()
           , ("alias.py", "e", "one.py", "b")                -- from one import b as g; g()
@@ -530,7 +531,27 @@ spec = describe "Python imports (python-import-resolution)" $ do
           , ("modalias.py", "o", "one.py", "b")             -- import one; one.b()
           , ("pkg/rel.py", "r", "pkg/mod.py", "f")          -- from .mod import f; f()
           , ("pkg/rel.py", "s", "pkg/mod.py", "f")          -- from . import mod as mm; mm.f()
-          , ("usesdup.py", "z", "dup.py", "dup.py") ]       -- two `dup`: the call stays on the module
+          , ("usesdup.py", "z", "dup.py", "dup.py")         -- two `dup`: the call stays on the module
+          , ("useinit.py", "w", "pkg2/__init__.py", "f") ]  -- from pkg2 import f, f defined in __init__.py
+
+    it "a definition of the file wins over a module-level import of the same name" $
+      withSystemTempDirectory "graphos-pycalls" $ \tmp -> do
+        writeTree tmp callTree
+        pairs <- callPairsOf tmp
+        [ p | p@(f, _, _, _) <- pairs, f `elem` ["shadow.py", "speedups.py"] ] `shouldBe` sort
+          [ ("shadow.py", "u1", "shadow.py", "b")      -- from one import b; def b(); b()
+          , ("speedups.py", "u", "speedups.py", "f") ] -- try: from _speedups import f / except: def f()
+
+    it "an import in a function body binds inside that function only" $
+      withSystemTempDirectory "graphos-pycalls" $ \tmp -> do
+        writeTree tmp callTree
+        pairs <- callPairsOf tmp
+        [ p | p@(f, _, _, _) <- pairs, f == "scope.py" ] `shouldBe` sort
+          [ ("scope.py", "helper", "one.py", "b")       -- its own `from one import b` (inner's call too:
+                                                        -- a nested function emits no node at `function`)
+          , ("scope.py", "g", "one.py", "b")            -- its `from one import b as f` shadows the module-level f
+          , ("scope.py", "h", "pkg/mod.py", "f") ]      -- module-level `from pkg.mod import f`
+        -- `other` calls b(), bound only inside helper: no edge
 
     it "an ambiguous, external or unresolved import gives no edge" $
       withSystemTempDirectory "graphos-pycalls" $ \tmp -> do
@@ -555,9 +576,18 @@ spec = describe "Python imports (python-import-resolution)" $ do
         cbNames rel `shouldBe` Map.fromList [("f", (modId, "f"))]
         cbModules rel `shouldBe` Map.fromList [("mm", modId)]
         ambig <- bindingsOf "ambig.py"
-        ambig `shouldBe` CallBindings Map.empty Map.empty
+        ambig `shouldBe` CallBindings Map.empty Map.empty []
         unres <- bindingsOf "unresolved.py"
-        unres `shouldBe` CallBindings Map.empty Map.empty
+        unres `shouldBe` CallBindings Map.empty Map.empty []
+        scoped <- bindingsOf "scope.py"
+        cbNames scoped `shouldBe` Map.fromList [("f", (modId, "f"))]
+        map sbNames (cbScoped scoped) `shouldBe`
+          [Map.fromList [("b", (oneId, "b"))], Map.fromList [("f", (oneId, "b"))]]
+        -- one resolution per file gives the import edges the same targets
+        ts <- BS.readFile (tmp </> "scope.py") >>= parsePython
+        (outcomes, _) <- pythonImports ctx (tmp </> "scope.py") ts
+        edgeOutcomes <- resolvePythonSites ctx (tmp </> "scope.py") (collectImportSites LangPython ts)
+        outcomes `shouldBe` edgeOutcomes
 
 -- | A corpus of Python calls across files (issue #361).
 callTree :: [(FilePath, Text)]
@@ -587,7 +617,21 @@ callTree =
       [ "from missing_mod import b", "from pkg.nothere import f", "import pkg.gone as pg", "import os", ""
       , "def y():", "    return b() + f() + pg.f() + os.getcwd()" ])
   , ("dup.py", "def dup():\n    return 1\n\ndef dup():\n    return 2\n")
-  , ("usesdup.py", "from dup import dup\n\ndef z():\n    return dup()\n") ]
+  , ("usesdup.py", "from dup import dup\n\ndef z():\n    return dup()\n")
+  , ("pkg2/__init__.py", "def f():\n    return 1\n")
+  , ("useinit.py", "from pkg2 import f\n\ndef w():\n    return f()\n")
+  -- a definition of the file named like a module-level import
+  , ("shadow.py", "from one import b\n\ndef b():\n    return 3\n\ndef u1():\n    return b()\n")
+  , ("speedups.py", T.unlines
+      [ "try:", "    from _speedups import f", "except ImportError:", "    def f():", "        return 0", ""
+      , "def u():", "    return f()" ])
+  -- imports in function bodies
+  , ("scope.py", T.unlines
+      [ "from pkg.mod import f", ""
+      , "def helper():", "    from one import b", "    def inner():", "        return b()", "    return b()", ""
+      , "def other():", "    return b()", ""
+      , "def g():", "    from one import b as f", "    return f()", ""
+      , "def h():", "    return f()" ]) ]
 
 -- | Build the corpus under @root@ through the production extraction port and
 -- the corpus passes, and list its @calls@ edges as (caller file, caller,

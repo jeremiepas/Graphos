@@ -17,6 +17,7 @@ module Graphos.Infrastructure.Extract.TreeSitter.Convert
   ( tsNodesToExtraction
   , tsNodesToExtractionWith
   , CallBindings(..)
+  , ScopedBindings(..)
   , noCallBindings
   , makeNodeId
   , makeNode
@@ -39,7 +40,7 @@ import Data.Ord (comparing)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Text.Short (fromText)
-import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe, listToMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, mapMaybe, listToMaybe)
 import Data.Aeson (object, (.=), Value(..), toJSON)
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
@@ -604,7 +605,9 @@ tsNodesToExtractionWith bindings sf gran budget rawRoots
       nodeIds = Set.fromList (map nodeId graphNodes)
       -- Module nodes named by the resolver's bindings: added with the
       -- file's import edges, after this conversion.
-      boundModules = Set.fromList (map fst (Map.elems (cbNames bindings)) ++ Map.elems (cbModules bindings))
+      boundModules = Set.fromList $
+        map fst (Map.elems (cbNames bindings)) ++ Map.elems (cbModules bindings)
+        ++ concat [ map fst (Map.elems (sbNames sb)) ++ Map.elems (sbModules sb) | sb <- cbScoped bindings ]
       callTriples = [ (s', t', orig)
                     | (s, t, orig) <- callEdgeTriples bindings sf gran nodes
                     , let s' = remap2 s
@@ -758,11 +761,23 @@ data CallBindings = CallBindings
     -- ^ receiver text -> module node of the imported file:
     --   @import a.b as m@ binds @m@, @import a.b@ binds @a.b@; a qualified
     --   call @m.f()@ resolves to @f@ of that module
+  , cbScoped  :: ![ScopedBindings]
+    -- ^ bindings of imports inside a function body, seen only by the calls
+    --   inside that function; the two maps above are module-level imports
+  } deriving (Eq, Show)
+
+-- | The bindings of the imports of one function body: they apply to the
+-- calls whose start lies in the (row, column) range of that function.
+data ScopedBindings = ScopedBindings
+  { sbFrom    :: !(Int, Int)
+  , sbTo      :: !(Int, Int)
+  , sbNames   :: !(Map.Map Text (NodeId, Text))
+  , sbModules :: !(Map.Map Text NodeId)
   } deriving (Eq, Show)
 
 -- | No resolver bindings: the conversion every grammar but Python uses.
 noCallBindings :: CallBindings
-noCallBindings = CallBindings Map.empty Map.empty
+noCallBindings = CallBindings Map.empty Map.empty []
 
 -- | AST types that denote a call, across every supported grammar's own
 -- vocabulary (extraction-semantic-enrichment). Verified against each pinned
@@ -991,24 +1006,41 @@ callEdgeTriples bindings sf gran roots = concatMap (walk Nothing False False) ro
     -- not a call to an imported @save@. Its receiver may name an imported
     -- module, though (Python @m.f()@ after @import a.b as m@): the call is
     -- then to @f@ of that module, whatever the file itself defines.
+    --
+    -- For a bare callee the resolver's bindings (issue #361) come in scope
+    -- order: an import in the enclosing function body (innermost first),
+    -- then a definition of the file, then a module-level import. A file's
+    -- own definition thus keeps winning over a module-level import of the
+    -- same name (@try: from _speedups import f@ / @except ImportError:
+    -- def f(): ...@), as it did before those bindings existed.
     resolveCallee n qualified callee
       | qualified =
-          case receiverOf n >>= (`Map.lookup` cbModules bindings) of
+          case receiverOf n >>= lookupScoped sbModules (cbModules bindings) of
             Just m  -> Just (m, Just callee)
             Nothing -> local
       | otherwise =
           case Map.lookup callee (callsCtxImports ctx) of
             Just i  -> Just (i, Just (Map.findWithDefault callee callee (callsCtxImportNames ctx)))
-            Nothing -> case Map.lookup callee (cbNames bindings) of
+            Nothing -> case firstJust [ Map.lookup callee (sbNames sb) | sb <- scopesAt ] of
               Just (m, orig) -> Just (m, Just orig)
-              Nothing        -> local
-      where local = fmap (\l -> (l, Nothing)) (Map.lookup callee (callsCtxLocal ctx))
+              Nothing -> case local of
+                Just l  -> Just l
+                Nothing -> fmap (\(m, orig) -> (m, Just orig)) (Map.lookup callee (cbNames bindings))
+      where
+        local = fmap (\l -> (l, Nothing)) (Map.lookup callee (callsCtxLocal ctx))
+        pos = (tsnStartRow n, tsnStartCol n)
+        -- the function scopes around the call, innermost first
+        scopesAt = sortBy (flip (comparing sbFrom))
+                     [ sb | sb <- cbScoped bindings, sbFrom sb <= pos, pos <= sbTo sb ]
+        lookupScoped field top key =
+          firstJust ([ Map.lookup key (field sb) | sb <- scopesAt ] ++ [Map.lookup key top])
+        firstJust = listToMaybe . catMaybes
 
     -- The receiver of a member callee (Python @attribute.object@), spaces
     -- removed: @pkg.mod@ for @pkg.mod.f()@. Read only when the resolver
     -- bound a module.
     receiverOf n
-      | Map.null (cbModules bindings) = Nothing
+      | Map.null (cbModules bindings) && all (Map.null . sbModules) (cbScoped bindings) = Nothing
       | otherwise = do
           fn  <- childByField "function" n
           obj <- childByField "object" fn
