@@ -161,6 +161,7 @@ library
                       Graphos.UseCase.SelectContext
                       Graphos.UseCase.FormatContext
                       Graphos.UseCase.Conversation
+                      Graphos.UseCase.LiveGraph
                       -- UseCase - Ports (dependency injection)
                       Graphos.UseCase.Port.ExtractionPort
                       Graphos.UseCase.Port.ExportPort
@@ -524,6 +525,7 @@ test-suite graphos-test
     Graphos.Infrastructure.Observability.SDKSpec
     Graphos.Infrastructure.Server.MCPQuerySpec
     Graphos.Infrastructure.Server.MCPResilienceSpec
+    Graphos.Infrastructure.Server.MCPStateSpec
     Graphos.Infrastructure.Server.QueryAPISpec
     Graphos.Infrastructure.Server.SliceAPISpec
     Graphos.UseCase.Query.SliceSpec

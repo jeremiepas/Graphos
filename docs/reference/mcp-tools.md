@@ -102,7 +102,7 @@ Run a read-only openCypher/GQL query (`MATCH`/`WHERE`/`RETURN`) against the grap
 
 ### 3. `cypher_mutate`
 
-Run an openCypher statement that may mutate the graph (`CREATE`/`MERGE`/`SET`/`REMOVE`/`DELETE`, optionally with `MATCH`). Mutations apply in memory; set `persist=true` to write `graph.json` back (a timestamped backup is kept; the next extraction run discards mutations).
+Run an openCypher statement that may mutate the graph (`CREATE`/`MERGE`/`SET`/`REMOVE`/`DELETE`, optionally with `MATCH`). Mutations apply in memory; set `persist=true` to write `graph.json` back (a timestamped backup is kept; the next extraction run discards mutations). Every later call of the session sees the mutation: the index, traversal cache, analysis, bridge set and community map are rebuilt before the new graph is published, and a node deleted by the statement is removed from its community. A node created by `cypher_mutate` belongs to no community until the next extraction. A statement that fails changes nothing.
 
 **Parameters**:
 | Name | Type | Required | Default | Description |
@@ -371,7 +371,7 @@ This is the core tool for **LLM context optimization**: a small LLM classifies t
 
 ### 12. `add_conversation`
 
-Store a conversation exchange for persistent cross-session memory. The conversation is saved to `graphos-out/memory/` and placed in the chat history community (community 0).
+Store a conversation exchange for persistent cross-session memory. The conversation is saved to `graphos-out/memory/` and placed in the chat history community (community 0). It is also added to the server's live state before the call returns, so `conversation_history` and `select_context` with `include_history=true` find it in the same session. Conversations stay out of the code graph: code node degrees, `god_nodes`, `bridge_nodes` and `cypher_query` rows are unchanged by them. Two conversations recorded within the same second get distinct ids (`conv_<timestamp>`, then `conv_<timestamp>_2`, ...).
 
 **Parameters**:
 | Name | Type | Required | Default | Description |
@@ -402,17 +402,15 @@ Uses JWT tokens with middleware chain
   "conversation_id": "conv_20260419T100000Z",
   "question": "How does authentication work?",
   "linked_nodes": 2,
-  "in_chat_community": false
+  "in_chat_community": true
 }
 ```
-
-Note: `in_chat_community` will be `true` on subsequent server starts (when conversations are loaded from disk and enrichment runs).
 
 ---
 
 ### 13. `conversation_history`
 
-Search past conversation exchanges matching a query. Checks both the in-memory chat community and disk storage.
+Search past conversation exchanges matching a query. Checks both the in-memory chat community (including the conversations recorded in this session) and disk storage; an exchange found in memory is not listed again under `from_disk`.
 
 **Parameters**:
 | Name | Type | Required | Default | Description |
@@ -544,7 +542,7 @@ What bounds each tool:
 | `bridge_nodes` | 50 listed, from the precomputed analysis | yes |
 | `add_conversation` | none | no |
 
-`get_community` and `bridge_nodes` read the node → community index and the bridge set built once when the server starts; `select_context` reads bridges from the same precomputed analysis. After a `cypher_mutate`, those stay as computed at startup until the server restarts.
+`get_community` and `bridge_nodes` read the node → community index and the bridge set precomputed with the server state; `select_context` reads bridges from the same precomputed analysis. A `cypher_mutate` rebuilds them before its result is published, so no tool call pays an O(graph) pass and none sees a stale index. Each call reads one snapshot of the state: a call running alongside a mutation sees the state before it or after it, never a mix. Mutating calls (`cypher_mutate`, `add_conversation`) are applied one at a time.
 
 A call that runs past its timeout returns a well-formed result instead of an error:
 
