@@ -5,18 +5,21 @@
 -- conversation_history use the one memory directory startup read.
 module Graphos.Infrastructure.Server.MCPConversationPersistenceSpec (spec) where
 
+import Control.Concurrent (forkIO)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (IOException, try)
-import Control.Monad (forM_)
+import Control.Monad (forM, forM_)
 import Data.Aeson (Value(..), decodeStrict, encode, toJSON)
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BSL
-import Data.List (isPrefixOf, sort)
+import Data.List (isPrefixOf, nub, sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
+import Data.Text.Encoding (encodeUtf8)
 import Data.Text.Short (fromText)
 import qualified Data.Vector as V
 import System.Directory (createDirectoryIfMissing, listDirectory, removeFile, getPermissions
@@ -27,13 +30,13 @@ import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
 
-import Graphos.Domain.Config (effectiveOutputDir, defaultTemporalConfig)
+import Graphos.Domain.Config (GraphosConfig(..), effectiveOutputDir, defaultTemporalConfig, resolveOutputDir)
 import Graphos.Domain.Context (ConversationNode(..), chatCommunityId)
 import Graphos.Domain.Graph (buildGraph, gNodes, gEdges)
 import Graphos.Domain.Types (Node(..), FileType(..), Edge(..), EdgeId(..), Relation(..)
                             , Confidence(..), extractionFromLists)
 import Graphos.UseCase.Conversation (ConversationOverlay(..))
-import Graphos.UseCase.LiveGraph (LiveGraph(..), RestoreSummary(..), restoreConversations)
+import Graphos.UseCase.LiveGraph (LiveGraph(..), RestoreSummary(..), restoreConversations, refreshDerived)
 import Graphos.Infrastructure.Config (loadConfigFrom)
 import Graphos.Infrastructure.FileSystem.Conversation
 import Graphos.Infrastructure.Server.MCP
@@ -79,6 +82,42 @@ openServer :: FilePath -> FilePath -> IO (McpServer, RestoreReport)
 openServer graphPath memDir = do
   r <- openMcpServerFromFile defaultMcpLimits defaultTemporalConfig memDir graphPath
   either (\e -> fail ("graph did not load: " ++ T.unpack e)) pure r
+
+-- | The file content exactly as the writer before mcp-conversation-persistence
+-- produced it (origin/main before #349: values wrapped in quotes, unescaped).
+legacyRender :: ConversationNode -> T.Text
+legacyRender c =
+  let quoteWrap t = "\"" <> t <> "\""
+      frontmatter = T.unlines
+        [ "---"
+        , "id: " <> quoteWrap (convId c)
+        , "question: " <> quoteWrap (convQuestion c)
+        , "summary: " <> quoteWrap (convSummary c)
+        , "timestamp: " <> quoteWrap (convTimestamp c)
+        , "relevant_nodes: [" <> T.intercalate ", " (map quoteWrap (convRelevantNodes c)) <> "]"
+        , "tokens_used: " <> T.pack (show (convTokensUsed c))
+        , "---"
+        ]
+  in frontmatter <> "\n# Q: " <> convQuestion c <> "\n\n" <> convSummary c <> "\n"
+
+-- | Conversations the legacy writer could store faithfully: any question
+-- and summary text without a colon (so no line of theirs can pose as a
+-- front-matter key), single-line ids, timestamps and node ids.
+newtype LegacyConversation = LegacyConversation ConversationNode deriving Show
+
+instance Arbitrary LegacyConversation where
+  arbitrary = do
+    let free = T.pack <$> listOf (elements "ab \"\\\n\t-[],#'{}é→")
+        simple = T.pack <$> listOf1 (elements "abcXYZ019_.")
+    cid <- simple
+    q <- free
+    sm <- free
+    ts <- simple
+    ns <- listOf simple
+    tok <- arbitrary
+    pure $ LegacyConversation ConversationNode
+      { convId = cid, convQuestion = q, convSummary = sm, convTimestamp = ts
+      , convRelevantNodes = ns, convTokensUsed = tok }
 
 -- ───────────────────────────────────────────────
 -- Tool-call helpers
@@ -177,6 +216,46 @@ fileSpec = describe "conversation files" $ do
       lcConversations loaded `shouldBe` [c]
       lcRejected loaded `shouldBe` []
 
+  it "marks its files with format: 2" $
+    T.lines (renderConversationFile (conv "c" "q" [])) `shouldSatisfy` (\ls -> take 2 ls == ["---", "format: 2"])
+
+  it "reads any file of the legacy writer back unchanged (QuickCheck)" $
+    property $ \(LegacyConversation c) ->
+      parseConversationFile (legacyRender c) === Right c
+
+  it "keeps quotes and backslashes of a legacy file literally" $ do
+    let c = (conv "conv_20260101T000000Z" "what does \\n mean in C:\\temp, say \"hi\"" ["Mod.f", "a\\b"])
+              { convSummary = "a \"quoted\" \\t tab-less answer", convTokensUsed = 7 }
+    parseConversationFile (legacyRender c) `shouldBe` Right c
+
+  it "restores multi-line legacy values, including a --- line in the summary" $ do
+    let c = (conv "conv_20260101T000000Z" "first line\nsecond \"line\"" ["node_X"])
+              { convSummary = "part one\n---\npart two\n\nend" }
+    parseConversationFile (legacyRender c) `shouldBe` Right c
+
+  it "rejects a legacy file whose front matter lacks timestamp or relevant_nodes" $ do
+    parseConversationFile (T.unlines ["---", "id: \"conv_a\"", "question: \"q\"", "summary: \"s\"", "---"])
+      `shouldSatisfy` either (const True) (const False)
+    parseConversationFile (T.unlines ["---", "id: \"conv_a\"", "question: \"q\"", "timestamp: \"t\"", "tokens_used: 0", "---"])
+      `shouldSatisfy` either (const True) (const False)
+
+  it "rejects a format 2 file without timestamp or relevant_nodes" $ do
+    let full = T.lines (renderConversationFile (conv "conv_a" "q" ["n"]))
+        without k = T.unlines (filter (not . T.isPrefixOf k) full)
+    parseConversationFile (without "timestamp:") `shouldSatisfy` either (const True) (const False)
+    parseConversationFile (without "relevant_nodes:") `shouldSatisfy` either (const True) (const False)
+
+  it "ignores a leading UTF-8 byte-order mark (both formats)" $ do
+    let c = conv "conv_a" "with a BOM" ["n"]
+    parseConversationFile ("\xFEFF" <> renderConversationFile c) `shouldBe` Right c
+    parseConversationFile ("\xFEFF" <> legacyRender c) `shouldBe` Right c
+
+  it "loads a BOM-prefixed file from disk" $
+    withSystemTempDirectory "conv-bom" $ \dir -> do
+      let c = conv "conv_a" "with a BOM" ["n"]
+      BS.writeFile (dir </> "conv_a.md") ("\xEF\xBB\xBF" <> encodeUtf8 (renderConversationFile c))
+      lcConversations <$> loadConversationsFromDir dir `shouldReturn` [c]
+
   it "still reads a file written before escaping (current-format fixture)" $
     parseConversationFile (T.unlines
       [ "---"
@@ -219,6 +298,34 @@ fileSpec = describe "conversation files" $ do
       lcConversations loaded `shouldBe` [good]
       map fst (lcRejected loaded) `shouldBe` [memDir </> "conv_broken.md"]
 
+  it "claims a new id exclusively: an existing file is never overwritten" $
+    withSystemTempDirectory "conv-claim" $ \dir -> do
+      let memDir = dir </> "memory"
+          mk cid = conv cid "mine" []
+      createDirectoryIfMissing True memDir
+      -- another process already wrote the file the clock picks
+      TIO.writeFile (memDir </> "conv_T.md") "theirs\n"
+      c <- saveNewConversation memDir (const False) "conv_T" mk
+      convId c `shouldBe` "conv_T_2"
+      TIO.readFile (memDir </> "conv_T.md") `shouldReturn` "theirs\n"
+      lcConversations <$> loadConversationsFromDir memDir `shouldReturn` [mk "conv_T_2"]
+      sort <$> listDirectory memDir `shouldReturn` ["conv_T.md", "conv_T_2.md"]
+
+  it "gives racing writers on one directory distinct ids and files" $
+    withSystemTempDirectory "conv-race" $ \dir -> do
+      let memDir = dir </> "memory"
+          writers = 16 :: Int
+      dones <- forM [1 .. writers] $ \i -> do
+        v <- newEmptyMVar
+        _ <- forkIO $ saveNewConversation memDir (const False) "conv_T"
+               (\cid -> conv cid (T.pack ("writer " ++ show i)) []) >>= putMVar v
+        pure v
+      saved <- mapM takeMVar dones
+      length (nub (map convId saved)) `shouldBe` writers
+      loaded <- lcConversations <$> loadConversationsFromDir memDir
+      sort (map convQuestion loaded) `shouldBe` sort (map convQuestion saved)
+      filter (not . (".md" `T.isSuffixOf`) . T.pack) <$> listDirectory memDir `shouldReturn` []
+
   it "a missing memory directory holds no conversation" $
     withSystemTempDirectory "conv-load" $ \dir ->
       loadConversationsFromDir (dir </> "nope") `shouldReturn` LoadedConversations [] []
@@ -228,14 +335,22 @@ restoreSpec = describe "restoreConversations (pure)" $ do
   let g = buildGraph False (extractionFromLists fixtureNodes fixtureEdges)
       live0 = mcpLive (emptyMcpState g)
 
-  it "drops the edge to a node gone after re-extraction and keeps the conversation (Dangling reference after re-extraction)" $ do
-    let (live, summary) = restoreConversations [conv "conv_1" "old question" ["node_X", "node_gone"]] live0
+  it "has no edge to a node gone after re-extraction and keeps the conversation (Dangling reference after re-extraction)" $ do
+    let c = conv "conv_1" "old question" ["node_X", "node_gone"]
+        (live, summary) = restoreConversations [c] live0
     summary `shouldBe` RestoreSummary { rsRestored = 1, rsDroppedEdges = 1 }
     Map.member "conv_1" (gNodes (lgHistory live)) `shouldBe` True
-    [ edgeTarget e | e <- coEdges (lgOverlay live) ] `shouldBe` ["node_X"]
     Map.keys (gEdges (lgHistory live)) `shouldSatisfy` elem ("conv_1", "node_X")
     Map.keys (gEdges (lgHistory live)) `shouldNotSatisfy` any ((== "node_gone") . snd)
     Map.findWithDefault [] chatCommunityId (lgCommunities live) `shouldBe` ["conv_1"]
+    -- the reference itself is kept, as on the in-session path
+    Map.lookup "conv_1" (coConversations (lgOverlay live)) `shouldBe` Just c
+
+  it "gives the edge back when the vanished node is re-created" $ do
+    let (live, _) = restoreConversations [conv "conv_1" "old question" ["node_X", "node_gone"]] live0
+        g' = buildGraph False (extractionFromLists (fixtureNodes ++ [mkNode "node_gone" "Back"]) fixtureEdges)
+        live' = refreshDerived True g' live
+    Map.keys (gEdges (lgHistory live')) `shouldSatisfy` elem ("conv_1", "node_gone")
 
   it "leaves the code graph, its analysis inputs and the version alone" $ do
     let (live, _) = restoreConversations [conv "conv_1" "q" ["node_X"], conv "conv_2" "r" []] live0
@@ -280,6 +395,24 @@ startupSpec = describe "startup restore" $ do
       take 1 (restoreReportLines report) `shouldSatisfy` any (T.isInfixOf "dropped 1 conversation edge")
       st <- readMcpState srv
       Map.member "conv_20260417T180000Z" (gNodes (lgHistory (mcpLive st))) `shouldBe` True
+      convRelevantNodes <$> Map.lookup "conv_20260417T180000Z" (coConversations (lgOverlay (mcpLive st)))
+        `shouldBe` Just ["node_X", "node_gone"]
+
+  it "restores files of the legacy writer and rejects a half front matter" $
+    withSystemTempDirectory "conv-startup" $ \dir -> do
+      graphPath <- writeGraphFile dir
+      let memDir = dir </> "memory"
+          old = (conv "conv_20260101T000000Z" "where is C:\\temp\nread" ["node_X"])
+                  { convSummary = "see \"router\"\n---\ndone" }
+      createDirectoryIfMissing True memDir
+      TIO.writeFile (memDir </> "conv_20260101T000000Z.md") (legacyRender old)
+      TIO.writeFile (memDir </> "conv_20260102T000000Z.md")
+        (T.unlines ["---", "id: \"conv_20260102T000000Z\"", "question: \"q\"", "---"])
+      (srv, report) <- openServer graphPath memDir
+      rrRestored report `shouldBe` 1
+      map fst (rrRejected report) `shouldBe` [memDir </> "conv_20260102T000000Z.md"]
+      st <- readMcpState srv
+      Map.lookup "conv_20260101T000000Z" (coConversations (lgOverlay (mcpLive st))) `shouldBe` Just old
 
 toolSpec :: Spec
 toolSpec = describe "tools over the one memory directory" $ do
@@ -304,6 +437,10 @@ toolSpec = describe "tools over the one memory directory" $ do
       inMem `shouldSatisfy` any (T.isInfixOf "how does zanzibar validation work")
       inMem `shouldSatisfy` any (T.isInfixOf "kept across sessions")
       fromDisk `shouldBe` Array V.empty
+      -- the relevant-node list survives the restart unchanged
+      st2 <- readMcpState srv2
+      convRelevantNodes <$> Map.lookup cid (coConversations (lgOverlay (mcpLive st2)))
+        `shouldBe` Just ["node_X"]
 
   it "two conversations in one second get two ids and two files (Two conversations in one second)" $
     withSystemTempDirectory "conv-ids" $ \dir -> do
@@ -329,6 +466,22 @@ toolSpec = describe "tools over the one memory directory" $ do
       c2 <- addConv srv2 "second" []
       c2 `shouldNotBe` c1
       TIO.readFile (memDir </> T.unpack c1 <> ".md") `shouldReturn` "corrupt\n"
+
+  it "conversation_history honours a limit above 10, defaulting to 10" $
+    withSystemTempDirectory "conv-limit" $ \dir -> do
+      graphPath <- writeGraphFile dir
+      let memDir = dir </> "memory"
+      forM_ [1 .. 15 :: Int] $ \i ->
+        saveConversationToFile memDir
+          (conv (T.pack ("conv_2026010" ++ show (i `div` 10) ++ "T0000" ++ show (i `mod` 10) ++ "Z")) "narwhal question" [])
+      (srv, report) <- openServer graphPath memDir
+      rrRestored report `shouldBe` 15
+      (dflt, _) <- history srv "narwhal"
+      length dflt `shouldBe` 10
+      o <- toolObject srv "conversation_history" [("query", String "narwhal"), ("limit", Number 12)]
+      KM.lookup "total_matches" o `shouldBe` Just (Number 12)
+      all15 <- toolObject srv "conversation_history" [("query", String "narwhal"), ("limit", Number 50)]
+      KM.lookup "total_matches" all15 `shouldBe` Just (Number 15)
 
   it "conversation_history answers from the live state: deleting a file mid-session changes nothing" $
     withSystemTempDirectory "conv-live" $ \dir -> do
@@ -358,3 +511,11 @@ toolSpec = describe "tools over the one memory directory" $ do
       (_, report) <- openServer graphPath memDir
       rrRestored report `shouldBe` 1
       rrMemoryDir report `shouldBe` memDir
+
+  it "lets -o win over output: for the memory directory (the resolution graphos --mcp uses)" $
+    withSystemTempDirectory "conv-output" $ \dir -> do
+      TIO.writeFile (dir </> "graphos.yaml") "output: build/graph\n"
+      cfg <- loadConfigFrom (dir </> "graphos.yaml")
+      mcpMemoryDir (resolveOutputDir True "cli-out" (gcOutput cfg)) `shouldBe` "cli-out/memory"
+      mcpMemoryDir (resolveOutputDir False "graphos-out" (gcOutput cfg)) `shouldBe` "build/graph/memory"
+      mcpMemoryDir (resolveOutputDir False "graphos-out" Nothing) `shouldBe` "graphos-out/memory"

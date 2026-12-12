@@ -6,7 +6,7 @@
 
 ## 2. Startup restore (UseCase/Infrastructure)
 
-- [x] 2.1 Add a pure restore function (`UseCase.LiveGraph.restoreConversations`, batched via `addConversationsToState`) that folds conversations into the #5 overlay (`lgOverlay`) and drops edges to unknown node ids, returning the dropped count; check: unit test for the "Dangling reference after re-extraction" scenario
+- [x] 2.1 Add a pure restore function (`UseCase.LiveGraph.restoreConversations`, batched via `addConversationsToState`) that folds conversations into the #5 overlay (`lgOverlay`) keeping every reference and letting `historyView` leave out edges to unknown node ids, returning their count; check: unit test for the "Dangling reference after re-extraction" scenario
 - [x] 2.2 Call it at startup (`openMcpServerFromFile`, used by every file entry point), replacing `enrichWithChatHistory`, and report restored, dropped and rejected counts on stderr; check: MCP test for "Corrupt conversation file"
 - [x] 2.3 Store the memory directory in the server state (`msMemDir`, present since #346) and remove every use of `defaultMCPMemoryDir` from the request path; check: grep shows `defaultMCPMemoryDir` only in the fallback entry points (`startMCPServerFromFile`, `startMCPServerFromFileOn`, `startMCPServer`)
 - [x] 2.4 Make `app/Main.hs` pass `<effective output dir>/memory` (`mcpMemoryDir outputDir` to `startMCPServerFromFileWith`); check: test for "Configured output directory"
@@ -20,3 +20,14 @@
 ## 4. Verification
 
 - [x] 4.1 Run `devenv shell -- cabal test graphos-test` and `openspec validate mcp-conversation-persistence --strict`; check: both pass
+
+## 5. Review follow-ups (PR #349)
+
+- [x] 5.1 Decide the file format once per file: the writer emits `format: 2`, only marked files are JSON-decoded, unmarked files use the legacy rules for every field; check: legacy-writer QuickCheck round-trip and backslash fixture
+- [x] 5.2 Restore multi-line legacy values (a `---` line in a summary included) and reject a front matter without `timestamp`/`relevant_nodes`; check: fixtures produced by the pre-#349 writer, startup test with a half front matter
+- [x] 5.3 Claim new conversation files with an exclusive create (hard link from the temp file, next suffix on EEXIST); check: pre-created target test and 16 racing writers
+- [x] 5.4 Pass `limit` through `queryConversationsFromCommunity`; check: limit 12 and 50 over 15 conversations, default 10
+- [x] 5.5 Keep `convRelevantNodes` on restore, count dangling references only; check: re-created node regains its edge, node list unchanged across a restart
+- [x] 5.6 Ignore a leading UTF-8 BOM; check: both formats, from disk
+- [x] 5.7 Remove the caller-less `startMCPServer`
+- [x] 5.8 `app/Main.hs` resolves the output directory with `resolveOutputDir`; check: `-o` wins over `output:` for the memory directory

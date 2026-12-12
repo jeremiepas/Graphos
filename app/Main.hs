@@ -87,7 +87,7 @@ import Graphos.Infrastructure.Observability.SDK
   , OtelConfig(..)
   , defaultOtelConfig
   )
-import Graphos.Domain.Config (defaultGraphosConfig, GraphosConfig(..), ObservabilityConfig(..), gcObservability, VisionConfig(..), vcEnabled, gcVision, gcIngest, icEmbed, gcSemanticEdges, gcMemory, MemoryConfig(..), MemoryBudgetSetting(..), MemInfo(..), deriveBudget, memorySafetyReserve, formatBytes, effectiveOutputDir)
+import Graphos.Domain.Config (defaultGraphosConfig, GraphosConfig(..), ObservabilityConfig(..), gcObservability, VisionConfig(..), vcEnabled, gcVision, gcIngest, icEmbed, gcSemanticEdges, gcMemory, MemoryConfig(..), MemoryBudgetSetting(..), MemInfo(..), deriveBudget, memorySafetyReserve, formatBytes, effectiveOutputDir, resolveOutputDir)
 import Graphos.Domain.Config.Clustering (ClusteringConfig(..), validClusteringConfig, applyClusteringOverrides)
 import Graphos.Infrastructure.Config (loadConfig, loadConfigSilent, generateDefaultConfig, writeConfigYaml, configDocComments)
 import Graphos.Infrastructure.System.Memory (readMemInfo)
@@ -192,9 +192,7 @@ cliOutputFlagGiven = do
 effectiveRunOutputDir :: PipelineConfig -> GraphosConfig -> IO FilePath
 effectiveRunOutputDir config graphosCfg = do
   given <- cliOutputFlagGiven
-  pure $ if given
-    then cfgOutputDir config
-    else effectiveOutputDir graphosCfg
+  pure (resolveOutputDir given (cfgOutputDir config) (gcOutput graphosCfg))
 
 -- | Establish the active heap budget before the pipeline starts (Workflow 01,
 -- memory-budget-guard): an explicit @--max-heap@ (or fixed graphos.yaml

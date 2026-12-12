@@ -75,16 +75,27 @@ the current bug.
 
 Values stay in the YAML front matter, written as JSON strings (a valid YAML
 double-quoted scalar), and are parsed back with Aeson, which gives correct
-escaping for free. Files written today contain no escapes, so they parse the
-same way. Alternatives: a full YAML library (heavier, a new dependency) or
+escaping for free. The format is decided once per file: the writer opens the
+front matter with `format: 2`, and only marked files are JSON-decoded. An
+unmarked file comes from the previous writer, whose values are quote-wrapped
+and unescaped, so it is read with legacy rules for every field (backslashes
+stay literal). Its question and summary may span lines, including a `---`
+line, so its front matter is anchored on the single-line `timestamp:` +
+`relevant_nodes:` pair that precedes `tokens_used:` and the closing `---`.
+A file of either format without `timestamp` or `relevant_nodes` is rejected
+(counted and named) rather than restored half-empty. A leading UTF-8 BOM is
+ignored. Alternatives: a full YAML library (heavier, a new dependency) or
 switching to `.json` files (breaks the human-readable `.md` layout the
 `context-selection` capability specifies).
 
 ### D5 — Unique ids from timestamp plus a counter
 
 Id = `conv_<UTC timestamp to the second>`, then `_2`, `_3`, ...: the first
-candidate that neither the live state holds nor has an existing file, checked
-under the server's write lock from #5. #346 already introduced the suffix
+candidate that the live state does not hold and whose file the server can
+create exclusively: the complete temp file is hard-linked onto the target,
+which fails with EEXIST when another process (or an older file) holds it,
+and the next suffix is tried. The write lock from #5 serializes one server's
+calls; the exclusive create covers several processes on one directory. #346 already introduced the suffix
 scheme for ids taken in the live state; this change adds the file check, so a
 file the startup restore skipped is never overwritten. (The earlier draft
 suffixed every id with `_<n>`; the merged scheme keeps today's ids unchanged.)

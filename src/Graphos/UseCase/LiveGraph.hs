@@ -111,35 +111,32 @@ addConversationLive conv lg =
 -- | What 'restoreConversations' did.
 data RestoreSummary = RestoreSummary
   { rsRestored     :: Int  -- ^ Conversations added to the overlay
-  , rsDroppedEdges :: Int  -- ^ References to node ids absent from the graph
+  , rsDroppedEdges :: Int  -- ^ References to node ids absent from the graph (no edge in the history view)
   } deriving (Eq, Show)
 
 -- | The state with conversations from earlier sessions restored into the
 -- overlay and community 0 (mcp-conversation-persistence): the same record as
--- a conversation added this session. A reference to a node id that is
--- neither in the code graph nor a restored conversation is dropped (the
--- graph was re-extracted since) and counted; the conversation itself is
--- kept. The code graph and everything derived from it are untouched, and so
--- is the version: a restored state is the session's initial state.
+-- a conversation added this session, its relevant-node list unchanged. As on
+-- the in-session path, 'historyView' leaves out the edges to node ids absent
+-- from the graph, so a node re-created later regains its edge; those
+-- dangling references are only counted. The code graph and everything
+-- derived from it are untouched, and so is the version: a restored state is
+-- the session's initial state.
 restoreConversations :: [ConversationNode] -> LiveGraph -> (LiveGraph, RestoreSummary)
 restoreConversations convs lg =
-  let known nid = Map.member nid (gNodes (lgGraph lg)) || Set.member nid convIds
-      convIds = Set.fromList (map convId convs)
-      prune c = c { convRelevantNodes = filter known (convRelevantNodes c) }
-      pruned = map prune convs
-      dropped = sum [ length (convRelevantNodes c) - length (convRelevantNodes p)
-                    | (c, p) <- zip convs pruned ]
-      (overlay', commMap') =
-        addConversationsToState pruned (lgOverlay lg) (lgCommunities lg)
+  let convIds = Set.fromList (map convId convs)
+      known nid = Map.member nid (gNodes (lgGraph lg)) || Set.member nid convIds
+      dangling = length [ () | c <- convs, nid <- convRelevantNodes c, not (known nid) ]
+      (overlay', commMap') = addConversationsToState convs (lgOverlay lg) (lgCommunities lg)
       lg' | null convs = lg
           | otherwise = lg
               { lgOverlay = overlay'
               , lgCommunities = commMap'
               , lgAnalysis = (lgAnalysis lg) { analysisCommunities = commMap' }
               , lgNodeComm = foldl (\m c -> Map.insertWith min (convId c) chatCommunityId m)
-                                   (lgNodeComm lg) pruned
+                                   (lgNodeComm lg) convs
               , lgHistory = historyView (lgGraph lg) overlay'
               }
   in (lg', RestoreSummary { rsRestored = Map.size (coConversations overlay')
                                          - Map.size (coConversations (lgOverlay lg))
-                          , rsDroppedEdges = dropped })
+                          , rsDroppedEdges = dangling })

@@ -155,11 +155,12 @@ queryConversations g query =
       sorted = sortOn (\(_, s) -> negate s) scored
   in take 10 [conv | (conv, _) <- sorted]
 
--- | Find conversations that belong to the chat history community (community 0).
+-- | The best @limit@ conversations of the chat history community
+-- (community 0) matching the query terms.
 --   More efficient than queryConversations when you know conversations are in
 --   the dedicated chat community.
-queryConversationsFromCommunity :: Graph -> CommunityMap -> Text -> [ConversationNode]
-queryConversationsFromCommunity g commMap query =
+queryConversationsFromCommunity :: Int -> Graph -> CommunityMap -> Text -> [ConversationNode]
+queryConversationsFromCommunity limit g commMap query =
   let terms = filter ((> 2) . T.length) (T.words (T.toLower query))
       chatMemberIds = Map.findWithDefault [] chatCommunityId commMap
       convNodes = [(nid, n) | nid <- chatMemberIds
@@ -169,7 +170,7 @@ queryConversationsFromCommunity g commMap query =
                               , let score = matchConversationScore conv terms
                               , score > 0]
       sorted = sortOn (\(_, s) -> negate s) scored
-  in take 10 [conv | (conv, _) <- sorted]
+  in take (max 0 limit) [conv | (conv, _) <- sorted]
 
 -- | Score a conversation against query terms
 matchConversationScore :: ConversationNode -> [Text] -> Int

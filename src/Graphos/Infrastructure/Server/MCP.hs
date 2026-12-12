@@ -5,8 +5,7 @@
 --   get_community, god_nodes, graph_stats, shortest_path, bridge_nodes,
 --   select_context, add_conversation, conversation_history
 module Graphos.Infrastructure.Server.MCP
-  ( startMCPServer
-  , allTools
+  ( allTools
   , startMCPServerFromFile
   , startMCPServerFromFileIn
   , startMCPServerFromFileOn
@@ -74,7 +73,6 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Vector (toList)
-import System.Directory (doesFileExist)
 import System.FilePath ((</>))
 import System.IO (Handle, hFlush, hPutStrLn, hSetBinaryMode, stdin, stdout, stderr)
 import Data.Time (getCurrentTime, formatTime, defaultTimeLocale)
@@ -102,15 +100,15 @@ import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
 import Graphos.Domain.Query.Cypher.Parser (parseStatement)
 import Graphos.Domain.Query.Cypher.AST (CypherStatement(..), CypherQuery(..), ReturnClause(..))
 import Graphos.Domain.Query.Cypher.Eval (evaluate, evaluateStatement, CypherResult(..), MutationResult(..), MutationSummary(..))
-import Graphos.Infrastructure.FileSystem.Conversation (saveConversationToFile, loadConversationsFromDir
-                                                      , LoadedConversations(..), conversationFilePath)
+import Graphos.Infrastructure.FileSystem.Conversation (saveNewConversation, loadConversationsFromDir
+                                                      , LoadedConversations(..))
 import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
 
 
 -- | The default MCP conversation-memory directory: the legacy project-root
 -- output name. Used only by the fallback entry points without an effective
--- output directory ('startMCPServerFromFile', 'startMCPServerFromFileOn',
--- 'startMCPServer'); @graphos --mcp@ passes 'mcpMemoryDir' of its effective
+-- output directory ('startMCPServerFromFile', 'startMCPServerFromFileOn');
+-- @graphos --mcp@ passes 'mcpMemoryDir' of its effective
 -- output directory (mcp-conversation-persistence D3).
 defaultMCPMemoryDir :: FilePath
 defaultMCPMemoryDir = mcpMemoryDir defaultOutputDirName
@@ -210,14 +208,6 @@ openMcpServerFromFile limits temporal memDir path = do
 -- | Run the request loop of a server over the given handles until end of input.
 serveMcpServer :: McpServer -> Handle -> Handle -> IO ()
 serveMcpServer srv inH outH = serve (ServerEnv srv inH outH)
-
--- | Start an MCP stdio server with a pre-loaded graph, community data, and analysis
-startMCPServer :: Graph -> GraphIndex -> CachedFGL -> CommunityMap -> Analysis -> IO ()
-startMCPServer g idx cfg commMap analysis = do
-  let live = mkLiveGraph g idx cfg commMap Map.empty Map.empty analysis
-  srv <- newMcpServer defaultMcpLimits defaultMCPMemoryDir
-           (McpState (emptyLoadResult g idx cfg) Nothing live)
-  serveMcpServer srv stdin stdout
 
 -- | An empty LoadResult wrapping the given warm graph state, for callers
 -- that did not load from a file (persistence unavailable).
@@ -989,15 +979,13 @@ handleAddConversation srv args = do
           baseId = "conv_" <> T.replace ":" "" (T.replace "-" "" timestamp)
           -- Ids are second-resolution: a second conversation within the same
           -- second gets a suffix instead of overwriting the first. An id is
-          -- taken when the live state holds it or its file exists (a file
-          -- the startup restore skipped is never overwritten).
+          -- taken when the live state holds it or its file exists; the file
+          -- is claimed with an exclusive create, so another process sharing
+          -- the memory directory cannot overwrite it either (design D5).
           chatMembers = Set.fromList (Map.findWithDefault [] chatCommunityId (lgCommunities live))
           takenLive c = Set.member c chatMembers || Map.member c (gNodes (lgHistory live))
-          taken c = if takenLive c then pure True
-                    else doesFileExist (conversationFilePath (msMemDir srv) c)
-      convId' <- firstFreeM taken baseId
-      let conv = ConversationNode
-            { convId            = convId'
+          mkConv cid = ConversationNode
+            { convId            = cid
             , convQuestion      = question
             , convSummary       = if T.null summary then "(no summary)" else summary
             , convTimestamp     = timestamp
@@ -1005,7 +993,8 @@ handleAddConversation srv args = do
             , convTokensUsed    = 0
             }
       -- Save to memory directory (disk persistence), then publish
-      saveConversationToFile (msMemDir srv) conv
+      conv <- saveNewConversation (msMemDir srv) takenLive baseId mkConv
+      let convId' = convId conv
       live' <- forceLive (addConversationLive conv live)
       publishState srv st { mcpLive = live' }
       let inCommunity = convId' `elem` Map.findWithDefault [] chatCommunityId (lgCommunities live')
@@ -1017,15 +1006,6 @@ handleAddConversation srv args = do
         , "in_chat_community" .= inCommunity
         ]))
 
--- | @base@ when it is free, else the first free @base_2@, @base_3@, ...
-firstFreeM :: (Text -> IO Bool) -> Text -> IO Text
-firstFreeM taken base = go (1 :: Int)
-  where
-    go n = do
-      let c = if n == 1 then base else base <> "_" <> T.pack (show n)
-      t <- taken c
-      if t then go (n + 1) else pure c
-
 -- | Search conversation history for past exchanges matching a query.
 -- Returns a list of past Q&A summaries relevant to the search terms, from
 -- the live state only: the conversations restored from the memory directory
@@ -1036,8 +1016,8 @@ handleConversationHistory :: Int -> LiveGraph -> KM.KeyMap Value -> Either Text 
 handleConversationHistory cap live args =
   let query = textArg args "query"
       limit = max 0 (min cap (fromMaybe 10 (intArgMaybe args "limit")))
-      matches = take limit $ withOverlaySummaries (lgOverlay live)
-        (queryConversationsFromCommunity (lgHistory live) (lgCommunities live) query)
+      matches = withOverlaySummaries (lgOverlay live)
+        (queryConversationsFromCommunity limit (lgHistory live) (lgCommunities live) query)
   in if T.null query
        then Left "Missing required argument: query"
        else Right (object

@@ -21,7 +21,7 @@ startMCPServerFromFile "graphos-out/graph.json"
 On startup, the server:
 1. Loads the graph from disk (nodes, edges, communities, cohesion)
 2. Runs analysis (god nodes, surprising connections, suggested questions)
-3. Restores every conversation stored in `<output>/memory/` (`graphos-out/memory/` by default, the configured `output:` directory otherwise) into the live state: each one becomes a community 0 conversation node with its one-way edges, exactly as if it had been added in this session. A reference to a node id absent from the loaded graph is dropped (the conversation is kept); a file that cannot be parsed is skipped. Stderr reports the restored, dropped-edge and rejected counts and names each skipped file
+3. Restores every conversation stored in `<output>/memory/` (`graphos-out/memory/` by default, the configured `output:` directory otherwise) into the live state: each one becomes a community 0 conversation node with its one-way edges, exactly as if it had been added in this session. A reference to a node id absent from the loaded graph gets no edge (the conversation keeps it, and the edge appears if the node is re-created); a file that cannot be parsed, or whose front matter lacks `timestamp` or `relevant_nodes`, is skipped. Stderr reports the restored, dropped-edge and rejected counts and names each skipped file
 4. Enters the JSON-RPC request loop on stdin
 
 ## Architecture: Chat History Community
@@ -371,9 +371,9 @@ This is the core tool for **LLM context optimization**: a small LLM classifies t
 
 ### 12. `add_conversation`
 
-Store a conversation exchange for persistent cross-session memory. The conversation is saved to `<output>/memory/` (`graphos-out/memory/` by default), the same directory the server restored from at startup, and placed in the chat history community (community 0). It is also added to the server's live state before the call returns, so `conversation_history` and `select_context` with `include_history=true` find it in the same session. Conversations stay out of the code graph: code node degrees, `god_nodes`, `bridge_nodes` and `cypher_query` rows are unchanged by them. Two conversations recorded within the same second get distinct ids (`conv_<timestamp>`, then `conv_<timestamp>_2`, ...); an id whose file already exists is never reused. The next server started on the same memory directory restores the conversation as a graph node.
+Store a conversation exchange for persistent cross-session memory. The conversation is saved to `<output>/memory/` (`graphos-out/memory/` by default), the same directory the server restored from at startup, and placed in the chat history community (community 0). It is also added to the server's live state before the call returns, so `conversation_history` and `select_context` with `include_history=true` find it in the same session. Conversations stay out of the code graph: code node degrees, `god_nodes`, `bridge_nodes` and `cypher_query` rows are unchanged by them. Two conversations recorded within the same second get distinct ids (`conv_<timestamp>`, then `conv_<timestamp>_2`, ...); an id whose file already exists is never reused: the file is claimed with an exclusive create, so two servers sharing one memory directory never overwrite each other. The next server started on the same memory directory restores the conversation as a graph node.
 
-The file is written atomically (temporary file, fsync, rename), so it holds either the complete previous content or the complete new content. Front-matter values are JSON strings, so a question, summary or node id containing quotes, backslashes or newlines loads back unchanged; files written before this escaping still load.
+The file is written atomically (temporary file, fsync, rename), so it holds either the complete previous content or the complete new content. The front matter starts with `format: 2` and its values are JSON strings, so a question, summary or node id containing quotes, backslashes or newlines loads back unchanged. A file without the marker was written by the previous writer and is read with its rules: values are taken literally (backslashes included) and multi-line questions or summaries, even with a `---` line, are restored. A leading UTF-8 byte-order mark is ignored.
 
 **Parameters**:
 | Name | Type | Required | Default | Description |
@@ -385,6 +385,7 @@ The file is written atomically (temporary file, fsync, rename), so it holds eith
 **Storage format** (YAML frontmatter + markdown):
 ```markdown
 ---
+format: 2
 id: "conv_20260419T100000Z"
 question: "How does authentication work?"
 summary: "Uses JWT tokens with \"Bearer\" middleware chain"
@@ -536,7 +537,7 @@ What bounds each tool:
 | `cypher_query` | rows (`budget` clamped) | yes |
 | `cypher_mutate` | rows (`budget` clamped) | evaluation only; applying the result is never interrupted |
 | `god_nodes` | `top_n` clamped | yes |
-| `conversation_history` | `limit` clamped (at most 10 matches are listed) | yes |
+| `conversation_history` | `limit` clamped (default 10) | yes |
 | `get_node`, `graph_stats` | not needed (constant-size output) | yes |
 | `shortest_path` | none: the output is one path | yes |
 | `bridge_nodes` | 50 listed, from the precomputed analysis | yes |
