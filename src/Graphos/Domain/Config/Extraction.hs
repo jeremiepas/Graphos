@@ -466,6 +466,12 @@ defaultLSPServers = Map.fromList
   , (".svelte",lspServer "svelte-language-server" [] "svelte")
   -- NEW: Nix and JSON LSP servers
   , (".nix",   lspServer "nixd" [] "nix")
+    -- COBOL: SuperBOL (cobol-language-support). Programs and copybooks share
+    -- one session; the server reads dialect, source format and copybook
+    -- directories from a superbol.toml at the project root.
+  , (".cob",   lspServer "superbol-free" ["lsp"] "cobol")
+  , (".cbl",   lspServer "superbol-free" ["lsp"] "cobol")
+  , (".cpy",   lspServer "superbol-free" ["lsp"] "cobol")
   ]
 
 -- | Default language ID mapping for extensions.
