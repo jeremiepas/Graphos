@@ -48,6 +48,18 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **`select_context` can send only what the session has not seen.** The
+  MCP server now remembers, per session, every node and edge
+  `select_context` rendered, with the value it was sent with. With
+  `differential=true` the normal selection runs and every node and edge
+  already sent is left out; the markdown starts with an `Already provided:
+  N nodes in communities ...` line and the response adds
+  `strategy = "differential_context"`, `omitted_known`,
+  `omitted_known_edges` and `omitted_known_communities`. `reset=true` clears
+  the record before selecting. Nodes deleted, re-created or changed by a
+  mutation count as new again, and the record is pruned to the current graph
+  on every state change. Calls without `differential` return exactly what
+  they did before (openspec change `differential-context-selection`, #12).
 - **Which conversations discussed this node?** The MCP server keeps a
   reverse index from node id to the conversations that reference it, kept
   with the conversations (updated by `add_conversation` in the same state

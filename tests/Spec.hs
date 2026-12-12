@@ -74,6 +74,7 @@ import qualified Graphos.UseCase.SemanticSearchSpec
 import qualified Graphos.UseCase.FormatContextSpec
 import qualified Graphos.UseCase.FormatContextBudgetSpec
 import qualified Graphos.UseCase.FormatContextHintsSpec
+import qualified Graphos.UseCase.DifferentialContextSpec
 import qualified Graphos.UseCase.ConversationSpec
 import qualified Graphos.UseCase.ConversationReverseIndexSpec
 import qualified Graphos.UseCase.LoadSpec
@@ -125,6 +126,7 @@ import qualified Graphos.Infrastructure.Server.MCPStateSpec
 import qualified Graphos.Infrastructure.Server.MCPSemanticSearchSpec
 import qualified Graphos.Infrastructure.Server.MCPConversationPersistenceSpec
 import qualified Graphos.Infrastructure.Server.MCPConversationReverseIndexSpec
+import qualified Graphos.Infrastructure.Server.MCPDifferentialContextSpec
 import qualified Graphos.Infrastructure.Server.QueryAPISpec
 import qualified Graphos.Infrastructure.Server.SliceAPISpec
 import qualified Graphos.UseCase.Query.SliceSpec
@@ -243,6 +245,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.FormatContextSpec.spec
   Graphos.UseCase.FormatContextBudgetSpec.spec
   Graphos.UseCase.FormatContextHintsSpec.spec
+  Graphos.UseCase.DifferentialContextSpec.spec
   Graphos.UseCase.ConversationSpec.spec
   Graphos.UseCase.ConversationReverseIndexSpec.spec
   Graphos.UseCase.LoadSpec.spec
@@ -294,6 +297,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.Server.MCPSemanticSearchSpec.spec
   Graphos.Infrastructure.Server.MCPConversationPersistenceSpec.spec
   Graphos.Infrastructure.Server.MCPConversationReverseIndexSpec.spec
+  Graphos.Infrastructure.Server.MCPDifferentialContextSpec.spec
   Graphos.Infrastructure.Server.QueryAPISpec.spec
   Graphos.Infrastructure.Server.SliceAPISpec.spec
   Graphos.UseCase.Query.SliceSpec.spec

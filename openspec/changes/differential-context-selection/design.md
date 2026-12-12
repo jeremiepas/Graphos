@@ -56,19 +56,60 @@ The sent set is part of the live state; the structural-mutation write path
 removes deleted node ids and incident edges from it. A node deleted and
 recreated is therefore new to the client.
 
+### D4a — As implemented: values, not ids; the record beside the state (follows the merged code)
+
+The design predates `mcp-mutable-graph-state` (#346) and
+`context-selection-performance` (#352). The implementation follows the
+merged code:
+
+- **Where it lives.** The record (`SentContext`,
+  `Graphos.UseCase.DifferentialContext`) is a second `TVar` of `McpServer`
+  (`msSent`), not a field of `LiveGraph`: `LiveGraph` is the graph state
+  shared by every derived structure and rebuilt by `refreshDerived` /
+  `addConversationLive`, while the record is per session (one stdio server
+  process = one client) and changes on reads. `newMcpServer` starts it empty.
+- **Values, not ids.** Each entry keeps the node or edge value it was sent
+  with. An entry counts as known only while the graph holds the same value,
+  so a node a mutation *changed* is re-sent too, not only a deleted and
+  re-created one.
+- **Pruning on every publish.** `publishState` writes the new state and
+  prunes the record to the entries the new history view (`lgHistory`, code
+  graph plus conversations) still holds with the same value, in one STM
+  transaction. Every writer — `cypher_mutate`, `add_conversation`, and any
+  future mutation tool that publishes — prunes without its own code path;
+  the record never holds more nodes or edges than the graph (memory bound).
+- **Recording.** Only a completed call records, and only what the budgeted
+  formatter rendered (`formatContextForLLMRendered`): nodes the token budget
+  cut, and calls that failed or timed out, sent nothing. Recording keeps
+  only entries whose value the *current* state still holds, so a mutation
+  published while the call ran on an older snapshot is never masked.
+- **Prepared path.** The server subtracts after
+  `selectContextClassifiedWith` on the prepared `SelectionContext` (recency
+  and discussed-node boost included); `selectContextDifferential` is the
+  graph-taking form over `selectContextWithHistory`. The non-differential
+  path and its response are unchanged byte for byte (no `strategy` or
+  `omitted_known` field); the equivalence spec against the frozen reference
+  is untouched.
+- **Reset.** `reset=true` clears the record before the selection, in either
+  mode, even if the call then fails.
+
 ### D5 — Reference line in the formatter
 
 `FormatContext` emits one line such as "Already provided: 12 nodes in
 communities 3, 7 (omitted)". Alternative: a separate JSON field only — kept as
 `omitted_known` too, but the line makes the markdown self-explanatory to the
-model reading it.
+model reading it. As implemented (`differentialReferenceLine`): "Already
+provided: 12 nodes in communities 3, 7 (omitted; assumes you still hold
+them)", emitted on every differential result (with 0 when nothing was
+skipped) and never on a non-differential one; the response also carries
+`omitted_known_edges` and `omitted_known_communities`.
 
 ## Risks / Trade-offs
 
 - [Client lost earlier context but uses differential mode] → it receives
   incomplete context; documented in the tool description with `reset`.
-- [Sent set grows over a long session] → bounded by the graph size (ids and
-  edge keys only).
+- [Sent set grows over a long session] → bounded by the graph size: every
+  state change prunes it to the nodes and edges the graph still holds.
 
 ## Verification
 
