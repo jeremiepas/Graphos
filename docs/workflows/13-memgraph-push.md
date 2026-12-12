@@ -33,7 +33,7 @@ Memgraph is better for real-time interactive exploration of the graph. Neo4j is 
 |------|---------|-------------|
 | `--memgraph` | off | Enable Memgraph push |
 | `--memgraph-push <uri>` | required | Bolt URI (e.g. `bolt://localhost:7688`) |
-| `--memgraph-push-mode` | auto | full/subgraph/community |
+| `--memgraph-push-mode MODE` | subgraph | `full` \| `subgraph` \| `community` |
 | `--memgraph-subgraph-size N` | 7 | Representatives per community |
 
 YAML:

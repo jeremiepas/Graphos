@@ -293,6 +293,7 @@ library
                      Graphos.Domain.Scaffold
                      -- CLI
                      Graphos.CLI.Parser
+                     Graphos.CLI.Readers
                      Graphos.CLI.Research
                      Graphos.CLI.GraphOutputs
                      Graphos.CLI.Cypher

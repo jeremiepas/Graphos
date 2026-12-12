@@ -37,6 +37,11 @@ module Graphos.CLI.Parser
   , commandOpts
   , subcommandNames
   , granularityReader
+    -- * Enum flag registry (cli-enum-flag-vocabulary D6)
+  , enumFlagRegistry
+  , edgeDensityFlag
+  , neo4jPushModeFlag
+  , memgraphPushModeFlag
   , clusteringOverridesOpts
   , landscapeOpts
   , clusterEvalOptsP
@@ -51,25 +56,33 @@ import Data.Text (Text)
 import Data.Char (toLower)
 import GHC.Conc (numCapabilities)
 import Text.Read (readMaybe)
+import Graphos.CLI.Readers
 import Graphos.Domain.Types (PipelineConfig(..), EdgeDensity(..))
-import Graphos.Domain.Types.Pipeline (Neo4jPushMode(..), MemgraphPushMode(..))
-import Graphos.UseCase.Query.Refine (EdgeMode(..), ExplorerFilter, ExplorerFilterOpts(..), fileTypeNames, parseFileTypeName, resolveExplorerFilter)
+import Graphos.Domain.Types.Pipeline
+  ( Neo4jPushMode(..), MemgraphPushMode(..)
+  , edgeDensityTokens, edgeDensityAliases
+  , neo4jPushModeTokens, neo4jPushModeAliases
+  , memgraphPushModeTokens, memgraphPushModeAliases )
+import Graphos.UseCase.Query.Refine (EdgeMode(..), ExplorerFilter, ExplorerFilterOpts(..), fileTypeNames, resolveExplorerFilter)
 import System.Exit (exitWith, ExitCode(..))
 import System.IO (hPutStrLn, stderr)
 import Graphos.Domain.Types (FileType)
-import Graphos.UseCase.Query.Render (CommonQueryOpts(..), CypherFormat(..), parseCypherFormat)
+import Graphos.UseCase.Query.Render (CommonQueryOpts(..), CypherFormat(..))
 import Graphos.UseCase.Scaffold (InstallSkillTarget(..))
-import Graphos.UseCase.OpenSpecView.Changes (ChangeStatus, parseChangeStatus)
-import Graphos.UseCase.OpenSpecView.Artifacts (ArtifactDepth(..), parseArtifactDepth)
+import Graphos.UseCase.OpenSpecView.Changes (ChangeStatus, allChangeStatuses, changeStatusName)
+import Graphos.UseCase.OpenSpecView.Artifacts (ArtifactDepth(..), artifactDepthName)
 import Graphos.UseCase.OpenSpecView.Dashboard (defaultStaleDays)
 import Graphos.Domain.Config (Granularity(..), defaultGraphosConfig, defaultIngestConfig)
 import Graphos.Domain.Config.Detection (DetectionMode(..))
-import Graphos.Domain.HtmlMode (HtmlExportMode(..), defaultHtmlEmbedThreshold, parseHtmlExportMode)
+import Graphos.Domain.HtmlMode (HtmlExportMode(..), defaultHtmlEmbedThreshold)
 import Graphos.Domain.Config.Clustering
   ( ClusteringOverrides(..)
-  , parseAlgorithmName
-  , parseLinkageName
-  , parseDistanceName
+  , ClusteringAlgorithmName(..)
+  , LinkageName(..)
+  , DistanceName(..)
+  , renderAlgorithmName
+  , renderLinkageName
+  , renderDistanceName
   , defaultAnnealing
   , BunchLevels(..)
   , parseBunchLevels
@@ -153,8 +166,8 @@ pipelineOpts = PipelineConfig
   <*> optional (strOption (long "obsidian-dir" <> help "Obsidian vault output directory"))
   <*> switch (long "neo4j" <> help "Generate Cypher for Neo4j")
   <*> optional (strOption (long "neo4j-push" <> help "Push to Neo4j at URI"))
-  <*> option auto (long "neo4j-push-mode" <> value SubgraphPush <> help "Neo4j push mode: full|subgraph|community (default: subgraph)")
-  <*> option auto (long "neo4j-subgraph-size" <> value 7 <> help "Representatives per community for subgraph mode (default: 7)")
+  <*> enumFlagOption neo4jPushModeFlag (value SubgraphPush <> help ("Neo4j push mode: " ++ enumHelp neo4jPushModeFlag ++ " (default: subgraph)"))
+  <*> option (boundedIntReader "--neo4j-subgraph-size" 1 maxBound) (long "neo4j-subgraph-size" <> metavar "N" <> value 7 <> help "Representatives per community for subgraph mode (default: 7)")
   <*> optional (strOption (long "mcp" <> metavar "GRAPH_JSON" <> help "Start MCP server with graph file"))
   <*> switch (long "svg" <> help "Export SVG")
   <*> switch (long "graphml" <> help "Export GraphML")
@@ -162,42 +175,42 @@ pipelineOpts = PipelineConfig
   <*> switch (long "wiki" <> help "Build agent-crawlable wiki")
   <*> switch (long "verbose" <> short 'v' <> help "Verbose output: show DEBUG level logs")
   <*> switch (long "debug" <> help "Debug output: show TRACE level logs + internal details")
-  <*> option auto (long "edge-density" <> value Normal <> help "Edge density: sparse|normal|dense|maximum (default: normal)")
-  <*> optional (option auto (long "resolution" <> metavar "GAMMA" <> help "Leiden resolution (gamma): higher = more, smaller communities; lower = fewer, larger (default: auto by graph size: 1.0 below 1k nodes, 0.8 below 10k, 0.5 below 100k, 0.4 from 100k). No value splits a densely-connected subgraph: use --max-community-fraction (the post-Leiden size cap) for that"))
-   <*> optional (option auto (long "min-comm-size" <> metavar "N" <> help "Minimum community size; smaller get merged (default: auto by graph size: 3, 5, 10, 15)"))
-   <*> optional (option auto (long "max-leiden-iterations" <> metavar "N" <> help "Max Leiden iterations (default: auto by graph size: 50, 30, 20, 12)"))
-    <*> option auto (long "threads" <> short 'j' <> value (fromIntegral numCapabilities) <> help "Number of parallel extraction threads (default: numCapabilities)")
+  <*> enumFlagOption edgeDensityFlag (value Normal <> help ("Edge density: " ++ enumHelp edgeDensityFlag ++ " (default: normal)"))
+  <*> optional (option (boundedDoubleReader "--resolution" 0 (1/0)) (long "resolution" <> metavar "FLOAT" <> help "Leiden resolution (gamma): higher = more, smaller communities; lower = fewer, larger (default: auto by graph size: 1.0 below 1k nodes, 0.8 below 10k, 0.5 below 100k, 0.4 from 100k). No value splits a densely-connected subgraph: use --max-community-fraction (the post-Leiden size cap) for that"))
+   <*> optional (option (boundedIntReader "--min-comm-size" 1 maxBound) (long "min-comm-size" <> metavar "N" <> help "Minimum community size; smaller get merged (default: auto by graph size: 3, 5, 10, 15)"))
+   <*> optional (option (boundedIntReader "--max-leiden-iterations" 1 maxBound) (long "max-leiden-iterations" <> metavar "N" <> help "Max Leiden iterations (default: auto by graph size: 50, 30, 20, 12)"))
+    <*> option (boundedIntReader "--threads" 1 maxBound) (long "threads" <> short 'j' <> metavar "N" <> value (fromIntegral numCapabilities) <> help "Number of parallel extraction threads (default: numCapabilities)")
    <*> switch (long "community-graph" <> help "Export community-level graph JSON for LLM navigation")
     <*> pure defaultGraphosConfig
     <*> pure Nothing
     <*> switch (long "memgraph" <> help "Generate Cypher for Memgraph")
     <*> optional (strOption (long "memgraph-push" <> help "Push to Memgraph at Bolt URI"))
-    <*> option auto (long "memgraph-push-mode" <> value MemgraphSubgraph <> help "Memgraph push mode: MemgraphFull|MemgraphSubgraph|MemgraphCommunity (default: MemgraphSubgraph)")
-    <*> option auto (long "memgraph-subgraph-size" <> value 7 <> help "Representatives per community for Memgraph subgraph mode (default: 7)")
-    <*> optional (option auto (long "metrics" <> help "Start Prometheus metrics server on given port (e.g. 9190)"))
+    <*> enumFlagOption memgraphPushModeFlag (value MemgraphSubgraph <> help ("Memgraph push mode: " ++ enumHelp memgraphPushModeFlag ++ " (default: subgraph)"))
+    <*> option (boundedIntReader "--memgraph-subgraph-size" 1 maxBound) (long "memgraph-subgraph-size" <> metavar "N" <> value 7 <> help "Representatives per community for Memgraph subgraph mode (default: 7)")
+    <*> optional (option (boundedIntReader "--metrics" 1 65535) (long "metrics" <> metavar "PORT" <> help "Start Prometheus metrics server on given port (e.g. 9190)"))
     <*> switch (long "otel" <> help "Enable OpenTelemetry trace/metric export via OTLP")
     <*> fmap (\ep -> case ep of Nothing -> defaultOtelConfig; Just e -> defaultOtelConfig { otelEndpoint = e, otelLogsEndpoint = e ++ "/v1/logs" })
              (optional (strOption (long "otel-endpoint" <> help "OTLP endpoint base (default: http://localhost:4318)")))
     <*> optional (strOption (long "debug-trace" <> help "Directory for debug trace JSONL files"))
     <*> switch (long "embed" <> help "Generate embeddings for ingested files via local Ollama")
-    <*> option auto (long "otel-shutdown-timeout" <> value 10 <> help "OTel shutdown timeout in seconds (default: 10)")
+    <*> option (boundedIntReader "--otel-shutdown-timeout" 1 maxBound) (long "otel-shutdown-timeout" <> metavar "SECONDS" <> value 10 <> help "OTel shutdown timeout in seconds (default: 10)")
     <*> switch (long "vision" <> help "Enable image analysis via vision LLM")
      <*> switch (long "no-observability" <> help "Disable all observability (no tracing, metrics, or log shipping)")
-       <*> optional (option granularityReader (long "granularity" <> metavar "LEVEL" <> help "Extraction granularity: fine|function|file (default: function; overrides config)"))
+       <*> optional (enumFlagOption granularityFlag (help ("Extraction granularity: " ++ enumHelp granularityFlag ++ " (default: function; overrides config)")))
        <*> pure defaultIngestConfig
-       <*> optional (option auto (long "timeout" <> help "Pipeline timeout in seconds (e.g. 300)"))
+       <*> optional (option (boundedIntReader "--timeout" 1 maxBound) (long "timeout" <> metavar "SECONDS" <> help "Pipeline timeout in seconds (e.g. 300)"))
         <*> switch (long "no-semantic-edges" <> help "Disable semantic code↔doc edge inference (literal-name only)")
          <*> switch (long "force-semantic-edges" <> help "Force semantic inference, bypassing scale cap and single-corpus auto-skip")
           <*> (map (\s -> AnnotatedPattern (parsePattern s) False 3) <$> many (strOption (long "ignore" <> metavar "GLOB" <> help "Additional gitignore-style ignore pattern (can be specified multiple times)")))
          <*> switch (long "rts-profile" <> help "Enable RTS profiling output (GC stats, heap profile) (--rts-profile)")
           <*> optional (option (eitherReader heapSizeReader) (long "max-heap" <> metavar "SIZE" <> help "Maximum heap size (e.g. 1G, 512M, 2048) (--max-heap)"))
-          <*> option auto (long "lsp-concurrency" <> value 2 <> help "Maximum concurrent LSP server processes (default: 2)")
+          <*> option (boundedIntReader "--lsp-concurrency" 1 maxBound) (long "lsp-concurrency" <> metavar "N" <> value 2 <> help "Maximum concurrent LSP server processes (default: 2)")
       <*> fmap not (switch (long "no-strict-graph" <> help "Disable strict startup graph validation (tolerant load on corrupt graph.json)"))
-      <*> option auto (long "max-sampled-sources" <> value 500 <> help "AVI-534 SG-1: max sampled sources for edge betweenness (default: 500)")
-      <*> option auto (long "exact-betweenness-node-cap" <> value 10000 <> help "AVI-534 SG-2: node count above which exact all-pairs betweenness is bypassed for the sampled estimator (default: 10000)")
-      <*> optional (option detectModeReader (long "detect-mode" <> metavar "MODE" <> help "Generated/vendored/minified detection mode: exclude|collapse|off (default: exclude)"))
+      <*> option (boundedIntReader "--max-sampled-sources" 1 maxBound) (long "max-sampled-sources" <> metavar "N" <> value 500 <> help "AVI-534 SG-1: max sampled sources for edge betweenness (default: 500)")
+      <*> option (boundedIntReader "--exact-betweenness-node-cap" 1 maxBound) (long "exact-betweenness-node-cap" <> metavar "N" <> value 10000 <> help "AVI-534 SG-2: node count above which exact all-pairs betweenness is bypassed for the sampled estimator (default: 10000)")
+      <*> optional (enumFlagOption detectModeFlag (help ("Generated/vendored/minified detection mode: " ++ enumHelp detectModeFlag ++ " (default: exclude)")))
       <*> switch (long "no-detect" <> help "Disable generated/vendored/minified detection (equivalent to --detect-mode off)")
-      <*> optional (option auto (long "minified-threshold" <> help "Longest allowed line length before a file is classified as Minified (default: 5000)"))
+      <*> optional (option (boundedIntReader "--minified-threshold" 1 maxBound) (long "minified-threshold" <> metavar "N" <> help "Longest allowed line length before a file is classified as Minified (default: 5000)"))
       <*> switch (long "fail-on-low-memory" <> help "Abort before any stage (exit 1) when available memory is below the heap budget (default: warn only)")
       <*> switch (long "no-memory-budget" <> help "Disable the machine-derived default heap budget (run uncapped; --max-heap still applies when given)")
       <*> pure Nothing
@@ -211,9 +224,9 @@ pipelineOpts = PipelineConfig
       <*> clusteringOverridesOpts
       <*> flag True False (long "no-command-extractors"
              <> help "Disable external command extractors declared with `mode: command` in graphos.yaml (default: enabled)")
-      <*> option (eitherReader parseHtmlExportMode) (long "html-mode" <> metavar "MODE" <> value HtmlModeEmbedded
-             <> help "graph.html data mode: embedded|auto|remote (default: embedded; auto embeds below --html-embed-threshold and otherwise emits a remote document, remote never embeds — both need a viewer with remote-mode support served by `graphos serve`)")
-      <*> option auto (long "html-embed-threshold" <> metavar "BYTES" <> value defaultHtmlEmbedThreshold
+      <*> enumFlagOption htmlModeFlag (value HtmlModeEmbedded
+             <> help ("graph.html data mode: " ++ enumHelp htmlModeFlag ++ " (default: embedded; auto embeds below --html-embed-threshold and otherwise emits a remote document, remote never embeds — both need a viewer with remote-mode support served by `graphos serve`)"))
+      <*> option (boundedIntReader "--html-embed-threshold" 0 maxBound) (long "html-embed-threshold" <> metavar "BYTES" <> value defaultHtmlEmbedThreshold
              <> help "Estimated payload bytes (200 B/node + 24 B/edge) above which --html-mode auto emits a remote document (default: 33554432; ignored by the default embedded mode)")
 
 -- | Build flags selecting and tuning the clustering algorithm
@@ -221,7 +234,7 @@ pipelineOpts = PipelineConfig
 -- absent flag leaves @graphos.yaml@'s @clustering.*@ value in place.
 clusteringOverridesOpts :: Parser ClusteringOverrides
 clusteringOverridesOpts = ClusteringOverrides
-  <$> optional (option (eitherReader parseAlgorithmName) (long "cluster-algorithm" <> metavar "ALGO" <> help "Clustering algorithm: leiden|bunch (default: leiden; overrides clustering.algorithm)"))
+  <$> optional (enumFlagOption clusterAlgorithmFlag (help ("Clustering algorithm: " ++ enumHelp clusterAlgorithmFlag ++ " (default: leiden; overrides clustering.algorithm)")))
   <*> optional (option (boundedIntReader "--seed" 0 maxBound) (long "seed" <> metavar "N" <> help "First seed of the Bunch population (default: 0; overrides clustering.seed)"))
   <*> optional (option (boundedIntReader "--bunch-population" 1 maxBound) (long "bunch-population" <> metavar "P" <> help "Bunch: independent searches, seeds s..s+P-1 (default: 8)"))
   <*> optional (option (boundedIntReader "--bunch-threshold" 0 100) (long "bunch-threshold" <> metavar "ETA" <> help "Bunch: hill-climbing threshold in percent, 0 = next-ascent .. 100 = steepest-ascent (default: 0)"))
@@ -230,20 +243,13 @@ clusteringOverridesOpts = ClusteringOverrides
   <*> optional (option (boundedIntReader "--bunch-max-files" 0 maxBound) (long "bunch-max-files" <> metavar "N" <> help "Bunch: hard ceiling, file count above which Leiden runs instead (default: 50000)"))
   <*> optional (option (boundedIntReader "--bunch-max-files-per-run" 2 maxBound) (long "bunch-max-files-per-run" <> metavar "N" <> help "Bunch: files per search run; larger graphs are split by directory sub-tree, then refined as a whole (default: 500)"))
   <*> switch (long "bunch-weighted" <> help "Bunch: weight the file graph by summed edge weights instead of one per file pair")
-  <*> optional (option (eitherReader parseLinkageName) (long "linkage" <> metavar "LINKAGE" <> help "Agglomerative linkage: single|average|complete (default: single)"))
-  <*> optional (option (eitherReader parseDistanceName) (long "distance" <> metavar "DISTANCE" <> help "Agglomerative distance: euclidean|manhattan|cosine (default: cosine)"))
+  <*> optional (enumFlagOption linkageFlag (help ("Agglomerative linkage: " ++ enumHelp linkageFlag ++ " (default: single)")))
+  <*> optional (enumFlagOption distanceFlag (help ("Agglomerative distance: " ++ enumHelp distanceFlag ++ " (default: cosine)")))
   <*> optional (option (boundedIntReader "--cluster-divisor" 1 maxBound) (long "cluster-divisor" <> metavar "Q" <> help "Agglomerative cut divisor: K = ceil(F / Q) (default: 25)"))
   <*> optional (option (boundedIntReader "--agglomerative-max-files" 0 maxBound) (long "agglomerative-max-files" <> metavar "N" <> help "Agglomerative hard ceiling: file count above which Leiden runs instead (default: 10000)"))
   <*> optional (option bunchLevelsReader (long "bunch-levels" <> metavar "N|auto" <> help "Bunch: build up to N levels of clusters of clusters, or 'auto' to stop at --bunch-target-clusters (default: 1; overrides clustering.bunch.levels)"))
   <*> optional (option (boundedIntReader "--bunch-target-clusters" 1 maxBound) (long "bunch-target-clusters" <> metavar "K" <> help "Bunch: with --bunch-levels auto, stop once a level has at most K clusters (default: 8)"))
   <*> optional (option (boundedIntReader "--cluster-level" 1 maxBound) (long "cluster-level" <> metavar "L" <> help "Bunch: the hierarchy level whose clusters become the communities; the last level when L is beyond it (default: 1)"))
-
--- | Integer reader rejecting values outside @[lo, hi]@.
-boundedIntReader :: String -> Int -> Int -> ReadM Int
-boundedIntReader flagName lo hi = eitherReader $ \s -> case readMaybe s of
-  Just v | v >= lo && v <= hi -> Right v
-         | otherwise -> Left (unwords [flagName, "out of range", "[" ++ show lo ++ "," ++ (if hi == maxBound then "∞" else show hi) ++ "]:", s])
-  Nothing -> Left (unwords ["not a valid integer:", s])
 
 -- | Reader for @--bunch-levels N|auto@ (bunch-hierarchy), @N >= 1@.
 bunchLevelsReader :: ReadM BunchLevels
@@ -317,11 +323,121 @@ clusterEvalOpts = hsubparser
 
 
 granularityReader :: ReadM Granularity
-granularityReader = eitherReader $ \s -> case s of
-  "fine"     -> Right GranularityFine
-  "function" -> Right GranularityFunction
-  "file"     -> Right GranularityFile
-  other      -> Left $ "Unknown granularity: " ++ other ++ ". Expected fine, function, or file"
+granularityReader = enumReader granularityFlag
+
+-- * Enum-valued options (cli-enum-flag-vocabulary D1)
+--
+-- Every enum-valued option is built from one of these tables: the reader,
+-- the metavar and the help token list all come from it.
+
+edgeDensityFlag :: EnumFlag EdgeDensity
+edgeDensityFlag = EnumFlag "--edge-density" "DENSITY" edgeDensityTokens edgeDensityAliases
+
+neo4jPushModeFlag :: EnumFlag Neo4jPushMode
+neo4jPushModeFlag = EnumFlag "--neo4j-push-mode" "MODE" neo4jPushModeTokens neo4jPushModeAliases
+
+memgraphPushModeFlag :: EnumFlag MemgraphPushMode
+memgraphPushModeFlag = EnumFlag "--memgraph-push-mode" "MODE" memgraphPushModeTokens memgraphPushModeAliases
+
+-- | @graphos push --mode@.
+pushModeFlag :: EnumFlag Neo4jPushMode
+pushModeFlag = neo4jPushModeFlag { efName = "--mode" }
+
+-- | @graphos push-memgraph --mode@.
+pushMemgraphModeFlag :: EnumFlag MemgraphPushMode
+pushMemgraphModeFlag = memgraphPushModeFlag { efName = "--mode" }
+
+granularityFlag :: EnumFlag Granularity
+granularityFlag = EnumFlag "--granularity" "LEVEL"
+  [("fine", GranularityFine), ("function", GranularityFunction), ("file", GranularityFile)] []
+
+detectModeFlag :: EnumFlag DetectionMode
+detectModeFlag = EnumFlag "--detect-mode" "MODE"
+  [("exclude", Exclude), ("collapse", Collapse), ("off", Off)] []
+
+edgeModeFlag :: EnumFlag EdgeMode
+edgeModeFlag = EnumFlag "--edges" "MODE" [("semantic", Semantic), ("all", All)] []
+
+-- | @--edges@, shared by the query family and @research@.
+edgesOption :: Parser EdgeMode
+edgesOption = enumFlagOption edgeModeFlag (value Semantic <> help ("Edge mode: " ++ enumHelp edgeModeFlag ++ " (default: semantic)"))
+
+-- | Tokens rendered by the config module, so the CLI and @graphos.yaml@
+-- share one vocabulary.
+clusterAlgorithmFlag :: EnumFlag ClusteringAlgorithmName
+clusterAlgorithmFlag = EnumFlag "--cluster-algorithm" "ALGO"
+  [(renderAlgorithmName a, a) | a <- [AlgoLeiden, AlgoBunch, AlgoAgglomerative, AlgoAuto]] []
+
+linkageFlag :: EnumFlag LinkageName
+linkageFlag = EnumFlag "--linkage" "LINKAGE"
+  [(renderLinkageName l, l) | l <- [LinkageSingle, LinkageAverage, LinkageComplete]] []
+
+distanceFlag :: EnumFlag DistanceName
+distanceFlag = EnumFlag "--distance" "DISTANCE"
+  [(renderDistanceName d, d) | d <- [DistanceEuclidean, DistanceManhattan, DistanceCosine]] []
+
+installSkillTargetFlag :: EnumFlag InstallSkillTarget
+installSkillTargetFlag = EnumFlag "--target" "TARGET" [("opencode", OpencodeTarget)] []
+
+-- | @--html-mode@ (progressive-graph-interface).
+htmlModeFlag :: EnumFlag HtmlExportMode
+htmlModeFlag = EnumFlag "--html-mode" "MODE"
+  [("embedded", HtmlModeEmbedded), ("auto", HtmlModeAuto), ("remote", HtmlModeRemote)] []
+
+-- | @--filetype@ of the explorer filters; tokens come from the query layer's
+-- own name table.
+fileTypeFlag :: EnumFlag FileType
+fileTypeFlag = EnumFlag "--filetype" "TYPE" [ (T.unpack n, ft) | (n, ft) <- fileTypeNames ] []
+
+-- | @graphos cypher --format@.
+cypherFormatFlag :: EnumFlag CypherFormat
+cypherFormatFlag = EnumFlag "--format" "FORMAT"
+  [("text", CypherText), ("json", CypherJSON), ("csv", CypherCSV), ("tsv", CypherTSV)] []
+
+-- | @graphos view changes --status@; tokens rendered by the view module.
+changeStatusFlag :: EnumFlag ChangeStatus
+changeStatusFlag = EnumFlag "--status" "STATUS"
+  [ (changeStatusName st, st) | st <- allChangeStatuses ] []
+
+-- | @graphos view artifacts --depth@; tokens rendered by the view module.
+artifactDepthFlag :: EnumFlag ArtifactDepth
+artifactDepthFlag = EnumFlag "--depth" "DEPTH"
+  [ (artifactDepthName d, d) | d <- [minBound .. maxBound] ] []
+
+-- | Every enum-valued option of the CLI, located by subcommand path and the
+-- positional arguments that command requires. @ParserSpec@ walks this list
+-- to check that each option's help, metavar and reader agree (design D6).
+enumFlagRegistry :: [EnumFlagEntry]
+enumFlagRegistry =
+  [ enumFlagEntry [] [] edgeDensityFlag
+  , enumFlagEntry [] [] neo4jPushModeFlag
+  , enumFlagEntry [] [] memgraphPushModeFlag
+  , enumFlagEntry [] [] granularityFlag
+  , enumFlagEntry [] [] detectModeFlag
+  , enumFlagEntry [] [] clusterAlgorithmFlag
+  , enumFlagEntry [] [] linkageFlag
+  , enumFlagEntry [] [] distanceFlag
+  , enumFlagEntry ["merge"] ["a.json", "b.json"] edgeDensityFlag
+  , enumFlagEntry ["push"] [] pushModeFlag
+  , enumFlagEntry ["push-memgraph"] [] pushMemgraphModeFlag
+  , enumFlagEntry ["install-skill"] [] installSkillTargetFlag
+  , enumFlagEntry [] [] htmlModeFlag
+  , enumFlagEntry ["cypher"] ["MATCH (n) RETURN n"] cypherFormatFlag
+  , enumFlagEntry ["view", "changes"] [] changeStatusFlag
+  , enumFlagEntry ["view", "artifacts"] ["c"] artifactDepthFlag
+  ] ++
+  [ enumFlagEntry [cmd] args edgeModeFlag
+  | (cmd, args) <-
+      [ ("query", ["q"]), ("cypher", ["MATCH (n) RETURN n"]), ("path", ["a", "b"])
+      , ("explain", ["n"]), ("symbols", ["n"]), ("neighbors", ["n"])
+      , ("around", ["n"]), ("cluster", ["0"])
+      , ("callers", ["n"]), ("callees", ["n"]), ("source", ["n"]), ("research", ["t"]) ]
+  ] ++
+  [ enumFlagEntry [cmd] args fileTypeFlag
+  | (cmd, args) <-
+      [ ("query", ["q"]), ("path", ["a", "b"]), ("explain", ["n"]), ("symbols", ["n"])
+      , ("neighbors", ["n"]), ("around", ["n"]), ("cluster", ["0"]) ]
+  ]
 
 -- | Reader for the @--max-community-fraction@ fraction. Rejects non-numeric
 -- input and anything outside the validated @(0,1]@ range accepted by
@@ -332,12 +448,6 @@ fractionReader = eitherReader $ \s ->
     Just v | v > 0 && v <= 1 -> Right v
            | otherwise      -> Left (unwords ["--max-community-fraction out of range (0,1]:", s])
     Nothing                -> Left (unwords ["not a valid number:", s])
-detectModeReader :: ReadM DetectionMode
-detectModeReader = eitherReader $ \s -> case map toLower s of
-  "exclude"  -> Right Exclude
-  "collapse" -> Right Collapse
-  "off"      -> Right Off
-  _          -> Left $ "Unknown detection mode: " ++ s ++ ". Expected exclude, collapse, or off"
 
 heapSizeReader :: String -> Either String Int
 heapSizeReader s = case span (`notElem` ['G','g','M','m']) s of
@@ -353,25 +463,19 @@ heapSizeReader s = case span (`notElem` ['G','g','M','m']) s of
     [(n, "")] -> Right (round (n :: Double))
     _ -> Left $ "Cannot parse heap size: " ++ s ++ ". Expected a number with optional G/M suffix (e.g. 1G, 512M, 2048)"
 
-edgeModeReader :: ReadM EdgeMode
-edgeModeReader = eitherReader $ \s -> case s of
-  "semantic" -> Right Semantic
-  "all"      -> Right All
-  other      -> Left $ "Unknown edge mode: " ++ other ++ ". Expected semantic or all"
-
 -- | Shared query-family flags: --graph, --budget, --json, --label-width, --edges.
 -- Reused by query/path/explain/symbols/neighbors so every command in the family
 -- accepts the same machine-readable flag surface (query-cli-contract).
 commonQueryOptsP :: Parser CommonQueryOpts
 commonQueryOptsP = CommonQueryOpts
   <$> strOption (long "graph" <> value "graphos-out/graph.json" <> help "Path to graph.json file")
-  <*> option auto (long "budget" <> value 2000 <> help "Token budget for output")
+  <*> option (boundedIntReader "--budget" 0 maxBound) (long "budget" <> metavar "N" <> value 2000 <> help "Token budget for output")
   <*> switch (long "json" <> help "Output as JSON")
-  <*> option auto (long "label-width" <> value 120 <> help "Max label width before elision")
-  <*> option edgeModeReader (long "edges" <> value Semantic <> metavar "MODE" <> help "Edge mode: semantic|all (default: semantic)")
+  <*> option (boundedIntReader "--label-width" 0 maxBound) (long "label-width" <> metavar "N" <> value 120 <> help "Max label width before elision")
+  <*> edgesOption
   <*> switch (long "strict-graph" <> help "Fail-fast on unknown enum values or missing top-level keys (default: tolerant)")
-  <*> optional (option auto (long "max-nodes" <> metavar "N" <> help "Cap on returned nodes (unset or 0 = unlimited)"))
-  <*> optional (option auto (long "max-label-chars" <> metavar "N" <> help "Max label length before truncation (unset or 0 = default label-width)"))
+  <*> optional (option (boundedIntReader "--max-nodes" 0 maxBound) (long "max-nodes" <> metavar "N" <> help "Cap on returned nodes (unset or 0 = unlimited)"))
+  <*> optional (option (boundedIntReader "--max-label-chars" 0 maxBound) (long "max-label-chars" <> metavar "N" <> help "Max label length before truncation (unset or 0 = default label-width)"))
   <*> optional (strOption (long "path" <> metavar "GLOB" <> help "Restrict candidate matches to source files matching this path glob (e.g. 'src/cli/**'); restricts the budget to in-scope nodes"))
 
 queryOpts :: Parser Command
@@ -387,13 +491,11 @@ queryOpts = QueryCmd
 -- @--filetype@ by 'Graphos.UseCase.Query.Refine.resolveExplorerFilter'.
 explorerFilterOptsP :: Parser ExplorerFilterOpts
 explorerFilterOptsP = ExplorerFilterOpts
-  <$> optional (option fileTypeReader (long "filetype" <> metavar "TYPE" <> help ("Keep only nodes of this file type: " ++ fileTypeChoices)))
+  <$> optional (enumFlagOption fileTypeFlag (help ("Keep only nodes of this file type: " ++ enumHelp fileTypeFlag)))
   <*> optional (strOption (long "kind" <> metavar "KIND" <> help "Keep only nodes of this kind (e.g. function, module, section)"))
   <*> switch (long "mixed-only" <> help "Keep only nodes whose community mixes code and docs (no-op without compositions)")
   <*> switch (long "code-only" <> help "Shorthand for --filetype code")
   <*> switch (long "doc-only" <> help "Shorthand for --filetype doc")
-  where
-    fileTypeChoices = foldr1 (\a b -> a ++ "|" ++ b) [ T.unpack n | (n, _) <- fileTypeNames ]
 
 -- | Reconcile the explorer filter flags and run the command with the
 -- resolved filter; contradictory flags (@--code-only --filetype paper@) print
@@ -406,19 +508,12 @@ withExplorerFilter fopts k = case resolveExplorerFilter fopts of
     exitWith (ExitFailure 2)
   Right ef -> k ef
 
-fileTypeReader :: ReadM FileType
-fileTypeReader = eitherReader $ \s -> case parseFileTypeName (T.pack s) of
-  Just ft -> Right ft
-  Nothing -> Left $ "Unknown file type: " ++ s ++ ". Expected one of "
-                    ++ foldr1 (\a b -> a ++ ", " ++ b) [ T.unpack n | (n, _) <- fileTypeNames ]
-
 cypherOpts :: Parser Command
 cypherOpts = CypherCmd
   <$> argument str (metavar "QUERY")
   <*> writeFlag
-  <*> optional (option (eitherReader parseCypherFormat)
-        ( long "format" <> metavar "text|json|csv|tsv"
-       <> help "Output format: text (the human table: summary line, two-space columns, JSON-quoted values, --budget truncation; default), json (one document: columns, rows, truncated, summary), csv (RFC 4180) or tsv (header + tab-separated plain values, \\ \\t \\n \\r escaped). --json is --format json" ))
+  <*> optional (enumFlagOption cypherFormatFlag
+        ( help $ "Output format: " ++ enumHelp cypherFormatFlag ++ "; text (the human table: summary line, two-space columns, JSON-quoted values, --budget truncation; default), json (one document: columns, rows, truncated, summary), csv (RFC 4180) or tsv (header + tab-separated plain values, \\ \\t \\n \\r escaped). --json is --format json" ))
   <*> commonQueryOptsP
   where
     writeFlag = switch
@@ -459,7 +554,7 @@ symbolsOpts = SymbolsCmd
 neighborsOpts :: Parser Command
 neighborsOpts = NeighborsCmd
   <$> argument str (metavar "NODE")
-  <*> option auto (long "depth" <> value 2 <> help "BFS depth (default: 2)")
+  <*> option (boundedIntReader "--depth" 0 maxBound) (long "depth" <> metavar "N" <> value 2 <> help "BFS depth (default: 2)")
   <*> commonQueryOptsP
   <*> explorerFilterOptsP
 
@@ -505,14 +600,14 @@ absorbedCallsNote =
   ++ "it from r.also_relations."
 
 callDepthP :: Parser Int
-callDepthP = option auto (long "depth" <> metavar "N" <> value 1 <> help "Hops of calls edges to follow (default: 1)")
+callDepthP = option (boundedIntReader "--depth" 0 maxBound) (long "depth" <> metavar "N" <> value 1 <> help "Hops of calls edges to follow (default: 1)")
 
 -- | @graphos source <node>@ (function-source-access): print a node's lines.
 sourceOpts :: Parser Command
 sourceOpts = SourceCmd
   <$> argument str (metavar "NODE")
   <*> strOption (long "root" <> metavar "DIR" <> value "." <> help "Directory the graph was built from; source paths are resolved against it (default: .)")
-  <*> option auto (long "context" <> metavar "N" <> value 0 <> help "Lines of context before and after the node (default: 0)")
+  <*> option (boundedIntReader "--context" 0 maxBound) (long "context" <> metavar "N" <> value 0 <> help "Lines of context before and after the node (default: 0)")
   <*> commonQueryOptsP
 
 pathOpts :: Parser Command
@@ -534,7 +629,7 @@ serveOpts = Serve
   <*> optional (strOption (long "frontend-dir" <> metavar "DIR"
         <> help "graphos-studio frontend bundle to serve (Studio output + viewer assets; default: auto-detect graphos-studio/public or ../graphos-studio/public)"))
   <*> strOption (long "graph" <> value "graphos-out/graph.json" <> help "Path to graph.json (default: graphos-out/graph.json)")
-  <*> option auto (long "port" <> short 'p' <> value 8080 <> help "Port to serve on (default: 8080)")
+  <*> option (boundedIntReader "--port" 1 65535) (long "port" <> short 'p' <> metavar "PORT" <> value 8080 <> help "Port to serve on (default: 8080)")
   <*> switch (long "api-only" <> help "Serve only the query API, not static files")
   <*> switch (long "no-api" <> help "Serve only static files, not the query API")
   <*> strOption (long "host" <> long "bind" <> value "127.0.0.1" <> help "Host/interface to bind (default: 127.0.0.1; use 0.0.0.0 to expose publicly)")
@@ -545,8 +640,8 @@ pushOpts = PushCmd
   <*> strOption (long "uri" <> value "http://localhost:7474" <> help "Neo4j URI")
   <*> strOption (long "user" <> value "neo4j" <> help "Neo4j username")
   <*> strOption (long "password" <> value "graphos_dev" <> help "Neo4j password")
-  <*> option auto (long "mode" <> value SubgraphPush <> help "Push mode: FullPush|SubgraphPush|CommunityPush")
-  <*> option auto (long "subgraph-size" <> value 7 <> help "Representatives per community for subgraph mode")
+  <*> enumFlagOption pushModeFlag (value SubgraphPush <> help ("Push mode: " ++ enumHelp pushModeFlag ++ " (default: subgraph)"))
+  <*> option (boundedIntReader "--subgraph-size" 1 maxBound) (long "subgraph-size" <> metavar "N" <> value 7 <> help "Representatives per community for subgraph mode")
 
 pushMemgraphOpts :: Parser Command
 pushMemgraphOpts = PushMemgraphCmd
@@ -554,18 +649,18 @@ pushMemgraphOpts = PushMemgraphCmd
   <*> strOption (long "uri" <> value "bolt://localhost:7688" <> help "Memgraph Bolt URI")
   <*> strOption (long "user" <> value "" <> help "Memgraph username (empty = no auth)")
   <*> strOption (long "password" <> value "" <> help "Memgraph password (empty = no auth)")
-  <*> option auto (long "mode" <> value MemgraphSubgraph <> help "Push mode: MemgraphFull|MemgraphSubgraph|MemgraphCommunity")
-  <*> option auto (long "subgraph-size" <> value 7 <> help "Representatives per community for Memgraph subgraph mode")
+  <*> enumFlagOption pushMemgraphModeFlag (value MemgraphSubgraph <> help ("Push mode: " ++ enumHelp pushMemgraphModeFlag ++ " (default: subgraph)"))
+  <*> option (boundedIntReader "--subgraph-size" 1 maxBound) (long "subgraph-size" <> metavar "N" <> value 7 <> help "Representatives per community for Memgraph subgraph mode")
 
 mergeOpts :: Parser Command
 mergeOpts = MergeCmd
   <$> argument str (metavar "GRAPH_A" <> help "Path to first graph.json")
   <*> argument str (metavar "GRAPH_B" <> help "Path to second graph.json")
   <*> strOption (long "output" <> short 'o' <> value "graphos-out" <> help "Output directory")
-  <*> option auto (long "edge-density" <> value Normal <> help "Edge density: sparse|normal|dense|maximum (default: normal)")
-  <*> option auto (long "resolution" <> value 1.0 <> help "Leiden resolution (gamma): higher = more, smaller communities; lower = fewer, larger (default: 1.0)")
-  <*> option auto (long "min-comm-size" <> value 3 <> help "Minimum community size; smaller get merged (default: 3)")
-  <*> option auto (long "max-leiden-iterations" <> value 50 <> help "Max Leiden iterations (default: 50)")
+  <*> enumFlagOption edgeDensityFlag (value Normal <> help ("Edge density: " ++ enumHelp edgeDensityFlag ++ " (default: normal)"))
+  <*> option (boundedDoubleReader "--resolution" 0 (1/0)) (long "resolution" <> metavar "FLOAT" <> value 1.0 <> help "Leiden resolution (gamma): higher = more, smaller communities; lower = fewer, larger (default: 1.0)")
+  <*> option (boundedIntReader "--min-comm-size" 1 maxBound) (long "min-comm-size" <> metavar "N" <> value 3 <> help "Minimum community size; smaller get merged (default: 3)")
+  <*> option (boundedIntReader "--max-leiden-iterations" 1 maxBound) (long "max-leiden-iterations" <> metavar "N" <> value 50 <> help "Max Leiden iterations (default: 50)")
   <*> switch (long "no-viz" <> help "Skip HTML visualization")
   <*> switch (long "verbose" <> short 'v' <> help "Verbose output: show DEBUG level logs")
 
@@ -597,12 +692,12 @@ subgraphOpts = fmap SubgraphCmd $ SubgraphArgs
   <$> strOption (long "graph" <> metavar "FILE" <> value "graphos-out/graph.json" <> help "Source graph.json (default: graphos-out/graph.json)")
   <*> optional (strOption (long "config" <> metavar "CONFIG" <> help "Subsystem mode: JSON config of named subsystems with path patterns (alternative to the seed forms)"))
   <*> strOption (long "out" <> short 'o' <> metavar "FILE" <> value "graphos-out/subgraph.json" <> help "Output graph.json path (default: graphos-out/subgraph.json)")
-  <*> option auto (long "boundary-hops" <> metavar "N" <> value 1 <> help "Subsystem mode: boundary expansion hops over imports edges (default: 1)")
+  <*> option (boundedIntReader "--boundary-hops" 0 maxBound) (long "boundary-hops" <> metavar "N" <> value 1 <> help "Subsystem mode: boundary expansion hops over imports edges (default: 1)")
   <*> switch (long "no-derive" <> help "Subsystem mode: disable deriving imports edges from Import nodes")
   <*> ((++) <$> many (argument str (metavar "PATTERN..." <> help "Seed patterns, same as --path"))
            <*> many (strOption (long "path" <> metavar "PATTERN" <> help "Seed: glob over node source_file (* within a segment, ** across segments, case-insensitive; relative patterns match at any depth, a leading / anchors at the root; a plain directory selects everything under it). Repeatable")))
   <*> optional (strOption (long "seeds" <> metavar "FILE" <> help "Seed: file of patterns, one per line, # comments ignored; - reads them from stdin"))
-  <*> option auto (long "hops" <> metavar "N" <> value 1 <> help "Seed mode: expand the seeds by N undirected hops over every edge (default: 1; 0 = seeds only)")
+  <*> option (boundedIntReader "--hops" 0 maxBound) (long "hops" <> metavar "N" <> value 1 <> help "Seed mode: expand the seeds by N undirected hops over every edge (default: 1; 0 = seeds only)")
   <*> switch (long "graphml" <> help "Also write the sub-graph as GraphML next to --out (.graphml)")
   <*> optional (strOption (long "canvas" <> metavar "FILE" <> help "Also write an Obsidian .canvas: one node per file, colored by category"))
 
@@ -623,7 +718,7 @@ diffOpts = fmap DiffCmd $ DiffArgs
   <*> many (strOption (long "scope" <> metavar "PATTERN" <> help "Restrict to nodes whose source_file matches this glob (same syntax as subgraph --path). Repeatable"))
   <*> switch (long "json" <> help "Emit one JSON document (summary, per-file symbols, added/removed edges) instead of markdown")
   <*> optional (strOption (long "canvas" <> metavar "FILE" <> help "Also write an Obsidian .canvas of the changed files, colored by status"))
-  <*> option auto (long "max-rows" <> metavar "N" <> value 50 <> help "Markdown: symbol rows per file before an \"and N more\" line; 0 = no cap (default: 50)")
+  <*> option (boundedIntReader "--max-rows" 0 maxBound) (long "max-rows" <> metavar "N" <> value 50 <> help "Markdown: symbol rows per file before an \"and N more\" line; 0 = no cap (default: 50)")
 
 speccheckOpts :: Parser Command
 speccheckOpts = SpeccheckCmd
@@ -678,9 +773,8 @@ changesRootOpt = strOption
 viewChangesOpts :: Parser ViewSubcommand
 viewChangesOpts = ViewChanges
   <$> changesRootOpt
-  <*> many (option (eitherReader parseChangeStatus)
-        (long "status" <> metavar "STATUS"
-         <> help "Keep only changes with this status: in-progress, complete, archived, no-tasks (repeatable)"))
+  <*> many (enumFlagOption changeStatusFlag
+        (help ("Keep only changes with this status: " ++ enumHelp changeStatusFlag ++ " (repeatable)")))
   <*> switch (long "archived" <> help "Also list archived changes (implied by --status archived)")
   <*> switch (long "json" <> help "Emit JSON in the shape of `openspec list --json`")
 
@@ -688,9 +782,9 @@ viewArtifactsOpts :: Parser ViewSubcommand
 viewArtifactsOpts = ViewArtifacts
   <$> changesRootOpt
   <*> argument str (metavar "CHANGE" <> help "A change directory, or a change name looked up under ROOT and ROOT/archive")
-  <*> option (eitherReader parseArtifactDepth)
-        (long "depth" <> value DepthFull <> metavar "DEPTH"
-         <> help "summary (titles and status), full (whole content, default) or sections (content by ## section)")
+  <*> enumFlagOption artifactDepthFlag
+        (value DepthFull
+         <> help ("Artifact depth: " ++ enumHelp artifactDepthFlag ++ "; summary (titles and status), full (whole content, default) or sections (content by ## section)"))
 
 viewDiffOpts :: Parser ViewSubcommand
 viewDiffOpts = ViewDiff
@@ -805,24 +899,8 @@ initOpts = Init <$> optional (strOption (long "agents" <> metavar "TARGETS" <> h
 
 installSkillOpts :: Parser Command
 installSkillOpts = InstallSkill
-  <$> option (eitherReader parseInstallSkillTarget)
-       ( long "target"
-      <> metavar "TARGET"
-      <> help "Assistant target to install skills for. Supported: opencode."
-       )
-
-parseInstallSkillTarget :: String -> Either String InstallSkillTarget
-parseInstallSkillTarget s = case map lowerChar s of
-  "opencode" -> Right OpencodeTarget
-  other      -> Left $ "Unknown install-skill target: " ++ other
-                         ++ ". Supported targets: " ++ showInstallSkillTargets
-  where
-    lowerChar c
-      | 'A' <= c && c <= 'Z' = toEnum (fromEnum c + 32)
-      | otherwise = c
-
-showInstallSkillTargets :: String
-showInstallSkillTargets = "opencode"
+  <$> enumFlagOption installSkillTargetFlag
+       (help ("Assistant target to install skills for. Supported: " ++ enumHelp installSkillTargetFlag ++ "."))
 
 -- | Render a compact command/flag reference from the parser.
 -- Produces a fenced code block suitable for embedding in generated docs.
@@ -835,12 +913,13 @@ renderCommandReference = unlines $
    , "  --cluster-only / --no-cluster / --fresh (--no-checkpoint)"
   , "  --community-graph / --embed / --vision / --watch"
   , "  --neo4j / --memgraph / --svg / --graphml / --wiki"
+  , "  --neo4j-push-mode / --memgraph-push-mode full|subgraph|community"
   , "  --verbose, -v / --debug"
   , "  --granularity LEVEL           fine|function|file"
-  , "  --threads, -j N / --edge-density MODE"
+  , "  --threads, -j N / --edge-density sparse|normal|dense|maximum"
   , "  --resolution FLOAT / --mcp GRAPH_JSON"
   , "  --ignore GLOB                 Additional ignore pattern (repeatable)"
-  , "  --cluster-algorithm leiden|bunch / --seed N / --bunch-* (see --help)"
+  , "  --cluster-algorithm leiden|bunch|agglomerative|auto / --seed N / --bunch-*"
   , ""
     , "graphos query QUESTION          Query the knowledge graph"
     , "  --dfs / --budget N / --graph FILE"
@@ -880,8 +959,7 @@ renderCommandReference = unlines $
   , ""
   , "graphos init                    Generate graphos.yaml"
   , ""
-  , "graphos push [opts]             Push to Neo4j"
-  , "graphos push-memgraph [opts]    Push to Memgraph"
+  , "graphos push|push-memgraph      Push to Neo4j / Memgraph (--mode full|subgraph|community)"
   , "graphos merge A B               Merge graph files"
   , "graphos serve [opts]            Serve HTML + query API"
   , "  --dir DIR / --graph FILE / --port N"

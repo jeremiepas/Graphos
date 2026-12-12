@@ -487,13 +487,13 @@ spec = do
       parseView ["changes", "--status", "complete", "--status", "archived", "--json", "--root", "r"]
         `shouldBe` Right (ViewCmd (ViewChanges "r" [Complete, Archived] False True))
       parseView ["changes", "--archived"] `shouldBe` Right (ViewCmd (ViewChanges "openspec/changes" [] True False))
-      parseView ["changes", "--status", "done"] `shouldSatisfy` either ("unknown status" `isInfixOf`) (const False)
+      parseView ["changes", "--status", "done"] `shouldSatisfy` either ("--status: unknown value 'done'" `isInfixOf`) (const False)
 
     it "parses view artifacts with a depth level" $ do
       parseView ["artifacts", "x"] `shouldBe` Right (ViewCmd (ViewArtifacts "openspec/changes" "x" DepthFull))
       parseView ["artifacts", "x", "--depth", "summary"] `shouldBe` Right (ViewCmd (ViewArtifacts "openspec/changes" "x" DepthSummary))
       parseView ["artifacts", "x", "--depth", "sections"] `shouldBe` Right (ViewCmd (ViewArtifacts "openspec/changes" "x" DepthSections))
-      parseView ["artifacts", "x", "--depth", "all"] `shouldSatisfy` either ("unknown depth" `isInfixOf`) (const False)
+      parseView ["artifacts", "x", "--depth", "all"] `shouldSatisfy` either ("--depth: unknown value 'all'" `isInfixOf`) (const False)
 
     it "parses view diff on two files or on a change" $ do
       parseView ["diff", "d.md", "m.md"] `shouldBe` Right (ViewCmd (ViewDiff (DiffFiles "d.md" "m.md") False))
