@@ -19,6 +19,7 @@ import Test.QuickCheck hiding (Confidence, label, labels)
 import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.Config.Temporal (TemporalConfig(..), defaultTemporalConfig)
 import Graphos.Domain.Context ( ConversationNode(..), SelectedContext(..), QueryComplexity(..)
+                              , SelectionStrategy(..)
                               , budgetForComplexity, conversationNodeToNode, chatCommunityId )
 import Graphos.Domain.Graph (Graph, buildGraph)
 import Graphos.Domain.Types ( Node(..), Edge(..), EdgeId(..), FileType(..), Relation(..)
@@ -169,6 +170,39 @@ spec = describe "SelectContext recency weighting" $ do
       classifyComplexity q g `shouldBe` Exploratory
       ids `shouldContain` ["conv_b_new"]
       rankOf "conv_b_new" ids `shouldSatisfy` (< rankOf "conv_a_old" ids)
+
+    it "ranks the recent conversation first in the path-based strategy" $ do
+      -- 11-15 matches with at most 5 terms make the query cross-module
+      let helpers = [ codeNode (T.pack ("helper" ++ show i)) "weighted_helper" | i <- [1 .. 11 :: Int] ]
+          g = buildGraph False (extractionFromLists
+                (codeNode "code_scoring" "relevanceScore"
+                   : map conversationNodeToNode [ conversation "conv_a_old" 60 True
+                                                , conversation "conv_b_new" 1 False ]
+                   ++ helpers)
+                (mkEdge "code_scoring" "helper1"
+                   : [ mkEdge c "code_scoring" | c <- ["conv_a_old", "conv_b_new"] ]))
+          q = "scoring weighted"
+          b = budgetForComplexity CrossModule 3000
+          comms = Map.insert 1 ("code_scoring" : map nodeId helpers) historyComms
+          withR = selectContextWithHistoryAt recency True g comms (analyze g comms Map.empty) q b
+          withoutR = selectContextWithHistory True g comms (analyze g comms Map.empty) q b
+      classifyComplexity q g `shouldBe` CrossModule
+      scStrategy withR `shouldBe` PathBased
+      selectedIds withR `shouldContain` ["conv_b_new"]
+      selectedIds withR `shouldContain` ["conv_a_old"]
+      rankOf "conv_b_new" (selectedIds withR) `shouldSatisfy` (< rankOf "conv_a_old" (selectedIds withR))
+      rankOf "conv_a_old" (selectedIds withoutR) `shouldSatisfy` (< rankOf "conv_b_new" (selectedIds withoutR))
+
+    it "orders architectural candidates by recency, keeping undated ones in between" $ do
+      let comms = Map.fromList [(0, ["conv_a_old"]), (1, ["code_scoring"]), (5, ["conv_b_new"])]
+          q = "how does the architecture work"
+          b = budgetForComplexity Architectural 3000
+          analysis = analyze historyGraph comms Map.empty
+      classifyComplexity q historyGraph `shouldBe` Architectural
+      selectedIds (selectContextWithHistoryAt recency True historyGraph comms analysis q b)
+        `shouldBe` ["conv_b_new", "code_scoring", "conv_a_old"]
+      selectedIds (selectContextWithHistory True historyGraph comms analysis q b)
+        `shouldBe` ["code_scoring", "conv_a_old", "conv_b_new"]
 
     it "orders select_context's node_ids the same way through the MCP handler" $ do
       ref <- newIORef Null

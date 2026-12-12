@@ -63,7 +63,13 @@ uses the formula's values.
 `graphos.yaml`, validated (`half_life_days > 0`, `0 <= min_boost <=
 max_boost`); an invalid section fails config validation like other sections.
 
+### D6 — Reported match score
+
+The relevance-weighted BFS strategy reports `scMatchScore` as the sum of its top three weighted relevance scores, because it ranks by that weighted value. The community-aware and path-based strategies keep the raw match-score sum, so for them only the ranking is weighted.
+
 ## Risks / Trade-offs
+
+- [No runtime effect until conversations are graph nodes] → on `main` the MCP server never inserts disk conversations into the graph (`conversationNodeToNode` has no production caller), so every node selected at runtime is undated and gets a factor of 1.0. The weighting starts to matter after `mcp-mutable-graph-state` inserts conversations as nodes.
 
 - [Compact and ISO timestamps coexist on disk] → the parser accepts both; a
   property test generates both forms.

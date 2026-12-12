@@ -200,6 +200,10 @@ temporal:
 
 An invalid `temporal:` section fails config loading.
 
+> **No runtime effect yet.** The MCP server reads past conversations from `memory/` into community 0 but does not insert them into the graph as nodes, and graphs built from code carry no capture timestamps. Until conversations are inserted as graph nodes (the `mcp-mutable-graph-state` change), every node selected at runtime gets a factor of 1.0, so `select_context` ranks exactly as before. The weighting applies as soon as dated nodes are present in the loaded graph.
+
+In the relevance-weighted (exploratory) strategy, the reported `match_score` is the sum of the top three weighted relevance scores. The community-aware and path-based strategies still report the raw match-score sum, and only their ranking is weighted.
+
 ---
 
 ## Prerequisite
