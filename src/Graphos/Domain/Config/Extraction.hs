@@ -173,6 +173,7 @@ data ExtractorConfig = ExtractorConfig
   , ecTimeoutSeconds :: Maybe Int       -- ^ command mode: per-invocation timeout
   , ecGrammarPath    :: Maybe FilePath  -- ^ tree-sitter shared library loaded at runtime
   , ecQueries        :: Maybe FilePath  -- ^ directory of optional runtime .scm queries
+  , ecSourceFormat   :: Maybe Text      -- ^ COBOL only: @auto@, @fixed@ or @free@ (validated in "Graphos.Domain.Config.Validation")
   } deriving (Eq, Show, Generic)
 
 -- | Default timeout for one command-extractor invocation (seconds).
@@ -190,6 +191,7 @@ instance ToJSON ExtractorConfig where
     , maybeField "timeout"       (ecTimeoutSeconds ec)
     , maybeField "grammar_path"  (ecGrammarPath ec)
     , maybeField "queries"       (ecQueries ec)
+    , maybeField "source_format" (ecSourceFormat ec)
     ]
     where
       maybeField _ Nothing  = []
@@ -208,6 +210,7 @@ instance FromJSON ExtractorConfig where
     <*> v .:? "timeout"
     <*> optionalAlias v ["grammar_path", "grammarPath"]
     <*> v .:? "queries"
+    <*> optionalAlias v ["source_format", "sourceFormat"]
 
 -- | First present optional key among @keys@.
 optionalAlias :: FromJSON a => Object -> [Key] -> Parser (Maybe a)
@@ -330,6 +333,7 @@ defaultExtractors = Map.fromList
       , ecTimeoutSeconds = Nothing
       , ecGrammarPath    = Nothing
       , ecQueries        = Nothing
+      , ecSourceFormat   = Nothing
       })
     atFileGranularity (ext, ec) = (ext, ec { ecGranularity = Just GranularityFile })
 
