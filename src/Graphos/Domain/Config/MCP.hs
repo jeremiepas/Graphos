@@ -8,6 +8,7 @@ module Graphos.Domain.Config.MCP
   , mergeMCPConfig
   ) where
 
+import Control.Applicative ((<|>))
 import Data.Aeson (ToJSON(..), FromJSON(..), genericToJSON, withObject, (.:?), (.!=))
 import Data.Aeson.Types (defaultOptions, fieldLabelModifier)
 import Graphos.Domain.Config.Extraction (lowerFirst)
@@ -29,26 +30,35 @@ import GHC.Generics (Generic)
 -- > mcp:
 -- >   maxRequestNodes: 5000   # nodes a request may expand or return
 -- >   requestTimeout: 30      # seconds per tool call; 0 disables the timeout
+-- >   recluster_after: 50     # structural mutations before a background re-cluster; 0 disables it
 --
--- Both are ceilings: a tool call may lower them with its own
+-- The first two are ceilings: a tool call may lower them with its own
 -- @maxRequestNodes@ / @requestTimeoutMs@ arguments, never raise them.
+-- @recluster_after@ (also spelt @reclusterAfter@) counts the @cypher_mutate@
+-- calls that create or delete nodes or relationships; when the count reaches
+-- it, the server re-clusters the code graph off the request path
+-- (mcp-graph-mutation-tools).
 data MCPConfig = MCPConfig
   { mcMaxRequestNodes :: Int   -- ^ Per-request cap on nodes expanded/returned (neighbourhoods, community members, context)
   , mcRequestTimeout  :: Int   -- ^ Per-request wall-clock timeout in seconds (0 or less disables it)
+  , mcReclusterAfter  :: Int   -- ^ Structural mutations before a background re-cluster (0 or less disables it)
   } deriving (Eq, Show, Generic)
 
 instance ToJSON MCPConfig where
-  toJSON = genericToJSON defaultOptions { fieldLabelModifier = lowerFirst . drop 3 }
+  -- Field names minus the two-letter @mc@ prefix, as graphos.yaml spells them
+  toJSON = genericToJSON defaultOptions { fieldLabelModifier = lowerFirst . drop 2 }
 
 instance FromJSON MCPConfig where
   parseJSON = withObject "MCPConfig" $ \v -> MCPConfig
     <$> v .:? "maxRequestNodes" .!= mcMaxRequestNodes defaultMCPConfig
     <*> v .:? "requestTimeout"  .!= mcRequestTimeout defaultMCPConfig
+    <*> ((<|>) <$> v .:? "recluster_after" <*> v .:? "reclusterAfter") .!= mcReclusterAfter defaultMCPConfig
 
 defaultMCPConfig :: MCPConfig
 defaultMCPConfig = MCPConfig
   { mcMaxRequestNodes = 5000
   , mcRequestTimeout  = 30
+  , mcReclusterAfter  = 50
   }
 
 -- | Merge two MCPConfig values: project overrides global.
@@ -61,4 +71,7 @@ mergeMCPConfig global project = MCPConfig
   , mcRequestTimeout  = if mcRequestTimeout project /= mcRequestTimeout defaultMCPConfig
                            then mcRequestTimeout project
                            else mcRequestTimeout global
+  , mcReclusterAfter  = if mcReclusterAfter project /= mcReclusterAfter defaultMCPConfig
+                           then mcReclusterAfter project
+                           else mcReclusterAfter global
   }

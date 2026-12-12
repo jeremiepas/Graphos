@@ -79,6 +79,60 @@ reschedules itself if the threshold is still met.
 argument instead of reading them from the `LoadResult`. Conversation nodes are
 not in the code graph (see #5 D2), so they cannot leak into the file.
 
+### Implementation notes (code merged after this design)
+
+This design predates `mcp-mutable-graph-state` (#346),
+`context-selection-performance` (#352), `conversation-reverse-index` (#354)
+and `semantic-node-search` (#356). The implementation follows the code:
+
+- **Where the assignment runs.** The pure rule lives in a new module
+  `Graphos.Domain.Community.Runtime` (not in the 1,000-line
+  `Domain.Community`). It is applied in `UseCase.LiveGraph.refreshDerived`,
+  the one function every code-graph producer goes through, so the community
+  map, `lgNodeComm`, the index, the analysis and both prepared selection
+  contexts (`lgSelection`, `lgHistorySelection`) are rebuilt from the same
+  map. The `SelectContextEquivalenceSpec` reference is unchanged: its live
+  state property already compares the prepared contexts against the
+  reference over `lgCommunities` after a `refreshDerived` that adds nodes, and
+  now covers created nodes that carry a community.
+- **Runtime communities** are tracked in `lgRuntimeCommunities`; only a lone
+  member of one is re-evaluated (D3 singletons), never a loaded singleton.
+  Deletion pruning now also drops emptied communities. A fresh community
+  starts with cohesion 1.0; the cohesion of a community a node joined is
+  refreshed by the next re-cluster.
+- **Versions.** `lgStructuralVersion` counts structural mutations (D4); the
+  mutation count and the single worker flag live in `McpServer`
+  (`msReclusterCount`, `msReclusterRunning`). A re-cluster bumps neither
+  `lgVersion` nor the structural version (it is not a mutation). The worker
+  clusters and pre-builds the next state outside the lock; under the write
+  lock it publishes that state if nothing changed, re-applies the partition
+  to the current state if only a conversation or a property-only mutation
+  happened, and drops it on a structural change. The stop decision and the
+  running flag change in one STM transaction. Runs are single, not
+  cancellable.
+- **Clusterer.** `UseCase.Cluster.reclusterGraph`: the configured algorithm
+  (`runClustering`), the size-tuned resolution (`resolveResolution`, no CLI
+  overrides) and the community-shape post-pass. The server takes it as
+  `ReclusterSetup` (`rsAfter`, `rsCluster`) so tests stub a slow clusterer;
+  `graphos --mcp` passes the effective `clustering:` configuration.
+- **Community 0 across a re-cluster.** Pipeline partitions number code
+  communities from 0, so a loaded graph can have code nodes in community 0.
+  A re-cluster keeps community 0's non-code members (the conversations),
+  its cohesion and label; code communities are renumbered from 1, so after a
+  re-cluster no code node is in community 0. The runtime rule never assigns
+  community 0 either, even when it is a loaded code community.
+- **`recluster_scheduled`** is true when a re-cluster is pending after the
+  call (the count is at the threshold), whether this call started the worker
+  or it was already running and will run again.
+- **Persistence.** `persistMutatedGraphWith` takes the live communities
+  (`LiveCommunities`) and is what `cypher_mutate` uses; communities are
+  restricted to the code graph's nodes, node `community_id` fields follow
+  them, labels are kept for surviving ids, and after a re-cluster the loaded
+  aggregates, compositions and hierarchy are no longer written.
+  `persistMutatedGraph` (CLI `cypher --persist`, HTTP API) is unchanged.
+- **Behaviour change.** `MCPStateSpec` asserted that a created node has no
+  community; it now asserts the fresh community.
+
 ## Risks / Trade-offs
 
 - [Re-cluster changes community ids an agent has cached] → responses already
@@ -91,7 +145,11 @@ not in the code graph (see #5 D2), so they cannot leak into the file.
 
 ## Verification
 
-`devenv shell -- cabal build --flag dev`; `devenv shell -- cabal test
-graphos-test` with pure tests for D2 and D3, an MCP test with
-`recluster_after = 3` and a stubbed slow clusterer for the background and stale
-scenarios, and a persist-and-reload test.
+`devenv shell -- cabal build all`; `devenv shell -- cabal test
+graphos-test` with pure tests for D2 and D3
+(`Domain.Community.RuntimeSpec`), config tests (`Domain.Config.MCPReclusterSpec`),
+and end-to-end MCP tests (`Infrastructure.Server.MCPRuntimeCommunitySpec`)
+with `recluster_after = 3` / `1` and a stubbed slow clusterer for the
+background and stale scenarios, concurrent writers, invalid input, reads of
+created nodes by `select_context` and `search_semantic`, and persist-and-reload
+tests.

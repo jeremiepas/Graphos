@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Fixed
+- **The `mcp:` configuration serialises with its graphos.yaml key names.**
+  Its JSON encoding dropped one letter too many from each field
+  (`axRequestNodes`, `equestTimeout`); it now writes `maxRequestNodes`,
+  `requestTimeout` and `reclusterAfter` (openspec change
+  `mcp-graph-mutation-tools`).
 - **`select_context` no longer returns an empty selection for a match in no
   community.** The community-aware strategy (focused and module-level
   questions) returned nothing when its best match was listed in no
@@ -48,6 +53,22 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **Nodes recorded through `cypher_mutate` join a community.** A node
+  created at runtime now joins the community holding the largest summed edge
+  weight among its neighbours (ties to the lower id), or a new community
+  above every existing id when it has none (never community 0), so
+  `get_community` answers for it and community-aware `select_context`
+  reaches it. A lone node of such a community moves once it gets connected,
+  and communities emptied by deletions are removed. The response lists the
+  placements under `assigned_communities`. After `mcp.recluster_after`
+  structural mutations (default 50, `0` disables) the server re-clusters the
+  code graph in the background with the project's clustering configuration,
+  publishing the result only if the graph did not change structurally
+  meanwhile (`recluster_scheduled` in the response); community 0 is kept.
+  `persist=true` now writes the live communities instead of the loaded ones.
+  Agents record knowledge with `cypher_mutate`; no separate
+  `add_node`/`add_edge` tools are added (openspec change
+  `mcp-graph-mutation-tools`, GitHub issue #10).
 - **Which conversations discussed this node?** The MCP server keeps a
   reverse index from node id to the conversations that reference it, kept
   with the conversations (updated by `add_conversation` in the same state

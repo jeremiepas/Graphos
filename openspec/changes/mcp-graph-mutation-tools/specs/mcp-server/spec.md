@@ -16,7 +16,7 @@ When `cypher_mutate` creates a node, the server SHALL assign it to exactly one c
 - **THEN** `get_community` for `c_new` SHALL return community 4 and community 13 SHALL no longer exist
 
 ### Requirement: Periodic re-clustering after structural mutations
-The server SHALL count structural mutations (any `cypher_mutate` call that creates or deletes nodes or relationships). When the count reaches the configured `recluster_after` (default 50; 0 disables), the server SHALL re-cluster the code graph with the project's clustering configuration without blocking request handling, SHALL publish the new partition only if no structural mutation happened while it ran, and SHALL then reset the count. Community 0 SHALL be preserved unchanged across a re-cluster. The `cypher_mutate` response that reaches the threshold SHALL report `recluster_scheduled = true`.
+The server SHALL count structural mutations (any `cypher_mutate` call that creates or deletes nodes or relationships). When the count reaches the configured `recluster_after` (default 50; 0 disables), the server SHALL re-cluster the code graph with the project's clustering configuration without blocking request handling, SHALL publish the new partition only if no structural mutation happened while it ran, and SHALL then reset the count. The conversation members of community 0 SHALL be preserved unchanged across a re-cluster, and the new partition SHALL place no code node in community 0. The `cypher_mutate` response that reaches the threshold SHALL report `recluster_scheduled = true`.
 
 #### Scenario: Threshold triggers a re-cluster
 - **WHEN** `recluster_after` is 3 and client sends three structural `cypher_mutate` calls

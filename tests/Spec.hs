@@ -22,6 +22,7 @@ import qualified Graphos.Domain.Config.SourceSpec
 import qualified Graphos.Domain.Config.CacheSpec
 import qualified Graphos.Domain.Config.TemporalSpec
 import qualified Graphos.Domain.Config.HistoryBoostSpec
+import qualified Graphos.Domain.Config.MCPReclusterSpec
 import qualified Graphos.Domain.Config.SemanticSearchSpec
 import qualified Graphos.Domain.Config.MemorySpec
 import qualified Graphos.Infrastructure.System.MemorySpec
@@ -37,6 +38,7 @@ import qualified Graphos.Domain.Community.PartitionSpec
 import qualified Graphos.Domain.Community.AgglomerativeSpec
 import qualified Graphos.Domain.Community.MQSpec
 import qualified Graphos.Domain.Community.ShapeSpec
+import qualified Graphos.Domain.Community.RuntimeSpec
 import qualified Graphos.Domain.Community.BunchSpec
 import qualified Graphos.Domain.Community.BunchHierarchySpec
 import qualified Graphos.Domain.Community.LandscapeSpec
@@ -125,6 +127,7 @@ import qualified Graphos.Infrastructure.Server.MCPStateSpec
 import qualified Graphos.Infrastructure.Server.MCPSemanticSearchSpec
 import qualified Graphos.Infrastructure.Server.MCPConversationPersistenceSpec
 import qualified Graphos.Infrastructure.Server.MCPConversationReverseIndexSpec
+import qualified Graphos.Infrastructure.Server.MCPRuntimeCommunitySpec
 import qualified Graphos.Infrastructure.Server.QueryAPISpec
 import qualified Graphos.Infrastructure.Server.SliceAPISpec
 import qualified Graphos.UseCase.Query.SliceSpec
@@ -191,6 +194,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.Config.CacheSpec.spec
   Graphos.Domain.Config.TemporalSpec.spec
   Graphos.Domain.Config.HistoryBoostSpec.spec
+  Graphos.Domain.Config.MCPReclusterSpec.spec
   Graphos.Domain.Config.SemanticSearchSpec.spec
   Graphos.Domain.Config.MemorySpec.spec
   Graphos.Infrastructure.System.MemorySpec.spec
@@ -206,6 +210,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.Community.AgglomerativeSpec.spec
   Graphos.Domain.Community.MQSpec.spec
   Graphos.Domain.Community.ShapeSpec.spec
+  Graphos.Domain.Community.RuntimeSpec.spec
   Graphos.Domain.Community.BunchSpec.spec
   Graphos.Domain.Community.BunchHierarchySpec.spec
   Graphos.Domain.Community.LandscapeSpec.spec
@@ -294,6 +299,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.Server.MCPSemanticSearchSpec.spec
   Graphos.Infrastructure.Server.MCPConversationPersistenceSpec.spec
   Graphos.Infrastructure.Server.MCPConversationReverseIndexSpec.spec
+  Graphos.Infrastructure.Server.MCPRuntimeCommunitySpec.spec
   Graphos.Infrastructure.Server.QueryAPISpec.spec
   Graphos.Infrastructure.Server.SliceAPISpec.spec
   Graphos.UseCase.Query.SliceSpec.spec

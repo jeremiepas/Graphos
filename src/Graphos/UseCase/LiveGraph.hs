@@ -12,6 +12,12 @@
 -- producer ('mkLiveGraph', 'addConversationLive', 'restoreConversations'
 -- rebuild or extend them; 'refreshDerived' keeps them, since a code-graph
 -- mutation does not change what conversations referenced).
+--
+-- The community map stays a partition of the code nodes across mutations
+-- (mcp-graph-mutation-tools): 'refreshDerived' places every node created at
+-- runtime by neighbour majority ("Graphos.Domain.Community.Runtime"),
+-- re-evaluates runtime singletons and drops emptied communities, and
+-- 'applyPartition' swaps in a full re-cluster with community 0 carried over.
 module Graphos.UseCase.LiveGraph
   ( LiveGraph(..)
   , mkLiveGraph
@@ -19,6 +25,7 @@ module Graphos.UseCase.LiveGraph
   , addConversationLive
   , restoreConversations
   , RestoreSummary(..)
+  , applyPartition
   , isStructuralMutation
   , nodeCommunityIndex
   , discussedBoost
@@ -32,6 +39,7 @@ import Data.Time (UTCTime)
 
 import Graphos.Domain.Types (NodeId, CommunityId, CommunityMap, CohesionMap, Analysis(..))
 import Graphos.Domain.Graph (Graph, gNodes)
+import Graphos.Domain.Community.Runtime (RuntimeAssignment(..), assignRuntimeNodes, pruneCommunities)
 import Graphos.Domain.Graph.Index (GraphIndex, buildIndexWithLabels)
 import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
 import Graphos.Domain.Graph.Mutation (MutationSummary(..))
@@ -56,6 +64,17 @@ data LiveGraph = LiveGraph
   , lgOverlay         :: ConversationOverlay          -- ^ Conversations recorded this session
   , lgHistory         :: Graph                        -- ^ 'lgGraph' plus the overlay
   , lgVersion         :: Int                          -- ^ Number of mutations applied
+  , lgStructuralVersion :: Int
+    -- ^ Number of structural mutations applied (nodes or relationships
+    -- created or deleted): a background re-cluster computed at one
+    -- structural version is published only at the same version
+  , lgRuntimeCommunities :: Set CommunityId
+    -- ^ Communities opened for nodes created at runtime (fresh ids, never
+    -- 0) that still exist; a lone member of one is re-assigned once it
+    -- gains a neighbour in another community
+  , lgReclusters      :: Int
+    -- ^ Number of re-cluster partitions applied ('applyPartition'); while
+    -- 0, the communities are the loaded ones plus runtime assignments
   , lgSelection       :: SelectionContext
     -- ^ Prepared context selection over 'lgGraph' (context-selection-performance);
     -- its derived structures are built on first use and shared by every call
@@ -82,6 +101,7 @@ mkLiveGraph g idx cfg commMap labels cohesion analysis = LiveGraph
   , lgNodeComm = nodeCommunityIndex commMap
   , lgBridges = Set.fromList (analysisBridges g analysis)
   , lgOverlay = emptyOverlay, lgHistory = g, lgVersion = 0
+  , lgStructuralVersion = 0, lgRuntimeCommunities = Set.empty, lgReclusters = 0
   , lgSelection = selection
     -- The history view is the code graph until a conversation is recorded
   , lgHistorySelection = selection
@@ -104,30 +124,49 @@ isStructuralMutation s =
 -- | The state after the code graph became @g'@ (mcp-mutable-graph-state D3).
 -- The index is always rebuilt (labels may have changed). On a structural
 -- change (@structural = True@) the FGL cache and the analysis are rebuilt as
--- well and node ids deleted from the graph are pruned from every community;
--- a property-only change keeps them. The history view is re-derived over the
--- new graph, and the version is bumped. The overlay, its reverse index and
--- 'lgDiscussed' are kept: they record what conversations referenced, so a
--- node deleted here keeps its discussions (it simply cannot be selected) and
--- a node re-created later is boosted and looked up again.
+-- well and the structural version is bumped; a property-only change keeps
+-- them. The community map follows the node set (mcp-graph-mutation-tools):
+-- node ids deleted from the graph leave their community and an emptied
+-- community is removed, every node created since @lg@ joins a community by
+-- neighbour majority (a fresh one, never 0, when it has no neighbour in
+-- one), and a lone node of a runtime community moves once it has a
+-- neighbour elsewhere. A fresh community starts with cohesion 1.0. The
+-- history view is re-derived over the new graph, and the version is bumped.
+-- The overlay, its reverse index and 'lgDiscussed' are kept: they record
+-- what conversations referenced, so a node deleted here keeps its
+-- discussions (it simply cannot be selected) and a node re-created later is
+-- boosted and looked up again.
 refreshDerived :: Bool -> Graph -> LiveGraph -> LiveGraph
 refreshDerived structural g' lg =
-  let deleted = Map.keysSet (gNodes (lgGraph lg)) `Set.difference` Map.keysSet (gNodes g')
-      commMap' | Set.null deleted = lgCommunities lg
-               | otherwise = Map.map (filter (`Set.notMember` deleted)) (lgCommunities lg)
+  let oldIds = Map.keysSet (gNodes (lgGraph lg))
+      newIds = Map.keysSet (gNodes g')
+      deleted = oldIds `Set.difference` newIds
+      created = Set.toAscList (newIds `Set.difference` oldIds)
+      ra = assignRuntimeNodes g' (lgRuntimeCommunities lg) created
+                              (pruneCommunities deleted (lgCommunities lg))
+      commMap' = raCommunities ra
+      communitiesChanged = not (Set.null deleted) || not (Map.null (raAssigned ra))
+      cohesion'
+        | communitiesChanged =
+            Map.union (Map.fromSet (const 1.0) (raFresh ra))
+                      (Map.restrictKeys (lgCohesion lg) (Map.keysSet commMap'))
+        | otherwise = lgCohesion lg
       (cfg', analysis')
-        | structural = (toCachedFGL g', analyze g' commMap' (lgCohesion lg))
+        | structural = (toCachedFGL g', analyze g' commMap' cohesion')
         | otherwise  = (lgCachedFGL lg, (lgAnalysis lg) { analysisCommunities = commMap' })
       selection' = prepareSelection g' commMap' analysis'
   in lg { lgGraph = g'
         , lgIndex = buildIndexWithLabels g' commMap' (lgCommunityLabels lg)
         , lgCachedFGL = cfg'
         , lgCommunities = commMap'
+        , lgCohesion = cohesion'
         , lgAnalysis = analysis'
-        , lgNodeComm = if Set.null deleted then lgNodeComm lg else nodeCommunityIndex commMap'
+        , lgNodeComm = if communitiesChanged then nodeCommunityIndex commMap' else lgNodeComm lg
         , lgBridges = Set.fromList (analysisBridges g' analysis')
         , lgHistory = history'
         , lgVersion = lgVersion lg + 1
+        , lgStructuralVersion = lgStructuralVersion lg + (if structural then 1 else 0)
+        , lgRuntimeCommunities = raRuntime ra
         , lgSelection = selection'
           -- Without conversations the history view is the code graph
           -- ('historyView' returns it unchanged): share its context
@@ -137,6 +176,44 @@ refreshDerived structural g' lg =
         }
   where
     history' = historyView g' (lgOverlay lg)
+
+-- | The state with a new partition of the code graph, as computed by a full
+-- re-cluster of 'lgGraph' (mcp-graph-mutation-tools D4). Only code nodes are
+-- taken from @comm@, and its communities are renumbered from 1 in id order,
+-- so no code node lands in community 0. Community 0 keeps its non-code
+-- members (the conversations), its cohesion and its label; every other label
+-- is dropped (a re-clustered community has the default label). The graph,
+-- the overlay and the versions are unchanged: a re-cluster is not a
+-- mutation. Every community-derived structure is rebuilt.
+applyPartition :: CommunityMap -> CohesionMap -> LiveGraph -> LiveGraph
+applyPartition comm cohesion lg =
+  let g = lgGraph lg
+      code = gNodes g
+      codeComms = [ (c, ms) | (c, ms0) <- Map.toList comm
+                            , let ms = filter (`Map.member` code) ms0, not (null ms) ]
+      renumbered = zip [chatCommunityId + 1 ..] codeComms
+      chat = filter (not . (`Map.member` code)) (Map.findWithDefault [] chatCommunityId (lgCommunities lg))
+      commMap' = (if null chat then id else Map.insert chatCommunityId chat)
+                   (Map.fromList [ (c', ms) | (c', (_, ms)) <- renumbered ])
+      keep0 = Map.filterWithKey (\k _ -> k == chatCommunityId && not (null chat))
+      cohesion' = Map.union (keep0 (lgCohesion lg))
+                    (Map.fromList [ (c', v) | (c', (c, _)) <- renumbered, Just v <- [Map.lookup c cohesion] ])
+      labels' = keep0 (lgCommunityLabels lg)
+      analysis' = analyze g commMap' cohesion'
+  in lg { lgIndex = buildIndexWithLabels g commMap' labels'
+        , lgCommunities = commMap'
+        , lgCommunityLabels = labels'
+        , lgCohesion = cohesion'
+        , lgAnalysis = analysis'
+        , lgNodeComm = nodeCommunityIndex commMap'
+        , lgBridges = Set.fromList (analysisBridges g analysis')
+        , lgRuntimeCommunities = Set.empty
+        , lgReclusters = lgReclusters lg + 1
+          -- Neither the code graph nor the history view changed: keep their
+          -- graph-derived selection data (as 'addConversationLive' does)
+        , lgSelection = withSelectionCommunities commMap' analysis' (lgSelection lg)
+        , lgHistorySelection = withSelectionCommunities commMap' analysis' (lgHistorySelection lg)
+        }
 
 -- | The state after a conversation was recorded: the overlay, community 0
 -- and the history view change; the code graph and everything derived from

@@ -42,6 +42,12 @@ module Graphos.Infrastructure.Server.MCP
   , withSemanticSearch
   , readMcpState
   , callTool
+    -- * Runtime communities and background re-cluster (mcp-graph-mutation-tools)
+  , ReclusterSetup(..)
+  , defaultReclusterSetup
+  , reclusterSetupFromConfig
+  , withReclustering
+  , awaitRecluster
   -- * Request limits and the request loop (mcp-request-resilience)
   , McpLimits(..)
   , defaultMcpLimits
@@ -55,8 +61,10 @@ module Graphos.Infrastructure.Server.MCP
   , runToolBounded
   ) where
 
+import Control.Concurrent (forkIO)
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
-import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVarIO, writeTVar)
+import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVar, readTVarIO, writeTVar, retry)
+import Control.Monad (void, when)
 import Control.DeepSeq (NFData, force)
 import Control.Exception (AsyncException(..), IOException, SomeAsyncException, SomeException, catch, displayException, fromException, throwIO, try)
 import qualified Control.Exception as E
@@ -86,6 +94,7 @@ import Graphos.Domain.Config (defaultOutputDirName, MCPConfig(..), defaultMCPCon
                              , TemporalConfig, defaultTemporalConfig
                              , HistoryBoostConfig, defaultHistoryBoostConfig
                              , SemanticSearchConfig(..), defaultSemanticSearchConfig)
+import Graphos.Domain.Config.Clustering (ClusteringConfig, defaultClusteringConfig)
 import Graphos.Domain.Types
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, godNodes, degree)
 import Graphos.Domain.Graph.Bounded (Capped(..), cappedTruncated, boundedNeighbors, boundedCommunityMembers)
@@ -93,7 +102,8 @@ import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.Context (QueryComplexity(..), ConversationNode(..), budgetForComplexity, SelectedContext(..)
                                , chatCommunityId)
 import Graphos.UseCase.LiveGraph (LiveGraph(..), mkLiveGraph, refreshDerived, addConversationLive, isStructuralMutation
-                                 , restoreConversations, RestoreSummary(..), discussedBoost)
+                                 , restoreConversations, RestoreSummary(..), discussedBoost, applyPartition)
+import Graphos.UseCase.Cluster (reclusterGraph)
 import Graphos.UseCase.Query (queryGraphWithIndexScoredScoped, pathQueryWithIndexCached, QueryResponse(..))
 import Graphos.UseCase.Query.Budget (BudgetCtl(..), defaultBudgetCtl, boundedNodes, boundedEdges, nodeJsonBytes, capLabel)
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
@@ -117,7 +127,7 @@ import Graphos.Domain.Query.Cypher.AST (CypherStatement(..), CypherQuery(..), Re
 import Graphos.Domain.Query.Cypher.Eval (evaluate, evaluateStatement, CypherResult(..), MutationResult(..), MutationSummary(..))
 import Graphos.Infrastructure.FileSystem.Conversation (saveNewConversation, loadConversationsFromDir
                                                       , LoadedConversations(..))
-import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
+import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraphWith, LiveCommunities(..))
 
 
 -- | The default MCP conversation-memory directory: the legacy project-root
@@ -148,19 +158,21 @@ startMCPServerFromFile = startMCPServerFromFileIn defaultMCPMemoryDir
 -- thread can write into the protocol channel.
 startMCPServerFromFileOn :: Handle -> FilePath -> IO ()
 startMCPServerFromFileOn =
-  startMCPServerFromFileWith defaultMCPConfig defaultTemporalConfig defaultHistoryBoostConfig
-                             defaultSemanticSearchSetup defaultMCPMemoryDir
+  startMCPServerFromFileWith defaultMCPConfig defaultClusteringConfig defaultTemporalConfig
+                             defaultHistoryBoostConfig defaultSemanticSearchSetup defaultMCPMemoryDir
 
--- | 'startMCPServerFromFileOn' under the graphos.yaml @mcp:@ request limits,
--- @temporal:@ recency weighting and @history_boost:@ discussed-node boost of
+-- | 'startMCPServerFromFileOn' under the graphos.yaml @mcp:@ request limits
+-- and re-cluster threshold, the project's @clustering:@ configuration (used
+-- by the background re-cluster), @temporal:@ recency weighting and @history_boost:@ discussed-node boost of
 -- @select_context@, and the @search_semantic@ setup (@semantic_search:@
 -- weights, @embedding:@ config and the port that embeds queries), with the
 -- conversation memory in @memDir@ (@graphos --mcp@ passes the effective
 -- output directory's 'mcpMemoryDir').
-startMCPServerFromFileWith :: MCPConfig -> TemporalConfig -> HistoryBoostConfig -> SemanticSearchSetup
-                           -> FilePath -> Handle -> FilePath -> IO ()
-startMCPServerFromFileWith mcpCfg temporal hboost semantic memDir out =
-  startFromFile (mcpLimitsFromConfig mcpCfg) temporal hboost semantic out memDir
+startMCPServerFromFileWith :: MCPConfig -> ClusteringConfig -> TemporalConfig -> HistoryBoostConfig
+                           -> SemanticSearchSetup -> FilePath -> Handle -> FilePath -> IO ()
+startMCPServerFromFileWith mcpCfg clustering temporal hboost semantic memDir out =
+  startFromFile (mcpLimitsFromConfig mcpCfg) (reclusterSetupFromConfig mcpCfg clustering)
+                temporal hboost semantic out memDir
 
 -- | Start an MCP server from a graph file with an explicit conversation-memory
 -- directory (multi-source-graphs 2.2): callers resolve the effective output
@@ -168,17 +180,17 @@ startMCPServerFromFileWith mcpCfg temporal hboost semantic memDir out =
 -- conversations with the rest of the artifacts.
 startMCPServerFromFileIn :: FilePath -> FilePath -> IO ()
 startMCPServerFromFileIn =
-  startFromFile defaultMcpLimits defaultTemporalConfig defaultHistoryBoostConfig defaultSemanticSearchSetup stdout
+  startFromFile defaultMcpLimits defaultReclusterSetup defaultTemporalConfig defaultHistoryBoostConfig defaultSemanticSearchSetup stdout
 
-startFromFile :: McpLimits -> TemporalConfig -> HistoryBoostConfig -> SemanticSearchSetup -> Handle -> FilePath
-              -> FilePath -> IO ()
-startFromFile limits temporal hboost semantic out memDir path = do
+startFromFile :: McpLimits -> ReclusterSetup -> TemporalConfig -> HistoryBoostConfig -> SemanticSearchSetup
+              -> Handle -> FilePath -> FilePath -> IO ()
+startFromFile limits recluster temporal hboost semantic out memDir path = do
   opened <- openMcpServerFromFile limits temporal hboost semantic memDir path
   case opened of
     Left err -> hPutStrLn stderr $ "Error loading graph: " ++ T.unpack err
     Right (srv, report) -> do
       mapM_ (hPutStrLn stderr . T.unpack) (restoreReportLines report)
-      serveMcpServer srv stdin out
+      serveMcpServer (withReclustering recluster srv) stdin out
 
 -- | What startup restored from the memory directory.
 data RestoreReport = RestoreReport
@@ -333,7 +345,44 @@ data McpServer = McpServer
   , msHistoryBoost :: HistoryBoostConfig
     -- ^ Discussed-node boost of history-aware select_context (conversation-reverse-index)
   , msSemantic  :: SemanticSearchSetup  -- ^ search_semantic weights and query embedder (semantic-node-search)
+  , msRecluster :: ReclusterSetup       -- ^ Background re-cluster policy (mcp-graph-mutation-tools)
+  , msReclusterCount   :: TVar Int
+    -- ^ Structural mutations since the last published re-cluster
+  , msReclusterRunning :: TVar Bool
+    -- ^ Whether the (single) re-cluster worker is running
   }
+
+-- | When and how the server re-clusters the code graph after runtime
+-- mutations (mcp-graph-mutation-tools D4).
+data ReclusterSetup = ReclusterSetup
+  { rsAfter   :: Int
+    -- ^ Structural mutations that trigger a re-cluster (@mcp.recluster_after@);
+    -- 0 or less disables it
+  , rsCluster :: Graph -> IO (CommunityMap, CohesionMap)
+    -- ^ The clusterer, run on a snapshot of the code graph in the worker thread
+  }
+
+-- | Every 50 structural mutations, with the default clustering configuration.
+defaultReclusterSetup :: ReclusterSetup
+defaultReclusterSetup = reclusterSetupFromConfig defaultMCPConfig defaultClusteringConfig
+
+-- | The threshold of the @mcp:@ section and the project's clustering
+-- configuration ('reclusterGraph').
+reclusterSetupFromConfig :: MCPConfig -> ClusteringConfig -> ReclusterSetup
+reclusterSetupFromConfig mcpCfg cc = ReclusterSetup
+  { rsAfter = mcReclusterAfter mcpCfg
+  , rsCluster = pure . reclusterGraph cc }
+
+-- | Set the re-cluster policy of a server.
+withReclustering :: ReclusterSetup -> McpServer -> McpServer
+withReclustering r srv = srv { msRecluster = r }
+
+-- | Wait until no re-cluster is running (tests; a re-cluster that keeps
+-- being invalidated by mutations keeps this waiting).
+awaitRecluster :: McpServer -> IO ()
+awaitRecluster srv = atomically $ do
+  running <- readTVar (msReclusterRunning srv)
+  when running retry
 
 -- | What @search_semantic@ needs beyond the graph (semantic-node-search D4):
 -- the @semantic_search:@ section (weights, @embed_queries@), the embedding
@@ -364,9 +413,13 @@ newMcpServer limits memDir st = do
   live <- forceLive (mcpLive st)
   stVar <- newTVarIO st { mcpLive = live }
   lock <- newMVar ()
+  count <- newTVarIO 0
+  running <- newTVarIO False
   pure McpServer { msState = stVar, msWriteLock = lock, msMemDir = memDir, msLimits = limits
                    , msTemporal = defaultTemporalConfig, msHistoryBoost = defaultHistoryBoostConfig
-                   , msSemantic = defaultSemanticSearchSetup }
+                   , msSemantic = defaultSemanticSearchSetup
+                   , msRecluster = defaultReclusterSetup
+                   , msReclusterCount = count, msReclusterRunning = running }
 
 -- | Set the recency weighting @select_context@ applies (graphos.yaml @temporal:@).
 withTemporal :: TemporalConfig -> McpServer -> McpServer
@@ -817,20 +870,104 @@ planCypherMutate cap g idx args =
 
 -- | The effectful half of @cypher_mutate@, run under the write lock and
 -- never under a deadline: rebuild every structure the mutation invalidates
--- (fully evaluated, so a failure leaves the state untouched), optionally
--- persist the mutated graph, then publish the new state in one replacement.
+-- (fully evaluated, so a failure leaves the state untouched), which places
+-- every created node in a community (mcp-graph-mutation-tools); optionally
+-- persist the mutated graph with the live communities, then publish the
+-- new state in one replacement. A structural mutation counts towards the
+-- background re-cluster. The response gains @assigned_communities@ (created
+-- node → community) and @recluster_scheduled@.
 commitCypherMutate :: McpServer -> McpState -> Bool -> MutationPlan -> IO (Either Text Value)
 commitCypherMutate srv st persist (g', structural, fields) = do
-  live' <- forceLive (refreshDerived structural g' (mcpLive st))
+  let live = mcpLive st
+  live' <- forceLive (refreshDerived structural g' live)
   backupMsg <- case (persist, mcpGraphPath st) of
     (True, Just path) -> do
-      res <- persistMutatedGraph path (mcpLoadResult st) g'
+      res <- persistMutatedGraphWith path (mcpLoadResult st) (liveCommunities live') g'
       case res of
         Left err  -> pure (Just (T.unpack err))
         Right bak -> pure (Just bak)
     _ -> pure Nothing
   publishState srv st { mcpLive = live' }
-  pure (Right (Object (maybe fields (\b -> KM.insert "backup" (toJSON b) fields) backupMsg)))
+  scheduled <- if structural then noteStructuralMutation srv else pure False
+  let created = Map.keysSet (gNodes g') `Set.difference` Map.keysSet (gNodes (lgGraph live))
+      assigned = Map.restrictKeys (lgNodeComm live') created
+      fields' = KM.insert "assigned_communities"
+                  (object [ Key.fromText n .= c | (n, c) <- Map.toList assigned ])
+              $ KM.insert "recluster_scheduled" (toJSON scheduled) fields
+  pure (Right (Object (maybe fields' (\b -> KM.insert "backup" (toJSON b) fields') backupMsg)))
+
+-- | The community sections @persist=true@ writes: the live ones
+-- (mcp-graph-mutation-tools D5).
+liveCommunities :: LiveGraph -> LiveCommunities
+liveCommunities lg = LiveCommunities
+  { lcCommunities = lgCommunities lg, lcCohesion = lgCohesion lg
+  , lcLabels = lgCommunityLabels lg, lcPartitionReplaced = lgReclusters lg > 0 }
+
+-- | Count one structural mutation. Once the count reaches the threshold a
+-- re-cluster is pending: start the worker unless it already runs (it then
+-- re-runs by itself). Returns whether a re-cluster is pending.
+noteStructuralMutation :: McpServer -> IO Bool
+noteStructuralMutation srv
+  | after <= 0 = pure False
+  | otherwise = do
+      (pending, start) <- atomically $ do
+        n <- (+ 1) <$> readTVar (msReclusterCount srv)
+        writeTVar (msReclusterCount srv) n
+        running <- readTVar (msReclusterRunning srv)
+        let pending = n >= after
+            start = pending && not running
+        when start (writeTVar (msReclusterRunning srv) True)
+        pure (pending, start)
+      when start (void (forkIO (reclusterWorker srv)))
+      pure pending
+  where
+    after = rsAfter (msRecluster srv)
+
+-- | Whether a re-cluster result was published.
+data ReclusterOutcome = Published | Stale
+
+-- | The background re-cluster (mcp-graph-mutation-tools D4): cluster a
+-- snapshot of the code graph outside every lock, then, under the write lock,
+-- publish the new partition only if no structural mutation happened
+-- meanwhile (community 0 carried over, 'applyPartition') and reset the
+-- count. A stale result is dropped and the worker runs again while the count
+-- is still at the threshold; the decision to stop and the running flag are
+-- one transaction, so a mutation never sees a worker about to stop. A
+-- failing clusterer is reported on stderr and stops the worker; the next
+-- structural mutation starts a new one.
+reclusterWorker :: McpServer -> IO ()
+reclusterWorker srv = do
+  r <- try runOnce
+  case r of
+    Left (e :: SomeException) -> do
+      hPutStrLn stderr ("[graphos] re-cluster failed: " ++ displayException e)
+      atomically (writeTVar (msReclusterRunning srv) False)
+    Right _ -> do
+      again <- atomically $ do
+        n <- readTVar (msReclusterCount srv)
+        if n >= rsAfter (msRecluster srv)
+          then pure True
+          else writeTVar (msReclusterRunning srv) False >> pure False
+      when again (reclusterWorker srv)
+  where
+    runOnce = do
+      snapshot <- mcpLive <$> readMcpState srv
+      (comm, coh) <- rsCluster (msRecluster srv) (lgGraph snapshot) >>= E.evaluate . force
+      candidate <- forceLive (applyPartition comm coh snapshot)
+      withWriteLock srv $ do
+        st <- readMcpState srv
+        let cur = mcpLive st
+        if lgStructuralVersion cur /= lgStructuralVersion snapshot
+          then pure Stale
+          else do
+            -- A conversation or a property-only mutation since the snapshot:
+            -- apply the partition to the current state instead
+            next <- if lgVersion cur == lgVersion snapshot
+                      then pure candidate
+                      else forceLive (applyPartition comm coh cur)
+            publishState srv st { mcpLive = next }
+            atomically (writeTVar (msReclusterCount srv) 0)
+            pure Published
 
 -- | Extract the MATCH-less query from a read statement (total function
 -- for statements that parsed as read).
@@ -1250,7 +1387,7 @@ allTools :: [(Text, Text, [(Text, Text, Bool)])]
 allTools =
   [ ("query_graph", "Query the knowledge graph using BFS or DFS traversal. Returns verdict, best_score, hash, ranked nodes/edges, and omitted counts. Set edges=semantic (default) to drop AMBIGUOUS/trivia edges; edges=all preserves everything. Set max_nodes to cap returned nodes; set budget (bytes) to cap serialized node size; set max_label_chars to truncate labels. Set path to a source-file glob (e.g. 'src/cli/**') to restrict candidate matches to that scope before traversal, so the budget is spent only on in-scope nodes.", [("question", "The search question", True), ("mode", "bfs or dfs", False), ("budget", "Byte budget for serialized nodes (default: 2000)", False), ("edges", "semantic or all", False), ("max_nodes", "Cap on returned nodes (0 = the server cap, maxRequestNodes; larger values are clamped to it)", False), ("max_label_chars", "Max label length before truncation (0 = default 120)", False), ("path", "Optional source-file glob restricting candidate matches (e.g. 'src/cli/**')", False)])
   , ("cypher_query", "Run a read-only openCypher/GQL query (MATCH/WHERE/RETURN) against the graph. Returns columns, rows, and a truncated flag. Labels map to node kind, relationship types to edge relation, properties to node/edge fields. Write clauses are rejected; use cypher_mutate.", [("query", "The Cypher query", True), ("budget", "Row budget (default: 2000, clamped to maxRequestNodes)", False)])
-  , ("cypher_mutate", "Run an openCypher statement that may mutate the graph (CREATE/MERGE/SET/REMOVE/DELETE, optionally with MATCH). Mutations apply in memory; set persist=true to write graph.json back (a timestamped backup is kept; the next extraction run discards mutations). Returns a mutation summary and any RETURN rows. Evaluation runs under the request timeout (requestTimeoutMs); a timed-out call applies nothing and reports applied=false.", [("query", "The Cypher statement", True), ("budget", "Row budget (default: 2000, clamped to maxRequestNodes)", False), ("persist", "Write the mutated graph back to graph.json (default: false)", False)])
+  , ("cypher_mutate", "Run an openCypher statement that may mutate the graph (CREATE/MERGE/SET/REMOVE/DELETE, optionally with MATCH); use it to record nodes and relationships you learn. Mutations apply in memory; set persist=true to write graph.json back with the live communities (a timestamped backup is kept; the next extraction run discards mutations). Each created node joins the community of its most-connected neighbours (summed edge weight, ties to the lower id), or a new community when it has none; assigned_communities maps created node ids to their community. After mcp.recluster_after structural mutations the server re-clusters in the background (recluster_scheduled=true); community ids may change once it completes. Returns a mutation summary and any RETURN rows. Evaluation runs under the request timeout (requestTimeoutMs); a timed-out call applies nothing and reports applied=false.", [("query", "The Cypher statement", True), ("budget", "Row budget (default: 2000, clamped to maxRequestNodes)", False), ("persist", "Write the mutated graph back to graph.json (default: false)", False)])
   , ("get_node", "Get details of a specific node", [("node_id", "Node ID to look up", True)])
   , ("get_neighbors", "Get the neighbors of a node (ascending id order). Returns {node_id, neighbors, returned, truncated, omitted}. Bounded per call: maxRequestNodes (default 5000, graphos.yaml mcp.maxRequestNodes) caps nodes, requestTimeoutMs (default 30000, mcp.requestTimeout) caps wall-clock time; both may only be lowered. A capped result sets truncated=true with an omitted count; a timed-out call returns {truncated: true, timed_out: true, partial} instead of an error.", [("node_id", "Node ID", True), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
   , ("get_community", "Get community membership for a node. Returns {community_id, members (full count), member_ids, truncated, omitted, is_bridge}; member_ids lists 20 members unless maxRequestNodes asks for more (up to the server ceiling). Bounded per call: maxRequestNodes (default 5000, graphos.yaml mcp.maxRequestNodes) caps nodes, requestTimeoutMs (default 30000, mcp.requestTimeout) caps wall-clock time; both may only be lowered. A capped result sets truncated=true with an omitted count; a timed-out call returns {truncated: true, timed_out: true, partial} instead of an error.", [("node_id", "Node ID", True), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
