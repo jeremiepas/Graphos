@@ -1,0 +1,112 @@
+## MODIFIED Requirements
+
+### Requirement: Top-level C and C++ declarations with initialisers are symbols
+
+At function and fine granularity, tree-sitter extraction of a C or C++ file SHALL emit one node per
+declarator of every declaration that stands at file scope or directly in a namespace, whether or not
+it has an initialiser. The node SHALL be labelled with the declarator's identifier, found through the
+declarator chain only (pointer, reference, parenthesised, array and function declarators) and never
+in the initialiser, and contained in the file's module node (or its namespace node). Its kind and
+marks SHALL be:
+
+- a declarator whose chain reaches the name through a function declarator not enclosed in a
+  parenthesised declarator (a function prototype: `int f(void);`, `char *xstrdup(const char *);`)
+  SHALL produce a `Function` node with `extra.declaration = true`;
+- any other declarator (an object) SHALL produce a node of kind `Constant` when the declaration's
+  specifiers carry a `const` or `constexpr` qualifier or the pointer nearest the name is `*const`,
+  and `Variable` otherwise (a function pointer `void (*cb)(int);` is an object);
+- an object declarator of a declaration whose storage class is `extern` and that has no initialiser
+  SHALL carry `extra.declaration = true`; an object declarator with an initialiser, or without
+  initialiser and without `extern` (a C tentative definition, a C++ definition), is a definition and
+  SHALL NOT carry the mark;
+- a node of a declaration whose storage class is `static` SHALL carry `extra.linkage = "internal"`;
+  no other node SHALL carry the `linkage` key.
+
+A declarator marked as a declaration SHALL NOT produce a node when the same file emits a node of the
+same label that is not a declaration (a forward declaration of a function the file defines), nor
+when an earlier declarator of the file already produced a declaration node of that label (a repeated
+prototype). A declaration with a parse error in its specifiers or declarators, or whose declarator
+is named by a C/C++ keyword, SHALL NOT produce a node. Declarations inside function bodies and
+member declarations inside class, struct or union bodies SHALL NOT produce nodes at function
+granularity. At file granularity none of these nodes SHALL be emitted. Preprocessor macros
+(`#define`) SHALL NOT produce nodes.
+
+#### Scenario: tmux command table entry
+- **WHEN** `cmd-attach-session.c` contains `const struct cmd_entry cmd_attach_session_entry = { .name = "attach-session", .exec = cmd_attach_session_exec };`
+- **THEN** the extraction holds a `Constant` node labelled `cmd_attach_session_entry` contained in the module node of `cmd-attach-session.c`, without `extra.declaration`
+
+#### Scenario: Reference and function-pointer declarators
+- **WHEN** a `.cpp` file contains `int x = 3; int &ref = x;` and a `.c` file contains `void (*cb)(int) = 0; int (*other)(void) = 0;`
+- **THEN** the nodes are labelled `x`, `ref`, `cb` and `other`, each with its own id, and none is a `Function` node
+
+#### Scenario: Misread macro declaration
+- **WHEN** a `.cc` file contains `FMT_END_NAMESPACE` followed by `static_assert(!std::is_copy_constructible<bigint>::value, "");`
+- **THEN** no node `static_assert` is emitted
+
+#### Scenario: Several declarators
+- **WHEN** a `.c` file contains `static int a = 1, b;`
+- **THEN** `Variable` nodes `a` and `b` are emitted, both with `extra.linkage = "internal"` and neither with `extra.declaration`
+
+#### Scenario: Prototype and extern declaration in a header
+- **WHEN** a `.h` file contains `int cmd_find_target(struct cmd_find_state *, int);` and `extern const struct cmd_entry cmd_attach_session_entry;`
+- **THEN** the extraction holds a `Function` node `cmd_find_target` and a `Constant` node `cmd_attach_session_entry`, both with `extra.declaration = true` and contained in the header's module node
+
+#### Scenario: Pointer-returning prototype
+- **WHEN** a `.h` file contains `char *xstrdup(const char *);`
+- **THEN** the extraction holds a `Function` node `xstrdup` with `extra.declaration = true`
+
+#### Scenario: Tentative definition
+- **WHEN** `tmux.c` contains `struct options *global_options;` at file scope
+- **THEN** the extraction holds a `Variable` node `global_options` without `extra.declaration`, with `extra.declared_type = "struct options"` and no `extra.initializer_kind`
+
+#### Scenario: Forward declaration of a same-file function
+- **WHEN** a `.c` file contains `static void helper(void);` and later `static void helper(void) { }`
+- **THEN** exactly one node `helper` is emitted, the definition, without `extra.declaration`
+
+#### Scenario: Prototype misread because of an attribute macro
+- **WHEN** a `.h` file contains `void printflike(1, 2) cfg_add_cause(const char *, ...);` and the parser reports an error in that declaration
+- **THEN** no node is emitted for that declaration
+
+#### Scenario: Local variable and member declarations excluded
+- **WHEN** a function body declares `int n = 0;`, a struct body declares `int (*fn)(void);` and extraction runs at function granularity
+- **THEN** no node `n` and no node `fn` is emitted
+
+#### Scenario: Macro-only header
+- **WHEN** a `.h` file contains only `#define TAILQ_FIRST(head) ((head)->tqh_first)` inside an include guard
+- **THEN** the file produces its module node and no other node
+
+## ADDED Requirements
+
+### Requirement: C and C++ declarations link to their definition
+
+The built graph SHALL link every C/C++ node carrying `extra.declaration = true` to its definition
+when the corpus holds exactly one. The candidates are the nodes of C or C++ files (`.c`, `.h`,
+`.cpp`, `.hpp`, `.cc`, `.cxx`, `.hh`, `.hxx`) that have the same label, are not marked as
+declarations, do not carry `extra.linkage = "internal"`, and are in the same kind family as the
+declaration (`Function` for a `Function` declaration; `Variable` or `Constant` for a `Variable` or
+`Constant` declaration). When there is exactly one candidate the graph SHALL contain an `implements`
+edge from the candidate to the declaration. When there is none (a library API, a definition outside
+the corpus) or more than one (overloads, two programs of one repository defining the same name), the
+declaration SHALL have no such edge and SHALL be counted in the build log as unlinked or ambiguous.
+Linking SHALL be name-based and SHALL NOT use parameter types. Two declarations of one name (the same
+prototype in two headers) SHALL each be linked to the same definition.
+
+#### Scenario: Header prototype and source definition
+- **WHEN** `tmux.h` declares `struct window *window_find_by_id(u_int);` and `window.c` defines `struct window *window_find_by_id(u_int id) { … }`
+- **THEN** the graph contains an `implements` edge from the `window_find_by_id` node of `window.c` to the `window_find_by_id` node of `tmux.h`
+
+#### Scenario: extern variable and its tentative definition
+- **WHEN** `tmux.h` contains `extern struct options *global_options;` and `tmux.c` contains `struct options *global_options;`
+- **THEN** the graph contains an `implements` edge from the `global_options` node of `tmux.c` to the one of `tmux.h`
+
+#### Scenario: Library API without definition
+- **WHEN** a header declares `int pcre2_match(...)` and no corpus file defines `pcre2_match`
+- **THEN** the declaration node exists and has no `implements` edge
+
+#### Scenario: static definitions do not satisfy a declaration
+- **WHEN** `util.h` declares `void log_line(const char *);`, `a.c` defines `static void log_line(const char *s) { }` and `b.c` defines `void log_line(const char *s) { }`
+- **THEN** the declaration is linked to the definition in `b.c` only
+
+#### Scenario: Ambiguous definitions are not guessed
+- **WHEN** a header declares `int main_loop(void);` and two source files each define a non-static `main_loop`
+- **THEN** the declaration has no `implements` edge
