@@ -87,12 +87,12 @@ import Graphos.Infrastructure.Observability.SDK
   , OtelConfig(..)
   , defaultOtelConfig
   )
-import Graphos.Domain.Config (defaultGraphosConfig, GraphosConfig(..), ObservabilityConfig(..), gcObservability, VisionConfig(..), vcEnabled, gcVision, gcIngest, icEmbed, gcSemanticEdges, gcMemory, MemoryConfig(..), MemoryBudgetSetting(..), MemInfo(..), deriveBudget, memorySafetyReserve, formatBytes, effectiveOutputDir)
+import Graphos.Domain.Config (defaultGraphosConfig, GraphosConfig(..), ObservabilityConfig(..), gcObservability, VisionConfig(..), vcEnabled, gcVision, gcIngest, icEmbed, gcSemanticEdges, gcMemory, MemoryConfig(..), MemoryBudgetSetting(..), MemInfo(..), deriveBudget, memorySafetyReserve, formatBytes, effectiveOutputDir, resolveOutputDir)
 import Graphos.Domain.Config.Clustering (ClusteringConfig(..), validClusteringConfig, applyClusteringOverrides)
 import Graphos.Infrastructure.Config (loadConfig, loadConfigSilent, generateDefaultConfig, writeConfigYaml, configDocComments)
 import Graphos.Infrastructure.System.Memory (readMemInfo)
 import Graphos.Infrastructure.Server.Static (startServeServer)
-import Graphos.Infrastructure.Server.MCP (startMCPServerFromFileWith)
+import Graphos.Infrastructure.Server.MCP (startMCPServerFromFileWith, mcpMemoryDir)
 import Graphos.Infrastructure.FileSystem.Watcher (watchDirectory, watchSources, defaultGraphosWatchConfig, resolveWatchPaths)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -192,9 +192,7 @@ cliOutputFlagGiven = do
 effectiveRunOutputDir :: PipelineConfig -> GraphosConfig -> IO FilePath
 effectiveRunOutputDir config graphosCfg = do
   given <- cliOutputFlagGiven
-  pure $ if given
-    then cfgOutputDir config
-    else effectiveOutputDir graphosCfg
+  pure (resolveOutputDir given (cfgOutputDir config) (gcOutput graphosCfg))
 
 -- | Establish the active heap budget before the pipeline starts (Workflow 01,
 -- memory-budget-guard): an explicit @--max-heap@ (or fixed graphos.yaml
@@ -390,7 +388,8 @@ main = do
       case cfgMCP config' of
          Just graphPath -> do
            hPutStrLn stderr $ "[graphos] Starting MCP server with " ++ graphPath
-           startMCPServerFromFileWith (gcMcp graphosCfg) (gcTemporal graphosCfg) (fromMaybe stdout mcpOut) graphPath
+           startMCPServerFromFileWith (gcMcp graphosCfg) (gcTemporal graphosCfg) (mcpMemoryDir outputDir)
+             (fromMaybe stdout mcpOut) graphPath
          Nothing ->
            -- Watch mode: run initial pipeline, then watch for changes
            if cfgWatch config'

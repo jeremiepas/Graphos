@@ -544,6 +544,7 @@ test-suite graphos-test
     Graphos.Infrastructure.Server.MCPQuerySpec
     Graphos.Infrastructure.Server.MCPResilienceSpec
     Graphos.Infrastructure.Server.MCPStateSpec
+    Graphos.Infrastructure.Server.MCPConversationPersistenceSpec
     Graphos.Infrastructure.Server.QueryAPISpec
     Graphos.Infrastructure.Server.SliceAPISpec
     Graphos.UseCase.Query.SliceSpec

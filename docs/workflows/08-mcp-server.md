@@ -18,13 +18,16 @@ Expose the knowledge graph as an MCP (Model Context Protocol) server, allowing A
 │                                                              │
 │  Startup:                                                   │
 │  1. Load graph.json (nodes, edges, communities, cohesion) │
-│  2. Load chat history from graphos-out/memory/             │
-│  3. Enrich community map with chat history (community 0)  │
-│  4. Run analysis (god nodes, bridges, suggestions)       │
-│  5. Enter JSON-RPC request loop                            │
+│  2. Run analysis (god nodes, bridges, suggestions)       │
+│  3. Restore <output>/memory/conv_*.md into the live state │
+│     (community 0 nodes + one-way edges; dangling edges    │
+│     dropped, unreadable files skipped, counts on stderr)  │
+│     (graphos-out/memory/ unless output: is configured)    │
+│  4. Enter JSON-RPC request loop                            │
 │                                                              │
 │  Shutdown:                                                  │
-│  - Flush pending conversations to disk                      │
+│  - Nothing to flush: a conversation is on disk when         │
+│    add_conversation returns                                  │
 │  - No explicit shutdown message required                     │
 └──────────────────────────────────────────────────────────────┘
 ```
@@ -48,8 +51,9 @@ Expose the knowledge graph as an MCP (Model Context Protocol) server, allowing A
 │    Default: EXCLUDES community 0 (no pollution)             │
 │    include_history=true: INCLUDES community 0               │
 │                                                              │
-│  Storage: graphos-out/memory/conv_*.md                      │
-│  Format: YAML frontmatter + markdown body                  │
+│  Storage: <output>/memory/conv_*.md (atomic writes)         │
+│  Format: YAML frontmatter (JSON-escaped values) + body      │
+│  Restored at every startup; history reads the live state    │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -102,7 +106,8 @@ These tools are safe, idempotent, and never modify the graph.
 4. Agent includes context in prompt to LLM
 5. LLM generates answer using graph context
 6. Agent calls add_conversation(question, summary, source_nodes)
-7. Next session: conversation_history finds relevant past exchanges
+7. Next session: the server restores the exchange as a graph node, so
+   conversation_history and select_context(include_history=true) find it
 ```
 
 ---

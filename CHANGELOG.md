@@ -3,6 +3,29 @@
 ## Unreleased
 
 ### Fixed
+- **MCP conversations from earlier sessions come back as graph memory.**
+  At startup the MCP server now restores every conversation stored in its
+  memory directory into the live state, as community 0 conversation nodes
+  with their one-way edges, so `select_context include_history=true`
+  selects (and recency-weights) them and `conversation_history` finds them.
+  Before, only their ids were appended to community 0. A reference to a node
+  id absent from the loaded graph gets no edge (it comes back if the node is
+  re-created) and is counted on stderr; the conversation keeps its node list.
+  An unreadable file, or one whose front matter lacks `timestamp` or
+  `relevant_nodes`, is skipped and named. `graphos
+  --mcp` reads and writes conversations in `<output>/memory/`, honouring a
+  configured `output:` (it always used `graphos-out/memory/`). Conversation
+  files are written atomically, carry a `format: 2` marker and JSON-escaped
+  front-matter values, so quotes, backslashes and newlines round-trip;
+  unmarked files of the previous writer are read with its own rules
+  (backslashes stay literal, multi-line values and `---` lines in a summary
+  are restored, a leading BOM is ignored). A new id is claimed with an
+  exclusive create, so two servers sharing a memory directory never
+  overwrite each other. `conversation_history` honours `limit` above 10.
+  **Breaking:** `conversation_history` answers from the live state only; the
+  per-call disk re-scan is gone and `from_disk` is always empty, kept for
+  one release
+  (openspec change `mcp-conversation-persistence`, #6).
 - **Office documents are extracted from their converted markdown.**
   `.docx`/`.pptx`/`.xlsx` files were converted to markdown and then the
   original ZIP was re-read as text, so every office document became one

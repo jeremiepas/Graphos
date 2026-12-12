@@ -5,13 +5,18 @@
 --   get_community, god_nodes, graph_stats, shortest_path, bridge_nodes,
 --   select_context, add_conversation, conversation_history
 module Graphos.Infrastructure.Server.MCP
-  ( startMCPServer
-  , allTools
+  ( allTools
   , startMCPServerFromFile
   , startMCPServerFromFileIn
   , startMCPServerFromFileOn
   , startMCPServerFromFileWith
   , defaultMCPMemoryDir
+  , mcpMemoryDir
+    -- * Startup with conversation restore (mcp-conversation-persistence)
+  , openMcpServerFromFile
+  , RestoreReport(..)
+  , restoreReportLines
+  , serveMcpServer
   , defaultMCPServerInfo
   -- * Handlers (exported for testing)
   , handleQueryGraph
@@ -79,8 +84,9 @@ import Graphos.Domain.Graph (Graph, gNodes, gEdges, godNodes, degree)
 import Graphos.Domain.Graph.Bounded (Capped(..), cappedTruncated, boundedNeighbors, boundedCommunityMembers)
 import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.Context (QueryComplexity(..), ConversationNode(..), budgetForComplexity, SelectedContext(..)
-                               , chatCommunityId, enrichWithChatHistory)
-import Graphos.UseCase.LiveGraph (LiveGraph(..), mkLiveGraph, refreshDerived, addConversationLive, isStructuralMutation)
+                               , chatCommunityId)
+import Graphos.UseCase.LiveGraph (LiveGraph(..), mkLiveGraph, refreshDerived, addConversationLive, isStructuralMutation
+                                 , restoreConversations, RestoreSummary(..))
 import Graphos.UseCase.Query (queryGraphWithIndexScoredScoped, pathQueryWithIndexCached, QueryResponse(..))
 import Graphos.UseCase.Query.Budget (BudgetCtl(..), defaultBudgetCtl, boundedNodes, boundedEdges, nodeJsonBytes, capLabel)
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
@@ -94,15 +100,24 @@ import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
 import Graphos.Domain.Query.Cypher.Parser (parseStatement)
 import Graphos.Domain.Query.Cypher.AST (CypherStatement(..), CypherQuery(..), ReturnClause(..))
 import Graphos.Domain.Query.Cypher.Eval (evaluate, evaluateStatement, CypherResult(..), MutationResult(..), MutationSummary(..))
-import Graphos.Infrastructure.FileSystem.Conversation (saveConversationToFile, loadConversationsFromDir)
+import Graphos.Infrastructure.FileSystem.Conversation (saveNewConversation, loadConversationsFromDir
+                                                      , LoadedConversations(..))
 import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
 
 
 -- | The default MCP conversation-memory directory: the legacy project-root
--- output name. Retained for callers without an effective output directory —
--- prefer 'startMCPServerFromFileIn' (multi-source-graphs 2.2).
+-- output name. Used only by the fallback entry points without an effective
+-- output directory ('startMCPServerFromFile', 'startMCPServerFromFileOn');
+-- @graphos --mcp@ passes 'mcpMemoryDir' of its effective
+-- output directory (mcp-conversation-persistence D3).
 defaultMCPMemoryDir :: FilePath
-defaultMCPMemoryDir = defaultOutputDirName </> "memory"
+defaultMCPMemoryDir = mcpMemoryDir defaultOutputDirName
+
+-- | The conversation-memory directory of an output directory:
+-- @<outDir>/memory@. Startup restore, @add_conversation@ and
+-- @conversation_history@ all use this one directory.
+mcpMemoryDir :: FilePath -> FilePath
+mcpMemoryDir outDir = outDir </> "memory"
 
 -- | Service identity advertised in the MCP @initialize@ response.
 defaultMCPServerInfo :: (Text, Text)
@@ -117,13 +132,16 @@ startMCPServerFromFile = startMCPServerFromFileIn defaultMCPMemoryDir
 -- points stdout itself at stderr, so no log line, banner or background
 -- thread can write into the protocol channel.
 startMCPServerFromFileOn :: Handle -> FilePath -> IO ()
-startMCPServerFromFileOn = startMCPServerFromFileWith defaultMCPConfig defaultTemporalConfig
+startMCPServerFromFileOn =
+  startMCPServerFromFileWith defaultMCPConfig defaultTemporalConfig defaultMCPMemoryDir
 
 -- | 'startMCPServerFromFileOn' under the graphos.yaml @mcp:@ request limits
--- and @temporal:@ recency weighting of @select_context@.
-startMCPServerFromFileWith :: MCPConfig -> TemporalConfig -> Handle -> FilePath -> IO ()
-startMCPServerFromFileWith mcpCfg temporal out =
-  startFromFile (mcpLimitsFromConfig mcpCfg) temporal out defaultMCPMemoryDir
+-- and @temporal:@ recency weighting of @select_context@, with the
+-- conversation memory in @memDir@ (@graphos --mcp@ passes the effective
+-- output directory's 'mcpMemoryDir').
+startMCPServerFromFileWith :: MCPConfig -> TemporalConfig -> FilePath -> Handle -> FilePath -> IO ()
+startMCPServerFromFileWith mcpCfg temporal memDir out =
+  startFromFile (mcpLimitsFromConfig mcpCfg) temporal out memDir
 
 -- | Start an MCP server from a graph file with an explicit conversation-memory
 -- directory (multi-source-graphs 2.2): callers resolve the effective output
@@ -134,28 +152,62 @@ startMCPServerFromFileIn = startFromFile defaultMcpLimits defaultTemporalConfig 
 
 startFromFile :: McpLimits -> TemporalConfig -> Handle -> FilePath -> FilePath -> IO ()
 startFromFile limits temporal out memDir path = do
+  opened <- openMcpServerFromFile limits temporal memDir path
+  case opened of
+    Left err -> hPutStrLn stderr $ "Error loading graph: " ++ T.unpack err
+    Right (srv, report) -> do
+      mapM_ (hPutStrLn stderr . T.unpack) (restoreReportLines report)
+      serveMcpServer srv stdin out
+
+-- | What startup restored from the memory directory.
+data RestoreReport = RestoreReport
+  { rrMemoryDir    :: FilePath
+  , rrRestored     :: Int                  -- ^ Conversations now in the live state
+  , rrDroppedEdges :: Int                  -- ^ References to node ids absent from the graph
+  , rrRejected     :: [(FilePath, Text)]   -- ^ Files skipped, with the reason
+  } deriving (Eq, Show)
+
+-- | The stderr lines of a restore: one summary line, then one line per
+-- skipped file.
+restoreReportLines :: RestoreReport -> [Text]
+restoreReportLines r =
+  ( "[graphos] restored " <> showT (rrRestored r) <> " conversation(s) from "
+      <> T.pack (rrMemoryDir r) <> "; dropped " <> showT (rrDroppedEdges r)
+      <> " conversation edge(s) to unknown nodes; rejected "
+      <> showT (length (rrRejected r)) <> " file(s)" )
+  : [ "[graphos] skipped conversation file " <> T.pack f <> ": " <> why
+    | (f, why) <- rrRejected r ]
+  where showT = T.pack . show
+
+-- | Load a graph file and restore the conversations of @memDir@ into the
+-- live state (mcp-conversation-persistence): every conversation saved by an
+-- earlier session becomes a community 0 conversation node with its one-way
+-- edges, before the first request. Edges to node ids absent from the graph
+-- are dropped and counted; unreadable files are skipped and named.
+openMcpServerFromFile :: McpLimits -> TemporalConfig -> FilePath -> FilePath
+                      -> IO (Either Text (McpServer, RestoreReport))
+openMcpServerFromFile limits temporal memDir path = do
   result <- loadGraphFromFile path
   case result of
-    Left err -> hPutStrLn stderr $ "Error loading graph: " ++ T.unpack err
+    Left err -> pure (Left err)
     Right loaded -> do
       let g = lrGraph loaded
+          commMap = lrCommunities loaded
           cohesion = lrCohesion loaded
-      -- Load chat history from disk and enrich community map
-      diskConvs <- loadConversationsFromDir memDir
-      let enrichedCommMap = enrichWithChatHistory (lrCommunities loaded) diskConvs
-          analysis = analyze g enrichedCommMap cohesion
-          live = mkLiveGraph g (lrIndex loaded) (lrCachedFGL loaded) enrichedCommMap
-                             (lrCommunityLabels loaded) cohesion analysis
+          live0 = mkLiveGraph g (lrIndex loaded) (lrCachedFGL loaded) commMap
+                              (lrCommunityLabels loaded) cohesion (analyze g commMap cohesion)
+      stored <- loadConversationsFromDir memDir
+      let (live, summary) = restoreConversations (lcConversations stored) live0
       srv <- withTemporal temporal <$> newMcpServer limits memDir (McpState loaded (Just path) live)
-      serve (ServerEnv srv stdin out)
+      pure (Right (srv, RestoreReport
+        { rrMemoryDir = memDir
+        , rrRestored = rsRestored summary
+        , rrDroppedEdges = rsDroppedEdges summary
+        , rrRejected = lcRejected stored }))
 
--- | Start an MCP stdio server with a pre-loaded graph, community data, and analysis
-startMCPServer :: Graph -> GraphIndex -> CachedFGL -> CommunityMap -> Analysis -> IO ()
-startMCPServer g idx cfg commMap analysis = do
-  let live = mkLiveGraph g idx cfg commMap Map.empty Map.empty analysis
-  srv <- newMcpServer defaultMcpLimits defaultMCPMemoryDir
-           (McpState (emptyLoadResult g idx cfg) Nothing live)
-  serve (ServerEnv srv stdin stdout)
+-- | Run the request loop of a server over the given handles until end of input.
+serveMcpServer :: McpServer -> Handle -> Handle -> IO ()
+serveMcpServer srv inH outH = serve (ServerEnv srv inH outH)
 
 -- | An empty LoadResult wrapping the given warm graph state, for callers
 -- that did not load from a file (persistence unavailable).
@@ -541,7 +593,7 @@ callTool srv toolName args =
       runToolBounded Nothing $ \_ -> handleAddConversation srv args
     _ -> do
       live <- mcpLive <$> readMcpState srv
-      runToolBounded deadline $ \publish -> readTool cap publish (msMemDir srv) (msTemporal srv) live toolName args
+      runToolBounded deadline $ \publish -> readTool cap publish (msTemporal srv) live toolName args
   where
     limits = msLimits srv
     cap = requestNodeCap limits args
@@ -550,9 +602,9 @@ callTool srv toolName args =
 -- | The read-only tools, over one state snapshot. Code-structure tools read
 -- the code graph; history-aware reads (@select_context include_history=true@,
 -- @conversation_history@) read the history view, code graph plus the
--- session's conversations.
-readTool :: Int -> (Value -> IO ()) -> FilePath -> TemporalConfig -> LiveGraph -> Text -> KM.KeyMap Value -> IO (Either Text Value)
-readTool cap publish memDir temporal live toolName args =
+-- conversations restored at startup and recorded this session.
+readTool :: Int -> (Value -> IO ()) -> TemporalConfig -> LiveGraph -> Text -> KM.KeyMap Value -> IO (Either Text Value)
+readTool cap publish temporal live toolName args =
   case toolName of
     "query_graph"          -> handleQueryGraphWith cap g idx cfg args
     "cypher_query"         -> handleCypherQueryWith cap g idx args
@@ -564,13 +616,13 @@ readTool cap publish memDir temporal live toolName args =
     "shortest_path"        -> handleShortestPath g idx cfg args
     "bridge_nodes"         -> handleBridgeNodes (lgAnalysis live)
     "select_context"       -> do
-      -- History-aware reads see this session's conversations (the history
+      -- History-aware reads see the conversations (the history
       -- view); one clock read per call weights them by recency
       -- (temporal-context-scoring). Undated code nodes keep factor 1.0.
       let gSel = if fromMaybe False (boolArgMaybe args "include_history") then lgHistory live else g
       now <- getCurrentTime
       handleSelectContextAt (RecencyAt temporal now) cap publish gSel commMap (lgAnalysis live) args
-    "conversation_history" -> handleConversationHistory cap memDir live args
+    "conversation_history" -> pure (handleConversationHistory cap live args)
     _ -> pure (Left ("Unknown tool: " <> toolName))
   where
     g = lgGraph live
@@ -926,12 +978,14 @@ handleAddConversation srv args = do
           timestamp = T.pack (formatTime defaultTimeLocale "%Y-%m-%dT%H%M%SZ" now)
           baseId = "conv_" <> T.replace ":" "" (T.replace "-" "" timestamp)
           -- Ids are second-resolution: a second conversation within the same
-          -- second gets a suffix instead of overwriting the first.
+          -- second gets a suffix instead of overwriting the first. An id is
+          -- taken when the live state holds it or its file exists; the file
+          -- is claimed with an exclusive create, so another process sharing
+          -- the memory directory cannot overwrite it either (design D5).
           chatMembers = Set.fromList (Map.findWithDefault [] chatCommunityId (lgCommunities live))
-          taken c = Set.member c chatMembers || Map.member c (gNodes (lgHistory live))
-          convId' = firstFree taken baseId
-          conv = ConversationNode
-            { convId            = convId'
+          takenLive c = Set.member c chatMembers || Map.member c (gNodes (lgHistory live))
+          mkConv cid = ConversationNode
+            { convId            = cid
             , convQuestion      = question
             , convSummary       = if T.null summary then "(no summary)" else summary
             , convTimestamp     = timestamp
@@ -939,7 +993,8 @@ handleAddConversation srv args = do
             , convTokensUsed    = 0
             }
       -- Save to memory directory (disk persistence), then publish
-      saveConversationToFile (msMemDir srv) conv
+      conv <- saveNewConversation (msMemDir srv) takenLive baseId mkConv
+      let convId' = convId conv
       live' <- forceLive (addConversationLive conv live)
       publishState srv st { mcpLive = live' }
       let inCommunity = convId' `elem` Map.findWithDefault [] chatCommunityId (lgCommunities live')
@@ -951,41 +1006,25 @@ handleAddConversation srv args = do
         , "in_chat_community" .= inCommunity
         ]))
 
--- | @base@ when it is free, else the first free @base_2@, @base_3@, ...
-firstFree :: (Text -> Bool) -> Text -> Text
-firstFree taken base = go (1 :: Int)
-  where
-    go n = let c = if n == 1 then base else base <> "_" <> T.pack (show n)
-           in if taken c then go (n + 1) else c
-
 -- | Search conversation history for past exchanges matching a query.
--- Returns a list of past Q&A summaries relevant to the search terms.
--- Checks the in-memory history view (chat community, including the
--- conversations recorded this session) and disk storage; a conversation
--- found in memory is not listed again from disk.
-handleConversationHistory :: Int -> FilePath -> LiveGraph -> KM.KeyMap Value -> IO (Either Text Value)
-handleConversationHistory cap memDir live args = do
+-- Returns a list of past Q&A summaries relevant to the search terms, from
+-- the live state only: the conversations restored from the memory directory
+-- at startup plus those recorded this session (mcp-conversation-persistence).
+-- The memory directory is not re-read per call; @from_disk@ is kept, always
+-- empty, for one release.
+handleConversationHistory :: Int -> LiveGraph -> KM.KeyMap Value -> Either Text Value
+handleConversationHistory cap live args =
   let query = textArg args "query"
       limit = max 0 (min cap (fromMaybe 10 (intArgMaybe args "limit")))
-  if T.null query
-    then pure (Left "Missing required argument: query")
-    else do
-      -- Search in-memory via chat community
-      let inMemoryConvs = withOverlaySummaries (lgOverlay live)
-            (queryConversationsFromCommunity (lgHistory live) (lgCommunities live) query)
-          inMemoryIds = Set.fromList (map convId inMemoryConvs)
-      -- Also search from disk
-      diskConvs <- loadConversationsFromDir memDir
-      let diskMatches = take limit [c | c <- diskConvs
-                                      , not (convId c `Set.member` inMemoryIds)
-                                      , not (T.null (convQuestion c))
-                                      , any (`T.isInfixOf` T.toLower (convQuestion c))
-                                            (T.words (T.toLower query))]
-      pure (Right (object
-        [ "total_matches" .= (length inMemoryConvs + length diskMatches)
-        , "in_memory" .= map (summarizeConversation) inMemoryConvs
-        , "from_disk" .= map (summarizeConversation) diskMatches
-        ]))
+      matches = withOverlaySummaries (lgOverlay live)
+        (queryConversationsFromCommunity limit (lgHistory live) (lgCommunities live) query)
+  in if T.null query
+       then Left "Missing required argument: query"
+       else Right (object
+         [ "total_matches" .= length matches
+         , "in_memory" .= map summarizeConversation matches
+         , "from_disk" .= ([] :: [Text])
+         ])
 
 -- ───────────────────────────────────────────────
 -- JSON-RPC protocol types
@@ -1053,8 +1092,8 @@ allTools =
   , ("shortest_path", "Find shortest path between two nodes", [("from", "Source concept", True), ("to", "Target concept", True)])
   , ("bridge_nodes", "Find articulation points (bridge nodes) whose removal disconnects the graph", [])
   , ("select_context", "Select relevant context from the graph for an LLM query. Returns compact markdown with key nodes, edges, communities, and bridge nodes, capped to the requested budget. Set include_history=true to include past conversation history. Set verbose=true for per-node metadata. Set edges=semantic (default) to drop AMBIGUOUS/trivia edges; edges=all preserves everything. Set max_hint_community_size to hide mega-communities (default 50). Candidate expansion is capped: truncated=true and expansion_omitted report a cut. Bounded per call: maxRequestNodes (default 5000, graphos.yaml mcp.maxRequestNodes) caps nodes, requestTimeoutMs (default 30000, mcp.requestTimeout) caps wall-clock time; both may only be lowered. A capped result sets truncated=true with an omitted count; a timed-out call returns {truncated: true, timed_out: true, partial} instead of an error.", [("question", "The query to select context for", True), ("budget", "Token budget (default: 3000)", False), ("include_history", "Include chat history in context (default: false)", False), ("verbose", "Include per-node metadata (default: false)", False), ("edges", "semantic or all", False), ("max_hint_community_size", "Max community size to suggest (default: 50)", False), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
-  , ("add_conversation", "Store a conversation exchange in the graph for persistent cross-session memory. Saves to the output directory's memory/ folder (graphos-out/memory/ by default).", [("question", "The user's question", True), ("answer_summary", "Short summary of the answer", False), ("source_nodes", "List of code node IDs referenced", False)])
-  , ("conversation_history", "Search past conversation exchanges matching a query", [("query", "Search terms", True), ("limit", "Max results (default: 10, clamped to maxRequestNodes)", False)])
+  , ("add_conversation", "Store a conversation exchange in the graph for persistent cross-session memory. Saves to the output directory's memory/ folder (graphos-out/memory/ by default); the next server started on that directory restores it as a graph node.", [("question", "The user's question", True), ("answer_summary", "Short summary of the answer", False), ("source_nodes", "List of code node IDs referenced", False)])
+  , ("conversation_history", "Search past conversation exchanges matching a query: those restored from the memory directory at startup and those recorded this session. from_disk is always empty (kept for one release; earlier sessions are in in_memory)", [("query", "Search terms", True), ("limit", "Max results (default: 10, clamped to maxRequestNodes)", False)])
   ]
 
 toolDef :: (Text, Text, [(Text, Text, Bool)]) -> Value
