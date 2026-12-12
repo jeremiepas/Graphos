@@ -70,6 +70,13 @@ the JVM roots are.
 A wrong extra root can only produce an edge when the dotted name happens to exist under it. The
 `__init__.py` chain rule is last in the order for that reason.
 
+Two refinements came out of the LangGraph run. A chain root that a project root reaches through
+identifier-named directories (`libs/langgraph/langgraph` under `libs/langgraph`) is a namespace
+package, not a root: as a root it made `import types` resolve to `langgraph/types.py`. And a file
+whose directory is no package is a script: its directory is tried first for that file only, as
+`sys.path[0]` is when the script runs, so a directory of loose scripts with no project file
+resolves its sibling imports.
+
 *Rejected: reading `[tool.setuptools.packages.find]`, `[tool.hatch]`, `[tool.poetry]` and the like.*
 Each build backend has its own keys; the directory layout answers the same question for the layouts
 in the goals, and `resolve: { ".py": { kind: package, roots } }` covers the rest.
@@ -105,10 +112,26 @@ statement is not emitted, so the "no orphan import nodes" rule holds.
 ### D7. The cache fingerprint carries the resolver
 
 The extraction cache key is `sha256(content <> fingerprint)`. The fingerprint of the Python path
-gains a resolver marker, so a cache written before this change is not reused.
+gains a resolver marker, so a cache written before this change is not reused. The marker also names the
+source roots, because the same bytes resolve differently under other roots; the key of every other
+file is unchanged. The per-file counts of D6 ride on the module node (`python_imports`), so a file
+served from the cache still counts in the build statistics.
 
 ## Risks / Trade-offs
 
+- **Targets are checked on disk, not against the corpus.** Which top-level names a root offers is
+  read from the corpus' Python files, but the target file of a dotted name is found with a
+  file-existence test. A module below an ignored directory (`third_party/` in `.graphosignore`) can
+  therefore still be the target of an edge; the build keeps the placeholder node for it. Go, Rust
+  and Ruby resolve the same way.
+- **Cached importers go stale when their targets move.** The cache key of a Python file names the
+  roots and their top-level names, so a new or removed root or top-level package re-extracts every
+  Python file; a module added or removed deeper in a package does not, and the cached edges of its
+  importers stay as they were until those importers change. Go, Rust and Ruby have the same
+  property.
+- **Watch mode** resolves changed files against the context the last full build saved
+  (`cache/python-import-context.json`), so it gives the same edges as a full build; with no saved
+  context it discovers the roots of the changed files within the corpus.
 - **A cached extraction can outlive the file it points to.** The edges of `a.py` are cached under
   the content of `a.py`; when `b.py` is deleted, the cached edge to it remains until `a.py` changes.
   The five existing languages have the same property, and the build drops edges whose target is not

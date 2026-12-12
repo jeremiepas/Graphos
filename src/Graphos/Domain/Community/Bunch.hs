@@ -258,11 +258,15 @@ randomPartition n g0
       in go n g1 []
 
 -- | Clusters as ascending file lists, ordered by their smallest member.
+-- Members are consed on in descending order and each list reversed once, so
+-- the cost is linear in the file count whatever the cluster sizes (appending
+-- with @flip (++)@ was quadratic in the size of a cluster, which the coarse
+-- levels of a Bunch hierarchy make large).
 canonicalPartition :: VU.Vector Int -> [[Int]]
 canonicalPartition assign =
-  let groups = Map.fromListWith (flip (++))
+  let groups = Map.fromListWith (++)
         [ (assign VU.! i, [i]) | i <- [0 .. VU.length assign - 1] ]
-  in sortOn head' (Map.elems groups)
+  in sortOn head' (map reverse (Map.elems groups))
   where
     head' []      = maxBound
     head' (x : _) = x

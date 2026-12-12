@@ -9,13 +9,15 @@ import Data.Text.Short (toText, fromText)
 
 import Data.Aeson (object, (.=))
 import Graphos.Domain.Config (Granularity(..))
-import Graphos.Domain.Types.Graph (extractionNodes, extractionEdges)
+import qualified Data.Text.Encoding as TE
+import Graphos.Domain.Types.Graph (Extraction, extractionNodes, extractionEdges)
 import Graphos.Domain.Types.Edge (edgeRelation, edgeSource, edgeTarget)
 import Graphos.Domain.Types (Relation(..))
 import Graphos.Domain.Types.Node (nodeLabel, nodeId, nodeSignature, nodeExtra, nodeKind)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert
 import Graphos.Infrastructure.Extract.TreeSitter.Core
-  ( TSNodeInfo(..), SourceFile(..), mkSourceFile, defaultTruncationBudget )
+  ( TSNodeInfo(..), SourceFile(..), mkSourceFile, defaultTruncationBudget, parseWithGrammar )
+import Graphos.Infrastructure.Wiring (getGrammarPtr)
 
 -- | Build a named AST node.
 tsNode :: String -> T.Text -> [TSNodeInfo] -> TSNodeInfo
@@ -621,9 +623,120 @@ spec = do
           ex = tsNodesToExtraction sf GranularityFine defaultTruncationBudget [m]
       length (notableNodesOf ex) `shouldBe` 32
 
+  -- anonymous-and-module-level-callers (GH #304): the caller of a call is the
+  -- nearest named function or binding of a nameless function, else the module.
+  describe "callers of module-level and nameless-function calls (GH #304)" $ do
+    let both = [GranularityFunction, GranularityFine]
+        verdictTs = "function verdict(x?: number) { return 1; }\n"
+        module_ = ("Module", "a.ts")
+        verdictN = ("Function", "verdict")
+
+    it "a module-level call has the module node as source" $
+      mapM_ (\g -> do
+               ex <- parsed "typescript" g "src/a.ts" (verdictTs <> "verdict(1);\n")
+               callKindPairs ex `shouldBe` [(module_, verdictN)])
+            both
+
+    it "a const-bound arrow function is the caller, through its binding" $
+      mapM_ (\g -> do
+               ex <- parsed "typescript" g "src/a.ts" (verdictTs <> "const h1 = (x) => verdict(x);\n")
+               callKindPairs ex `shouldBe` [(("Variable", "h1"), verdictN)])
+            both
+
+    it "an exported async arrow function is the caller, through its binding" $
+      mapM_ (\g -> do
+               ex <- parsed "typescript" g "src/a.ts"
+                       (verdictTs <> "export const handler = async () => { verdict(3); };\n")
+               callKindPairs ex `shouldBe` [(("Variable", "handler"), verdictN)])
+            both
+
+    it "a function expression bound by let is the caller (JavaScript, tsx grammar)" $
+      mapM_ (\g -> do
+               ex <- parsed "tsx" g "src/a.js"
+                       "function verdict() { return 1; }\nlet f = function () { return verdict(); };\n"
+               callKindPairs ex `shouldBe` [(("Variable", "f"), verdictN)])
+            both
+
+    it "a module-level anonymous callback has the module as source" $
+      mapM_ (\g -> do
+               ex <- parsed "typescript" g "src/a.ts"
+                       (verdictTs <> "[1].forEach(function (y) { verdict(y); });\n")
+               callKindPairs ex `shouldBe` [(module_, verdictN)])
+            both
+
+    it "a nameless function is never a source at fine granularity" $ do
+      ex <- parsed "typescript" GranularityFine "src/a.ts"
+              (verdictTs <> "[1].map(y => verdict(y));\n[2].forEach(function (z) { verdict(z); });\nexport default () => verdict(4);\n")
+      -- three calls, one (module, verdict) pair, hence one edge id
+      [ k | ((k, _), _) <- callKindPairs ex ] `shouldBe` ["Module"]
+
+    it "a binding whose value is not a function is not a caller" $
+      mapM_ (\g -> do
+               ex <- parsed "typescript" g "src/a.ts" (verdictTs <> "const cfg = verdict(1);\n")
+               callKindPairs ex `shouldBe` [(module_, verdictN)])
+            both
+
+    it "a callback inside a named function keeps that function as caller" $
+      mapM_ (\g -> do
+               ex <- parsed "typescript" g "src/a.ts"
+                       (verdictTs <> "function wrap() { return [1].map(function (y) { return verdict(y); }); }\n")
+               callKindPairs ex `shouldBe` [(("Function", "wrap"), verdictN)])
+            both
+
+    -- Both calls have the same source and target, hence one edge id.
+    it "Python: a module-level call and a lambda binding have the module as source" $
+      mapM_ (\g -> do
+               ex <- parsed "python" g "src/svc.py"
+                       "def verdict(x=0):\n    return 1\n\nverdict(1)\nh = lambda x: verdict(x)\n"
+               callKindPairs ex `shouldBe` [(("Module", "svc.py"), verdictN)])
+            both
+
+    -- PR #347 review: a source is resolved per instance, so two same-named
+    -- local bindings in two functions stay two callers.
+    it "same-named local bindings in two functions keep their own calls at fine" $ do
+      let src = T.unlines
+            [ "function x() { return 1; }"
+            , "function y() { return 2; }"
+            , "function a() { const cb = () => x(); return cb; }"
+            , "function b() { const cb = () => y(); return cb; }" ]
+      fine <- parsed "typescript" GranularityFine "src/a.ts" src
+      let label nid = maybe nid (toText . nodeLabel) (Map.lookup nid (extractionNodes fine))
+          parentOf nid = [ label (edgeSource c) | c <- Map.elems (extractionEdges fine)
+                                                , edgeRelation c == Contains, edgeTarget c == nid ]
+          callsTo t = [ edgeSource e | e <- Map.elems (extractionEdges fine)
+                                     , edgeRelation e == Calls, label (edgeTarget e) == t ]
+      [ (label s', parentOf s') | s' <- callsTo "x" ] `shouldBe` [("cb", ["a"])]
+      [ (label s', parentOf s') | s' <- callsTo "y" ] `shouldBe` [("cb", ["b"])]
+      fn <- parsed "typescript" GranularityFunction "src/a.ts" src
+      [ (s', t) | ((_, s'), (_, t)) <- callKindPairs fn, t `elem` ["x", "y"] ]
+        `shouldBe` [("a", "x"), ("b", "y")]
+
+    it "Perl: an anonymous sub is never a caller" $ do
+      ex <- parsed "perl" GranularityFine "lib/Svc.pm"
+              "sub helper { return 1; }\nmy $h = sub { return helper(); };\n"
+      [ k | ((k, _), _) <- callKindPairs ex ] `shouldBe` ["Module"]
+
 -- | Attach a start row to a fixture node for collision ordering.
 withLine :: TSNodeInfo -> Int -> TSNodeInfo
 withLine n l = n { tsnStartRow = l }
 
 sortIds :: [T.Text] -> [T.Text]
 sortIds = Map.keys . Map.fromList . map (\x -> (x, x))
+
+-- | Parse real source with a grammar and convert it at a granularity.
+parsed :: String -> Granularity -> FilePath -> T.Text -> IO Extraction
+parsed grammar gran path src = do
+  lang <- maybe (fail ("no grammar " ++ grammar)) pure (getGrammarPtr grammar)
+  ts <- maybe (fail ("parse failed: " ++ path)) pure =<< parseWithGrammar lang (TE.encodeUtf8 src)
+  pure (tsNodesToExtraction (mkSourceFile path "") gran defaultTruncationBudget ts)
+
+-- | @calls@ edges as ((source kind, source label), (target kind, target
+-- label)), sorted; duplicates kept (one per edge).
+callKindPairs :: Extraction -> [((T.Text, T.Text), (T.Text, T.Text))]
+callKindPairs ex = sort
+  [ (describeNode (edgeSource e), describeNode (edgeTarget e))
+  | e <- Map.elems (extractionEdges ex), edgeRelation e == Calls ]
+  where
+    describeNode nid = case Map.lookup nid (extractionNodes ex) of
+      Just n  -> (maybe "?" toText (nodeKind n), toText (nodeLabel n))
+      Nothing -> ("?", nid)

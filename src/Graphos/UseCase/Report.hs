@@ -100,6 +100,7 @@ partitionQualityLines (Just q) =
   ++ [ T.pack ("Bunch runs: " ++ show (length (briRuns r)) ++ " (" ++ sizes (briRuns r) ++ " files)"
                ++ ", refinement: " ++ show (briMoves r) ++ " moves in " ++ show (briPasses r) ++ " passes")
      | Just r <- [cqBunchRuns q] ]
+  ++ hierarchyLines (cqHierarchy q)
   where
     fmt x = showFFloat (Just 4) x ""
     scope = case cqScoredRelations q of
@@ -110,6 +111,19 @@ partitionQualityLines (Just q) =
       _ | length rs <= 8 -> intercalateComma (map show rs)
         | otherwise -> intercalateComma (map show (take 8 rs)) ++ ", …"
     intercalateComma = foldr1 (\a b -> a ++ ", " ++ b)
+
+-- | The Bunch hierarchy lines (bunch-hierarchy): one line per kept level
+-- with its cluster count, its largest cluster in files and its MQ, then the
+-- level the communities are. Nothing when one level was kept, so a one-level
+-- report is unchanged.
+hierarchyLines :: Maybe HierarchyRun -> [Text]
+hierarchyLines mh = case mh of
+  Just HierarchyRun { hrSection = Just h, hrLargest = largest } ->
+    [ T.pack ("Bunch level " ++ show (hlLevel l) ++ ": " ++ show (hlClusters l) ++ " clusters, largest "
+              ++ show big ++ " files, MQ = " ++ showFFloat (Just 4) (hlMQ l) "")
+    | (l, big) <- zip (chLevels h) (largest ++ repeat 0) ]
+    ++ [ T.pack ("Communities: Bunch level " ++ show (chCommunityLevel h) ++ " of " ++ show (length (chLevels h))) ]
+  _ -> []
 
 -- | The @Configuration sweep@ section of an @auto@ build
 -- (clustering-selection): the ranking written to @cluster_eval.json@, the
@@ -144,7 +158,10 @@ extractionCoverageLines sc =
   [ T.pack $ "Files detected: " ++ show (scDetected sc)
   , T.pack $ "Files with structure: " ++ show (scStructural sc)
   , T.pack $ "Stubbed: " ++ show totalStubbed ++ breakdown
-  ]
+  ] ++
+  -- File-level formats (.xml) are neither structural nor stubbed; the line is
+  -- only rendered when such files were detected, so other reports are unchanged.
+  [ T.pack $ "File-level only: " ++ show (scFileLevel sc) | scFileLevel sc > 0 ]
   where
     totalStubbed = sum (map snd (scStubbedByExt sc))
     breakdown

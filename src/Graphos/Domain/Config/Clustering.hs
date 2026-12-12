@@ -12,6 +12,9 @@ module Graphos.Domain.Config.Clustering
   , AgglomerativeFileConfig(..)
   , LinkageName(..)
   , DistanceName(..)
+  , BunchLevels(..)
+  , parseBunchLevels
+  , renderBunchLevels
   , defaultClusteringConfig
   , defaultBunchFileConfig
   , defaultAgglomerativeFileConfig
@@ -34,7 +37,7 @@ module Graphos.Domain.Config.Clustering
 
 import Control.Applicative ((<|>))
 import Control.DeepSeq (NFData)
-import Data.Aeson (FromJSON(..), withObject, withText, (.:?), (.!=))
+import Data.Aeson (FromJSON(..), Value(..), withObject, withText, (.:?), (.!=))
 import qualified Data.Text as T
 import GHC.Generics (Generic)
 
@@ -119,6 +122,36 @@ renderDistanceName DistanceEuclidean = "euclidean"
 renderDistanceName DistanceManhattan = "manhattan"
 renderDistanceName DistanceCosine    = "cosine"
 
+-- | How many levels of the Bunch hierarchy to build (openspec change
+-- @bunch-hierarchy@): at most @N@ levels, or as many as the stop rules allow.
+-- @BunchLevelsN 1@ (the default) is today's single partition.
+data BunchLevels = BunchLevelsN Int | BunchLevelsAuto
+  deriving (Eq, Show, Generic)
+
+instance NFData BunchLevels
+
+-- | @clustering.bunch.levels@ is an integer or the string @auto@.
+instance FromJSON BunchLevels where
+  parseJSON v = case v of
+    String t -> either fail pure (parseBunchLevels (T.unpack t))
+    _        -> BunchLevelsN <$> parseJSON v
+
+-- | Parse @N@ or @auto@ (no range check: 'validClusteringConfig' does it).
+parseBunchLevels :: String -> Either String BunchLevels
+parseBunchLevels s = case map toLowerAscii s of
+  "auto" -> Right BunchLevelsAuto
+  _ -> case reads s of
+    [(n, "")] -> Right (BunchLevelsN n)
+    _         -> Left ("bunch levels must be a positive integer or auto, got: " ++ s)
+  where
+    toLowerAscii c
+      | c >= 'A' && c <= 'Z' = toEnum (fromEnum c + 32)
+      | otherwise            = c
+
+renderBunchLevels :: BunchLevels -> String
+renderBunchLevels (BunchLevelsN n) = show n
+renderBunchLevels BunchLevelsAuto  = "auto"
+
 -- | The @clustering.bunch.*@ block: the search parameters of the Bunch
 -- algorithm plus the stage-level file cap and MDG weighting.
 data BunchFileConfig = BunchFileConfig
@@ -130,6 +163,9 @@ data BunchFileConfig = BunchFileConfig
   , bfMaxFilesPerRun :: Int                   -- ^ files per search run; above it the MDG is split by directory sub-tree (default 500)
   , bfRelations     :: [Relation]             -- ^ relations folded into the MDG (default imports, calls, references, extends, implements)
   , bfWeighted      :: Bool                   -- ^ fold the MDG with edge weights
+  , bfLevels        :: BunchLevels            -- ^ @levels@: hierarchy levels to build (default 1)
+  , bfTargetClusters :: Int                   -- ^ @target_clusters@: stop rule of @levels: auto@ (default 8)
+  , bfLevel         :: Int                    -- ^ @level@: the level whose clusters become the communities (default 1)
   } deriving (Eq, Show, Generic)
 
 instance NFData BunchFileConfig
@@ -144,6 +180,9 @@ defaultBunchFileConfig = BunchFileConfig
   , bfMaxFilesPerRun = 500
   , bfRelations     = [Imports, Calls, References, Extends, Implements]
   , bfWeighted      = False
+  , bfLevels        = BunchLevelsN 1
+  , bfTargetClusters = 8
+  , bfLevel         = 1
   }
 
 -- | The @clustering.agglomerative.*@ block: the agglomerative clusterer's
@@ -211,6 +250,9 @@ instance FromJSON BunchFileConfig where
       Just names -> either fail pure (mapM parseRelationName names)
     wgt     <- v .:? "weighted"   .!= bfWeighted d
     ann     <- v .:? "annealing"
+    lvls    <- v .:? "levels" .!= bfLevels d
+    mTarget <- (<|>) <$> v .:? "target_clusters" <*> v .:? "targetClusters"
+    lvl     <- v .:? "level" .!= bfLevel d
     pure BunchFileConfig
       { bfPopulation    = pop
       , bfThreshold     = thr
@@ -220,6 +262,9 @@ instance FromJSON BunchFileConfig where
       , bfMaxFilesPerRun = maybe (bfMaxFilesPerRun d) id mPerRun
       , bfRelations     = rels
       , bfWeighted      = wgt
+      , bfLevels        = lvls
+      , bfTargetClusters = maybe (bfTargetClusters d) id mTarget
+      , bfLevel         = lvl
       }
     where
       annealingOf (AnnealingBlock enabled t0 alpha)
@@ -318,6 +363,12 @@ validClusteringConfig c
   | (r : _) <- filter (`elem` forbiddenBunchRelations) (bfRelations b) =
       Left $ "clustering.bunch.relations may not include " ++ T.unpack (relationToText r)
           ++ " (contains, documents, depends_on and inferred are never folded)"
+  | BunchLevelsN lv <- bfLevels b, lv < 1 =
+      Left $ "clustering.bunch.levels must be >= 1 or auto, got " ++ show lv
+  | bfTargetClusters b < 1 =
+      Left $ "clustering.bunch.target_clusters must be >= 1, got " ++ show (bfTargetClusters b)
+  | bfLevel b < 1 =
+      Left $ "clustering.bunch.level must be >= 1, got " ++ show (bfLevel b)
   | Just (t0, alpha) <- bfAnnealing b, t0 <= 0 || alpha <= 0 || alpha >= 1 =
       Left $ "clustering.bunch.annealing needs t0 > 0 and 0 < alpha < 1, got " ++ show (t0, alpha)
   | afDivisor a < 1 =
@@ -349,6 +400,9 @@ mergeClusteringConfig project global =
         , bfMaxFilesPerRun = pickB bfMaxFilesPerRun
         , bfRelations     = pickB bfRelations
         , bfWeighted      = pickB bfWeighted
+        , bfLevels        = pickB bfLevels
+        , bfTargetClusters = pickB bfTargetClusters
+        , bfLevel         = pickB bfLevel
         }
     , ccAgglomerative        = AgglomerativeFileConfig
         { afLinkage  = pickA afLinkage
@@ -385,6 +439,9 @@ data ClusteringOverrides = ClusteringOverrides
   , covDistance      :: Maybe DistanceName             -- ^ @--distance@
   , covDivisor       :: Maybe Int                      -- ^ @--cluster-divisor@
   , covAgglomerativeMaxFiles :: Maybe Int              -- ^ @--agglomerative-max-files@
+  , covLevels        :: Maybe BunchLevels              -- ^ @--bunch-levels@
+  , covTargetClusters :: Maybe Int                     -- ^ @--bunch-target-clusters@
+  , covClusterLevel  :: Maybe Int                      -- ^ @--cluster-level@
   } deriving (Eq, Show, Generic)
 
 instance NFData ClusteringOverrides
@@ -392,7 +449,7 @@ instance NFData ClusteringOverrides
 noClusteringOverrides :: ClusteringOverrides
 noClusteringOverrides =
   ClusteringOverrides Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing False
-    Nothing Nothing Nothing Nothing
+    Nothing Nothing Nothing Nothing Nothing Nothing Nothing
 
 -- | CLI values override the configuration.
 applyClusteringOverrides :: ClusteringOverrides -> ClusteringConfig -> ClusteringConfig
@@ -407,6 +464,9 @@ applyClusteringOverrides o c = c
       , bfMaxFiles      = maybe (bfMaxFiles b) id (covMaxFiles o)
       , bfMaxFilesPerRun = maybe (bfMaxFilesPerRun b) id (covMaxFilesPerRun o)
       , bfWeighted      = covWeighted o || bfWeighted b
+      , bfLevels        = maybe (bfLevels b) id (covLevels o)
+      , bfTargetClusters = maybe (bfTargetClusters b) id (covTargetClusters o)
+      , bfLevel         = maybe (bfLevel b) id (covClusterLevel o)
       }
   , ccAgglomerative = a
       { afLinkage  = maybe (afLinkage a) id (covLinkage o)

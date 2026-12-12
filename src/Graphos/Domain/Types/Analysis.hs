@@ -8,6 +8,9 @@ module Graphos.Domain.Types.Analysis
   , ClusterEvalReport(..)
   , BunchSkip(..)
   , BunchRunInfo(..)
+  , HierarchyLevel(..)
+  , CommunityHierarchy(..)
+  , HierarchyRun(..)
   , GodNode(..)
   , SurprisingConnection(..)
   , SuggestedQuestion(..)
@@ -16,7 +19,8 @@ module Graphos.Domain.Types.Analysis
   ) where
 
 import Control.DeepSeq (NFData)
-import Data.Aeson (ToJSON(..), FromJSON(..), object, (.=), (.:), withObject)
+import Data.Aeson (ToJSON(..), FromJSON(..), object, (.=), (.:), (.:?), withObject)
+import Data.Map.Strict (Map)
 import Data.Text (Text)
 import GHC.Generics (Generic)
 
@@ -68,6 +72,62 @@ data BunchRunInfo = BunchRunInfo
 
 instance NFData BunchRunInfo
 
+-- | One level of the Bunch hierarchy as written to @graph.json@
+-- (bunch-hierarchy, @community_hierarchy.levels@).
+data HierarchyLevel = HierarchyLevel
+  { hlLevel    :: !Int                     -- ^ level number, 1 = the Bunch partition of the files
+  , hlClusters :: !Int                     -- ^ number of clusters, ids @0..clusters-1@
+  , hlMQ       :: !Double                  -- ^ MQ: of the file MDG at level 1, of the cluster graph it was searched on above
+  , hlParents  :: !(Maybe (Map Int Int))   -- ^ cluster id -> id of its cluster at the next level; 'Nothing' on the last level
+  } deriving (Eq, Show, Generic)
+
+instance NFData HierarchyLevel
+
+instance ToJSON HierarchyLevel where
+  toJSON l = object $
+    [ "level"    .= hlLevel l
+    , "clusters" .= hlClusters l
+    , "mq"       .= hlMQ l
+    ] ++ [ "parents" .= ps | Just ps <- [hlParents l] ]
+
+instance FromJSON HierarchyLevel where
+  parseJSON = withObject "HierarchyLevel" $ \v -> HierarchyLevel
+    <$> v .: "level"
+    <*> v .: "clusters"
+    <*> v .: "mq"
+    <*> v .:? "parents"
+
+-- | The @community_hierarchy@ section of @graph.json@: present only when a
+-- Bunch hierarchy kept more than one level.
+data CommunityHierarchy = CommunityHierarchy
+  { chCommunityLevel :: !Int               -- ^ the level whose clusters are the communities
+  , chLevels         :: ![HierarchyLevel]  -- ^ lowest level first
+  } deriving (Eq, Show, Generic)
+
+instance NFData CommunityHierarchy
+
+instance ToJSON CommunityHierarchy where
+  toJSON h = object
+    [ "community_level" .= chCommunityLevel h
+    , "levels"          .= chLevels h
+    ]
+
+instance FromJSON CommunityHierarchy where
+  parseJSON = withObject "CommunityHierarchy" $ \v -> CommunityHierarchy
+    <$> v .: "community_level"
+    <*> v .: "levels"
+
+-- | What the cluster stage did with the hierarchy options (bunch-hierarchy):
+-- the section to write, the size of the largest cluster of every kept level
+-- (for the report) and the lines to log once.
+data HierarchyRun = HierarchyRun
+  { hrSection :: !(Maybe CommunityHierarchy)  -- ^ 'Just' when more than one level was kept
+  , hrLargest :: ![Int]                       -- ^ largest cluster in files, per kept level
+  , hrLog     :: ![Text]                      -- ^ kept levels, stop rule, level fallback or "not applied"
+  } deriving (Eq, Show, Generic)
+
+instance NFData HierarchyRun
+
 -- | Quality of the cluster stage's final partition, algorithm-independent.
 data ClusterQuality = ClusterQuality
   { cqAlgorithm     :: !Text             -- ^ @"leiden"@ or @"bunch"@
@@ -79,6 +139,7 @@ data ClusterQuality = ClusterQuality
   , cqBunchRuns     :: !(Maybe BunchRunInfo) -- ^ Bunch runs and refinement; 'Nothing' for Leiden
   , cqScoredRelations :: !(Maybe [Text])    -- ^ relations MQ / modularity / intra fraction were scored over;
                                             --   'Nothing' = every edge of the graph (Leiden)
+  , cqHierarchy     :: !(Maybe HierarchyRun) -- ^ Bunch hierarchy (bunch-hierarchy); 'Nothing' unless levels were asked for
   } deriving (Eq, Show, Generic)
 
 instance NFData ClusterQuality

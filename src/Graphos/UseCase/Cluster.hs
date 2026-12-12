@@ -42,6 +42,7 @@ module Graphos.UseCase.Cluster
   , bunchPartitionQuality
   , restrictToRelations
   , isBunchPartition
+  , autoHierarchyNote
   , stepFiveClustering
   , stepFiveClusteringWith
   , BunchRunInfo(..)
@@ -57,11 +58,13 @@ import Data.List (sortBy)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Ord (comparing)
 
-import Graphos.Domain.Types (CommunityAggregate(..), CommunityId, CommunityMap, CohesionMap, NodeId, Node(..), Edge(..), ClusterQuality(..), BunchSkip(..), BunchRunInfo(..), Relation(..), relationToText, extractionFromLists)
+import Graphos.Domain.Types (CommunityAggregate(..), CommunityId, CommunityMap, CohesionMap, NodeId, Node(..), Edge(..), ClusterQuality(..), BunchSkip(..), BunchRunInfo(..), HierarchyLevel(..), CommunityHierarchy(..), HierarchyRun(..), Relation(..), relationToText, extractionFromLists)
 import Graphos.Domain.Config.Clustering
   ( ClusteringConfig(..)
   , ClusteringAlgorithmName(..)
   , BunchFileConfig(..)
+  , BunchLevels(..)
+  , renderBunchLevels
   , AgglomerativeFileConfig(..)
   , LinkageName(..)
   , DistanceName(..)
@@ -98,8 +101,19 @@ import Graphos.Domain.Community.Bunch
   , foldToFileMDGWith
   , mdgFileCount
   , mdgFileSet
+  , assignmentOf
+  , canonicalPartition
+  )
+import Graphos.Domain.Community.BunchHierarchy
+  ( HierarchyConfig(..)
+  , BunchLevel(..)
+  , BunchHierarchy(..)
+  , bunchHierarchy
+  , defaultHierarchyConfig
+  , stopRuleText
   )
 import qualified Data.Set as Set
+import qualified Data.Vector.Unboxed as VU
 import qualified Data.Vector as V
 
 -- | Run community detection with default resolution and compute cohesion scores
@@ -281,6 +295,8 @@ data BunchSettings = BunchSettings
   , bsMaxFilesPerRun :: Int        -- ^ files per search run; above it the MDG is split by sub-tree
   , bsRelations     :: [Relation]  -- ^ relations folded into the MDG
   , bsWeighted      :: Bool        -- ^ fold the MDG with 'EdgeWeights' instead of unit weights
+  , bsHierarchy     :: HierarchyConfig -- ^ levels of the Bunch hierarchy (bunch-hierarchy); one level by default
+  , bsClusterLevel  :: Int         -- ^ the level whose clusters become the communities (default 1)
   } deriving (Eq, Show)
 
 -- | Default hard ceiling (bunch-real-projects D3): 50,000 files.
@@ -296,6 +312,7 @@ defaultBunchFilesPerRun = 500
 defaultBunchSettings :: BunchSettings
 defaultBunchSettings =
   BunchSettings defaultBunchConfig defaultBunchFileCap defaultBunchFilesPerRun defaultMDGRelations False
+    defaultHierarchyConfig 1
 
 -- | The two algorithm families the sweep needs when @auto@ runs.
 data AutoSettings = AutoSettings
@@ -323,7 +340,9 @@ runClustering algo res g = case algo of
   Leiden -> leidenRun Nothing
   AutoAlgorithm _ -> leidenRun Nothing
   BunchAlgorithm bs
-    | n > bsMaxFiles bs -> leidenRun (Just (BunchSkip n (bsMaxFiles bs)))
+    | n > bsMaxFiles bs ->
+        let (comm, coh, q) = leidenRun (Just (BunchSkip n (bsMaxFiles bs)))
+        in (comm, coh, q { cqHierarchy = hierarchyNotApplied bs })
     | otherwise         -> bunchRun bs mdg
   AgglomerativeAlgorithm as
     | n > asMaxFiles as -> leidenRun (Just (BunchSkip n (asMaxFiles as)))
@@ -346,16 +365,17 @@ runClustering algo res g = case algo of
 
     bunchRun bs mdg0 =
       let result = bunchClusterPartitioned (bsMaxFilesPerRun bs) (bsConfig bs) mdg0
+          (chosen, hierarchy) = bunchLevels bs mdg0 (prPartition result)
           nodesByFile = Map.fromListWith (flip (++))
             [ (nodeSourceFile nd, [nodeId nd]) | nd <- Map.elems (gNodes g) ]
           searched = Map.fromList
             [ (cid, concatMap (\f -> Map.findWithDefault [] f nodesByFile)
                               (map (mdgFiles mdg0 V.!) members))
-            | (cid, members) <- zip [0 :: Int ..] (prPartition result) ]
+            | (cid, members) <- zip [0 :: Int ..] chosen ]
           comm = attachPlaceholderFiles (Documents : mdgRelations (bsRelations bs)) g mdg0 searched
           info = BunchRunInfo { briRuns = prRuns result, briMoves = prMoves result, briPasses = prPasses result }
       in ( comm, scoreAllCohesion (undirectedView g) comm
-         , (bunchPartitionQuality (bsRelations bs) g comm) { cqBunchRuns = Just info } )
+         , (bunchPartitionQuality (bsRelations bs) g comm) { cqBunchRuns = Just info, cqHierarchy = hierarchy } )
       -- Cohesion is scored on the same undirected projection as for Leiden
       -- (per-community intra-edge density), so the analysis and aggregates
       -- downstream stay uniform across algorithms.
@@ -374,6 +394,80 @@ runClustering algo res g = case algo of
          , (partitionQuality "agglomerative" g comm Nothing)
              { cqScoredRelations = Just (map relationToText (mdgRelations (asRelations as))) } )
 
+
+-- | Whether the build asked for anything beyond today's single level.
+hierarchyAsked :: BunchSettings -> Bool
+hierarchyAsked bs = hcLevels (bsHierarchy bs) /= BunchLevelsN 1 || bsClusterLevel bs /= 1
+
+-- | Under @--cluster-algorithm auto@ the sweep may select Leiden or an
+-- agglomerative configuration; the Bunch level options then do nothing, and
+-- this is the line that says so ('Nothing' when Bunch won or no level option
+-- was given).
+autoHierarchyNote :: ClusterAlgorithm -> ClusterAlgorithm -> Maybe Text
+autoHierarchyNote (AutoAlgorithm au) selected
+  | BunchAlgorithm _ <- selected = Nothing
+  | hierarchyAsked (auBunch au) = Just (T.pack
+      ("Bunch hierarchy: level options not applied (--bunch-levels "
+       ++ renderBunchLevels (hcLevels (bsHierarchy (auBunch au))) ++ ", --cluster-level "
+       ++ show (bsClusterLevel (auBunch au)) ++ "): the configuration sweep did not select Bunch"))
+autoHierarchyNote _ _ = Nothing
+
+-- | The level options when Bunch was skipped for Leiden: nothing is built,
+-- and the log says so.
+hierarchyNotApplied :: BunchSettings -> Maybe HierarchyRun
+hierarchyNotApplied bs
+  | not (hierarchyAsked bs) = Nothing
+  | otherwise = Just HierarchyRun
+      { hrSection = Nothing
+      , hrLargest = []
+      , hrLog = [ T.pack ("Bunch hierarchy: level options not applied (--bunch-levels "
+                          ++ renderBunchLevels (hcLevels (bsHierarchy bs)) ++ ", --cluster-level "
+                          ++ show (bsClusterLevel bs) ++ "): Bunch was skipped for Leiden") ] }
+
+-- | The Bunch hierarchy above a level-1 partition (bunch-hierarchy), and the
+-- partition of the files at the level given to the communities. With the
+-- default options nothing is computed and the level-1 partition is returned
+-- as is. A level beyond the last kept one falls back to the last, and the
+-- log says so.
+bunchLevels :: BunchSettings -> FileMDG -> [[Int]] -> ([[Int]], Maybe HierarchyRun)
+bunchLevels bs mdg0 part1
+  | not (hierarchyAsked bs) = (part1, Nothing)
+  | otherwise =
+      let hc = (bsHierarchy bs) { hcMaxPerRun = bsMaxFilesPerRun bs }
+          h = bunchHierarchy (bsConfig bs) hc mdg0 (assignmentOf (mdgFileCount mdg0) part1)
+          levels = bhLevels h
+          kept = length levels
+          lvl = min (bsClusterLevel bs) kept
+          chosenLevel = levels !! (lvl - 1)
+          requested = case hcLevels hc of
+            BunchLevelsN k  -> " of " ++ show k ++ " levels kept ("
+            BunchLevelsAuto -> " levels kept (auto, target " ++ show (hcTarget hc) ++ "; "
+          keptLine = T.pack ("Bunch hierarchy: " ++ show kept ++ requested
+                     ++ intercalate ", " [ show (blClusters l) | l <- levels ] ++ " clusters); stopped because "
+                     ++ stopRuleText (bhStop h))
+          fallbackLine = [ T.pack ("Bunch hierarchy: --cluster-level " ++ show (bsClusterLevel bs)
+                                   ++ " is beyond the " ++ show kept ++ " kept levels; the communities are level "
+                                   ++ show kept)
+                         | bsClusterLevel bs > kept ]
+          section
+            | kept > 1 = Just CommunityHierarchy
+                { chCommunityLevel = lvl
+                , chLevels =
+                    [ HierarchyLevel
+                        { hlLevel = blLevel l
+                        , hlClusters = blClusters l
+                        , hlMQ = blMQ l
+                        , hlParents = fmap (Map.fromList . zip [0 ..] . VU.toList) (blParents l)
+                        }
+                    | l <- levels ]
+                }
+            | otherwise = Nothing
+      in ( canonicalPartition (blAssignment chosenLevel)
+         , Just HierarchyRun { hrSection = section
+                             , hrLargest = map blLargest levels
+                             , hrLog = keptLine : fallbackLine } )
+  where
+    intercalate sep = foldr1 (\a b -> a ++ sep ++ b)
 
 -- | Give a community to the nodes of files left out of the MDG (import-target
 -- placeholders: packages, paths outside the corpus; documentation, image and
@@ -426,6 +520,7 @@ partitionQuality name g cm skip =
        , cqSkip          = skip
        , cqBunchRuns     = Nothing
        , cqScoredRelations = Nothing
+       , cqHierarchy     = Nothing
        }
 
 -- | Quality of a Bunch partition, scored over the relations Bunch clustered
@@ -559,7 +654,7 @@ stepFiveClusteringWith seeded algo res (comm4, _, q4) enriched
   | otherwise =
     ( comm4
     , scoreAllCohesion (undirectedView enriched) comm4
-    , (bunchPartitionQuality rels enriched comm4) { cqBunchRuns = cqBunchRuns q4 } )
+    , (bunchPartitionQuality rels enriched comm4) { cqBunchRuns = cqBunchRuns q4, cqHierarchy = cqHierarchy q4 } )
   where
     rels = case algo of
       BunchAlgorithm bs -> bsRelations bs
@@ -591,6 +686,12 @@ clusterAlgorithmFromConfig cc = case ccAlgorithm cc of
           , bsMaxFilesPerRun = bfMaxFilesPerRun b
           , bsRelations = bfRelations b
           , bsWeighted = bfWeighted b
+          , bsHierarchy = HierarchyConfig
+              { hcLevels = bfLevels b
+              , hcTarget = bfTargetClusters b
+              , hcMaxPerRun = bfMaxFilesPerRun b
+              }
+          , bsClusterLevel = bfLevel b
           }
         aggSettings = AgglomerativeSettings
           { asLinkage = toLinkage (afLinkage a)

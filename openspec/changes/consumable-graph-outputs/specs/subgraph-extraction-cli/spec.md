@@ -9,8 +9,8 @@ workaround. Existing `--config` subsystem mode is preserved; seed mode is added.
 
 The `graphos subgraph` command SHALL accept seeds in three forms — repeatable
 `--path PATTERN` (matched against node `source_file`, glob semantics), `--seeds FILE` (one
-pattern per line, `#` comments ignored), and patterns on stdin when neither is given and
-stdin is not a TTY — and SHALL expand the seed set by `--hops N` (default 1) undirected
+pattern per line, `#` comments ignored), and patterns on stdin via `--seeds -` (stdin is
+read only when asked for, so an open but silent pipe never blocks a run) — and SHALL expand the seed set by `--hops N` (default 1) undirected
 hops over the graph's edges before emitting the sub-graph. At least one seed form or
 `--config` SHALL be required; the error for a seedless invocation SHALL name all accepted
 forms.
@@ -38,13 +38,13 @@ forms.
 
 #### Scenario: Stdin seeds
 
-- **WHEN** `echo "src/domain/design/plan-runner.ts" | graphos subgraph --hops 1` runs
+- **WHEN** `echo "src/domain/design/plan-runner.ts" | graphos subgraph --seeds - --hops 1` runs
 - **THEN** the piped pattern seeds the extraction, equivalent to the same value via
   `--path`
 
 #### Scenario: Seedless invocation fails with guidance
 
-- **WHEN** `graphos subgraph` runs with no `--path`, `--seeds`, stdin patterns or
+- **WHEN** `graphos subgraph` runs with no `--path`, `--seeds FILE`, `--seeds -` or
   `--config`
 - **THEN** the command exits non-zero with an error naming all four accepted seed forms
 

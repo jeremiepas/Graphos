@@ -45,7 +45,7 @@ import System.IO (Handle, hFlush)
 
 import Graphos.Domain.Types hiding (PushMode(..))
 import Graphos.Domain.Types.Pipeline (Neo4jStreamingConfig(..), PipelineStep(..), PipelineCheckpoint(..))
-import Graphos.Domain.Config (FileExtensionConfig(..), SemanticEdgesConfig(..))
+import Graphos.Domain.Config (SemanticEdgesConfig(..))
 import Graphos.Domain.Config.Detection (DetectionConfig(..), DetectionMode(..), applyDetectionOverrides)
 -- Bytes and MemInfo(..) come in through Graphos.Domain.Types below.
 import Graphos.Domain.Config.Memory
@@ -81,7 +81,7 @@ import Graphos.UseCase.Pipeline.Staging
   )
 import qualified Graphos.UseCase.Port.ExportPort as UEP
 import Graphos.UseCase.Port.ExportPort (ExportPort(..))
-import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiSources)
+import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiSources, extensionsByCategory)
 import Graphos.UseCase.Extract (extractAll, collapseDetectedFiles)
 import Graphos.UseCase.Build (buildGraphFromExtractions, buildGraphFromExtractionsWithStats)
 import Graphos.Infrastructure.Extract.ImportResolution (PathsConfig, loadPathsConfigs, resolveCorpusImports, ResolutionStats(..))
@@ -89,6 +89,7 @@ import Graphos.UseCase.CallResolution (resolvePendingCalls, CallResolutionStats(
 import Graphos.UseCase.Cluster
   ( joinCommunitiesToNodes, computeCommunityAggregates, runClustering, partitionQuality
   , clusterAlgorithmFromConfig, isBunchPartition, stepFiveClusteringWith
+  , autoHierarchyNote
   , ClusterAlgorithm(..), AutoSettings(..)
   , ShapeSettings(..), shapeSettingsFromConfig, shapePartition, shapeLargeGraph
   )
@@ -546,12 +547,18 @@ runPipelineStages appEnv config = do
       "[cache] evicted " ++ show evicted ++ " cache entries (cap "
         ++ show (cacheCap `div` (1024 * 1024)) ++ " MB)"
 
-  when (not isFresh) (do
-    mCheckpoint <- fspLoadCheckpoint fsp (cfgOutputDir configWithStreaming)
-    case mCheckpoint of
-      Just chk -> lpLogInfo lp $ T.pack $ "Resuming from checkpoint: step " ++ show (chkCurrentStep chk)
-                                    ++ ", " ++ show (length (chkFilesExtracted chk)) ++ " files already extracted"
-      Nothing -> lpLogInfo lp "No checkpoint found, starting fresh pipeline")
+  -- checkpoint-controls "Checkpoint decision logging": say at INFO whether
+  -- this run resumes (naming the checkpoint) or performs a full extraction.
+  if isFresh
+    then lpLogInfo lp "Full extraction (--fresh: any existing checkpoint is ignored)"
+    else do
+      mCheckpoint <- fspLoadCheckpoint fsp (cfgOutputDir configWithStreaming)
+      case mCheckpoint of
+        Just chk -> lpLogInfo lp $ T.pack $ "Resuming from checkpoint "
+                                      ++ (cfgOutputDir configWithStreaming ++ "/graph.checkpoint.json")
+                                      ++ ": step " ++ show (chkCurrentStep chk)
+                                      ++ ", " ++ show (length (chkFilesExtracted chk)) ++ " files already extracted"
+        Nothing -> lpLogInfo lp "Full extraction (no checkpoint found)"
 
   lpLogInfo lp "Step 1: Detecting files..."
   detectStart <- getCurrentTime
@@ -566,14 +573,7 @@ runPipelineStages appEnv config = do
   lpLogInfo lp $ T.pack $ "Loaded " ++ show graphosignoreCount ++ " ignore patterns from " ++ inputRoot ++ "/.graphosignore"
   lpLogInfo lp $ T.pack $ "Loaded " ++ show cliCount ++ " ignore patterns from --ignore"
   let fec = gcFileExtensions (cfgGraphosConfig configWithStreaming)
-      extMap = Map.fromList
-        [ (CodeFiles, fecCode fec)
-        , (DocFiles, fecDoc fec)
-        , (PaperFiles, fecPaper fec)
-        , (ImageFiles, fecImage fec)
-        , (VideoFiles, fecVideo fec)
-        , (OfficeFiles, fecOffice fec)
-        ]
+      extMap = extensionsByCategory fec
   let baseDetection    = gcDetection (cfgGraphosConfig configWithStreaming)
       effectiveMode    = if cfgDetectDisabled configWithStreaming
                            then Off
@@ -648,7 +648,9 @@ runPipelineStages appEnv config = do
         ++ show (rsDropped resolution) ++ " placeholder node(s) dropped"
       lpLogInfo lp $ T.pack $ "  Cross-file call resolution: "
         ++ show (crsResolved callResolution) ++ " call(s) retargeted to their definition, "
-        ++ show (crsKept callResolution) ++ " kept on the imported module"
+        ++ show (crsKept callResolution) ++ " kept on the imported module; "
+        ++ show (crsInferred callResolution) ++ " name-matched call edge(s) added, "
+        ++ show (crsDropped callResolution) ++ " name-matched record(s) without a single definition"
       extractEnd <- getCurrentTime
       collapsedNodes <- if dcMode effectiveDetection == Collapse
             then collapseDetectedFiles appEnv configWithStreaming (detectionClassification detection)
@@ -870,6 +872,8 @@ clusterGraph appEnv graph config _embeddingsPath = do
       opIncCounter op "graphos_pipeline_steps_total" 1
       opSetGauge op "graphos_communities" (fromIntegral $ Map.size commMap)
       opDebugTraceSpan op "cluster" (StartTime clusterStart) (EndTime clusterEnd) (Map.fromList [("communities", T.pack $ show $ Map.size commMap)])
+      -- bunch-hierarchy: level options dropped when auto selects another algorithm
+      forM_ (autoHierarchyNote rawAlgo algo) $ \note -> lpLogInfo lp ("  " <> note)
 
       let seCfg = (gcSemanticEdges (cfgGraphosConfig config)) { seEnabled = not (cfgNoSemanticEdges config) }
           force = cfgForceSemanticEdges config
@@ -909,7 +913,8 @@ clusterGraph appEnv graph config _embeddingsPath = do
           -- MDG relations by 'stepFiveClustering'.
           quality
             | isBunchPartition rawQuality = rawQuality
-            | otherwise = partitionQuality (cqAlgorithm rawQuality) enrichedGraph' finalComm (cqSkip rawQuality)
+            | otherwise = (partitionQuality (cqAlgorithm rawQuality) enrichedGraph' finalComm (cqSkip rawQuality))
+                            { cqHierarchy = cqHierarchy rawQuality }
           anal = (analyzeGraph enrichedGraph' finalComm finalCohes)
                    { analysisPartitionQuality = Just quality
                    , analysisClusterEval = fmap sweepReport sweepResult }
@@ -920,6 +925,8 @@ clusterGraph appEnv graph config _embeddingsPath = do
         lpLogInfo lp $ T.pack $ "  Bunch: " ++ show (length (briRuns r)) ++ " search run(s) over "
                              ++ show (sum (briRuns r)) ++ " files, refinement " ++ show (briMoves r)
                              ++ " moves in " ++ show (briPasses r) ++ " passes"
+      forM_ (cqHierarchy quality) $ \h ->
+        mapM_ (lpLogInfo lp . ("  " <>)) (hrLog h)
       logShapeReport lp "Step 5" (cfgMaxCommunityFraction config) shape5
       withHeapGuard lp mBudget "analyze" $ do
         _ <- evaluate (Map.size finalComm + sum (map length (Map.elems finalComm)))
@@ -1003,6 +1010,7 @@ writeClusterOutput ep iw clusterOut embeddingsPath = do
   epWriteGodNodes ep iw (analysisGodNodes (coAnalysis clusterOut))
   epWriteCommunityAggregates ep iw (coAggregates clusterOut)
   epWriteCompositions ep iw (gCompositions (coEnrichedGraph clusterOut))
+  epWriteCommunityHierarchy ep iw (analysisPartitionQuality (coAnalysis clusterOut) >>= cqHierarchy >>= hrSection)
   epWriteEmbeddingsPath ep iw (fmap T.pack embeddingsPath)
   epWriteAnalysisTail ep iw (coLabels clusterOut)
   epFlushWriter ep iw

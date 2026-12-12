@@ -1,5 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
--- | @imports@ edges for Go, Rust, Ruby, Java and Kotlin: real tree-sitter
+-- | @imports@ edges for Go, Rust, Ruby, Java, Kotlin (and Python, see
+-- "Graphos.Infrastructure.Extract.TreeSitter.PythonImportsSpec"): real tree-sitter
 -- parse of small on-disk projects (written to a temp directory), then
 -- 'withImportEdges' — the same path the production extraction port takes.
 module Graphos.Infrastructure.Extract.TreeSitter.ImportsSpec (spec) where
@@ -21,6 +22,7 @@ import System.IO.Temp (withSystemTempDirectory)
 
 import Graphos.Domain.Config (Granularity(..))
 import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Extraction(..))
+import Graphos.Domain.Extraction (emptyImportContext)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Imports
@@ -43,7 +45,7 @@ extractFile grammar path = do
       parsed <- parseWithGrammar lang src
       case parsed of
         Nothing -> fail ("parse failed: " ++ path)
-        Just ts -> withImportEdges grammar path ts (tsNodesToExtraction (mkSourceFile path "") GranularityFunction defaultTruncationBudget ts)
+        Just ts -> withImportEdges emptyImportContext grammar path ts (tsNodesToExtraction (mkSourceFile path "") GranularityFunction defaultTruncationBudget ts)
 
 -- | (target source_file, weight, extra) of every imports edge.
 importTargets :: Extraction -> [(Text, Double, Value)]
@@ -285,7 +287,27 @@ spec = describe "tree-sitter imports edges (Go, Rust, Ruby, Java, Kotlin)" $ do
       -- these are imports, not TypeScript-style re-exports
       [ extraField "re-export" x | (_, _, x) <- importTargets cs ] `shouldBe` [Nothing, Nothing]
 
+    -- Python (python-import-resolution 3.5): an unresolved statement leaves
+    -- no Import node, every other one has its edge.
+    it "Python: no orphan import nodes" $ \tmp -> do
+      writeTree tmp
+        [ ("pyproject.toml", "[project]\nname = \"shop\"\n")
+        , ("shop/__init__.py", "")
+        , ("shop/cart.py", "import os\nfrom .model import Item\nfrom ... import x\n")
+        , ("shop/model.py", "class Item: ...\n")
+        ]
+      ex <- extractFile "python" (tmp </> "shop/cart.py")
+      targetFiles ex `shouldBe` sort ["external:os", T.pack (tmp </> "shop/model.py")]
+      sourcesAreModule ex
+      noOrphanImports ex
+      -- `from ... import x` climbs above the root: its Import node is gone
+      [ nodeLineStart n | n <- Map.elems (extractionNodes ex), fmap toText (nodeKind n) == Just "Import" ]
+        `shouldSatisfy` ((== [Just 1, Just 2]) . sort)
+
     it "leaves other grammars untouched" $ \tmp -> do
-      writeTree tmp [("a.py", "import os\n")]
-      ex <- extractFile "python" (tmp </> "a.py")
-      importTargets ex `shouldBe` []
+      writeTree tmp [("a.ts", "import { x } from './b';\n"), ("b.ts", "export const x = 1;\n")]
+      src <- BS.readFile (tmp </> "a.ts")
+      Just lang <- pure (getGrammarPtr "typescript")
+      Just ts <- parseWithGrammar lang src
+      let plain = tsNodesToExtraction (mkSourceFile (tmp </> "a.ts") "") GranularityFunction defaultTruncationBudget ts
+      withImportEdges emptyImportContext "typescript" (tmp </> "a.ts") ts plain `shouldReturn` plain
