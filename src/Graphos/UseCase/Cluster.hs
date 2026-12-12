@@ -45,6 +45,8 @@ module Graphos.UseCase.Cluster
   , autoHierarchyNote
   , stepFiveClustering
   , stepFiveClusteringWith
+    -- * Live re-cluster (mcp-graph-mutation-tools)
+  , reclusterGraph
   , BunchRunInfo(..)
   , defaultBunchFilesPerRun
   , defaultBunchFileCap
@@ -81,6 +83,7 @@ import Graphos.Domain.Community.Shape
   , largeGraphThreshold
   , autoCountTarget
   , feasibleCountTarget
+  , resolveResolution
   )
 import Graphos.Domain.Community.Composition (CommunityComposition(..))
 import Graphos.Domain.Community.MQ (Weighting(..), modularizationQuality, mqValue, mqIntraFraction)
@@ -660,6 +663,18 @@ stepFiveClusteringWith seeded algo res (comm4, _, q4) enriched
       BunchAlgorithm bs -> bsRelations bs
       AgglomerativeAlgorithm as -> asRelations as
       _                 -> defaultMDGRelations
+
+-- | Re-cluster a whole graph with a project's clustering configuration, as
+-- the MCP server does after many runtime mutations (mcp-graph-mutation-tools
+-- D4): the configured algorithm ('runClustering', auto behaving as Leiden)
+-- with the size-tuned Leiden resolution, then the community-shape post-pass;
+-- cohesion follows the communities returned. No LLM labelling.
+reclusterGraph :: ClusteringConfig -> Graph -> (CommunityMap, CohesionMap)
+reclusterGraph cc g =
+  let res = resolveResolution (Map.size (gNodes g)) Nothing Nothing Nothing
+      (comm, coh, quality) = runClustering (clusterAlgorithmFromConfig cc) res g
+      (shaped, _) = shapePartition quality (shapeSettingsFromConfig cc) g comm
+  in if shaped == comm then (comm, coh) else (shaped, scoreAllCohesion (undirectedView g) shaped)
 
 -- | The stage algorithm selected by the effective clustering configuration
 -- (@graphos.yaml@ with CLI overrides applied).

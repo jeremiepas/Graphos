@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Fixed
+- **The `mcp:` configuration serialises with its graphos.yaml key names.**
+  Its JSON encoding dropped one letter too many from each field
+  (`axRequestNodes`, `equestTimeout`); it now writes `maxRequestNodes`,
+  `requestTimeout` and `reclusterAfter` (openspec change
+  `mcp-graph-mutation-tools`).
 - **A project config can opt out of sending data to an LLM provider.**
   Merging the global (`~/.config/graphos/graphos.yaml`) and project
   configs kept the global section whenever the project section equalled the
@@ -58,6 +63,28 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **Nodes recorded through `cypher_mutate` join a community.** A node
+  created at runtime now joins the community holding the largest summed edge
+  weight among its neighbours (ties to the lower id), or a new community
+  above every existing id when it has none (never community 0), so
+  `get_community` answers for it and community-aware `select_context`
+  reaches it. Only code nodes count as neighbours, so a node next to a code
+  community numbered 0 joins it. A lone node of a new community moves once
+  it gets connected, and communities emptied by deletions are removed. The
+  response lists the placements under `assigned_communities`, and the
+  node's `community` property (`n.community`, `get_node`) follows the live
+  community; writing that property through `cypher_mutate` is rejected.
+  After `mcp.recluster_after` structural mutations (default 50, `0`
+  disables, negative rejected at load) the server re-clusters the code
+  graph in the background with the project's clustering configuration and
+  publishes it over the current graph, placing nodes created meanwhile by
+  the same rule, so a stream of mutations cannot starve it
+  (`recluster_scheduled` in the response); community 0's conversations are
+  kept.
+  `persist=true` now writes the live communities instead of the loaded ones.
+  Agents record knowledge with `cypher_mutate`; no separate
+  `add_node`/`add_edge` tools are added (openspec change
+  `mcp-graph-mutation-tools`, GitHub issue #10).
 - **Terraform and HCL files enter the graph.** `.tf`, `.tfvars` and `.hcl`
   are code extensions, parsed with a vendored `tree-sitter-hcl` (`64ad627`,
   `parser.c` regenerated at ABI 11 with CLI 0.16.9, its `identifier` token

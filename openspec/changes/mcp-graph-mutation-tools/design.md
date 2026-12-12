@@ -65,19 +65,107 @@ unique without renumbering.
 
 | Option | Verdict |
 | --- | --- |
-| Worker thread clusters a snapshot; publish under the write lock only if the state's structural version still equals the snapshot's | **Chosen**: no request blocks; stale results are dropped |
+| Worker thread clusters a snapshot; publish under the write lock over the current state, placing nodes created since the snapshot by the runtime rule | **Chosen** (revised in review, see "Implementation notes"): no request blocks and a stream of mutations cannot starve the re-cluster |
+| Worker thread clusters a snapshot; publish only if the structural version still equals the snapshot's | Rejected in review: steady mutation traffic faster than one clustering never publishes and keeps a core busy |
 | Re-cluster synchronously in the mutation that crosses the threshold | Rejected: Leiden on a large graph takes seconds to minutes and would exceed `mcp-request-resilience` timeouts |
 | Timer-based re-cluster | Rejected: clusters even when nothing changed |
 
 The state gains a structural version counter incremented by each structural
-mutation; at most one re-cluster runs at a time, and a discarded run
-reschedules itself if the threshold is still met.
+mutation; at most one re-cluster runs at a time. After a publish the count
+restarts at the number of structural mutations the snapshot missed, and the
+worker runs again while that is at the threshold.
 
 ### D5 — Persist with the live map
 
 `persistMutatedGraph` takes the community map (and the matching cohesion) as an
 argument instead of reading them from the `LoadResult`. Conversation nodes are
 not in the code graph (see #5 D2), so they cannot leak into the file.
+
+### Implementation notes (code merged after this design)
+
+This design predates `mcp-mutable-graph-state` (#346),
+`context-selection-performance` (#352), `conversation-reverse-index` (#354)
+and `semantic-node-search` (#356). The implementation follows the code:
+
+- **Where the assignment runs.** The pure rule lives in a new module
+  `Graphos.Domain.Community.Runtime` (not in the 1,000-line
+  `Domain.Community`). It is applied in `UseCase.LiveGraph.refreshDerived`,
+  the one function every code-graph producer goes through, so the community
+  map, `lgNodeComm`, the index, the analysis and both prepared selection
+  contexts (`lgSelection`, `lgHistorySelection`) are rebuilt from the same
+  map. The `SelectContextEquivalenceSpec` reference is unchanged: its live
+  state property already compares the prepared contexts against the
+  reference over `lgCommunities` after a `refreshDerived` that adds nodes, and
+  now covers created nodes that carry a community.
+- **Runtime communities** are tracked in `lgRuntimeCommunities`; only a lone
+  member of one is re-evaluated (D3 singletons), never a loaded singleton.
+  Deletion pruning now also drops emptied communities. A fresh community
+  starts with cohesion 1.0; the cohesion of a community a node joined is
+  refreshed by the next re-cluster.
+- **Versions.** `lgStructuralVersion` counts structural mutations (D4); the
+  mutation count and the single worker flag live in `McpServer`
+  (`msReclusterCount`, `msReclusterRunning`). A re-cluster bumps neither
+  `lgVersion` nor the structural version (it is not a mutation). The worker
+  clusters and pre-builds the next state outside the lock; under the write
+  lock it publishes that state if nothing changed since the snapshot, and
+  otherwise applies the partition to the current state (`applyPartition`):
+  nodes deleted since drop out, nodes created since are placed by the
+  runtime rule. It never discards a result, so it cannot starve (review of
+  #360); the count restarts at the structural mutations the snapshot
+  missed. `applyPartition` reuses the state's analysis for the
+  structure-only parts (`Domain.Analysis.reanalyzeCommunities`: articulation
+  points, biconnected count and god nodes kept; surprises and questions
+  recomputed), so no FGL conversion or Tarjan search runs under the write
+  lock. The stop decision and the running flag change in one STM
+  transaction. A throwing clusterer stops the worker; the next structural
+  mutation starts a new one. Runs are single, not cancellable.
+- **The `community` property.** `n.community` (Cypher) and `get_node`'s
+  `community_id` read the node record, so the record follows the live map:
+  `mkLiveGraph`, `refreshDerived` and `applyPartition` stamp
+  `nodeCommunityId` (`Domain.Community.Runtime.stampCommunities`). Writing
+  the property through `cypher_mutate` (`SET`/`REMOVE n.community`, or
+  `community` on a created node) is rejected: the map, not the record,
+  decides membership, and a moved node would have to be re-checked against
+  the partition rules. The CLI and HTTP mutation paths are unchanged.
+- **Clusterer.** `UseCase.Cluster.reclusterGraph`: the configured algorithm
+  (`runClustering`), the size-tuned resolution (`resolveResolution`, no CLI
+  overrides) and the community-shape post-pass. The server takes it as
+  `ReclusterSetup` (`rsAfter`, `rsCluster`) so tests stub a slow clusterer;
+  `graphos --mcp` passes the effective `clustering:` configuration.
+- **Community 0.** Pipeline partitions number code communities from 0, so a
+  loaded graph can have code nodes in community 0 (which `select_context`
+  filters out as the conversation community; that predates this change).
+  The runtime rule counts only code-graph neighbours, so conversations are
+  never candidates, and a node whose neighbours are mostly code nodes of
+  community 0 joins community 0 like them (review of #360); a fresh
+  community is never 0. Renumbering code community 0 at load was not
+  chosen: it would change the ids every tool reports for a loaded graph.
+  A re-cluster keeps community 0's non-code members (the conversations),
+  its cohesion and label, and renumbers code communities from 1, so after a
+  re-cluster no code node is in community 0 (and code formerly there
+  becomes selectable).
+- **Differential context (#358).** Both the `cypher_mutate` commit and the
+  re-cluster publish go through `publishState`, which prunes the session's
+  sent record (`msSent`) to nodes and edges still present with the value
+  that was sent. Placing a node or publishing a re-cluster stamps a new
+  `nodeCommunityId` into the records it moves, so those nodes count as
+  unsent again and `select_context differential=true` sends them once more,
+  now with their new community. That is intended: a node's community is
+  part of what was sent, and an agent should not keep a stale id. Nodes
+  whose community did not change stay known.
+- **Configuration.** A negative `recluster_after` is rejected at load
+  (`Domain.Config.Validation.mcpSectionErrors`), like the other sections.
+- **`recluster_scheduled`** is true when a re-cluster is pending after the
+  call (the count is at the threshold), whether this call started the worker
+  or it was already running and will run again.
+- **Persistence.** `persistMutatedGraphWith` takes the live communities
+  (`LiveCommunities`) and is what `cypher_mutate` uses; communities are
+  restricted to the code graph's nodes, node `community_id` fields follow
+  them, labels are kept for surviving ids, and after a re-cluster the loaded
+  aggregates, compositions and hierarchy are no longer written.
+  `persistMutatedGraph` (CLI `cypher --persist`, HTTP API) is unchanged.
+- **Behaviour change.** `MCPStateSpec` asserted that a created node has no
+  community; it now asserts the fresh community.
 
 ## Risks / Trade-offs
 
@@ -91,7 +179,12 @@ not in the code graph (see #5 D2), so they cannot leak into the file.
 
 ## Verification
 
-`devenv shell -- cabal build --flag dev`; `devenv shell -- cabal test
-graphos-test` with pure tests for D2 and D3, an MCP test with
-`recluster_after = 3` and a stubbed slow clusterer for the background and stale
-scenarios, and a persist-and-reload test.
+`devenv shell -- cabal build all`; `devenv shell -- cabal test
+graphos-test` with pure tests for D2 and D3
+(`Domain.Community.RuntimeSpec`), config tests (`Domain.Config.MCPReclusterSpec`),
+and end-to-end MCP tests (`Infrastructure.Server.MCPRuntimeCommunitySpec`)
+with `recluster_after = 3` / `2` / `1` and stubbed clusterers (slow, gated,
+throwing) for the background, overtaken, no-starvation, failure and
+conversation-during-re-cluster scenarios, the `community` property, concurrent writers, invalid input, reads of
+created nodes by `select_context` and `search_semantic`, and persist-and-reload
+tests.

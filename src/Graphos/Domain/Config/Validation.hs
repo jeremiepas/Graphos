@@ -16,6 +16,7 @@ module Graphos.Domain.Config.Validation
   , temporalSectionErrors
   , historyBoostSectionErrors
   , semanticSearchSectionErrors
+  , mcpSectionErrors
   , summarizationSectionErrors
 
     -- * Single-entry validation
@@ -35,6 +36,7 @@ import Graphos.Domain.Config.Extraction
 import Graphos.Domain.Config.Resolve
 import Graphos.Domain.Config.Temporal (TemporalConfig, validateTemporalConfig, HistoryBoostConfig, validateHistoryBoostConfig)
 import Graphos.Domain.Config.SemanticSearch (SemanticSearchConfig, validateSemanticSearchConfig)
+import Graphos.Domain.Config.MCP (MCPConfig, validateMCPConfig)
 import Graphos.Domain.Config.Summarization (SummarizationConfig, validateSummarizationConfig)
 
 -- ───────────────────────────────────────────────
@@ -49,6 +51,7 @@ configSectionErrors (Object o) =
     ++ temporalSectionErrors o
     ++ historyBoostSectionErrors o
     ++ semanticSearchSectionErrors o
+    ++ mcpSectionErrors o
     ++ summarizationSectionErrors o
 configSectionErrors _          = []
 
@@ -113,6 +116,16 @@ semanticSearchSectionErrors o = case KeyMap.lookup "semantic_search" o of
   Just v    -> case (parseEither parseJSON v :: Either String SemanticSearchConfig) of
     Left err  -> ["semantic_search: " ++ oneLine err]
     Right cfg -> either pure (const []) (validateSemanticSearchConfig cfg)
+
+-- | Validate the @mcp:@ section (mcp-graph-mutation-tools): it must decode
+-- and @recluster_after@ must not be negative.
+mcpSectionErrors :: Object -> [String]
+mcpSectionErrors o = case KeyMap.lookup "mcp" o of
+  Nothing   -> []
+  Just Null -> []
+  Just v    -> case (parseEither parseJSON v :: Either String MCPConfig) of
+    Left err  -> ["mcp: " ++ oneLine err]
+    Right cfg -> either pure (const []) (validateMCPConfig cfg)
 
 -- | Validate the @summarization:@ section (conversation-summarization): it
 -- must decode, name a known provider and carry positive limits.

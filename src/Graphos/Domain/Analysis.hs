@@ -1,6 +1,7 @@
 {-# LANGUAGE BangPatterns #-}
 module Graphos.Domain.Analysis
   ( analyze
+  , reanalyzeCommunities
   , surprisingConnections
   , suggestQuestions
   , surpriseScore
@@ -74,6 +75,22 @@ analyze g commMap cohesionMap =
     , analysisPartitionQuality = Nothing
     , analysisClusterEval = Nothing
     }
+
+-- | 'analyze' for new communities of a graph whose structure the given
+-- analysis already describes (mcp-graph-mutation-tools): the
+-- structure-only parts (articulation points, biconnected component count,
+-- god nodes) are kept, so no FGL conversion or Tarjan search runs; the
+-- community-dependent parts (communities, cohesion, surprises, questions)
+-- are recomputed. Equal to @analyze g commMap cohesion@ when the analysis
+-- was computed over a graph with the same nodes and edges.
+reanalyzeCommunities :: Graph -> CommunityMap -> CohesionMap -> Analysis -> Analysis
+reanalyzeCommunities g commMap cohesionMap a =
+  let labels = Map.fromList [(cid, T.pack ("Community " ++ show cid)) | cid <- Map.keys commMap]
+  in a { analysisCommunities = commMap
+       , analysisCohesion    = cohesionMap
+       , analysisSurprises   = surprisingConnections g commMap 5
+       , analysisQuestions   = suggestQuestions g commMap cohesionMap labels
+       }
 
 surprisingConnections :: Graph -> CommunityMap -> Int -> [SurprisingConnection]
 surprisingConnections g commMap topN =

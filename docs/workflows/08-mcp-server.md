@@ -108,6 +108,24 @@ These tools are safe, idempotent, and never modify the graph. `search_semantic` 
 
 A conversation stored without `answer_summary` no longer keeps a placeholder: pass the full `answer` and the server stores a summary, from the `summarization:` provider when one is configured (opt-in, default `provider: none`, bounded by `timeout_seconds`), else the first 200 characters of the answer, else the question. The response says which (`summary_source`). See [the tool reference](../reference/mcp-tools.md#12-add_conversation).
 
+### Recording Knowledge
+
+`cypher_mutate` — record nodes and relationships an agent learns, for example
+`MATCH (a {id: 'f1'}) CREATE (n:Concept {id: 'c_new', label: 'Retry policy'})-[:References]->(a)`.
+Each created node joins the community of its most-connected neighbours (or a
+new community when it has none) and the response lists it under
+`assigned_communities`, so `select_context` reaches it immediately. After
+`recluster_after` structural mutations the server re-clusters in the
+background with the project's clustering configuration:
+
+```yaml
+mcp:
+  recluster_after: 50   # structural cypher_mutate calls between re-clusters; 0 disables
+```
+
+`persist=true` writes `graph.json` with the live communities. See
+[the reference](../reference/mcp-tools.md#3-cypher_mutate).
+
 ---
 
 ## Typical Agent Workflow

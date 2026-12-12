@@ -136,6 +136,7 @@ library
                     Graphos.Domain.Community.Agglomerative
                     Graphos.Domain.Community.Landscape
                     Graphos.Domain.Community.Shape
+                    Graphos.Domain.Community.Runtime
                     Graphos.Domain.Random
                    Graphos.Domain.Analysis
                     Graphos.Domain.Extraction
@@ -490,6 +491,7 @@ test-suite graphos-test
     Graphos.Domain.Config.CacheSpec
     Graphos.Domain.Config.TemporalSpec
     Graphos.Domain.Config.HistoryBoostSpec
+    Graphos.Domain.Config.MCPReclusterSpec
     Graphos.Domain.Config.SemanticSearchSpec
     Graphos.Domain.Config.SummarizationSpec
     Graphos.Domain.Config.MemorySpec
@@ -505,6 +507,7 @@ test-suite graphos-test
     Graphos.Domain.Community.PartitionSpec
     Graphos.Domain.Community.AgglomerativeSpec
     Graphos.Domain.Community.MQSpec
+    Graphos.Domain.Community.RuntimeSpec
     Graphos.Domain.Community.ShapeSpec
     Graphos.Domain.Community.BunchSpec
     Graphos.Domain.Community.BunchHierarchySpec
@@ -597,6 +600,7 @@ test-suite graphos-test
     Graphos.Infrastructure.Server.MCPResilienceSpec
     Graphos.Infrastructure.Server.MCPStateSpec
     Graphos.Infrastructure.Server.MCPSemanticSearchSpec
+    Graphos.Infrastructure.Server.MCPRuntimeCommunitySpec
     Graphos.Infrastructure.Server.MCPConversationSummarySpec
     Graphos.Infrastructure.Server.MCPConversationPersistenceSpec
     Graphos.Infrastructure.Server.MCPConversationReverseIndexSpec
