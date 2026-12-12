@@ -21,6 +21,16 @@ module Graphos.UseCase.Conversation
   , conversationIdsForNode
   , invertReferences
   , discussedTimes
+    -- * Conversation summaries (conversation-summarization)
+  , SummarySource(..)
+  , summarySourceName
+  , chooseSummary
+  , summaryProviderWanted
+  , summaryPrompt
+  , cleanProviderSummary
+  , answerExcerptChars
+  , summaryPromptQuestionChars
+  , summaryPromptAnswerChars
   ) where
 
 import Data.List (sortOn)
@@ -290,3 +300,91 @@ matchTextScore :: Text -> [Text] -> Int
 matchTextScore txt terms =
   let lower = T.toLower txt
   in sum [1 | t <- terms, T.isInfixOf t lower]
+
+-- ───────────────────────────────────────────────
+-- Conversation summaries (conversation-summarization)
+-- ───────────────────────────────────────────────
+
+-- | How the stored summary of a conversation was produced, in order of
+-- preference.
+data SummarySource
+  = SummaryProvided       -- ^ The caller's non-empty @answer_summary@
+  | SummaryLLM            -- ^ The configured summarisation provider's reply
+  | SummaryAnswerExcerpt  -- ^ The first 'answerExcerptChars' characters of @answer@
+  | SummaryQuestion       -- ^ The question text (no answer given)
+  deriving (Eq, Show, Enum, Bounded)
+
+-- | The @summary_source@ value of the @add_conversation@ response.
+summarySourceName :: SummarySource -> Text
+summarySourceName SummaryProvided      = "provided"
+summarySourceName SummaryLLM           = "llm"
+summarySourceName SummaryAnswerExcerpt = "answer_excerpt"
+summarySourceName SummaryQuestion      = "question"
+
+-- | Length of the answer excerpt used when no provider summary is available.
+answerExcerptChars :: Int
+answerExcerptChars = 200
+
+-- | Character budget of the question inside the summarisation prompt.
+summaryPromptQuestionChars :: Int
+summaryPromptQuestionChars = 1000
+
+-- | Character budget of the answer inside the summarisation prompt.
+summaryPromptAnswerChars :: Int
+summaryPromptAnswerChars = 6000
+
+-- | Whether the summarisation provider is asked at all: only when one is
+-- configured, the caller gave no summary and there is an answer to
+-- summarise. Otherwise no text leaves the process.
+summaryProviderWanted :: Bool -> Text -> Text -> Bool
+summaryProviderWanted providerConfigured providedSummary answer =
+  providerConfigured && blank providedSummary && not (blank answer)
+
+-- | The stored summary and its source, from the question, the caller's
+-- @answer_summary@, the @answer@ and the provider's result (@Nothing@ when
+-- it was not asked). Order: a non-empty provided summary; a non-empty
+-- provider reply, cleaned and capped at @maxTokens@; the answer excerpt;
+-- the question. A provider error falls through to the next rule. The
+-- provided summary and the question are stored verbatim; the excerpt is
+-- taken after trimming the answer's surrounding whitespace.
+chooseSummary :: Int -> Text -> Text -> Text -> Maybe (Either Text Text) -> (Text, SummarySource)
+chooseSummary maxTokens question providedSummary answer providerResult
+  | not (blank providedSummary) = (providedSummary, SummaryProvided)
+  | not (blank answer), Just (Right reply) <- providerResult
+  , Just s <- cleanProviderSummary maxTokens reply = (s, SummaryLLM)
+  | not (blank answer) = (T.take answerExcerptChars (T.strip answer), SummaryAnswerExcerpt)
+  | otherwise = (question, SummaryQuestion)
+
+-- | A provider reply as a stored summary: whitespace runs (newlines
+-- included) collapsed to one space, surrounding whitespace removed, capped
+-- at @maxTokens@ tokens estimated at four characters per token (as
+-- "Graphos.Domain.Embedding" does). An empty reply is no summary.
+cleanProviderSummary :: Int -> Text -> Maybe Text
+cleanProviderSummary maxTokens reply =
+  let collapsed = T.unwords (T.words reply)
+      capped = T.strip (T.take (4 * max 1 maxTokens) collapsed)
+  in if T.null capped then Nothing else Just capped
+
+-- | The user prompt sent to the summarisation provider: instructions, then
+-- the question and the answer, each truncated to its fixed character budget
+-- ('summaryPromptQuestionChars', 'summaryPromptAnswerChars').
+summaryPrompt :: Int -> Text -> Text -> Text
+summaryPrompt maxTokens question answer = T.unlines
+  [ "Summarise what the answer below teaches about the code, in one or two sentences"
+      <> " (at most " <> T.pack (show (max 1 maxTokens)) <> " tokens)."
+  , "Name the modules, functions or files involved. Reply with the summary only:"
+      <> " no preamble, no markdown, no quotes."
+  , ""
+  , "Question:"
+  , clip summaryPromptQuestionChars (T.strip question)
+  , ""
+  , "Answer:"
+  , clip summaryPromptAnswerChars (T.strip answer)
+  ]
+  where
+    clip n t
+      | T.length t > n = T.take n t <> " [truncated]"
+      | otherwise = t
+
+blank :: Text -> Bool
+blank = T.null . T.strip

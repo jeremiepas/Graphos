@@ -64,6 +64,43 @@ timeout. Alternative: write first and update the summary asynchronously —
 rejected for now: it needs a second write path and the in-memory state would
 briefly disagree with disk.
 
+### D5 — Implementation notes (code merged after this design)
+
+Written after `mcp-mutable-graph-state` (#346), `mcp-conversation-persistence`
+(#349), `conversation-reverse-index` (#354) and `semantic-node-search` (#356)
+merged; where this design predated them the code was followed:
+
+- Summaries already survive a restart: since #349 conversations are restored
+  from their `format: 2` files, not rebuilt from graph nodes, so the
+  `nodeToConversation` concern of the proposal no longer applies. The summary
+  is chosen before the single atomic write, so no stored file is ever
+  rewritten, and `addConversationLive` keeps the overlay, reverse index,
+  chat community and prepared selection contexts consistent as before.
+- `add_conversation` runs without a request deadline (an interrupted write
+  could leave a partial memory directory). The provider call therefore runs
+  first, outside the write lock (other writers are not blocked by a slow
+  model), under `System.Timeout.timeout` of the shorter of
+  `timeout_seconds` and the call's request timeout (`mcp.requestTimeout`,
+  lowered by `requestTimeoutMs`); curl's `--max-time` is set to
+  `timeout_seconds` as a second bound.
+- Provider errors follow the `catchProviderErrors` pattern of #356: a
+  synchronous exception from the port is a provider error, an asynchronous
+  one (the timeout, a cancellation) is re-thrown. `chatCompletion` does the
+  same, so `callLLM` (labelling) now lets a caller's timeout through; its
+  request is otherwise unchanged.
+- The response also carries `summary` and, when the provider was asked but
+  not used, `summary_fallback_reason` (`provider_error`, `timeout`,
+  `empty_reply`). A blank provider reply falls through like an error.
+- Config keys are snake_case (`base_url`, `api_key`, `max_tokens`,
+  `timeout_seconds`) like `semantic_search:`; an unknown provider, or
+  `max_tokens` / `timeout_seconds` below 1, fails the load.
+- Prompt budget: question 1,000 characters, answer 6,000; the excerpt is
+  taken after trimming the answer's surrounding whitespace. The provided
+  summary and the question are stored verbatim.
+- The MCP server gets the provider through a `SummarizationSetup` (config
+  plus optional `LLMPort`), set with `withSummarization`; `graphos --mcp`
+  passes `gcSummarization` and the production port.
+
 ## Risks / Trade-offs
 
 - [Answer text may contain secrets sent to a remote provider] → default
@@ -76,6 +113,9 @@ briefly disagree with disk.
 
 ## Verification
 
-`devenv shell -- cabal build --flag dev`; `devenv shell -- cabal test
-graphos-test` with a stub `LLMPort` returning fixed text, an error, and a delay
-past the timeout, covering each scenario of `specs/mcp-server/spec.md`.
+`devenv shell -- cabal build all` (`cabal.project.local` sets `flags: +dev`,
+`-Werror`); `devenv shell -- cabal test graphos-test` with a stub `LLMPort`
+returning fixed text, an error, an exception, a blank reply and a delay past
+the timeout, covering each scenario of `specs/mcp-server/spec.md` through
+`newSessionServer`/`openMcpServerFromFile` and `callTool`, including across a
+restart.

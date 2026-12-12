@@ -121,6 +121,13 @@ module Graphos.Domain.Config
   , defaultSemanticSearchConfig
   , validateSemanticSearchConfig
 
+     -- * Conversation summaries (conversation-summarization)
+  , SummarizationConfig(..)
+  , defaultSummarizationConfig
+  , summarizationEnabled
+  , summarizationProviders
+  , validateSummarizationConfig
+
      -- * Declarative import resolution
   , ResolveKind(..)
   , ResolveConfig(..)
@@ -153,4 +160,5 @@ import Graphos.Domain.Config.Validation
 import Graphos.Domain.Config.Source
 import Graphos.Domain.Config.Temporal
 import Graphos.Domain.Config.SemanticSearch
+import Graphos.Domain.Config.Summarization
 import Graphos.Domain.Config.Vision

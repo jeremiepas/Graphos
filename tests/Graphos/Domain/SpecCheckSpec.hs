@@ -384,6 +384,7 @@ spec = do
           , lpGenerateEmbeddings = \_ _ -> pure (Left "unused")
           , lpAnalyzeImage = \_ _ _ -> pure (Left "unused")
           , lpValidateUrl = pure
+          , lpSummarize = \_ _ -> pure (Left "no summarizer")
           }
         cfg = defaultLabelingConfig
     it "applies hypotheses between existing ids and drops unknown ones" $ do
@@ -441,6 +442,7 @@ spec = do
           , lpGenerateEmbeddings = \_ _ -> pure (Left "unused")
           , lpAnalyzeImage = \_ _ _ -> pure (Left "unused")
           , lpValidateUrl = pure
+          , lpSummarize = \_ _ -> pure (Left "no summarizer")
           }
         cfg = defaultLabelingConfig
     it "makes exactly one call per candidate pair (two bodies per call)" $ do

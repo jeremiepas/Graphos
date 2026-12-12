@@ -103,6 +103,7 @@ fakeLLM callsRef = LLMPort
   , lpGenerateEmbeddings = \_ _ -> pure (Left "not used")
   , lpAnalyzeImage = \_ _ _ -> pure (Left "not used")
   , lpValidateUrl = \_ -> Right ""
+  , lpSummarize = \_ _ -> pure (Left "no summarizer")
   }
 
 -- | Pull the @Community <cid>@ ids out of a labeling prompt.

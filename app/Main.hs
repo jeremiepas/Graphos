@@ -92,7 +92,7 @@ import Graphos.Domain.Config.Clustering (ClusteringConfig(..), validClusteringCo
 import Graphos.Infrastructure.Config (loadConfig, loadConfigSilent, generateDefaultConfig, writeConfigYaml, configDocComments)
 import Graphos.Infrastructure.System.Memory (readMemInfo)
 import Graphos.Infrastructure.Server.Static (startServeServer)
-import Graphos.Infrastructure.Server.MCP (startMCPServerFromFileWith, mcpMemoryDir, SemanticSearchSetup(..))
+import Graphos.Infrastructure.Server.MCP (startMCPServerFromFileWith, mcpMemoryDir, SemanticSearchSetup(..), SummarizationSetup(..))
 import Graphos.Infrastructure.FileSystem.Watcher (watchDirectory, watchSources, defaultGraphosWatchConfig, resolveWatchPaths)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -392,6 +392,8 @@ main = do
              SemanticSearchSetup { sssConfig = gcSemanticSearch graphosCfg
                                  , sssEmbedding = gcEmbedding graphosCfg
                                  , sssPort = Just productionLLMPort }
+             SummarizationSetup { smsConfig = gcSummarization graphosCfg
+                                , smsPort = Just productionLLMPort }
              (mcpMemoryDir outputDir)
              (fromMaybe stdout mcpOut) graphPath
          Nothing ->

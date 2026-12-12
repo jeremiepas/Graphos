@@ -38,6 +38,7 @@ import Graphos.Domain.Config.Memory (MemoryConfig(..), defaultMemoryConfig)
 import Graphos.Domain.Config.MCP (MCPConfig(..), defaultMCPConfig, mergeMCPConfig)
 import Graphos.Domain.Config.Temporal (TemporalConfig(..), defaultTemporalConfig, HistoryBoostConfig(..), defaultHistoryBoostConfig)
 import Graphos.Domain.Config.SemanticSearch (SemanticSearchConfig(..), defaultSemanticSearchConfig)
+import Graphos.Domain.Config.Summarization (SummarizationConfig(..), defaultSummarizationConfig)
 import Graphos.Domain.Config.Observability (ObservabilityConfig(..), defaultObservabilityConfig, mergeObservabilityConfig)
 import qualified Graphos.Domain.Config.Output
 import Graphos.Domain.Config.Resolve (ResolveConfig, defaultResolveConfigs)
@@ -78,6 +79,7 @@ data GraphosConfig = GraphosConfig
    , gcTemporal         :: TemporalConfig                -- ^ Recency weighting of dated nodes in context selection
    , gcHistoryBoost     :: HistoryBoostConfig            -- ^ Discussed-node boost of history-aware context selection
    , gcSemanticSearch   :: SemanticSearchConfig          -- ^ Weights of the MCP search_semantic ranking
+   , gcSummarization    :: SummarizationConfig           -- ^ Provider of add_conversation summaries
    } deriving (Eq, Show, Generic)
 
 -- | Default Graphos configuration (used when no config file is found).
@@ -108,6 +110,7 @@ defaultGraphosConfig = GraphosConfig
    , gcTemporal         = defaultTemporalConfig
    , gcHistoryBoost     = defaultHistoryBoostConfig
    , gcSemanticSearch   = defaultSemanticSearchConfig
+   , gcSummarization    = defaultSummarizationConfig
    }
 
 -- ───────────────────────────────────────────────
@@ -181,6 +184,9 @@ mergeGraphosConfig global project = GraphosConfig
    , gcSemanticSearch = if gcSemanticSearch project == defaultSemanticSearchConfig
                           then gcSemanticSearch global
                           else gcSemanticSearch project
+   , gcSummarization = if gcSummarization project == defaultSummarizationConfig
+                         then gcSummarization global
+                         else gcSummarization project
    }
 -- ───────────────────────────────────────────────
 -- Output directory resolution
@@ -231,4 +237,5 @@ instance ToJSON GraphosConfig where
     , "temporal"        .= gcTemporal cfg
     , "history_boost"   .= gcHistoryBoost cfg
     , "semantic_search" .= gcSemanticSearch cfg
+    , "summarization"   .= gcSummarization cfg
     ]

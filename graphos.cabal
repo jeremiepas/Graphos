@@ -302,6 +302,7 @@ library
                        Graphos.Domain.Config.MCP
                        Graphos.Domain.Config.Temporal
                        Graphos.Domain.Config.SemanticSearch
+                       Graphos.Domain.Config.Summarization
                        Graphos.Domain.Config.Observability
                        Graphos.Domain.Config.Output
                        Graphos.Domain.Config.Resolve
@@ -480,6 +481,7 @@ test-suite graphos-test
     Graphos.Domain.Config.TemporalSpec
     Graphos.Domain.Config.HistoryBoostSpec
     Graphos.Domain.Config.SemanticSearchSpec
+    Graphos.Domain.Config.SummarizationSpec
     Graphos.Domain.Config.MemorySpec
     Graphos.Infrastructure.System.MemorySpec
     Graphos.Domain.Types.IngestSpec
@@ -530,6 +532,7 @@ test-suite graphos-test
     Graphos.UseCase.SelectContextTemporalSpec
     Graphos.UseCase.TemporalSpec
     Graphos.UseCase.SemanticSearchSpec
+    Graphos.UseCase.ConversationSummarySpec
     Graphos.UseCase.FormatContextSpec
     Graphos.UseCase.FormatContextBudgetSpec
     Graphos.UseCase.FormatContextHintsSpec
@@ -583,6 +586,7 @@ test-suite graphos-test
     Graphos.Infrastructure.Server.MCPResilienceSpec
     Graphos.Infrastructure.Server.MCPStateSpec
     Graphos.Infrastructure.Server.MCPSemanticSearchSpec
+    Graphos.Infrastructure.Server.MCPConversationSummarySpec
     Graphos.Infrastructure.Server.MCPConversationPersistenceSpec
     Graphos.Infrastructure.Server.MCPConversationReverseIndexSpec
     Graphos.Infrastructure.Server.QueryAPISpec

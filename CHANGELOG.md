@@ -48,6 +48,23 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **Stored conversations always carry a summary.** `add_conversation`
+  accepts the full `answer`; when `answer_summary` is empty the stored
+  summary is the summary written by the provider of the new graphos.yaml
+  `summarization:` section (`provider: none | ollama | openai | litellm`,
+  `model`, `base_url`, `api_key` with `${VAR}`, `headers`, `max_tokens`
+  default 100, `timeout_seconds` default 10), else the first 200 characters
+  of the answer, else the question. The `(no summary)` placeholder is gone.
+  The response reports `summary` and `summary_source` (`provided`, `llm`,
+  `answer_excerpt`, `question`), plus `summary_fallback_reason`
+  (`provider_error`, `timeout`, `empty_reply`) when the provider was asked
+  but not used; a provider error or timeout never fails the call. The
+  default `provider: none` sends nothing: question and answer leave the
+  process only for a configured provider. The provider call is bounded by
+  `timeout_seconds` and the call's request timeout, runs before the write
+  lock is taken, and the file is written once, so file, live state and
+  `conversation_history` agree (openspec change
+  `conversation-summarization`, #8).
 - **Which conversations discussed this node?** The MCP server keeps a
   reverse index from node id to the conversations that reference it, kept
   with the conversations (updated by `add_conversation` in the same state
@@ -289,6 +306,10 @@
   cached Haskell extractions are invalidated by the extraction fingerprint.
 
 ### Changed
+- **Community labelling requests let a caller's timeout through.** The
+  chat client behind labelling now re-throws asynchronous exceptions instead
+  of turning them into an LLM error; its request is otherwise unchanged
+  (openspec change `conversation-summarization`).
 - **`select_context` prepares its per-graph data once.** The MCP server keeps
   a prepared selection context in its live state (code graph and history
   view, rebuilt on every state change): lowercased labels, parsed capture
