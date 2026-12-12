@@ -15,6 +15,23 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **Python `imports` edges.** The tree-sitter path reads every `import` and
+  `from … import …` of a Python file (module level, function bodies, `try`,
+  `if TYPE_CHECKING:`) and resolves it to the module file of the repository
+  under the source roots: directories with a `pyproject.toml`, `setup.py` or
+  `setup.cfg` and their `src/`, the tops of `__init__.py` chains, every root
+  tried so a namespace package spread over several distributions resolves, or
+  the roots of `resolve: { ".py": { kind: package, roots } }`. Standard-library
+  and third-party modules end on one `external:<name>` node; an import whose
+  package is in the corpus but whose module is not is counted as unresolved
+  and creates nothing. One edge per file pair, with `sites` and `deferred` in
+  its metadata; the build prints the roots and the resolved/external/unresolved
+  counts. On the `libs` directory of LangGraph (260 files, tests left out) the
+  graph goes from 0 to 1,917 Python `imports` edges (799 file pairs); on
+  gothinkster/flask-realworld-example-app from 0 to 99 (50 file pairs). Cached
+  Python extractions are not reused: their cache key now names the resolver
+  version and the source roots (openspec change `python-import-resolution`,
+  #164).
 - **`graphos view` covers the whole OpenSpec workspace state.** `view changes`
   now prints `lastModified`, filters with a repeatable `--status`
   (`in-progress`, `complete`, `archived`, `no-tasks`), lists archived changes
