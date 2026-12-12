@@ -74,9 +74,10 @@
   - Done; the lone-file check counts every source file of a module, since a COBOL file may share one with the C++ functions it calls.
 - [x] 8.3 Add `scripts/fetch-cobol-corpus.sh` (fetch by SHA from `corpus.lock`, three retries, `HEAD` verification) and `scripts/fetch-superbol.sh` (download, SHA-256 verification, unpack the binary as `superbol-free` and `gnucobol-config`, print the `COB_CONFIG_DIR` to export). Check: each exits non-zero on a wrong SHA or checksum, and `shellcheck` is clean.
   - Done.
-- [ ] 8.4 Add the `cobolcraft` job to `.github/workflows/haskell.yml` (design D7): products from `build`, the two scripts, the three runs, the oracle through the test executable with `--match`, the job summary, the `graphos-cobolcraft` artifact uploaded with `if: always()`. Check: `scripts/check-workflow-pinning.sh` passes and the job is green on the pull request.
-  - Done locally (pinning check passes); green on the pull request pending.
-- [ ] 8.5 Prove the gate: on a scratch commit that breaks `COPY` resolution (not merged), confirm the `cobolcraft` job fails and uploads its artifact; record the run URL in `README.md`. Check: the URL shows a red job with the precision or recall line.
+- [x] 8.4 Add the `cobolcraft` job to `.github/workflows/haskell.yml` (design D7): products from `build`, the two scripts, the three runs, the oracle through the test executable with `--match`, the job summary, the `graphos-cobolcraft` artifact uploaded with `if: always()`. Check: `scripts/check-workflow-pinning.sh` passes and the job is green on the pull request.
+  - Done; green on #365.
+- [x] 8.5 Prove the gate: on a scratch commit that breaks `COPY` resolution (not merged), confirm the `cobolcraft` job fails and uploads its artifact; record the run URL in `README.md`. Check: the URL shows a red job with the precision or recall line.
+  - Done: scratch PR #366, red run recorded in README §8.5.
 
 ## 9. Documentation and close-out
 
@@ -88,4 +89,4 @@
   - Done (`cobolResolutionVersion`).
 - [x] 9.4 Run `devenv shell -- cabal build all --flag dev` and `devenv shell -- cabal test graphos-test`, then the oracle on the corpus with the release-flag binary; record the measured counts, precision, recall, MQ, module count, run times and binary size growth in `README.md`. Check: both commands pass and every threshold of `cobol-corpus-validation` is met.
   - Done locally (README §9.4).
-- [ ] 9.5 Run `openspec validate cobol-language-support --strict`. Check: it reports the change valid.
+- [x] 9.5 Run `openspec validate cobol-language-support --strict`. Check: it reports the change valid.

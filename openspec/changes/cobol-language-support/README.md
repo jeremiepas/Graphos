@@ -147,3 +147,15 @@ Notes:
   `cpp/cobolcraft_util.cpp`; the check now counts every source file of a module, not only COBOL
   files.
 - **Binary.** No vendored grammar ships, so the binary does not grow beyond the two Haskell modules.
+
+## 8.5 Gate proof
+
+Scratch draft PR #366 (closed, not merged), branch `scratch/cobol-gate-proof`:
+
+| Commit | Break | `cobolcraft` job |
+|---|---|---|
+| `minimum` instead of `maximum` in `resolveCopy` (farthest copybook) | none on CobolCraft: every copybook name there is unique, so nearest and farthest coincide | [green](https://github.com/jeremiepas/Graphos/actions/runs/49032252837/job/150821792237) |
+| `4ccaf251`: resolve only copybooks in the including file's directory | `COPY pairs truth=526 graph=4 recall=0.0076 (>= 0.99) FAILED` | [red](https://github.com/jeremiepas/Graphos/actions/runs/49033981305/job/150827559253), artifact `graphos-cobolcraft` uploaded |
+
+The first commit shows a limit of the corpus rather than of the gate: nearest-copybook choice is
+covered by the unit tests of `CobolSpec`, not by CobolCraft.
