@@ -155,3 +155,36 @@ reverting the change; no stored format changes.
   Imports keep the TypeScript shape and are bound to `store.ts` by the
   existing corpus pass (`ImportResolution`, which already treats `.vue` and
   `.svelte` as importers).
+
+### Review of PR #351 (second round)
+
+- **C/C++ node ids include the extension.** `Core.sourceStem` keeps the full
+  file name for the C/C++ family, so `foo.c` / `foo.h` (and `foo.cpp` /
+  `foo.h`) in one directory no longer share node ids; other languages keep the
+  extension-less stem, so their ids are unchanged. The fingerprint token
+  `idScheme` moves to 4.
+- **Include lookup order.** The including file's nearest enclosing `include/`
+  directories are searched right after its own directory (step 2), then the
+  repository root and `src/`; the remaining `include/` directories are
+  searched together, and two or more hits make the include *ambiguous*: it is
+  counted (`c_includes.ambiguous`, the `[resolve] c/c++ includes` log line)
+  and points to `external:<path>` instead of a guessed header
+  (`IncludeResolution`). `includeResolutionVersion` is 2.
+- **External header ids carry the language** (`External:c:<path>`); the
+  `external:<path>` label and `source_file` are unchanged. Python's ids are
+  untouched.
+- **Scala and Elixir imports get edges** (import-resolution, "Cross-file
+  connectivity"). Scala joins the JVM resolver (`LangScala`: `.scala` then
+  `.java`, `src/main/scala` roots), with selector and `_` wildcard expansion.
+  Elixir resolves a module name by the Mix convention to the `defmodule` node
+  of `lib/<underscored>.ex` (or `test/support`) under the nearest `mix.exs`,
+  else `external:<module>` with an `elixir:`-qualified id. Like the Go, Ruby
+  and JVM resolvers, these look on disk.
+- **Forward declarations.** `class_specifier` joins the body-less rule, so
+  `class Fwd;` and `struct fwd;` behave alike.
+- **Watch mode** prunes the C/C++ files deleted since the last full build
+  from the saved include index.
+- `.inl`, `.ipp`, `.tpp` are C++ files (cpp grammar, include targets).
+- Not done: the extra empty `Module` node of a Scala `package` clause (shared
+  with Go's `package_clause`), and keeping every directive's `via` on a merged
+  edge (the first one is kept).

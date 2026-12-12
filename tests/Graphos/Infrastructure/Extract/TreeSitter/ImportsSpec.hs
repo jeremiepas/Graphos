@@ -6,7 +6,8 @@
 module Graphos.Infrastructure.Extract.TreeSitter.ImportsSpec (spec) where
 
 import Test.Hspec
-import Data.Aeson (Value(..))
+import Data.Aeson (Value(..), decode, encode)
+import qualified Data.Set as Set
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString as BS
@@ -27,6 +28,7 @@ import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourc
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Imports
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
+import Graphos.UseCase.Extract.Core (includeAwareFingerprint, includeContextDigest, pruneMissingIncludes)
 
 -- | Write @files@ (relative path, content) under @root@.
 writeTree :: FilePath -> [(FilePath, Text)] -> IO ()
@@ -83,7 +85,7 @@ includeCtx files =
   in emptyImportContext { icIncludeRoots = roots, icIncludeFiles = index }
 
 -- | Where the include of @spec@ (quoted unless @angle@) in @file@ resolves.
-includeTarget :: [FilePath] -> FilePath -> Bool -> Text -> ImportTarget
+includeTarget :: [FilePath] -> FilePath -> Bool -> Text -> IncludeResolution
 includeTarget files file angle spec' =
   resolveIncludeSite (includeCtx files) file
     (ImportSite LangC (if angle then "include <>" else "include") spec' Nothing 1 [] 0 [] False False)
@@ -117,36 +119,36 @@ spec = describe "tree-sitter imports edges (Go, Rust, Ruby, Java, Kotlin)" $ do
       fst (includeContext ["."] corpus) `shouldBe` ["", "src", "include", "lib/include"]
 
     it "resolves a quoted include next to the including file" $
-      includeTarget corpus "src/cmd.c" False "tmux.h" `shouldBe` TargetFiles ["src/tmux.h"]
+      includeTarget corpus "src/cmd.c" False "tmux.h" `shouldBe` IncludeFile "src/tmux.h"
 
     it "resolves a quoted include through an include root" $
-      includeTarget corpus "src/format.cc" False "fmt/core.h" `shouldBe` TargetFiles ["include/fmt/core.h"]
+      includeTarget corpus "src/format.cc" False "fmt/core.h" `shouldBe` IncludeFile "include/fmt/core.h"
 
     it "prefers the including directory over an include root" $
       includeTarget (corpus ++ ["include/tmux.h"]) "src/cmd.c" False "tmux.h"
-        `shouldBe` TargetFiles ["src/tmux.h"]
+        `shouldBe` IncludeFile "src/tmux.h"
 
     it "resolves ../ in a quoted include" $
-      includeTarget corpus "include/fmt/core.h" False "../../src/tmux.h" `shouldBe` TargetFiles ["src/tmux.h"]
+      includeTarget corpus "include/fmt/core.h" False "../../src/tmux.h" `shouldBe` IncludeFile "src/tmux.h"
 
     it "keeps the path form of the corpus (./ prefix)" $
       includeTarget ["./src/cmd.c", "./src/tmux.h"] "./src/cmd.c" False "tmux.h"
-        `shouldBe` TargetFiles ["./src/tmux.h"]
+        `shouldBe` IncludeFile "./src/tmux.h"
 
     it "an angle include resolves against the include roots only" $ do
-      includeTarget corpus "src/cmd.c" True "fmt/core.h" `shouldBe` TargetFiles ["include/fmt/core.h"]
+      includeTarget corpus "src/cmd.c" True "fmt/core.h" `shouldBe` IncludeFile "include/fmt/core.h"
       -- src/ is an include root, so <tmux.h> reaches src/tmux.h; a sibling
       -- header outside every root is not reached by <...>
-      includeTarget corpus "src/cmd.c" True "tmux.h" `shouldBe` TargetFiles ["src/tmux.h"]
-      includeTarget ["a/x.c", "a/y.h"] "a/x.c" True "y.h" `shouldBe` TargetExternal "y.h"
+      includeTarget corpus "src/cmd.c" True "tmux.h" `shouldBe` IncludeFile "src/tmux.h"
+      includeTarget ["a/x.c", "a/y.h"] "a/x.c" True "y.h" `shouldBe` IncludeExternal
 
     it "a system header is external:stdio.h" $
-      includeTarget corpus "src/cmd.c" True "stdio.h" `shouldBe` TargetExternal "stdio.h"
+      includeTarget corpus "src/cmd.c" True "stdio.h" `shouldBe` IncludeExternal
 
     it "an unresolved quoted include is external and counted unresolved" $ do
       let ctx = includeCtx corpus
       ex <- extractC ctx "c" "src/cmd.c" "#include \"missing.h\"\n#include <stdio.h>\n#include \"tmux.h\"\n"
-      includeCounts ex `shouldBe` (1, 1, 1)
+      includeCounts ex `shouldBe` (1, 1, 1, 0)
       targetFiles ex `shouldBe` sort ["external:missing.h", "external:stdio.h", "src/tmux.h"]
 
     it "the edge targets the module node the included file's extraction emits" $ do
@@ -173,6 +175,113 @@ spec = describe "tree-sitter imports edges (Go, Rust, Ruby, Java, Kotlin)" $ do
       targetFiles ex `shouldBe` ["external:vector"]
       sourcesAreModule ex
       noOrphanImports ex
+
+    -- review of #351: two libraries ship a header of the same name
+    describe "two libraries with a util.h each" $ do
+      let libs = [ "liba/include/util.h", "liba/src/a.c", "libb/include/util.h", "libb/src/b.c", "main.c" ]
+
+      it "a library's own include/ wins, quoted or angle" $ do
+        includeTarget libs "libb/src/b.c" False "util.h" `shouldBe` IncludeFile "libb/include/util.h"
+        includeTarget libs "libb/src/b.c" True "util.h" `shouldBe` IncludeFile "libb/include/util.h"
+        includeTarget libs "liba/src/a.c" True "util.h" `shouldBe` IncludeFile "liba/include/util.h"
+
+      it "a file outside both libraries is ambiguous, counted and never guessed" $ do
+        includeTarget libs "main.c" False "util.h"
+          `shouldBe` IncludeAmbiguous ["liba/include/util.h", "libb/include/util.h"]
+        ex <- extractC (includeCtx libs) "c" "main.c" "#include \"util.h\"\n"
+        includeCounts ex `shouldBe` (0, 0, 0, 1)
+        targetFiles ex `shouldBe` ["external:util.h"]
+        noOrphanImports ex
+
+    it "external header ids carry the language, apart from a Python module of the same name" $ do
+      ex <- extractC emptyImportContext "cpp" "a.cpp" "#include <string>\n"
+      [ edgeTarget e | e <- Map.elems (extractionEdges ex), edgeRelation e == Imports ]
+        `shouldSatisfy` all ("c:string" `T.isSuffixOf`)
+
+    it "foo.c and foo.h in one directory keep distinct node ids" $ do
+      c <- extractC emptyImportContext "c" "src/foo.c" "#include \"foo.h\"\nint foo(void) { return 0; }\n"
+      h <- extractC emptyImportContext "cpp" "src/foo.h" "#include <stddef.h>\nint foo(void);\nstruct foo { int n; };\n"
+      let ownIds ex' = Set.fromList [ nodeId n | n <- Map.elems (extractionNodes ex'), nodeLineStart n /= Nothing ]
+      Set.toList (Set.intersection (ownIds c) (ownIds h)) `shouldBe` []
+      -- foo.h's include stays foo.h's, contained by foo.h's module node
+      let hIncludes = [ n | n <- Map.elems (extractionNodes h), fmap toText (nodeKind n) == Just "Import" ]
+      map (toText . nodeSourceFile) hIncludes `shouldBe` ["src/foo.h"]
+
+    it "a non-C file keeps its extension-less id stem" $ do
+      ex <- extractC emptyImportContext "cpp" "src/foo.h" "int x;\n"
+      Just lang <- pure (getGrammarPtr "python")
+      Just ts <- parseWithGrammar lang "x = 1\n"
+      let py = tsNodesToExtraction (mkSourceFile "src/foo.py" "") GranularityFunction defaultTruncationBudget ts
+      [ nodeId n | n <- Map.elems (extractionNodes py), fmap toText (nodeKind n) == Just "Module" ]
+        `shouldSatisfy` all ("_foo_Module:" `T.isInfixOf`)
+      [ nodeId n | n <- Map.elems (extractionNodes ex), fmap toText (nodeKind n) == Just "Module" ]
+        `shouldSatisfy` all ("_foo.h_Module:" `T.isInfixOf`)
+
+  describe "include context in the cache key and in watch mode" $ do
+    let ctxA = includeCtx ["src/a.c", "src/a.h"]
+        ctxB = includeCtx ["src/a.c", "src/a.h", "src/b.h"]
+        base fp = "cfg;file=" <> T.pack fp
+
+    it "changes the key of C/C++ files only, when the C/C++ file set changes" $ do
+      let dA = includeContextDigest ctxA
+          dB = includeContextDigest ctxB
+      dA `shouldNotBe` dB
+      includeAwareFingerprint dA base "src/x.ts" `shouldBe` base "src/x.ts"
+      includeAwareFingerprint dA base "src/a.c" `shouldNotBe` includeAwareFingerprint dB base "src/a.c"
+      includeAwareFingerprint dA base "src/a.hpp" `shouldNotBe` base "src/a.hpp"
+
+    it "decodes a context saved before the include fields existed" $ do
+      let old = "{\"icPythonRoots\":[\"src\"],\"icPythonRootsConfigured\":false,\"icPythonNames\":{},\"icCorpusBounds\":[\".\"]}"
+      fmap (\c -> (icPythonRoots c, icIncludeRoots c, Map.null (icIncludeFiles c))) (decode old)
+        `shouldBe` Just (["src"], [], True)
+      decode (encode ctxB) `shouldBe` Just ctxB
+
+    it "watch mode drops the headers deleted since the last full build" $
+      withSystemTempDirectory "graphos-includes" $ \tmp -> do
+        writeTree tmp [("a.h", "int a;\n")]
+        kept <- pruneMissingIncludes (Map.fromList [("a.h", tmp </> "a.h"), ("gone.h", tmp </> "gone.h")])
+        Map.keys kept `shouldBe` ["a.h"]
+
+  describe "Scala and Elixir imports" $ around (withSystemTempDirectory "graphos-imports-se") $ do
+    it "Scala: imports resolve like Java, selectors and wildcards included" $ \tmp -> do
+      writeTree tmp
+        [ ("src/main/scala/shop/model/Item.scala", "package shop.model\nclass Item\n")
+        , ("src/main/scala/shop/model/Price.scala", "package shop.model\nclass Price\n")
+        , ("src/main/scala/shop/Main.scala", T.unlines
+            [ "package shop", "import shop.model.Item", "import shop.model.{Price => P}"
+            , "import scala.collection.mutable._", "object Main" ])
+        ]
+      ex <- extractFile "scala" (tmp </> "src/main/scala/shop/Main.scala")
+      targetFiles ex `shouldBe` sort
+        [ T.pack (tmp </> "src/main/scala/shop/model/Item.scala")
+        , T.pack (tmp </> "src/main/scala/shop/model/Price.scala")
+        , "external:scala.collection.mutable.*" ]
+      sourcesAreModule ex
+      noOrphanImports ex
+
+    it "Elixir: alias/import/use resolve to the defmodule node by name, else external" $ \tmp -> do
+      writeTree tmp
+        [ ("mix.exs", "defmodule Shop.MixProject do\nend\n")
+        , ("lib/shop/cart_item.ex", "defmodule Shop.CartItem do\n  def n, do: 1\nend\n")
+        , ("lib/shop/cart.ex", T.unlines
+            [ "defmodule Shop.Cart do", "  alias Shop.CartItem", "  use GenServer"
+            , "  import :lists", "  def total(c), do: 0", "end" ])
+        ]
+      ex <- extractFile "elixir" (tmp </> "lib/shop/cart.ex")
+      item <- extractFile "elixir" (tmp </> "lib/shop/cart_item.ex")
+      let itemModule = [ nodeId n | n <- Map.elems (extractionNodes item)
+                                  , fmap toText (nodeKind n) == Just "Module", toText (nodeLabel n) == "Shop.CartItem" ]
+          targets = [ edgeTarget e | e <- Map.elems (extractionEdges ex), edgeRelation e == Imports ]
+      length itemModule `shouldBe` 1
+      targets `shouldSatisfy` (\ts -> all (`elem` ts) itemModule)
+      targetFiles ex `shouldBe` sort ["external:GenServer", "external:lists", T.pack (tmp </> "lib/shop/cart_item.ex")]
+      sourcesAreModule ex
+      noOrphanImports ex
+
+    it "Elixir: module names follow Macro.underscore" $ \_ -> do
+      elixirModulePath "Shop.CartItem" `shouldBe` Just "shop/cart_item.ex"
+      elixirModulePath "MyApp.HTTPClient" `shouldBe` Just "my_app/http_client.ex"
+      elixirModulePath ":lists" `shouldBe` Nothing
 
   describe "parseUseTree" $ do
     it "expands groups, self, globs and aliases" $

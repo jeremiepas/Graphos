@@ -66,14 +66,18 @@ this ABI.
 C declarations too and is the only one of the two that parses the templates,
 namespaces and classes of header-only C++ libraries. Both grammars name a
 type reference (`struct item *p`) and a definition with the same
-`struct_specifier` / `union_specifier` / `enum_specifier` node; only the form
-with a `body` field becomes a node (`Convert.normalizeTree`).
+`struct_specifier` / `union_specifier` / `enum_specifier` / `class_specifier`
+node; only the form with a `body` field becomes a node
+(`Convert.normalizeTree`), so a forward declaration is no node either. Node
+ids of C/C++ files are keyed on the full file name (`foo.c` / `foo.h` do not
+collide, `Core.sourceStem`).
 
 ## Scala note
 
 Root `compilation_unit`; `object_definition` (kind `Object`),
 `class_definition`, `trait_definition`, `function_definition`,
-`import_declaration` (`import a.b.C`, label `a.b.C`). The revision predates
+`import_declaration` (`import a.b.C`, label `a.b.C`), resolved like a Java
+import against `.scala` then `.java` files (`Imports.hs`, `LangScala`). The revision predates
 Scala 3: its indentation-based bodies and `enum` are not part of this grammar
 revision, so such code parses partially (`ERROR` subtrees).
 
@@ -84,14 +88,19 @@ three regular expressions narrowed for CLI 0.16.9, which has no Unicode
 property classes: `\p{ID_Start}` → `a-zA-Z\u00C0-\u024F`, `\p{ID_Continue}`
 → `a-zA-Z0-9_\u00C0-\u024F`, and the lower-case class of `identifier`
 (`\p{Ll}\p{Lm}\p{Lo}\p{Nl}…`) → `a-z\u00DF-\u00FF`. Identifiers and atoms
-outside Latin-1/Latin Extended-A therefore parse as `ERROR`.
+outside Latin-1/Latin Extended-A therefore parse as `ERROR`, and the error
+recovery can swallow more than the token: in `def b, do: %{clé: 1}` followed
+by `def c, do: 2`, the `def b` call is lost (no `Function` node `b`), not only
+the `é`.
 
 The root is `source`. Every definition is a `call` whose `target` field is the
 macro name, so `Convert.normalizeTree` renames the calls to `defmodule` /
 `defprotocol` / `defimpl` (kind `Module`, named after the module alias),
 `def` / `defp` / `defmacro` / `defmacrop` / `defguard` / `defguardp` /
 `defdelegate` (kind `Function`) and `alias` / `import` / `require` / `use`
-(kind `Import`).
+(kind `Import`). The `Import` nodes get `imports` edges in `Imports.hs`: a
+module name resolves to the `defmodule` node of `lib/<underscored path>.ex`
+under the nearest `mix.exs`, else to `external:<module>`.
 
 ## Kotlin note
 

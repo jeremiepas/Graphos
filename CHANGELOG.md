@@ -25,20 +25,26 @@
   in and `.scala`, `.sbt`, `.ex`, `.exs` get default extractors: Scala
   classes, objects, traits and functions; Elixir `defmodule` modules and
   `def`/`defp`/`defmacro` functions, `alias`/`import`/`require`/`use` as
-  `Import` nodes. The `<script>` blocks of `.svelte` and `.vue` files are
+  `Import` nodes; Scala imports resolve like Java ones and Elixir module names
+  to the `defmodule` node of `lib/<path>.ex`, else to `external:<name>`. The
+  `<script>` blocks of `.svelte` and `.vue` files are
   parsed with the TypeScript or TSX grammar, with line numbers of the
   component file; the component is the module node and its imports resolve
   like TypeScript ones. Every `#include` of a C/C++ file becomes one
   `imports` edge per target: a quoted include resolves against the including
-  directory, then the include roots (repository root, `src/`, every
-  `include/` directory); an angle include against the include roots, else
-  `external:<name>`; a macro include gives no edge and no `Import` node. The
-  build logs the resolved/external/unresolved include counts. Graphs of C,
+  directory, then the including file's nearest enclosing `include/`
+  directories, the repository root and `src/`, then the other `include/`
+  directories (two or more hits there count as ambiguous, never guessed);
+  otherwise `external:<name>`, with a C-specific node id; a macro include
+  gives no edge and no `Import` node. The build logs the
+  resolved/external/unresolved/ambiguous include counts. Node ids of C/C++
+  files now include the extension, so `foo.c` and `foo.h` no longer collide;
+  `.inl`, `.ipp` and `.tpp` are parsed as C++. Graphs of C,
   C++, Scala, Elixir, Svelte and Vue corpora gain symbols and edges, so their
   communities change; the extraction cache is redone once, and adding or
   removing a C/C++ file re-extracts the C/C++ files. A struct, union or enum
-  specifier without a body (`struct item *p`) is no longer a node in C++
-  either. Only `.nix` still has no grammar (openspec change
+  or class specifier without a body (`struct item *p`, `class Fwd;`) is no
+  longer a node in C++ either. Only `.nix` still has no grammar (openspec change
   `tree-sitter-missing-grammars`, #158, #164).
 - **Bunch hierarchy: clusters of clusters (`--bunch-levels N|auto`).** With
   `--cluster-algorithm bunch`, level `k+1` is a Bunch search on the graph

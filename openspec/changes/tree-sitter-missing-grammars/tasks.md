@@ -39,3 +39,15 @@
 - [x] 6.3 Run the pipeline on fmt `4ed3535` and ugrep `f2cc252` and verify zero `No grammar for` lines, `.h` files with symbols, and `imports` edges between `.c`/`.h` files in `graph.json`
   - fmt `4ed3535`: 0 `No grammar for` lines, 0 stubbed, 25/26 `.h` with symbols, 147 `imports` edges between C/C++ repository files (148 includes to repository files, 464 external, 24 unresolved). ugrep `f2cc252`: 0 `No grammar for` lines, 0 stubbed, 36/45 `.h` with symbols (the rest hold only prototypes/macros, the `declaration-symbol-shapes` follow-up), 160 `imports` edges between C/C++ repository files.
 - [x] 6.4 Run `devenv shell -- cabal build --flag dev && devenv shell -- cabal test` and verify both pass
+
+## 7. Review of PR #351
+
+- [x] 7.1 Key C/C++ node ids on the full file name, bump `idScheme` to 4; verify `foo.c` + `foo.h` extracted together share no id and a `.py` id keeps its stem (`ImportsSpec`)
+- [x] 7.2 Search the nearest enclosing `include/` directories first and count ambiguous includes instead of guessing; verify the two-library cases (`ImportsSpec`)
+- [x] 7.3 Resolve Scala imports through the JVM resolver and Elixir `alias`/`import`/`require`/`use` to `defmodule` nodes, with `external:` fallbacks; verify on temp projects (`ImportsSpec`)
+- [x] 7.4 Treat a body-less `class_specifier` like the other specifiers and add the C++ forward-declaration scenario; verify `GrammarsSpec`
+- [x] 7.5 Language-qualify C/C++ (and Elixir) external ids; verify `External:c:string`
+- [x] 7.6 Prune deleted headers in watch mode; test `includeAwareFingerprint`, `includeContextDigest`, the decoding of a pre-change `ImportContext` and `pruneMissingIncludes`
+- [x] 7.7 Document the Elixir next-definition loss in `vendor/README.md`
+- [x] 7.8 Re-run the full suite and the fmt / ugrep checks
+

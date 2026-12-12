@@ -18,6 +18,7 @@ module Graphos.UseCase.Extract.Core
   , includeAwareFingerprint
   , includeContextDigest
   , includeResolutionVersion
+  , pruneMissingIncludes
   , isStubExtraction
   , stubRouteExtraction
   , StubCoverage(..)
@@ -40,7 +41,7 @@ module Graphos.UseCase.Extract.Core
 import Control.Concurrent (newQSemN, waitQSemN, signalQSemN)
 import Control.Concurrent.Async (concurrently, mapConcurrently, mapConcurrently_)
 import Control.Exception (IOException, SomeAsyncException, SomeException, bracket_, displayException, evaluate, fromException, try, tryJust)
-import Control.Monad (forM, forM_, unless, void, when)
+import Control.Monad (filterM, forM, forM_, unless, void, when)
 import Data.List (nub, nubBy, sortBy, intercalate, maximumBy)
 import Data.Ord (comparing)
 import Data.Bits ((.|.))
@@ -892,7 +893,8 @@ extractionConfigFingerprint config = do
         , "jsxGrammar=tsx-aa950f5"  -- .tsx/.js/.jsx/.mjs/.cjs parsed with the vendored TSX grammar
           -- bump when tree-sitter node ids/labels/sig scheme changes (AVI-1452)
         , "nodeIdentity=av1452-bounded-ids"
-        , "idScheme=3"  -- 3: nameless definitions keyed `anonymous`, nameless const/var lists not emitted
+        , "idScheme=4"  -- 3: nameless definitions keyed `anonymous`, nameless const/var lists not emitted;
+                        -- 4: C/C++ ids keyed on the full file name (foo.c / foo.h no longer collide)
           -- Haskell declarations carry line range and signature (function-source-access)
         , "haskellDecls=" ++ haskellDeclsVersion
           -- tree-sitter call edges inside function bodies and pending call
@@ -1000,11 +1002,18 @@ importAwareFingerprint ctxDigest configFp fp
         <> ";pythonContext=" <> ctxDigest
   | otherwise = fileCacheFingerprint configFp fp
 
+-- | The entries of a saved C/C++ file index whose file still exists, so a
+-- header deleted since the last full build is no include target in watch
+-- mode.
+pruneMissingIncludes :: Map.Map FilePath FilePath -> IO (Map.Map FilePath FilePath)
+pruneMissingIncludes index =
+  Map.fromList <$> filterM (doesFileExist . snd) (Map.toList index)
+
 -- | Version of the C/C++ @#include@ resolution, part of the cache key of
 -- every C/C++ file ('includeAwareFingerprint'). @1@: include @imports@ edges
 -- (tree-sitter-missing-grammars).
 includeResolutionVersion :: String
-includeResolutionVersion = "1"
+includeResolutionVersion = "2"  -- 2: nearest enclosing include/ first, ambiguity counted
 
 -- | @base@ plus, for a C/C++ file, the include resolver version and the
 -- digest of the include roots and C/C++ file set its edges were resolved
@@ -1053,15 +1062,15 @@ logPythonImportCounts lp ext =
          ++ show unresolved ++ " unresolved"
 
 -- | The C/C++ include counts of an extraction: includes resolved to a
--- repository file, to an external header, and quoted includes that resolved
--- nowhere (import-resolution, "C and C++ include resolution").
+-- repository file, to an external header, quoted includes that resolved
+-- nowhere, and includes several unrelated include roots answer (import-resolution, "C and C++ include resolution").
 logIncludeCounts :: LoggingPort -> Extraction -> IO ()
 logIncludeCounts lp ext =
-  let (repo, external, unresolved) = includeCounts ext
-  in unless (repo + external + unresolved == 0) $
+  let (repo, external, unresolved, ambiguous) = includeCounts ext
+  in unless (repo + external + unresolved + ambiguous == 0) $
        lpLogInfo lp $ T.pack $ "  [resolve] c/c++ includes: " ++ show repo
          ++ " to repository files, " ++ show external ++ " to external headers, "
-         ++ show unresolved ++ " unresolved"
+         ++ show unresolved ++ " unresolved, " ++ show ambiguous ++ " ambiguous"
 
 -- | Size+mtime stamp of a runtime input file (grammar library, @.scm@ query,
 -- resolve source-of-truth index). A missing file fingerprints as @missing@, so
@@ -1129,13 +1138,13 @@ extractChangedFiles appEnv config changedFiles = do
   let pyCtx
         | icPythonRootsConfigured changedCtx = changedCtx
         | otherwise = fromMaybe changedCtx savedCtx
-      -- C/C++ includes resolve against the whole corpus the last full build
-      -- saw, not the changed files alone.
-      importCtx = case savedCtx of
-        Just saved | not (Map.null (icIncludeFiles saved)) ->
-          pyCtx { icIncludeRoots = icIncludeRoots saved
-                , icIncludeFiles = Map.union (icIncludeFiles changedCtx) (icIncludeFiles saved) }
-        _ -> pyCtx
+  -- C/C++ includes resolve against the whole corpus the last full build
+  -- saw, not the changed files alone, minus the files deleted since.
+  importCtx <- case savedCtx of
+    Just saved | not (Map.null (icIncludeFiles saved)) -> do
+      kept <- pruneMissingIncludes (Map.union (icIncludeFiles changedCtx) (icIncludeFiles saved))
+      pure pyCtx { icIncludeRoots = icIncludeRoots saved, icIncludeFiles = kept }
+    _ -> pure pyCtx
   let cacheFp = includeAwareFingerprint (includeContextDigest importCtx)
                 (importAwareFingerprint (importContextDigest importCtx) fingerprint)
   let (tsFiles, lspFiles, commandFiles, stubFiles) = partitionByExtractor config changedFiles

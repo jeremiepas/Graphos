@@ -263,6 +263,9 @@ defaultExtractors = Map.fromList
   , ts ".cxx"  "cpp"        "cpp"
   , ts ".hh"   "cpp"        "cpp"
   , ts ".hxx"  "cpp"        "cpp"
+  , ts ".inl"  "cpp"        "cpp"   -- inline / template implementation headers
+  , ts ".ipp"  "cpp"        "cpp"
+  , ts ".tpp"  "cpp"        "cpp"
     -- Nix: tree-sitter (zero-dependency; uncomment for LSP)
   , ts ".nix"  "nix"        "nix"
     -- Ruby: tree-sitter (zero-dependency; uncomment for LSP)
@@ -521,6 +524,7 @@ defaultFileExtensions = FileExtensionConfig
                 , ".ex", ".exs", ".m", ".mm", ".jl", ".vue", ".svelte", ".dart", ".ps1"
                  , ".nix"  -- Nix DSL
                  , ".cc", ".cxx", ".hh", ".hxx"  -- C++ (vendored tree-sitter-cpp)
+                 , ".inl", ".ipp", ".tpp"        -- C++ implementation headers
                  , ".yaml", ".yml"               -- YAML (vendored tree-sitter-yaml)
                  , ".sql"                        -- SQL (vendored tree-sitter-sql)
                  , ".pl", ".pm", ".psgi"         -- Perl (vendored tree-sitter-perl)

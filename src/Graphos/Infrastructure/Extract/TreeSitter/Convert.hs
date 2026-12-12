@@ -1607,7 +1607,7 @@ elixirDefinitionTypes = [elixirModuleType, elixirFunctionType, elixirImportType]
 
 -- | C/C++ specifiers that declare a type only when they carry a body.
 bodiedSpecifierTypes :: [String]
-bodiedSpecifierTypes = ["struct_specifier", "union_specifier", "enum_specifier"]
+bodiedSpecifierTypes = ["struct_specifier", "union_specifier", "enum_specifier", "class_specifier"]
 
 -- | Reshape a parsed tree before the whitelist walk, for the grammars whose
 -- definitions are not told apart by node type alone:
@@ -1619,9 +1619,11 @@ bodiedSpecifierTypes = ["struct_specifier", "union_specifier", "enum_specifier"]
 --     a leading @name@-field child holding the defined name, so the
 --     type-driven tables (kind, identifier, function boundary) apply. Only
 --     the Elixir grammar has a @call@ with a @target@ field.
---   * C and C++ write a type reference (@struct item *p@) with the same
---     specifier node as its definition; a specifier without a @body@ field is
---     renamed @<type>_reference@ so only definitions are emitted.
+--   * C and C++ write a type reference (@struct item *p@) and a forward
+--     declaration (@struct fwd;@, @class Fwd;@) with the same specifier node
+--     as the definition; a @struct@ / @union@ / @enum@ / @class@ specifier
+--     without a @body@ field is renamed @<type>_reference@ so only
+--     definitions are emitted.
 normalizeTree :: TSNodeInfo -> TSNodeInfo
 normalizeTree n =
   case elixirDefinition n of

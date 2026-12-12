@@ -13,6 +13,7 @@ module Graphos.Infrastructure.Extract.TreeSitter.Core
   , truncateText
   , truncateWithElision
    , SourceFile(..)
+   , cFamilyExtensions
    , mkSourceFile
    , sourceDirHash
    , sourceStem
@@ -29,7 +30,8 @@ import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
 import qualified Data.ByteString as BS
 import Data.Text (Text)
 import qualified Data.Text as T
-import System.FilePath (takeBaseName)
+import Data.Char (toLower)
+import System.FilePath (takeBaseName, takeExtension, takeFileName)
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as TEE
 import Data.Word (Word64)
@@ -240,10 +242,24 @@ sourceDirHash (SourceFile p _) =
       h = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) dirPart `mod` 65536)
   in T.pack $ show h
 
--- | File stem without extension, used as the id prefix.
+-- | File stem used as the id prefix: the file name without extension, or,
+-- for a C/C++ file, the whole file name. A C/C++ source and its header
+-- usually share a stem in one directory (@foo.c@ / @foo.h@, @foo.cpp@ /
+-- @foo.h@), and without the extension their nodes would share ids
+-- (tree-sitter-missing-grammars).
 sourceStem :: SourceFile -> Text
-sourceStem (SourceFile p _) =
-  T.pack (takeBaseName (T.unpack p))
+sourceStem (SourceFile p _)
+  | map toLower (takeExtension fp) `elem` cFamilyExtensions = T.pack (takeFileName fp)
+  | otherwise = T.pack (takeBaseName fp)
+  where fp = T.unpack p
+
+-- | Extensions of the C/C++ family: parsed with the @c@ / @cpp@ grammars,
+-- their @#include@ directives resolved by the include resolver, and their
+-- node ids keyed on the full file name ('sourceStem').
+cFamilyExtensions :: [String]
+cFamilyExtensions =
+  [ ".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh", ".hxx"
+  , ".inl", ".ipp", ".tpp" ]
 
 -- | The parsed file path as a plain FilePath.
 sourceFilePathStr :: SourceFile -> FilePath

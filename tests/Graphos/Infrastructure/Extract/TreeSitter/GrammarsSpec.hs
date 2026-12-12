@@ -190,6 +190,11 @@ spec = describe "tree-sitter grammars" $ do
     hasNode ns "Namespace" "fmt"
     hasNode ns "Class" "buffer"
 
+  it "C++: forward declarations and references of class/struct/union/enum are no nodes" $ do
+    ns <- extract "cpp" GranularityFunction "fwd.hpp" $
+      "class Fwd;\nstruct fwd;\nunion u;\nenum class E : int;\nclass Real { Fwd *f; struct fwd *g; };\n"
+    [ l | (k, l) <- ns, k `elem` ["Class", "Struct", "Union", "Enum"] ] `shouldBe` ["Real"]
+
   it ".h through cpp: plain C header" $ do
     ns <- extract "cpp" GranularityFunction "tmux.h" $
       "struct cmd_entry { const char *name; };\nint cmd_find(const char *);\n"
