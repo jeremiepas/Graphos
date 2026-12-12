@@ -64,6 +64,7 @@ module Graphos.Infrastructure.Extract.TreeSitter.Imports
   , shellExtensions
   , resolveShellSource
   , shellSourceCounts
+  , shellExternalId
     -- * Edges (pure)
   , importEdgesFor
   , withImportEdges
@@ -80,7 +81,8 @@ import Control.Monad (filterM, guard)
 import Data.Aeson (Value(..), decode, encode, object, (.=))
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.Aeson.KeyMap as KM
-import Data.Char (isAlphaNum, isSpace, isAlpha, toLower)
+import Data.Char (isAlphaNum, isSpace, isAlpha, toLower, toUpper)
+import Numeric (showHex)
 import Data.List (isPrefixOf, isSuffixOf, nub, partition, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes, fromMaybe, listToMaybe, mapMaybe)
@@ -102,7 +104,7 @@ import Graphos.Domain.Extraction (ImportContext(..), RootNames(..))
 import Graphos.Domain.Config (Granularity(..))
 import Graphos.Infrastructure.Extract.TreeSitter.Core (TSNodeInfo(..), childByField)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId, tsNodesToExtraction, normalizeTree)
-import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile, defaultTruncationBudget, truncateText, cFamilyExtensions, shellExtensions)
+import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile, extractedSourceFile, defaultTruncationBudget, truncateText, cFamilyExtensions, shellExtensions)
 import Graphos.Infrastructure.Extract.TreeSitter.Shell
   ( ShellSource(..), shellSources, ShellCommand(..), shellCommands )
 import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveDots)
@@ -1277,7 +1279,7 @@ pythonEdgesFor src outcomes = unzip
 -- name is its identifier, see @Convert.nodeIdentifier@).
 pythonModuleId :: FilePath -> NodeId
 pythonModuleId f =
-  makeNodeId (mkSourceFile f "") "Module" (truncateText defaultTruncationBudget (T.pack (takeFileName f)))
+  makeNodeId (extractedSourceFile f) "Module" (truncateText defaultTruncationBudget (T.pack (takeFileName f)))
 
 -- | Python import counts of one file: (sites resolved to a repository file,
 -- to an external module, unresolved).
@@ -1368,7 +1370,7 @@ withPythonEdges modNode outcomes ex =
 
 fileModuleNode :: FilePath -> [TSNodeInfo] -> Maybe Node
 fileModuleNode file roots =
-  case Map.elems (extractionNodes (tsNodesToExtraction (mkSourceFile file "")
+  case Map.elems (extractionNodes (tsNodesToExtraction (extractedSourceFile file)
                                                GranularityFile
                                                defaultTruncationBudget
                                                roots)) of
@@ -1742,7 +1744,17 @@ insideBounds bounds f = any inside bounds
 -- language with the same name; label and @source_file@ stay @<path>@ /
 -- @external:<path>@.
 shellExternalId :: Text -> NodeId
-shellExternalId path = makeNodeId (mkSourceFile "external" "") "External" ("shell:" <> path)
+shellExternalId path = makeNodeId (mkSourceFile "external" "") "External" ("shell:" <> escapeIdChars path)
+
+-- | Percent-encode the characters 'makeNodeId' drops from an identifier
+-- (path separators, quotes, line breaks) and @%@ itself, so @a/b.sh@ and
+-- @ab.sh@ keep two ids.
+escapeIdChars :: Text -> Text
+escapeIdChars = T.concatMap esc
+  where
+    esc c | c `elem` ("%/\\\"'`\n\r" :: String) = T.pack ('%' : hex2 (fromEnum c))
+          | otherwise = T.singleton c
+    hex2 n = let h = map toUpper (showHex n "") in replicate (2 - length h) '0' ++ h
 
 -- | The @source@ edges and the @calls@ edges of one script:
 --

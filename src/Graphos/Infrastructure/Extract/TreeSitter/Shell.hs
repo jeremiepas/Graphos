@@ -36,8 +36,9 @@ import Graphos.Infrastructure.Extract.TreeSitter.Core (TSNodeInfo(..), childByFi
 --
 -- parses as one @:@ command whose arguments are @nvm.sh@, a word holding the
 -- newline and @\\.@, and the path, so the @source@ is lost (nvm's test
--- scripts are written this way). The leading backslash of such a line (the
--- alias-bypass idiom: @\\.@, @\\command@) is replaced by a space, which the grammar reads as
+-- scripts are written this way). The leading backslash of such a line, when it
+-- starts the alias-bypass idiom (@\\.@, @\\command@: a dot, an ASCII letter
+-- or @_@ follows), is replaced by a space, which the grammar reads as
 -- indentation. The length and every offset are unchanged, so lines, columns
 -- and node texts other than that one byte stay those of the file.
 shellParseInput :: BS.ByteString -> BS.ByteString
@@ -45,9 +46,13 @@ shellParseInput src
   | not (BC.elem '\\' src) = src
   | otherwise = BC.intercalate "\n" (map unescape (BC.split '\n' src))
   where
+    -- only the alias-bypass idiom (a dot, a letter or @_@ follows): a
+    -- first-column @\\"@, @\\`@ or @\\$@ inside a multi-line string is an
+    -- escape whose removal would open or close a quote
     unescape l = case BC.uncons l of
-      Just ('\\', rest) | Just (c, _) <- BC.uncons rest, c `notElem` (" \t\r\\" :: String) -> BC.cons ' ' rest
+      Just ('\\', rest) | Just (c, _) <- BC.uncons rest, c == '.' || c == '_' || isAsciiAlpha c -> BC.cons ' ' rest
       _ -> l
+    isAsciiAlpha c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 
 -- | One @source PATH@ / @. PATH@ command whose path is static.
 data ShellSource = ShellSource

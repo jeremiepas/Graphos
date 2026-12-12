@@ -112,7 +112,8 @@ files against the roots the last full build saved.
 
 A file with no extension is detected when its first line is a shebang naming a
 known interpreter, directly (`#!/bin/bash`) or through `env`
-(`#!/usr/bin/env bash`, `#!/usr/bin/env -S bash -e`). The interpreter's base
+(`#!/usr/bin/env bash`, `#!/usr/bin/env -S bash -e`; the values of `env -u`,
+`-C`, `-P`, `--unset` and `--chdir` are skipped). The interpreter's base
 name, trailing version digits removed, selects the extractor of an extension:
 
 | Interpreter | Extracted as |
@@ -128,7 +129,9 @@ extensionless file (`LICENSE`, `Makefile`, a `#!/usr/bin/env fish` script) is
 not detected. A file with an extension is never read for a shebang: `run.py`
 starting with `#!/bin/sh` is Python. Ignore rules and the
 generated/vendored/minified classification apply as to any file. Only the
-first 512 bytes of an extensionless file are read for this.
+first 512 bytes of an extensionless file are read for this. The node ids of
+such a script are keyed on its name followed by a dot (`bin/tool.`), so
+`bin/tool` and a `bin/tool.py` next to it do not share ids.
 
 ## Shell sources
 
@@ -154,7 +157,17 @@ sourced files defines it (the cross-file call pass); a function defined in the
 script itself wins over a sourced one. Node ids of `.sh`/`.bash`/`.zsh` files
 include the extension, so `install.sh` and an `install` wrapper in one
 directory do not collide. A script's cache entry carries the corpus file list,
-so adding or removing a file re-extracts the shell scripts.
+so adding or removing a file re-extracts the shell scripts. Watch mode does
+not cache shell scripts and does not re-extract the scripts that source a file
+when that file appears or disappears; the next full build does.
+
+Known limits: the vendored grammar (ABI 11) still parses some constructs of
+very large scripts as `ERROR`, and the functions inside are lost. On nvm's
+`nvm.sh`, 14 of 149 functions are missing, among them `nvm` itself and
+`nvm_version`; the first error is the case pattern `--only=*' '*)`. zsh-only
+syntax parses to `ERROR` subtrees. A first-column backslash is blanked before
+parsing only for the alias-bypass idiom (`\.`, `\command`), a grammar
+workaround that leaves escapes inside strings alone.
 
 ## C/C++ include roots
 

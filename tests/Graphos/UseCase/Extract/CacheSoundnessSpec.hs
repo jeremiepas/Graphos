@@ -43,7 +43,7 @@ import Graphos.Domain.Graph (makeStubNode)
 import Graphos.Infrastructure.Wiring (productionFileSystemPort)
 import Graphos.UseCase.Extract.Core
   ( extractionConfigFingerprint, fileCacheFingerprint, partitionByExtractor, callEdgesVersion
-  , scriptAwareFingerprint, shellSourcesVersion, corpusDigest )
+  , scriptAwareFingerprint, shellSourcesVersion, corpusDigest, watchCacheable )
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..))
 
 -- ───────────────────────────────────────────────
@@ -135,6 +135,11 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     key c1 "bin/tool" `shouldSatisfy` T.isInfixOf "pythonContext=pyctx"
     key c1 "main.py" `shouldBe` key c2 "main.py"
     key c1 "main.py" `shouldBe` fileCacheFingerprint "cfg" "main.py"
+
+  it "watch mode does not write shell scripts through to the cache (their key needs the corpus)" $ do
+    let eff f = if f == "nvm-exec" then ".sh" else if '.' `elem` f then dropWhile (/= '.') f else ""
+    map (watchCacheable eff) ["a.sh", "b.bash", "c.zsh", "nvm-exec", "main.py", "x.c"]
+      `shouldBe` [False, False, False, False, True, True]
 
   it "identical configs fingerprint identically" $ do
     let cfg = pipeline (withCommandExtractor ["perl-extract", "{file}"])

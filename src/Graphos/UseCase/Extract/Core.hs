@@ -20,6 +20,7 @@ module Graphos.UseCase.Extract.Core
   , includeResolutionVersion
   , pruneMissingIncludes
   , scriptAwareFingerprint
+  , watchCacheable
   , shellSourcesVersion
   , corpusDigest
   , isStubExtraction
@@ -80,7 +81,7 @@ import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId)
 import Graphos.Infrastructure.Extract.Resolve
   ( resolveExtraction, resolveOverrideWarnings, resolveTotal
   , ResolveStats(..), absAgainst )
-import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile)
+import Graphos.Infrastructure.Extract.TreeSitter.Core (extractedSourceFile)
 import Graphos.Infrastructure.Extract.TreeSitter.Imports (pythonImportCounts, saveImportContext, loadImportContext, includeCounts, cFamilyExtensions, shellExtensions, shellSourceCounts)
 import Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar
   ( QueryKind(..), queryKindFile, resolveRuntimePath )
@@ -636,7 +637,7 @@ applyTaggingSources (Just prov) ext =
         let kindText = case nodeKind n of
               Just k  -> toText k
               Nothing -> ""
-            newNid = makeNodeId (mkSourceFile (T.unpack qPath) "") kindText (toText (nodeLabel n))
+            newNid = makeNodeId (extractedSourceFile (T.unpack qPath)) kindText (toText (nodeLabel n))
             tagged  = n { nodeId           = newNid
                       , nodeSource       = Just (fromText srcName)
                       , nodeSourceFile   = fromText qPath
@@ -1033,6 +1034,16 @@ scriptAwareFingerprint effExt pyDigest corpus base fp =
                ";shellSources=" <> T.pack shellSourcesVersion <> ";corpus=" <> corpus
            | otherwise = ""
 
+-- | Whether watch mode writes a file's extraction through to the cache. A
+-- shell script's key names the corpus file list ('scriptAwareFingerprint'),
+-- which watch mode does not have (only the changed batch), so its
+-- extraction is not cached there: the next full build re-extracts it
+-- against the corpus. Watch mode does not re-extract the scripts that
+-- source a file when that file appears or disappears; the next full build
+-- does.
+watchCacheable :: (FilePath -> String) -> FilePath -> Bool
+watchCacheable effExt fp = map toLower (effExt fp) `notElem` shellExtensions
+
 -- | SHA-256 (hex) of a file list, order-independent.
 corpusDigest :: [FilePath] -> Text
 corpusDigest files =
@@ -1211,6 +1222,8 @@ extractChangedFiles appEnv config0 changedFiles = do
       kept <- pruneMissingIncludes (Map.union (icIncludeFiles changedCtx) (icIncludeFiles saved))
       pure pyCtx { icIncludeRoots = icIncludeRoots saved, icIncludeFiles = kept }
     _ -> pure pyCtx
+  -- Shell scripts are not written through here ('watchCacheable'), so the
+  -- corpus part of their key is never used in watch mode.
   let cacheFp = scriptAwareFingerprint (effectiveExtension config) (importContextDigest importCtx)
                 (corpusDigest changedFiles)
                 (includeAwareFingerprint (includeContextDigest importCtx)
@@ -1226,7 +1239,7 @@ extractChangedFiles appEnv config0 changedFiles = do
       Nothing -> do
         ext <- isolateFileExtraction lp fp (T.pack (grammarForFile config fp)) $
                  extractViaTreeSitterFFI appEnv importCtx (granularityForFile config fp) (grammarSelectionForFile config fp) fp
-        when (null (extractionErrors ext)) $
+        when (null (extractionErrors ext) && watchCacheable (effectiveExtension config) fp) $
           fspSaveCachedExtraction fsp (cacheFp fp) fp ext (cfgOutputDir config)
         pure ext) tsFiles
   mapM_ (\ext -> epPushExtractionStreaming ep config ext) tsExtractions

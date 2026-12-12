@@ -24,7 +24,7 @@ import System.IO.Temp (withSystemTempDirectory)
 import Graphos.Domain.Config (Granularity(..))
 import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Extraction(..))
 import Graphos.Domain.Extraction (ImportContext(..), emptyImportContext)
-import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
+import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, extractedSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Imports
 import Graphos.Infrastructure.Extract.TreeSitter.Shell (sourcePath, shellParseInput, shellSources, ShellSource(..))
@@ -50,7 +50,7 @@ extractFile grammar path = do
       parsed <- parseWithGrammar lang src
       case parsed of
         Nothing -> fail ("parse failed: " ++ path)
-        Just ts -> withImportEdges emptyImportContext grammar path ts (tsNodesToExtraction (mkSourceFile path "") GranularityFunction defaultTruncationBudget ts)
+        Just ts -> withImportEdges emptyImportContext grammar path ts (tsNodesToExtraction (extractedSourceFile path) GranularityFunction defaultTruncationBudget ts)
 
 -- | (target source_file, weight, extra) of every imports edge.
 importTargets :: Extraction -> [(Text, Double, Value)]
@@ -101,7 +101,7 @@ extractC ctx grammar path body = do
   case parsed of
     Nothing -> fail ("parse failed: " ++ path)
     Just ts -> withImportEdges ctx grammar path ts
-                 (tsNodesToExtraction (mkSourceFile path "") GranularityFunction defaultTruncationBudget ts)
+                 (tsNodesToExtraction (extractedSourceFile path) GranularityFunction defaultTruncationBudget ts)
 
 -- | Id of the module node the extraction of @path@ emits.
 moduleIdOf :: String -> FilePath -> Text -> IO Text
@@ -301,6 +301,9 @@ spec = describe "tree-sitter imports edges (Go, Rust, Ruby, Java, Kotlin)" $ do
           , ("scripts/rootrel.sh", ". nvm.sh\n")
           , ("scripts/missing.sh", "source ./nowhere.sh\nsource \"${BASH_SOURCE%/*}/gone.sh\"\n")
           , ("nvm.sh.bak", "")
+          , ("lib/helpers", "#!/bin/sh\nhelp_fn() { :; }\n")
+          , ("lib/helpers.py", "def help_fn():\n    pass\n")
+          , ("scripts/usehelp.sh", ". ../lib/helpers\nhelp_fn\n")
           ]
         ctxOf tmp = emptyImportContext { icCorpusBounds = [tmp] }
         -- the bytes the production parse sees ('shellParseInput')
@@ -349,6 +352,15 @@ spec = describe "tree-sitter imports edges (Go, Rust, Ruby, Java, Kotlin)" $ do
       -- `grep` names no function of the sourced file: no edge from a.sh
       [ t | (src, t) <- calls, src == moduleOf a ] `shouldBe` [echoId]
 
+    it "a sourced extensionless script is targeted by its own module id, not its .py sibling's" $ \tmp -> do
+      corpus tmp
+      use <- extractSh tmp "scripts/usehelp.sh"
+      helpers <- extractSh tmp "lib/helpers"
+      [ edgeTarget e | e <- Map.elems (extractionEdges use), edgeRelation e == Imports ]
+        `shouldBe` [moduleOf helpers]
+      let (merged, _) = resolvePendingCalls (mergeExtractions use helpers)
+      callPairs merged `shouldBe` [("usehelp.sh", "help_fn")]
+
     it "the script-directory idiom resolves against the script's directory" $ \tmp -> do
       corpus tmp
       rel <- extractSh tmp "scripts/release.sh"
@@ -380,6 +392,26 @@ spec = describe "tree-sitter imports edges (Go, Rust, Ruby, Java, Kotlin)" $ do
       Just glued <- parseWithGrammar lang src
       -- the quirk this works around: without it the source is lost
       shellSources glued `shouldBe` []
+
+    it "leaves escapes in multi-line strings alone: functions after them survive" $ \_ -> do
+      Just lang <- pure (getGrammarPtr "bash")
+      let cases =
+            [ ("echo \"two\n\\\"quoted\\\" end\"\nafter_quote() { real_after; }\n", "after_quote")
+            , ("echo \"two\n\\`tick\\` end\"\nafter_tick() { real_after; }\n", "after_tick")
+            , ("echo \"two\n\\$HOME end\"\nafter_dollar() { real_after; }\n", "after_dollar") ]
+      sequence_
+        [ do shellParseInput src `shouldBe` src
+             Just ts <- parseWithGrammar lang (shellParseInput src)
+             let ex = tsNodesToExtraction (mkSourceFile "a.sh" "") GranularityFunction defaultTruncationBudget ts
+             [ toText (nodeLabel n) | n <- Map.elems (extractionNodes ex), fmap toText (nodeKind n) == Just "Function" ]
+               `shouldBe` [fn]
+        | (src, fn) <- cases ]
+      shellParseInput "x\n\\_f a\n\\Cmd b\n" `shouldBe` "x\n _f a\n Cmd b\n"
+
+    it "keeps path separators in the ids of unresolved sources" $ \_ -> do
+      shellExternalId "a/b.sh" `shouldSatisfy` (/= shellExternalId "ab.sh")
+      shellExternalId "a/b.sh" `shouldSatisfy` T.isInfixOf "a%2Fb.sh"
+      shellExternalId "50%/x" `shouldSatisfy` (/= shellExternalId "50%2Fx")
 
     it "reads static paths only" $ \_ -> do
       sourcePath "../../nvm.sh" `shouldBe` Just ("../../nvm.sh", False)

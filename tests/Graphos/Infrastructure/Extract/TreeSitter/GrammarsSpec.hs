@@ -21,7 +21,7 @@ import Graphos.Domain.Config
   , FileExtensionConfig(..), defaultFileExtensions, builtInExtractorGrammars )
 import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Extraction)
 import Graphos.Domain.Types.Graph (extractionNodes, extractionEdges, extractionFromLists)
-import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
+import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Grammar (LanguageInfo(..), languageForExt)
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
@@ -37,7 +37,7 @@ extract grammar gran path src =
         Nothing -> expectationFailure ("parse failed for " ++ grammar) >> pure []
         Just ts -> pure
           [ (maybe "" toText (nodeKind n), toText (nodeLabel n))
-          | n <- Map.elems (extractionNodes (tsNodesToExtraction (mkSourceFile path "") gran defaultTruncationBudget ts)) ]
+          | n <- Map.elems (extractionNodes (tsNodesToExtraction (extractedSourceFile path) gran defaultTruncationBudget ts)) ]
 
 -- | Parse @src@ with @grammar@ and return the full 'Extraction' (nodes and
 -- edges), for real-grammar checks that need to see `calls`/`references`
@@ -50,7 +50,7 @@ extractAll grammar gran path src =
       parsed <- parseWithGrammar lang src
       case parsed of
         Nothing -> expectationFailure ("parse failed for " ++ grammar) >> pure (extractionFromLists [] [])
-        Just ts -> pure (tsNodesToExtraction (mkSourceFile path "") gran defaultTruncationBudget ts)
+        Just ts -> pure (tsNodesToExtraction (extractedSourceFile path) gran defaultTruncationBudget ts)
 
 -- | Parse @src@ with @grammar@ and return the full node list.
 extractNodes :: String -> Granularity -> FilePath -> ByteString -> IO [Node]
@@ -62,7 +62,7 @@ extractNodes grammar gran path src =
       case parsed of
         Nothing -> expectationFailure ("parse failed for " ++ grammar) >> pure []
         Just ts -> pure (Map.elems (extractionNodes
-                     (tsNodesToExtraction (mkSourceFile path "") gran defaultTruncationBudget ts)))
+                     (tsNodesToExtraction (extractedSourceFile path) gran defaultTruncationBudget ts)))
 
 -- | Assert that some node has @kind@ and a label containing @needle@.
 hasNode :: [(Text, Text)] -> Text -> Text -> Expectation
@@ -147,6 +147,13 @@ spec = describe "tree-sitter grammars" $ do
       "setopt prompt_subst\nprecmd() {\n  print -P \"%F{green}${(%):-%n}%f\"\n}\nfor f (*.zsh) source $f\n"
     hasNode ns "Module" "prompt.zsh"
     hasNode ns "Function" "precmd"
+
+  it "an extensionless python script and its same-stem .py sibling do not share ids" $ do
+    a <- extractNodes "python" GranularityFunction "bin/pyt" "def pyfun():\n    pass\n"
+    b <- extractNodes "python" GranularityFunction "bin/pyt.py" "def pyfun():\n    pass\n"
+    let ids = map nodeId
+    filter (`elem` ids b) (ids a) `shouldBe` []
+    length (filter ((== "pyfun") . toText . nodeLabel) (a ++ b)) `shouldBe` 2
 
   it "Shell: foo.sh and an extensionless foo in one directory do not share ids" $ do
     a <- extractNodes "bash" GranularityFunction "bin/foo.sh" "run() { :; }\n"

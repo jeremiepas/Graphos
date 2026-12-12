@@ -16,6 +16,7 @@ module Graphos.Infrastructure.Extract.TreeSitter.Core
    , cFamilyExtensions
    , shellExtensions
    , mkSourceFile
+   , extractedSourceFile
    , sourceDirHash
    , sourceStem
    , sourceFilePathStr
@@ -228,17 +229,30 @@ truncateWithElision maxLen t tailText
 -- Used to (a) derive a stable id prefix and (b) label the module node.
 data SourceFile = SourceFile
   { sourceFilePath  :: Text
-  , sourceModuleName :: Text }
+  , sourceModuleName :: Text
+  , sourceIsScript  :: Bool
+    -- ^ an extensionless file extracted as a script (detected by its
+    -- shebang): its ids are keyed on @<name>.@ ('sourceStem')
+  }
 
 mkSourceFile :: FilePath -> Text -> SourceFile
-mkSourceFile fp moduleName = SourceFile (T.pack fp) moduleName
+mkSourceFile fp moduleName = SourceFile (T.pack fp) moduleName False
+
+-- | The 'SourceFile' a file is extracted under: an extensionless file is a
+-- script detected by its shebang ('sourceIsScript'). Every id of the
+-- extraction of a file, and of the module node another file's import edge
+-- targets, goes through it; a TypeScript import placeholder for an
+-- extensionless specifier (@./db@, standing for @db.ts@) does not, and keeps
+-- the plain stem.
+extractedSourceFile :: FilePath -> SourceFile
+extractedSourceFile fp = (mkSourceFile fp "") { sourceIsScript = null (takeExtension fp) }
 
 -- | Stable directory hash for a file path.
 -- Derives from the directory portion so ids are stable across repos that
 -- share a relative layout, while still disambiguating same-named files in
 -- different directories. Mirrors the hash used by the LSP exporter.
 sourceDirHash :: SourceFile -> Text
-sourceDirHash (SourceFile p _) =
+sourceDirHash (SourceFile p _ _) =
   let dirPart = T.reverse (T.dropWhile (/= '/') (T.reverse p))
       h = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) dirPart `mod` 65536)
   in T.pack $ show h
@@ -249,10 +263,13 @@ sourceDirHash (SourceFile p _) =
 -- @foo.cpp@ / @foo.h@), and without the extension their nodes would share
 -- ids (tree-sitter-missing-grammars). A shell script often sits next to an
 -- extensionless script of the same stem (@install.sh@ and the @install@
--- wrapper, @nvm.sh@ and @nvm-exec@'s siblings), and an extensionless file is
--- keyed on its whole name already (shell-script-extraction).
+-- wrapper). An extensionless file (a script detected by its shebang) is
+-- keyed on its name followed by a dot, the empty extension ('extractedSourceFile'), so @bin/tool@
+-- (a python shebang) and @bin/tool.py@ do not share ids either; no file
+-- with an extension has a stem ending in a dot (shell-script-extraction).
 sourceStem :: SourceFile -> Text
-sourceStem (SourceFile p _)
+sourceStem (SourceFile p _ isScript)
+  | isScript = T.pack (takeFileName fp) <> "."
   | map toLower (takeExtension fp) `elem` (cFamilyExtensions ++ shellExtensions) = T.pack (takeFileName fp)
   | otherwise = T.pack (takeBaseName fp)
   where fp = T.unpack p
@@ -273,7 +290,7 @@ cFamilyExtensions =
 
 -- | The parsed file path as a plain FilePath.
 sourceFilePathStr :: SourceFile -> FilePath
-sourceFilePathStr (SourceFile p _) = T.unpack p
+sourceFilePathStr (SourceFile p _ _) = T.unpack p
 
 -- | The identifier text for a node: the grammar's own `name` field when one
 -- is present (verified against each pinned grammar's `node-types.json` —

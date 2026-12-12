@@ -50,8 +50,12 @@
   becomes an `imports` edge to the sourced repository file, else to
   `external:<path>` (a dynamic path gives none); a command naming a function
   of the script, or of a file it sources, becomes a `calls` edge. Shell node
-  ids include the extension (`foo.sh` / `foo` do not collide), so the
-  extraction cache is redone once. On nvm-sh/nvm `5e38bc0c` the graph goes from the
+  ids include the extension (`foo.sh` / `foo` do not collide), and a
+  shebang-detected script is keyed on its name followed by a dot (`bin/tool`
+  and `bin/tool.py` do not collide), so the extraction cache is redone once.
+  Some constructs of large scripts still parse as `ERROR` (on `nvm.sh`, 14
+  of 149 functions are lost, `nvm` and `nvm_version` among them); watch mode
+  does not cache shell scripts. On nvm-sh/nvm `5e38bc0c` the graph goes from the
   318 nodes of #160 (markdown and text only) to 1,757: `nvm.sh` with 135 functions,
   254 `test/fast` scripts with an `imports` edge to it (openspec change
   `shell-script-extraction`, #160).

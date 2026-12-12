@@ -68,7 +68,16 @@ functions of nvm's `nvm.sh` (an `elif case … esac` and a `done <<EOF` turned t
 `ERROR`), so `parser.c` is regenerated with CLI 0.16.9 from the unmodified `grammar.js` of
 `v0.25.1` (`a06c2e4`), its C scanner copied as-is: 135 of 149. Both this grammar and the old one
 glue a first-column `\.` onto a previous command with arguments; `Shell.shellParseInput` blanks
-that backslash before parsing (vendor/README.md, Shell note).
+that backslash before parsing (vendor/README.md, Shell note), only when a dot, an ASCII letter or
+`_` follows (the alias-bypass idiom), so escapes inside multi-line strings are kept.
+
+Review of #355: an extensionless script's node ids are keyed on its name followed by a dot (the
+empty extension), so `bin/pyt` (python shebang) and `bin/pyt.py` do not collide (`idScheme=5`);
+unresolved-source placeholder ids percent-encode `/` (`a/b.sh` and `ab.sh` stay apart); the shebang
+rule skips the values of `env -u/-C/-P/--unset/--chdir`; watch mode does not write shell scripts
+through to the cache, since their key needs the corpus file list. The 14 `nvm.sh` functions still
+lost (`nvm`, `nvm_version`, …) sit in grammar `ERROR` regions starting at the case pattern
+`--only=*' '*)`.
 
 ### D4. `source` as an import site, calls through the existing call graph (Infrastructure)
 

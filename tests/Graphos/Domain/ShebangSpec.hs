@@ -22,6 +22,15 @@ spec = describe "shebangLanguage (shell-script-extraction)" $ do
     shebangLanguage "#!/usr/bin/env node" `shouldBe` Just ScriptJavaScript
     shebangLanguage "#!/usr/bin/env ruby" `shouldBe` Just ScriptRuby
 
+  it "skips the values of env -u, -C, -P and their long forms" $ do
+    shebangLanguage "#!/usr/bin/env -u FOO bash" `shouldBe` Just ScriptShell
+    shebangLanguage "#!/usr/bin/env --unset FOO python3" `shouldBe` Just ScriptPython
+    shebangLanguage "#!/usr/bin/env --unset=FOO bash" `shouldBe` Just ScriptShell
+    shebangLanguage "#!/usr/bin/env -C /tmp sh" `shouldBe` Just ScriptShell
+    shebangLanguage "#!/usr/bin/env --chdir /tmp ruby" `shouldBe` Just ScriptRuby
+    shebangLanguage "#!/usr/bin/env -P /bin perl" `shouldBe` Just ScriptPerl
+    shebangLanguage "#!/usr/bin/env -u bash" `shouldBe` Nothing
+
   it "drops trailing version digits of the interpreter" $ do
     shebangLanguage "#!/usr/bin/env python3.12" `shouldBe` Just ScriptPython
     shebangLanguage "#!/usr/bin/python2" `shouldBe` Just ScriptPython

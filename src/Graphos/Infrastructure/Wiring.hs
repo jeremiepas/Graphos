@@ -52,7 +52,7 @@ import Graphos.UseCase.Port.LLMPort (LLMPort(..), ImageAnalysis(..), ImageKind(.
 import qualified Graphos.Infrastructure.Config as Cfg
 import qualified Graphos.Infrastructure.LSP.Client as LSP
 import qualified Graphos.Infrastructure.LSP.Protocol as LSPProtocol
-import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
+import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Imports (withImportEdges, discoverPythonContext, pythonContext, includeContext, cFamilyExtensions)
 import qualified Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar as RG
@@ -454,7 +454,7 @@ parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath conte
                     (RG.runtimeQueryList queries)
             Nothing -> pure ()
           extraction <- withImportEdges ctx grammar filePath nodes
-            (tsNodesToExtraction (mkSourceFile filePath "") gran defaultTruncationBudget nodes)
+            (tsNodesToExtraction (extractedSourceFile filePath) gran defaultTruncationBudget nodes)
           pure (Just extraction)
 
 -- | Get the tree-sitter language pointer for a grammar name.

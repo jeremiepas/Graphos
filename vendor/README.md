@@ -119,7 +119,10 @@ The grammar glues a line that starts with a backslash in the first column
 (`\. ../nvm.sh`, the alias-bypass idiom) onto the previous command when that
 command has arguments, losing the `source`; `Shell.shellParseInput` replaces
 that backslash by a space before parsing (same length, so every offset is
-kept).
+kept), only when a dot, an ASCII letter or `_` follows, so `\"`, `` \` `` or
+`\$` at the start of a line inside a string are left alone. Among the
+functions still lost on `nvm.sh` are `nvm` and `nvm_version`; the first
+`ERROR` starts at the case pattern `--only=*' '*)`.
 
 The vendored `src/tree_sitter/parser.h` is the one CLI 0.16.9 writes,
 byte-identical to the other grammars'.

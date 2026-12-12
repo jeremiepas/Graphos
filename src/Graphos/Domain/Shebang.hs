@@ -61,12 +61,16 @@ shebangInterpreter line0 = do
   where
     baseName = T.takeWhileEnd (/= '/')
     nonEmpty t = if T.null t then Nothing else Just t
-    -- `env -S bash -e`, `env -i PATH=/bin sh`: skip options and assignments.
+    -- `env -S bash -e`, `env -i PATH=/bin sh`: skip options and assignments;
+    -- `env -u NAME`, `-C DIR`, `-P PATH` (and `--unset NAME`, `--chdir DIR`)
+    -- take a value in the next word, skipped too (`--unset=NAME` is one word).
     afterEnvOptions (a : as)
+      | a `elem` valuedOptions = afterEnvOptions (drop 1 as)
       | "-" `T.isPrefixOf` a = afterEnvOptions as
       | "=" `T.isInfixOf` a  = afterEnvOptions as
       | otherwise            = nonEmpty a
     afterEnvOptions [] = Nothing
+    valuedOptions = ["-u", "-C", "-P", "--unset", "--chdir"]
 
 -- | The primary extension of a script language: the default extractor of
 -- that extension serves an extensionless script of the language.

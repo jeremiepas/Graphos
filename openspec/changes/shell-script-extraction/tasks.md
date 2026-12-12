@@ -25,3 +25,12 @@
 - [x] 5.1 Update `docs/reference/supported-file-types.md` (shell row, shebang detection); verify the page lists `.sh` `.bash` `.zsh` and extensionless scripts
 - [x] 5.2 Run the pipeline on nvm-sh/nvm `5e38bc0c` and verify the #160 acceptance: module + Function nodes for `nvm.sh`, `install.sh`, `nvm-exec`, and `imports` edges from `test/fast/**` to `nvm.sh`
 - [x] 5.3 Run `devenv shell -- cabal build --flag dev && devenv shell -- cabal test` and verify both pass
+
+## 6. Review of #355
+
+- [x] 6.1 Restrict the first-column backslash rewrite to the alias-bypass idiom; negative tests for `\"`, `` \` `` and `\$` in multi-line strings, nvm counts re-checked
+- [x] 6.2 Key extensionless shebang scripts on `<name>.` so they do not collide with a same-stem sibling (python and shell tests)
+- [x] 6.3 Do not write shell scripts through to the cache in watch mode; document the watch-mode limit; test `watchCacheable`
+- [x] 6.4 Keep path separators (percent-encoded) in unresolved-source External ids; test
+- [x] 6.5 Skip the values of `env -u/-C/-P/--unset/--chdir` in the shebang rule; test
+- [x] 6.6 Document the `nvm.sh` functions lost to grammar `ERROR`s
