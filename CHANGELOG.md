@@ -85,6 +85,38 @@
   Agents record knowledge with `cypher_mutate`; no separate
   `add_node`/`add_edge` tools are added (openspec change
   `mcp-graph-mutation-tools`, GitHub issue #10).
+- **Terraform and HCL files enter the graph.** `.tf`, `.tfvars` and `.hcl`
+  are code extensions, parsed with a vendored `tree-sitter-hcl` (`64ad627`,
+  `parser.c` regenerated at ABI 11 with CLI 0.16.9, its `identifier` token
+  narrowed to Latin-1 / Latin Extended-A). Each top-level block of a `.tf`
+  file is a node named by its Terraform address: `Resource` `aws_vpc.this`,
+  `DataSource` `data.T.N`, `Variable` `var.N`, `Output` `output.N`, `Local`
+  `local.N` (one per `locals` attribute), `ModuleCall` `module.N`,
+  `Provider` `provider.P` (`provider.P.A` when aliased), `Block` for the
+  rest; nested blocks are not nodes.
+  `.tfvars` attributes are `VariableValue` `var.N` nodes, `.hcl` (Terragrunt)
+  top-level blocks generic `Block` nodes. A `module` block with a local
+  `source` (`./…`, `../…`) gets `imports` edges from its file to every `.tf`
+  file of that directory (weight `1/n`, `extra.module_files = n`); a
+  registry, Git or missing local source targets
+  `external:<source>`. A reference between blocks of one module directory
+  (`aws_vpc.this.id` in `outputs.tf`, `var.x`, `local.y`, `module.m`,
+  `data.T.N`, a `.tfvars` assignment) becomes a `references` edge, resolved
+  by a corpus pass over the addresses kept in `extra.tf_references`;
+  `each`/`count`/`path`/`self`/`terraform` and other directories give none.
+  The references are recomputed on every build, watch mode included, so a
+  declaration added or removed in a sibling file moves them. A non-Latin
+  identifier (the grammar's narrowing) is a parse error: the block after it
+  is kept, the broken one is lost, and the build warns with the count
+  (`extra.hcl_parse_errors`). `.terraform/` directories are ignored.
+  Node ids of these files include the extension (`idScheme=6`), so the
+  extraction cache is redone once; watch mode does not cache `.tf` files.
+  Expressions are not evaluated and Terragrunt semantics are out of scope. On
+  terraform-aws-modules/terraform-aws-vpc `b3abd6df`, where #161 counted 790
+  of 791 nodes from markdown, the 77 `.tf` files give 1,986 nodes, 90
+  `imports` edges (each `examples/*/main.tf` to the 5 root `.tf` files at
+  weight 0.2) and 2,412 `references` edges (openspec change
+  `terraform-hcl-extraction`, #161).
 - **Stored conversations always carry a summary.** `add_conversation`
   accepts the full `answer`; when `answer_summary` is empty the stored
   summary is the summary written by the provider of the new graphos.yaml

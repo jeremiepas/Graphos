@@ -151,7 +151,7 @@ pipelineIgnoredDirs :: [String]
 pipelineIgnoredDirs =
   [ "node_modules", "dist", "build", "out", "target", "dist-newstyle"
   , ".git", ".cache", ".venv", "venv", "__pycache__", ".next", ".nuxt"
-  , ".stack-work", ".cargo", ".idea", ".vscode", ".direnv", ".tmp"
+  , ".stack-work", ".cargo", ".idea", ".vscode", ".direnv", ".terraform", ".tmp"
   ]
 
 -- | True when any path segment of a root-relative path is a pipeline-ignored dir.

@@ -43,7 +43,7 @@ import Graphos.Domain.Graph (makeStubNode)
 import Graphos.Infrastructure.Wiring (productionFileSystemPort)
 import Graphos.UseCase.Extract.Core
   ( extractionConfigFingerprint, fileCacheFingerprint, partitionByExtractor, callEdgesVersion
-  , scriptAwareFingerprint, shellSourcesVersion, corpusDigest, watchCacheable
+  , scriptAwareFingerprint, shellSourcesVersion, terraformModulesVersion, corpusDigest, watchCacheable
   , declarationShapesVersion )
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..))
 
@@ -121,7 +121,29 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
   it "carries the shell grammar and id scheme, so caches from before shell extraction miss" $ do
     fp <- fingerprintOf (pipeline defaultGraphosConfig)
     fp `shouldSatisfy` T.isInfixOf "shellGrammar=bash-a06c2e4"
-    fp `shouldSatisfy` T.isInfixOf "idScheme=5"
+    fp `shouldSatisfy` T.isInfixOf "idScheme=6"
+
+  -- terraform-hcl-extraction: the hcl grammar and the .tf/.tfvars/.hcl id
+  -- scheme change the output of unchanged files.
+  it "carries the hcl grammar and id scheme, so caches from before Terraform extraction miss" $ do
+    fp <- fingerprintOf (pipeline defaultGraphosConfig)
+    fp `shouldSatisfy` T.isInfixOf "hclGrammar=hcl-64ad627"
+    fp `shouldSatisfy` T.isInfixOf "idScheme=6"
+
+  it "keys a .tf file on the module source resolution and the corpus; .tfvars and .hcl keep the plain key" $ do
+    let eff f = if '.' `elem` f then dropWhile (/= '.') f else ""
+        key corpus = scriptAwareFingerprint eff "pyctx" corpus (fileCacheFingerprint "cfg")
+        c1 = corpusDigest ["main.tf", "modules/x/main.tf"]
+        c2 = corpusDigest ["main.tf", "modules/x/main.tf", "modules/x/outputs.tf"]
+    key c1 "main.tf" `shouldSatisfy` T.isInfixOf (T.pack ("tfModules=" ++ terraformModulesVersion))
+    key c1 "main.tf" `shouldDiffer` key c2 "main.tf"
+    key c1 "terraform.tfvars" `shouldBe` fileCacheFingerprint "cfg" "terraform.tfvars"
+    key c1 "terragrunt.hcl" `shouldBe` fileCacheFingerprint "cfg" "terragrunt.hcl"
+
+  it "watch mode does not write .tf files through to the cache (their key needs the corpus)" $ do
+    let eff f = if '.' `elem` f then dropWhile (/= '.') f else ""
+    map (watchCacheable eff) ["main.tf", "terraform.tfvars", "terragrunt.hcl"]
+      `shouldBe` [False, True, True]
 
   it "keys a shell script on the source resolution and the corpus, and a shebang script on its effective extension" $ do
     let eff f = if f == "bin/tool" then ".py" else if f == "nvm-exec" then ".sh" else

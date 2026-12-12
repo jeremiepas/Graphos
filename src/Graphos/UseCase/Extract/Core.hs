@@ -23,6 +23,7 @@ module Graphos.UseCase.Extract.Core
   , scriptAwareFingerprint
   , watchCacheable
   , shellSourcesVersion
+  , terraformModulesVersion
   , corpusDigest
   , isStubExtraction
   , stubRouteExtraction
@@ -83,7 +84,8 @@ import Graphos.Infrastructure.Extract.Resolve
   ( resolveExtraction, resolveOverrideWarnings, resolveTotal
   , ResolveStats(..), absAgainst )
 import Graphos.Infrastructure.Extract.TreeSitter.Core (extractedSourceFile)
-import Graphos.Infrastructure.Extract.TreeSitter.Imports (pythonImportCounts, saveImportContext, loadImportContext, includeCounts, cFamilyExtensions, shellExtensions, shellSourceCounts)
+import Graphos.Infrastructure.Extract.TreeSitter.Imports (pythonImportCounts, saveImportContext, loadImportContext, includeCounts, cFamilyExtensions, shellExtensions, shellSourceCounts, terraformModuleCounts)
+import Graphos.Infrastructure.Extract.TreeSitter.Terraform (hclParseErrorCounts)
 import Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar
   ( QueryKind(..), queryKindFile, resolveRuntimePath )
 import Graphos.UseCase.Extract.Haskell (haskellDeclsVersion)
@@ -530,6 +532,7 @@ extractAll appEnv config0 detection mProvenance = do
   logPythonImportCounts lp resolved
   logIncludeCounts lp resolved
   logShellSourceCounts lp resolved
+  logTerraformModuleCounts lp resolved
 
   -- Cache hit/miss report (wire-incremental-update 4.3): how much of the code
   -- stage was served from the persistent extraction cache.
@@ -919,12 +922,15 @@ extractionConfigFingerprint config = do
           -- vendored bash grammar for .sh/.bash/.zsh and shebang scripts
           -- (shell-script-extraction)
         , "shellGrammar=bash-a06c2e4"
+          -- vendored HCL grammar for .tf/.tfvars/.hcl (terraform-hcl-extraction)
+        , "hclGrammar=hcl-64ad627"
         , "jsxGrammar=tsx-aa950f5"  -- .tsx/.js/.jsx/.mjs/.cjs parsed with the vendored TSX grammar
           -- bump when tree-sitter node ids/labels/sig scheme changes (AVI-1452)
         , "nodeIdentity=av1452-bounded-ids"
-        , "idScheme=5"  -- 3: nameless definitions keyed `anonymous`, nameless const/var lists not emitted;
+        , "idScheme=6"  -- 3: nameless definitions keyed `anonymous`, nameless const/var lists not emitted;
                         -- 4: C/C++ ids keyed on the full file name (foo.c / foo.h no longer collide);
-                        -- 5: shell ids keyed on the full file name (foo.sh / foo no longer collide)
+                        -- 5: shell ids keyed on the full file name (foo.sh / foo no longer collide);
+                        -- 6: .tf/.tfvars/.hcl ids keyed on the full file name (main.tf / main.hcl no longer collide)
           -- Haskell declarations carry line range and signature (function-source-access)
         , "haskellDecls=" ++ haskellDeclsVersion
           -- tree-sitter call edges inside function bodies and pending call
@@ -1026,6 +1032,13 @@ pythonImportsVersion = "1"
 shellSourcesVersion :: String
 shellSourcesVersion = "1"
 
+-- | Version of the Terraform @module@ source resolution, part of the cache
+-- key of every @.tf@ file ('scriptAwareFingerprint'). @1@: local module
+-- sources fan out to the @.tf@ files of their directory
+-- (terraform-hcl-extraction).
+terraformModulesVersion :: String
+terraformModulesVersion = "1"
+
 -- | @base@ plus what the extraction of a script depends on beyond its bytes
 -- (shell-script-extraction D2):
 --
@@ -1035,10 +1048,13 @@ shellSourcesVersion = "1"
 --   * a shell script carries the @source@ resolution version and the digest
 --     of the corpus file list, since a @source@d path resolves against the
 --     files on disk: adding or removing a file re-extracts the scripts, and
---     only them.
+--     only them;
+--   * a @.tf@ file likewise carries the @module@ source resolution version
+--     and the corpus digest, since a local module source fans out to the
+--     @.tf@ files on disk of its directory (terraform-hcl-extraction).
 scriptAwareFingerprint :: (FilePath -> String) -> Text -> Text -> (FilePath -> Text) -> FilePath -> Text
 scriptAwareFingerprint effExt pyDigest corpus base fp =
-  base fp <> asPart <> pyPart <> shPart
+  base fp <> asPart <> pyPart <> shPart <> tfPart
   where
     e = map toLower (effExt fp)
     own = map toLower (takeExtension fp)
@@ -1050,16 +1066,20 @@ scriptAwareFingerprint effExt pyDigest corpus base fp =
     shPart | e `elem` shellExtensions =
                ";shellSources=" <> T.pack shellSourcesVersion <> ";corpus=" <> corpus
            | otherwise = ""
+    tfPart | e == ".tf" =
+               ";tfModules=" <> T.pack terraformModulesVersion <> ";corpus=" <> corpus
+           | otherwise = ""
 
 -- | Whether watch mode writes a file's extraction through to the cache. A
--- shell script's key names the corpus file list ('scriptAwareFingerprint'),
--- which watch mode does not have (only the changed batch), so its
--- extraction is not cached there: the next full build re-extracts it
--- against the corpus. Watch mode does not re-extract the scripts that
--- source a file when that file appears or disappears; the next full build
+-- shell script's or a @.tf@ file's key names the corpus file list
+-- ('scriptAwareFingerprint'), which watch mode does not have (only the
+-- changed batch), so its extraction is not cached there: the next full build
+-- re-extracts it against the corpus. Watch mode does not re-extract the
+-- scripts that source a file, nor the @.tf@ files whose module source names
+-- a directory, when a file appears there or disappears; the next full build
 -- does.
 watchCacheable :: (FilePath -> String) -> FilePath -> Bool
-watchCacheable effExt fp = map toLower (effExt fp) `notElem` shellExtensions
+watchCacheable effExt fp = map toLower (effExt fp) `notElem` (".tf" : shellExtensions)
 
 -- | SHA-256 (hex) of a file list, order-independent.
 corpusDigest :: [FilePath] -> Text
@@ -1156,6 +1176,19 @@ logIncludeCounts lp ext =
 -- | The shell @source@ counts of an extraction: sources resolved to a
 -- repository file, and literal paths that resolved to none
 -- (import-resolution, "Shell source resolution").
+logTerraformModuleCounts :: LoggingPort -> Extraction -> IO ()
+logTerraformModuleCounts lp ext = do
+  let (repo, external, unresolved) = terraformModuleCounts ext
+      (errFiles, errNodes) = hclParseErrorCounts ext
+  unless (repo + external + unresolved == 0) $
+    lpLogInfo lp $ T.pack $ "  [resolve] terraform module sources: " ++ show repo
+      ++ " to repository directories, " ++ show external ++ " external, "
+      ++ show unresolved ++ " unresolved"
+  unless (errFiles == 0) $
+    lpLogWarn lp $ T.pack $ "  [extract] hcl: " ++ show errFiles
+      ++ " file(s) with parse errors (" ++ show errNodes
+      ++ " ERROR node(s), extra.hcl_parse_errors on their module node); blocks inside them may be missing"
+
 logShellSourceCounts :: LoggingPort -> Extraction -> IO ()
 logShellSourceCounts lp ext =
   let (repo, unresolved) = shellSourceCounts ext
@@ -1239,8 +1272,9 @@ extractChangedFiles appEnv config0 changedFiles = do
       kept <- pruneMissingIncludes (Map.union (icIncludeFiles changedCtx) (icIncludeFiles saved))
       pure pyCtx { icIncludeRoots = icIncludeRoots saved, icIncludeFiles = kept }
     _ -> pure pyCtx
-  -- Shell scripts are not written through here ('watchCacheable'), so the
-  -- corpus part of their key is never used in watch mode.
+  -- Shell scripts and .tf files are not written through here
+  -- ('watchCacheable'), so the corpus part of their key is never used in
+  -- watch mode.
   let cacheFp = scriptAwareFingerprint (effectiveExtension config) (importContextDigest importCtx)
                 (corpusDigest changedFiles)
                 (includeAwareFingerprint (includeContextDigest importCtx)
@@ -1318,6 +1352,7 @@ extractChangedFiles appEnv config0 changedFiles = do
   logPythonImportCounts lp resolved
   logIncludeCounts lp resolved
   logShellSourceCounts lp resolved
+  logTerraformModuleCounts lp resolved
   logInfo $ T.pack $ "  [watch] Extracted " ++ show (Map.size (extractionNodes resolved)) ++ " nodes, " ++ show (Map.size (extractionEdges resolved)) ++ " edges from " ++ show (length changedFiles) ++ " changed files"
   mapM_ (lpLogWarn lp) (extractionErrorSummaryLines (extractionErrors resolved))
   pure resolved

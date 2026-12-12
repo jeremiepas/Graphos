@@ -489,6 +489,7 @@ getGrammarPtr "c"            = Just TSVendored.tree_sitter_c
 getGrammarPtr "scala"        = Just TSVendored.tree_sitter_scala
 getGrammarPtr "elixir"       = Just TSVendored.tree_sitter_elixir
 getGrammarPtr "bash"         = Just TSVendored.tree_sitter_bash
+getGrammarPtr "hcl"          = Just TSVendored.tree_sitter_hcl
 getGrammarPtr _              = Nothing
 
 -- | Production source reader for @graphos source@ (function-source-access).

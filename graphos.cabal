@@ -44,6 +44,11 @@ extra-source-files: vendor/README.md
                     vendor/tree-sitter-bash/src/tree_sitter/array.h
                     vendor/tree-sitter-bash/src/tree_sitter/alloc.h
                     vendor/tree-sitter-bash/src/node-types.json
+                    vendor/tree-sitter-hcl/LICENSE
+                    vendor/tree-sitter-hcl/grammar.js
+                    vendor/tree-sitter-hcl/make_grammar.js
+                    vendor/tree-sitter-hcl/src/tree_sitter/parser.h
+                    vendor/tree-sitter-hcl/src/node-types.json
 
 source-repository head
   type:     git
@@ -154,6 +159,7 @@ library
                       Graphos.UseCase.Extract.TreeSitter
                     Graphos.UseCase.Build
                     Graphos.UseCase.CallResolution
+                    Graphos.UseCase.TerraformReferences
                     Graphos.UseCase.Cluster
                     Graphos.UseCase.ClusterEval
                      Graphos.UseCase.Analyze
@@ -228,6 +234,7 @@ library
                            Graphos.Infrastructure.Extract.TreeSitter.Vendored
                            Graphos.Infrastructure.Extract.TreeSitter.Component
                            Graphos.Infrastructure.Extract.TreeSitter.Shell
+                           Graphos.Infrastructure.Extract.TreeSitter.Terraform
                       -- Infrastructure - PDF
                       Graphos.Infrastructure.Extract.Pdf
                       -- Infrastructure - Image/Office/Markdown extractors
@@ -338,7 +345,7 @@ library
                     Paths_graphos
 
   -- Vendored tree-sitter grammars (no Hackage package; ABI 11, see vendor/README.md).
-  -- cpp, yaml, sql, perl, c-sharp, c, scala, elixir and bash ship an identical tree_sitter/parser.h, so one include
+  -- cpp, yaml, sql, perl, c-sharp, c, scala, elixir, bash and hcl ship an identical tree_sitter/parser.h, so one include
   -- dir serves them; tsx includes its own (older) header by relative path.
   include-dirs:     vendor/tree-sitter-cpp/src
                     vendor/tree-sitter-perl/src
@@ -359,6 +366,8 @@ library
                     vendor/tree-sitter-elixir/src/scanner.c
                     vendor/tree-sitter-bash/src/parser.c
                     vendor/tree-sitter-bash/src/scanner.c
+                    vendor/tree-sitter-hcl/src/parser.c
+                    vendor/tree-sitter-hcl/src/scanner.c
   cxx-sources:      vendor/tree-sitter-cpp/src/scanner.cc
                     vendor/tree-sitter-yaml/src/scanner.cc
                     vendor/tree-sitter-sql/src/scanner.cc
@@ -632,6 +641,7 @@ test-suite graphos-test
     Graphos.Domain.Query.ResearchSpec
     Graphos.UseCase.DetectSpec
     Graphos.Domain.ShebangSpec
+    Graphos.UseCase.TerraformReferencesSpec
     Graphos.UseCase.DetectClassificationSpec
     Graphos.Fidelity.ImportEdgesSpec
     Graphos.Fidelity.GraphCoverageSpec

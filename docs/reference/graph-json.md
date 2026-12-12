@@ -72,6 +72,30 @@ open it, and Graphos-specific data lives under `graph.metadata.graphos`.
   }
   ```
 
+### Terraform nodes and edges
+
+`.tf`, `.tfvars` and `.hcl` files add the node kinds `Resource`,
+`DataSource`, `Variable`, `Output`, `Local`, `ModuleCall`, `Provider`,
+`VariableValue` and `Block`, labelled with the Terraform address
+(`aws_vpc.this`, `var.cidr`, see
+[supported file types](supported-file-types.md#terraform-and-hcl)). Two
+`metadata.extra` keys come with them:
+
+| Key | On | Value |
+|---|---|---|
+| `tf_references` | a block, `local.N` or `var.N` (`.tfvars`) node | The addresses its expressions name, in order of appearance, repeats removed. The `references` edges are derived from them; an address with no declaration in the directory stays listed without an edge. |
+| `hcl_parse_errors` | a `.tf` / `.tfvars` / `.hcl` module node whose parse holds errors | The number of `ERROR` nodes; blocks inside them may be missing. |
+| `terraform_modules` | a `.tf` module node with `module` blocks | `{ "repository": r, "external": e, "unresolved": u }`: how many module sources resolved to a repository directory, are remote, or are local paths naming no module directory. |
+
+A module-source `imports` edge carries `extra.lang = "terraform"`,
+`extra.via = "module"`, `extra.specifier` (the `source` string), `extra.sites`
+and, for a repository directory, `extra.module_files` (its weight is
+`1 / module_files`). An external target's id is language-qualified
+(`…External:terraform:<source>` with `/` percent-encoded); its label and
+`source_file` stay `<source>` / `external:<source>`. An unresolved local source
+is keyed on the directory it names instead (`…External:terraform:local:<dir>`),
+so the same relative source from two directories gives two nodes.
+
 ### Declaration shapes in node `extra`
 
 A `Constant` or `Variable` node declared at module or namespace level in C,

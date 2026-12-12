@@ -54,10 +54,11 @@ import Graphos.Domain.Types
 import Data.Bits ((.|.))
 import Graphos.Infrastructure.Extract.TreeSitter.Core
   ( TSNodeInfo(..), SourceFile(..), mkSourceFile
-  , normalizeText, sourceDirHash, sourceStem, sourceFilePathStr
+  , normalizeText, makeNodeId, sourceFilePathStr
   , extractIdentifier, defaultTruncationBudget, truncateText, truncateWithElision , nodeIdentityBudget
   , childByField, childrenByField )
 import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveImport)
+import Graphos.Infrastructure.Extract.TreeSitter.Terraform (isHclTree, hclExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Shape
   ( ShapeFamily(..), bindingShape, shapeFamilyOf
   , cConstantDeclaratorType, cVariableDeclaratorType, cDeclaredTypeType )
@@ -472,17 +473,6 @@ stripQuotes t0
 -- Node identity (new layout)
 -- ───────────────────────────────────────────────
 
--- | New node-id layout: `<dirHash>_<stem>_<kind>:<identifier>`.
---
--- The `#L<line>` overload suffix is NOT applied here; it is appended by the
--- per-file collision pass in 'tsNodesToExtraction' only for repeated base ids.
-makeNodeId :: SourceFile -> Text -> Text -> NodeId
-makeNodeId sf kind ident =
-  sourceDirHash sf <> "_" <> sourceStem sf <> "_" <> kind <> ":" <> safeIdent
-  where
-    safeIdent = T.filter (\c -> not (c `elem` badChars)) ident
-    badChars = [ '"', '\'', '`', '/', '\\', '\n', '\r' ]
-
 -- ───────────────────────────────────────────────
 makeNode :: FilePath -> TSNodeInfo -> Node
 makeNode filePath node =
@@ -554,7 +544,11 @@ type Acc = ([RawNode], [ContainEdge], [((NodeId, Int), ImportTarget)])
 -- node ids — disambiguated per (base id, line) so overloaded siblings each
 -- keep their own edge instead of one silently shadowing the other.
 tsNodesToExtraction :: SourceFile -> Granularity -> Int -> [TSNodeInfo] -> Extraction
-tsNodesToExtraction sf gran budget rawRoots =
+tsNodesToExtraction sf gran budget rawRoots
+  -- HCL names and kinds its generic `block` nodes from their type and
+  -- labels (terraform-hcl-extraction)
+  | isHclTree rawRoots = hclExtraction sf gran budget rawRoots
+  | otherwise =
   let nodes = map normalizeTree rawRoots
       (raws, contains, imports) =
         foldr (\n (r, c, i) ->

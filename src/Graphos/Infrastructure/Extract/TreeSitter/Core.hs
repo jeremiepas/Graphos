@@ -15,11 +15,13 @@ module Graphos.Infrastructure.Extract.TreeSitter.Core
    , SourceFile(..)
    , cFamilyExtensions
    , shellExtensions
+   , hclExtensions
    , mkSourceFile
    , extractedSourceFile
    , sourceDirHash
    , sourceStem
    , sourceFilePathStr
+   , makeNodeId
    , extractIdentifier
    , childByField
    , childrenByField
@@ -258,7 +260,8 @@ sourceDirHash (SourceFile p _ _) =
   in T.pack $ show h
 
 -- | File stem used as the id prefix: the file name without extension, or,
--- for a C/C++ file or a shell script, the whole file name. A C/C++ source
+-- for a C/C++ file, a shell script or a Terraform / HCL file, the whole file
+-- name. A C/C++ source
 -- and its header usually share a stem in one directory (@foo.c@ / @foo.h@,
 -- @foo.cpp@ / @foo.h@), and without the extension their nodes would share
 -- ids (tree-sitter-missing-grammars). A shell script often sits next to an
@@ -267,10 +270,14 @@ sourceDirHash (SourceFile p _ _) =
 -- keyed on its name followed by a dot, the empty extension ('extractedSourceFile'), so @bin/tool@
 -- (a python shebang) and @bin/tool.py@ do not share ids either; no file
 -- with an extension has a stem ending in a dot (shell-script-extraction).
+-- A Terraform module directory often holds @main.tf@ next to
+-- @main.tfvars@ or a Terragrunt @main.hcl@, whose top-level blocks may share
+-- a label (@terraform@), so @.tf@ / @.tfvars@ / @.hcl@ ids keep the
+-- extension too (terraform-hcl-extraction).
 sourceStem :: SourceFile -> Text
 sourceStem (SourceFile p _ isScript)
   | isScript = T.pack (takeFileName fp) <> "."
-  | map toLower (takeExtension fp) `elem` (cFamilyExtensions ++ shellExtensions) = T.pack (takeFileName fp)
+  | map toLower (takeExtension fp) `elem` (cFamilyExtensions ++ shellExtensions ++ hclExtensions) = T.pack (takeFileName fp)
   | otherwise = T.pack (takeBaseName fp)
   where fp = T.unpack p
 
@@ -280,6 +287,11 @@ sourceStem (SourceFile p _ isScript)
 shellExtensions :: [String]
 shellExtensions = [".sh", ".bash", ".zsh"]
 
+-- | Extensions of Terraform and HCL files: parsed with the @hcl@ grammar
+-- and their node ids keyed on the full file name ('sourceStem').
+hclExtensions :: [String]
+hclExtensions = [".tf", ".tfvars", ".hcl"]
+
 -- | Extensions of the C/C++ family: parsed with the @c@ / @cpp@ grammars,
 -- their @#include@ directives resolved by the include resolver, and their
 -- node ids keyed on the full file name ('sourceStem').
@@ -287,6 +299,18 @@ cFamilyExtensions :: [String]
 cFamilyExtensions =
   [ ".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh", ".hxx"
   , ".inl", ".ipp", ".tpp" ]
+
+-- | Node-id layout: `<dirHash>_<stem>_<kind>:<identifier>` (re-exported by
+-- "Graphos.Infrastructure.Extract.TreeSitter.Convert").
+--
+-- The `#L<line>` overload suffix is NOT applied here; it is appended by the
+-- per-file collision pass in 'tsNodesToExtraction' only for repeated base ids.
+makeNodeId :: SourceFile -> Text -> Text -> Text
+makeNodeId sf kind ident =
+  sourceDirHash sf <> "_" <> sourceStem sf <> "_" <> kind <> ":" <> safeIdent
+  where
+    safeIdent = T.filter (\c -> not (c `elem` badChars)) ident
+    badChars = [ '"', '\'', '`', '/', '\\', '\n', '\r' ]
 
 -- | The parsed file path as a plain FilePath.
 sourceFilePathStr :: SourceFile -> FilePath

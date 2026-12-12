@@ -16,6 +16,7 @@ module Graphos.Infrastructure.Extract.TreeSitter.Vendored
   , tree_sitter_scala
   , tree_sitter_elixir
   , tree_sitter_bash
+  , tree_sitter_hcl
   ) where
 
 import Foreign.Ptr (Ptr)
@@ -59,3 +60,10 @@ foreign import ccall unsafe "vendor/tree-sitter-elixir/src/parser.c tree_sitter_
 -- @v0.25.1@ (@a06c2e4@); @grammar.js@ and @scanner.c@ unmodified.
 foreign import ccall unsafe "vendor/tree-sitter-bash/src/parser.c tree_sitter_bash"
   tree_sitter_bash :: Ptr Language
+
+-- | HCL (serving @.tf@, @.tfvars@ and @.hcl@), @parser.c@ regenerated at ABI
+-- 11 with tree-sitter CLI 0.16.9 from upstream @64ad627@ (identifier
+-- Unicode property classes narrowed, see vendor/README.md); @scanner.c@
+-- unmodified.
+foreign import ccall unsafe "vendor/tree-sitter-hcl/src/parser.c tree_sitter_hcl"
+  tree_sitter_hcl :: Ptr Language
