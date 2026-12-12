@@ -2,8 +2,8 @@
 
 This tutorial builds the graph of a real COBOL code base,
 [meyfa/CobolCraft](https://github.com/meyfa/CobolCraft) (a Minecraft server
-written in GnuCOBOL, MIT), three ways: with tree-sitter, with Bunch clustering,
-and through the SuperBOL language server. CI runs the same three builds on
+written in GnuCOBOL, MIT), three ways: with the default extractor, with Bunch
+clustering, and through the SuperBOL language server. CI runs the same three builds on
 every pull request (the `cobolcraft` job) with the files of
 [`examples/cobol/`](../../examples/cobol/).
 
@@ -23,9 +23,11 @@ The script fetches that commit by SHA and stops if the checkout is anywhere
 else. The corpus has 268 COBOL files (206 `.cob`, 62 `.cpy` copybooks) and 631
 programs.
 
-## 2. Tree-sitter
+## 2. The default extractor
 
-`.cob`, `.cbl` and `.cpy` are parsed by tree-sitter with no configuration.
+`.cob`, `.cbl` and `.cpy` are read by Graphos's built-in COBOL extractor with no
+configuration (in the configuration it is the `tree-sitter` mode with grammar
+`cobol`).
 Graphos reads `./graphos.yaml`, so copy the example to the corpus root:
 
 ```sh
@@ -49,16 +51,19 @@ What the graph holds:
 The build log states how much was resolved:
 
 ```text
-  COBOL call sites: 2536 resolved to a program, 2 ambiguous, 83 external
+  COBOL call sites: 2671 resolved to a program, 2 ambiguous, 31 external
 ```
 
 - **resolved**: the literal names one program, found nearest first. A program
   nested in the caller, its enclosing program or a sibling wins over one in
-  the same file, and that wins over one elsewhere in the corpus.
+  the same file, and that wins over one elsewhere in the corpus. A function of
+  another language in the corpus counts too: CobolCraft's `CALL "SocketRead"`
+  gets a `calls` edge to the C++ function `SocketRead` of
+  `cpp/cobolcraft_util.cpp` (50 sites).
 - **ambiguous**: the nearest scope that knows the name holds two programs of
   that name. No edge is guessed.
-- **external**: no program of the corpus has the name: runtime routines
-  (`CBL_OPEN_FILE`) and the C++ functions of `cpp/`.
+- **external**: no definition of the corpus has the name: GnuCOBOL runtime
+  routines such as `CBL_OPEN_FILE`.
 
 A `CALL` whose target is a data name (`CALL CALLBACK-PTR`) is dynamic and gets
 no edge. A `COPY` that names no corpus file, or names two files equally near,
@@ -89,12 +94,16 @@ extractors:
     source_format: fixed
 ```
 
-The parser is [tree-sitter-cobol](https://github.com/yutaro-sakamoto/tree-sitter-cobol)
-(COBOL85). It finds every program of CobolCraft, but `COPY … REPLACING ==…==`
-and some GnuCOBOL clauses (`FLOAT-SHORT`, `BINARY-LONG-LONG`) are outside its
-grammar. That is why `COPY`, `CALL` and `ENTRY` are read line by line rather
-than from the parse tree, and why some paragraphs may be missing at `fine`
-granularity. The build log names the number of files parsed with errors.
+The extractor reads line by line, without a parse tree: `PROGRAM-ID`,
+`FUNCTION-ID`, `END PROGRAM`, `COPY`, `CALL "…"` and `ENTRY "…"`, skipping
+comments, string literals and `>>` directive lines. So `COPY … REPLACING ==…==`
+and GnuCOBOL clauses (`BINARY-LONG-LONG`, `PROGRAM-POINTER`) never hide a
+program. At `--granularity fine`, a section or paragraph is a line of the
+procedure division that starts a sentence and holds only `NAME SECTION.` or
+`NAME.`; statements such as `GOBACK.` and `END-IF.` are not paragraphs. (A
+tree-sitter grammar for COBOL is planned: the
+[tree-sitter-cobol](https://github.com/yutaro-sakamoto/tree-sitter-cobol)
+parser does not yet build for the tree-sitter version Graphos embeds.)
 
 ## 3. Bunch clustering
 
@@ -109,6 +118,10 @@ clustering:
 ```sh
 graphos . --no-viz
 grep 'Partition quality' graphos-out/GRAPH_REPORT.md
+```
+
+```text
+Partition quality (bunch, scored over imports, calls, references, extends, implements): MQ = 17.3952, …
 ```
 
 Bunch groups files by their `COPY`, `CALL` and `ENTRY` edges. Copybooks are
@@ -140,17 +153,21 @@ every program `_`:
 cp examples/cobol/graphos.lsp.yaml ~/cobolcraft/graphos.yaml
 cp examples/cobol/superbol.toml ~/cobolcraft/superbol.toml
 cd ~/cobolcraft
-graphos . --no-viz -o graphos-out-lsp
+graphos . --no-viz -o ~/cobolcraft-lsp
 ```
 
-The log shows the connection:
+The output goes outside the corpus: Graphos skips its default `graphos-out/`,
+but would read another output directory left inside the tree as part of the
+project. The log shows the connection:
 
 ```text
 [lsp] Server capabilities: documentSymbol=True references=True callHierarchy=False workspaceSymbol=True
 ```
 
 Each program comes back as a symbol named `PROGRAM-ID. <name>`. SuperBOL has
-no call hierarchy, so the example sets `call_hierarchy: "off"`.
+no call hierarchy, so the example sets `call_hierarchy: "off"`. On CobolCraft
+the build takes about two and a half minutes, and every one of the 182 `.cob`
+files that declare a program gets a symbol.
 
 ## What CI checks
 

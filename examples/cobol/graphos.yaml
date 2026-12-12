@@ -1,11 +1,12 @@
-# COBOL with tree-sitter and Bunch clustering (cobol-language-support).
+# COBOL with the default extractor and Bunch clustering (cobol-language-support).
 # Used by docs/tutorials/cobol.md and by the `cobolcraft` CI job.
 #
 # graphos reads ./graphos.yaml, so copy this file to the root of the COBOL
 # project as graphos.yaml and run `graphos .` there.
 #
-# .cob, .cbl and .cpy are parsed by tree-sitter by default; the entries are
-# written out so the source format can be pinned. `source_format: auto`
+# .cob, .cbl and .cpy are read by the built-in COBOL extractor by default
+# (tree-sitter mode, grammar cobol); the entries are written out so the source
+# format can be pinned. `source_format: auto`
 # detects free or fixed format per file (spec rules in docs/tutorials/cobol.md).
 extractors:
   ".cob":

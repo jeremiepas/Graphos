@@ -58,17 +58,18 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
-- **COBOL.** `.cob`, `.cbl` and `.cpy` are parsed by a vendored
-  `tree-sitter-cobol`, in fixed or free source format (detected per file,
-  `source_format` pins it). Programs and functions become nodes, nested
+- **COBOL.** `.cob`, `.cbl` and `.cpy` are read by a built-in, line-based
+  COBOL extractor, in fixed or free source format (detected per file,
+  `source_format` pins it); a tree-sitter grammar is a planned follow-up. Programs and functions become nodes, nested
   programs contained in their parent; `COPY` becomes an `imports` edge to the
   copybook, `CALL "Name"` a `calls` edge and `SET … TO ENTRY "Name"` a
   `references` edge to the program of that name, resolved at build time,
   nearest scope first, with resolved / ambiguous / external counts in the
   log. `mode: lsp` maps the three extensions to SuperBOL (`superbol-free
   lsp`). A new CI job, `cobolcraft`, builds meyfa/CobolCraft at a pinned
-  commit with tree-sitter, Bunch and SuperBOL and checks each graph against
-  counts taken from the files. Walkthrough in `docs/tutorials/cobol.md`
+  commit with the default extractor, Bunch and SuperBOL and checks each graph
+  against counts taken from the files (on CobolCraft: 631 of 631 programs,
+  526 of 526 `COPY` file pairs). Walkthrough in `docs/tutorials/cobol.md`
   (openspec change `cobol-language-support`).
 - **Terraform and HCL files enter the graph.** `.tf`, `.tfvars` and `.hcl`
   are code extensions, parsed with a vendored `tree-sitter-hcl` (`64ad627`,

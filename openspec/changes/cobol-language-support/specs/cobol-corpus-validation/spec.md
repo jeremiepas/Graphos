@@ -26,7 +26,7 @@ before any graph is built.
 ### Requirement: Ground-truth oracle for COBOL extraction
 
 `tests/Graphos/Fidelity/CobolCorpusSpec.hs` SHALL read the COBOL files of a corpus from disk,
-count the ground truth with a line scan that does not use the tree-sitter grammar, and compare it
+count the ground truth with a line scan of its own, independent of the extractor, and compare it
 with a `graph.json` built from the same corpus:
 
 | Measure | Ground truth (line scan) | Graph | Threshold |
@@ -97,7 +97,7 @@ check; the check SHALL NOT be skipped.
 
 #### Scenario: Server extracts symbols
 - **WHEN** the corpus is built with `examples/cobol/graphos.lsp.yaml` and the pinned server
-- **THEN** the capability line shows `documentSymbol`, at least 174 of the 183 `.cob` files that declare a program have a symbol node, and no file has an `lsp` extraction error
+- **THEN** the capability line shows `documentSymbol`, at least 173 of the 182 `.cob` files that declare a program have a symbol node, and no file has an `lsp` extraction error
 
 #### Scenario: Checksum mismatch
 - **WHEN** the downloaded server archive does not match the recorded checksum

@@ -21,15 +21,23 @@ Line-scan ground truth (matches design Context):
 |---|---|---|
 | COBOL files | 268 (206 `.cob`, 62 `.cpy`) | `find . -name '*.cob' -o -name '*.cpy'` |
 | `PROGRAM-ID.` lines | 632 (590 distinct names) | `grep -hiE '^\s*PROGRAM-ID\.' $F` |
-| `.cob` files declaring a program | 183 | `grep -liE '^\s*PROGRAM-ID\.' *.cob` |
+| `.cob` files declaring a program | 183 (182 without the template `$progid$`) | `grep -liE '^\s*PROGRAM-ID\.' *.cob` |
 | `COPY` statements | 1,611 (62 names, 1,044 with `REPLACING`) | `grep -hiE '^\s*COPY\s' $F` |
 | Literal `CALL` sites | 2,619 (541 names; 2,536 to corpus programs, 83 to 27 external names) | `grep -hoiE '\bCALL\s+"[^"]+"' $F` |
 | `SET … TO ENTRY` | 85 | `grep -hoiE 'TO ENTRY\s+"[^"]+"' $F` |
 | Free-format evidence | 268 / 268 files | non-digit, non-space in columns 1–6 within the first 50 non-blank lines |
 
-## 1.2 Grammar regeneration at ABI 11
+## 1.2 Grammar regeneration at ABI 11 — failed, decision: lexical now, grammar later
 
-Pending.
+| Item | Value |
+|---|---|
+| Revision | `yutaro-sakamoto/tree-sitter-cobol` `550020d` (every upstream revision ships ABI 14) |
+| Command | `tree-sitter generate` with CLI 0.16.9, `grammar.json` patched for the CLI (one line) |
+| Result | still generating at the 2-hour limit (`timeout 7200`, exit 124), 1.1 GB resident, one core; a first try was stopped at 20 minutes |
+| `parser.c` | unchanged upstream file: `LANGUAGE_VERSION 14`, 30,660,349 bytes, 7,745 states (5,095 large), 1,215 symbols |
+
+Stop rule applied. The person chose (2026-12-12) to ship lexical extraction in this change and to
+move the grammar to the follow-up change `cobol-tree-sitter-grammar` (design D1).
 
 ## 1.3 Free-format parse coverage — failed, decision: hybrid
 
@@ -105,3 +113,37 @@ divisions as children, and data items as kind 13:
 
 Consequence for the design: D6's fallback applies. The CI step writes `superbol.toml` into the
 corpus checkout and sets `COB_CONFIG_DIR`; the tutorial does the same.
+
+## 9.4 Results on CobolCraft (`e8c420d`)
+
+Local runs on 2026-12-12 with the `--flag dev` build of this branch, outputs written outside the
+corpus (an output directory left inside it is read as part of the project).
+
+| Build | Time | Result |
+|---|---|---|
+| Default extractor, `--cluster-algorithm leiden` | 2 s | 977 nodes, 2,979 edges; `COBOL call sites: 2671 resolved to a program, 2 ambiguous, 31 external` |
+| Bunch, seed 1, run 1 and run 2 | 31 s each | MQ 17.3952, modularity 0.1897, intra-edge fraction 0.2158; identical modules in both runs |
+| SuperBOL LSP (`superbol-free lsp`, `call_hierarchy: off`) | 145 s | `documentSymbol=True references=True callHierarchy=False`; 4,083 nodes |
+
+Oracle (`CobolCorpusSpec`, all 8 examples pass with `--fail-on=pending`):
+
+| Measure | Truth | Graph | Recall | Precision | Threshold |
+|---|---|---|---|---|---|
+| COBOL files | 268 | 268 | 1.0000 | 1.0000 | 1.00 / 1.00 |
+| Programs | 631 | 631 | 1.0000 | 1.0000 | 0.99 / 0.99 |
+| `COPY` file pairs | 526 | 526 | 1.0000 | 1.0000 | 0.99 / 0.99 |
+| Call file pairs | 618 | 602 | 0.9741 | 1.0000 | 0.95 / 0.99 |
+| LSP symbol coverage | 182 | 182 | 1.0000 | | ≥ 0.95 |
+
+Notes:
+
+- **Call pairs.** The oracle pairs a call with every file that defines the called name; Graphos
+  links the nearest definition only, and a name defined twice at the same distance gets no edge
+  (the 2 ambiguous sites are the `codegen/templates` registrations). That is the 16-pair gap.
+- **Cross-language calls.** 50 of the 83 `CALL` sites that name no COBOL program resolve to the
+  `extern "C"` functions of `cpp/cobolcraft_util.cpp` (`SocketRead`, `GzipCompress`, …): real
+  calls, outside what the oracle counts. 31 sites stay external (GnuCOBOL runtime routines).
+- **Bunch lone-file check.** `debug-subscription.cob` shares its module only with
+  `cpp/cobolcraft_util.cpp`; the check now counts every source file of a module, not only COBOL
+  files.
+- **Binary.** No vendored grammar ships, so the binary does not grow beyond the two Haskell modules.

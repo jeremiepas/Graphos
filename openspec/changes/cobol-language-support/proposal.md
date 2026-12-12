@@ -18,10 +18,12 @@ corpus is small (30,329 lines) and its ground truth is lexical: `PROGRAM-ID.`, `
 
 ## What Changes
 
-- **COBOL grammar.** Vendor `tree-sitter-cobol` at ABI 11 and link it as `cobol`; `.cob`, `.cbl`
-  and `.cpy` are code extensions routed to it by default.
-- **Fixed and free source format.** The upstream grammar reads fixed format only (sequence area,
-  indicator column, column 72). Graphos parses both: the format is detected per file, with a
+- **COBOL extractor.** `.cob`, `.cbl` and `.cpy` are code extensions routed by default to
+  grammar `cobol`, served by a built-in line-based extractor. (Amended after gate 1.2: the planned
+  vendored `tree-sitter-cobol` does not regenerate at ABI 11; it moves to the follow-up change
+  `cobol-tree-sitter-grammar`, design D1.)
+- **Fixed and free source format.** COBOL has a fixed format (sequence area, indicator column,
+  column 72) and a free one. Graphos reads both: the format is detected per file, with a
   per-extension override. CobolCraft is free format (2,975 lines run past column 72).
 - **Programs as nodes.** Each `PROGRAM-ID` becomes a `Program` node (each `FUNCTION-ID` a
   `Function` node), nested programs contained in their parent; a copybook is a module node.
@@ -61,11 +63,11 @@ code files, so COBOL needs no rule of its own. Its behaviour on COBOL is checked
 
 ## Impact
 
-- Code: `vendor/tree-sitter-cobol/` (parser source of about 30 MB, three times the largest
-  vendored grammar), `graphos.cabal` (`c-sources`), `Extract/TreeSitter/Vendored.hs`,
-  `Infrastructure/Wiring.hs`, `Domain/Config/Extraction.hs`, `Extract/TreeSitter/Grammar.hs`,
-  `Extract/TreeSitter/Convert.hs`, `Extract/TreeSitter/Imports.hs`, `UseCase/CallResolution.hs`,
-  `Infrastructure/LSP/ServerMap.hs`, the `graphos init` template.
+- Code: `Domain/Cobol.hs` and `Infrastructure/Extract/Cobol.hs` (new), `Infrastructure/Wiring.hs`,
+  `Domain/Config/Extraction.hs`, `Domain/Config/Validation.hs`, `Extract/TreeSitter/Grammar.hs`,
+  `UseCase/CallResolution.hs`, `UseCase/Extract/Core.hs`, `Domain/Types/Graph.hs`
+  (`PendingCall`), `Infrastructure/LSP/ServerMap.hs`, the `graphos init` template. No vendored
+  grammar (amended after gate 1.2).
 - Tests: `test-corpus/cobol-sample/` (a small fixture written for this change),
   `tests/Graphos/Fidelity/CobolCorpusSpec.hs`.
 - CI: one job added to `.github/workflows/haskell.yml`; it needs network access to GitHub for the

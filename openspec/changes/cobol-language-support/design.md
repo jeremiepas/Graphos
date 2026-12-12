@@ -10,7 +10,7 @@ Facts measured on CobolCraft `e8c420df7a901b51b10c70bc08b56af7310d00f2` (2026-12
 |---|---|
 | COBOL files | 268: 206 `.cob` (28 of them `codegen/templates/**/*.tpl.cob`), 62 `.cpy`; 30,329 lines |
 | Source format | free (`cobc -free`); 268 of 268 files have a non-digit, non-space character in columns 1–6 within their first 50 non-blank lines; 2,975 lines in 214 files run past column 72 |
-| Programs | 632 `PROGRAM-ID.` lines, one of them the template placeholder `$progid$`, so 631 programs and 590 distinct names; 183 `.cob` files declare a program, 97 declare more than one; 13 names are declared more than once (`Callback-Use` 13 times), all nested callbacks |
+| Programs | 632 `PROGRAM-ID.` lines, one of them the template placeholder `$progid$`, so 631 programs and 590 distinct names; 183 `.cob` files declare a program (182 without the template), 97 declare more than one; 13 names are declared more than once (`Callback-Use` 13 times), all nested callbacks |
 | `COPY` | 1,611 statements, 62 distinct names, 62 copybooks, no two copybooks share a base name; 1,044 statements carry `REPLACING` |
 | `CALL` | 2,619 literal call sites, 541 distinct names; 2,536 sites name a program of the corpus, 2 of them a duplicated name; 83 sites use 27 names outside it (7 `CBL_*` runtime routines and 20 C++ functions of `cpp/`); 34 dynamic calls |
 | `ENTRY` | 85 `SET … TO ENTRY "Name"` statements |
@@ -49,7 +49,15 @@ Constraints that shape the design:
 
 ## Decisions
 
-### D1. Vendor tree-sitter-cobol, regenerated at ABI 11 (Infrastructure)
+### D1. Vendor tree-sitter-cobol, regenerated at ABI 11 (Infrastructure) — withdrawn after gate 1.2
+
+**Outcome (gate 1.2, 2026-12-12, `README.md` §1.2).** Tree-sitter CLI 0.16.9 did not finish
+generating the ABI-11 parse table of `tree-sitter-cobol` within two hours (7,745 states, 1,215
+symbols at ABI 14), and every upstream revision is ABI 14, which the vendored runtime rejects. The
+person chose **lexical extraction now, the grammar later**: every fact below marked "tree-sitter
+parse tree" is read by the lexical scanner instead (see "Lexical extraction" at the end of this
+decision), and the ABI-11 grammar becomes the follow-up change `cobol-tree-sitter-grammar`. The
+options and the hybrid analysis are kept as the record of how the decision was reached.
 
 | Option | Verdict |
 |---|---|
@@ -88,9 +96,29 @@ produces no site.
 |---|---|
 | Hybrid: tree-sitter for structure, lexical sites | **Chosen** (the person, 2026-12-12): meets the thresholds independently of grammar gaps; one small pure scanner |
 | Patch `grammar.js` for pseudo-text, GnuCOBOL usages and nested linkage | Rejected for now: each regeneration takes more than 20 minutes with CLI 0.16.9, and coverage after the fixes is unproven. It stays a follow-up that would improve `fine` granularity |
-| Lexical scanner for everything, no grammar | Rejected: program recall is already 1.00 from the grammar, and the request is tree-sitter |
+| Lexical scanner for everything, no grammar | Rejected at gate 1.3: program recall is already 1.00 from the grammar, and the request is tree-sitter. **Chosen at gate 1.2** (below) |
 
-### D2. Two scanners over one parse table for fixed and free format (Infrastructure)
+**Lexical extraction (decided after gate 1.2).** With no ABI-11 grammar, the scanner also reads
+the definitions: `PROGRAM-ID.` / `FUNCTION-ID.` followed by a name or literal (a placeholder such as
+`$progid$` is not one), and, inside a procedure division, a line that starts a sentence and holds
+only `name SECTION [n].` or `name.` (not a statement such as `GOBACK.` or `END-IF.`; in area A in
+fixed format) as a section or paragraph header. On CobolCraft it finds all 631 programs and every
+`COPY` and call pair the oracle counts (README §9.4). `.cob`, `.cbl` and `.cpy` keep
+`mode: tree-sitter`, `grammar: cobol` in the configuration: `cobol` joins the built-in extractor
+grammars (`markdown`, `svelte`, `vue`), so the follow-up can swap the reader without a
+configuration change.
+
+| Option | Verdict |
+|---|---|
+| Lexical extraction now, ABI-11 grammar as a follow-up | **Chosen** (the person, 2026-12-12): every oracle threshold met today; nothing in the configuration changes when the grammar arrives |
+| Regenerate overnight with no time limit | Rejected: may never finish, and blocks every measurement meanwhile |
+| Rewrite the ABI-14 `parser.c` into the ABI-11 `TSLanguage` layout | Deferred to `cobol-tree-sitter-grammar`: unproven, needs its own validation against the ABI-14 trees |
+
+### D2. Two scanners over one parse table for fixed and free format (Infrastructure) — deferred with D1
+
+The scanner patch and its shim were written (gate 1.3 used them) and are kept in
+`openspec/changes/cobol-tree-sitter-grammar/scanner/`; nothing of them ships here. The format
+detection below ships: the lexical scanner needs it as much as a grammar would.
 
 The grammar is format-neutral; only the external scanner knows columns. The vendored `scanner.c`
 gains a second set of entry points that implement free format (no prefix, no indicator column, no
@@ -116,7 +144,10 @@ scanner treats a line whose first token starts with `>>` as a comment line, so b
 parsed as ordinary text. Alternatives: evaluating the condition (rejected: needs compiler
 variables such as `GCVERSION`), or dropping the `>>ELSE` branch (rejected: silently loses code).
 
-### D3. Program nodes and ids in `Convert.hs` (Infrastructure)
+### D3. Program nodes and ids (Infrastructure)
+
+As shipped, the nodes are built in `Graphos.Infrastructure.Extract.Cobol` from the lexical
+definitions, and a span starts at the `PROGRAM-ID` line; the rest of this decision holds.
 
 `program_definition` (and the function equivalent) map to kinds `Program` and `Function`; the label
 comes from the `program_name` of the `identification_division`, never from the declaration text.
@@ -128,9 +159,10 @@ its first line. Those spans are what D4 and D5 use to attribute sites. Sections 
 `fine` type list only. COBOL joins the languages whose node ids are keyed on the full file name
 (`idScheme` 4, as C/C++), because `x.cob` and `x.cpy` are a normal pair.
 
-Error tolerance (spec: "A COBOL parse error does not hide the rest of the file") is the default
-traversal behaviour for `ERROR` nodes, plus a per-file error-region count carried to the extract
-stage for the INFO line. Alternative: treating a file with any error as stubbed (rejected: one
+Error tolerance (spec: "A construct the extractor does not read does not hide the rest of the
+file") comes from reading line by line: an unknown clause is a line the scanner skips. (With a
+grammar it would have been the traversal of `ERROR` nodes plus an INFO line with the count of
+files parsed with errors; that requirement moves to `cobol-tree-sitter-grammar`.) Alternative: treating a file with any error as stubbed (rejected: one
 unsupported statement would hide every program of the file).
 
 ### D4. `COPY` resolution through a COBOL import context (UseCase + Infrastructure)
@@ -237,7 +269,11 @@ a COBOL system has).
 
 - **The grammar may not regenerate at ABI 11.** CLI 0.16.9 rejects some newer `grammar.js`
   features. → Task 1.2 runs first. If no revision of the grammar generates, stop and amend the
-  specs before any other work.
+  specs before any other work. (Happened: no ABI-11 table within two hours; lexical extraction
+  chosen, see D1.)
+- **Lexical labels can be wrong.** A paragraph header is recognised by its shape, not parsed: a
+  lone data name ending a sentence on its own line inside a procedure division would read as a
+  paragraph. Only `fine` granularity is affected; the oracle measures do not use labels.
 - **The grammar may not parse CobolCraft well enough.** (Happened: gate 1.3 failed for `COPY` and
   `CALL`; the hybrid of D1 was chosen.) It targets COBOL85 as opensource-cobol
   reads it; CobolCraft uses GnuCOBOL 3 (`BINARY-LONG`, level 78, `PROGRAM-POINTER`, `>>IF`). →

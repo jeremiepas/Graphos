@@ -1,13 +1,17 @@
 ## ADDED Requirements
 
-### Requirement: Tree-sitter grammar binding for COBOL
+### Requirement: Built-in COBOL extractor
 
-The system SHALL provide a tree-sitter language binding for the `cobol` grammar, compiled at ABI
-9–11, so that a COBOL file is parsed in default tree-sitter mode. The file extension configuration
-SHALL list `.cob`, `.cbl` and `.cpy` as code, and the default extractors SHALL route the three
-extensions to grammar `cobol` with language id `cobol`. The `graphos init` template SHALL list the
-three extensions with tree-sitter as the active mode and LSP as the commented alternative. Every
-tree-sitter entry of the default extractors SHALL still resolve to a linked grammar.
+The system SHALL read COBOL files with a built-in extractor in tree-sitter mode: an extractor entry
+whose grammar is `cobol` SHALL be served by the built-in COBOL extractor, not by a compiled
+grammar binding, and SHALL NOT produce a missing-grammar warning. (The vendored tree-sitter
+runtime reads grammars of ABI 9–11 only, and `tree-sitter-cobol` does not regenerate at that ABI
+within two hours; a parse-tree reader is the follow-up change `cobol-tree-sitter-grammar`.) The
+file extension configuration SHALL list `.cob`, `.cbl` and `.cpy` as code, and the default
+extractors SHALL route the three extensions to grammar `cobol` with language id `cobol`. The
+`graphos init` template SHALL list the three extensions with tree-sitter as the active mode and
+LSP as the commented alternative. Every other tree-sitter entry of the default extractors SHALL
+still resolve to a linked grammar.
 
 #### Scenario: COBOL file gets a module node
 - **WHEN** the pipeline runs on a tree holding `src/server.cob` and no `extractors` section is configured
@@ -71,7 +75,7 @@ an extractor entry whose grammar is not `cobol`.
 
 ### Requirement: COBOL programs become symbol nodes
 
-Tree-sitter extraction of a COBOL file SHALL emit, at `function` granularity, one node per program
+Extraction of a COBOL file SHALL emit, at `function` granularity, one node per program
 and per user-defined function, labelled with the name written after `PROGRAM-ID.` or
 `FUNCTION-ID.` in the case the source uses:
 
@@ -82,15 +86,19 @@ and per user-defined function, labelled with the name written after `PROGRAM-ID.
 | `FUNCTION-ID. Name.` | `Function` | the file's module node |
 
 Clauses after the name (`IS RECURSIVE`, `IS COMMON`, `IS INITIAL`, `AS "…"`) SHALL NOT be part of
-the label. Each node SHALL carry the line span from its `IDENTIFICATION DIVISION` (or `PROGRAM-ID`
-paragraph when the division header is absent) to its `END PROGRAM` / `END FUNCTION`, or to the
-line before the next program at the same level when no end marker is written. A file with no
+the label. A `PROGRAM-ID` or `FUNCTION-ID` SHALL be followed by a period and a name or literal; a
+template placeholder such as `$progid$` is not a program. Each node SHALL carry the line span from
+its `PROGRAM-ID` / `FUNCTION-ID` paragraph to its `END PROGRAM` / `END FUNCTION`, or to the line
+before the next program at the same level when no end marker is written. A file with no
 program — a copybook, or a template fragment — SHALL emit its module node only. Data items SHALL
 NOT become nodes.
 
 At `fine` granularity the extraction SHALL additionally emit one `Section` node per procedure
 division section and one `Paragraph` node per procedure division paragraph, contained in their
-program. Node ids of COBOL files SHALL be keyed on the full file name, so `blocks.cob` and
+program. A header is a line that starts a sentence (the previous sentence ended with a period)
+inside a procedure division and holds only `name SECTION [n].` or `name.`; a name that is a
+statement (`GOBACK`, `EXIT`, `CONTINUE`, `ELSE`, `END-…`) is not a paragraph, and in fixed format
+a header starts in area A (columns 8–11). Node ids of COBOL files SHALL be keyed on the full file name, so `blocks.cob` and
 `blocks.cpy` extracted together share no id.
 
 #### Scenario: Several programs in one file
@@ -113,18 +121,13 @@ program. Node ids of COBOL files SHALL be keyed on the full file name, so `block
 - **WHEN** `src/blocks.cob` and `src/blocks.cpy` are extracted into one graph
 - **THEN** their module nodes have different ids
 
-### Requirement: A COBOL parse error does not hide the rest of the file
+### Requirement: A construct the extractor does not read does not hide the rest of the file
 
-When the grammar reports a syntax error inside a COBOL file, the extraction SHALL still emit the
-file's module node and every program, `COPY` statement and static `CALL` that the parse tree holds
-outside the erroneous region. Such a file SHALL NOT count as stubbed. When at least one COBOL file
-of a run has a syntax error, the extract stage SHALL log one INFO line that names the number of
-COBOL files parsed with errors and the number of COBOL files parsed.
+COBOL extraction SHALL read a file line by line, so a construct outside what it reads — a
+`REPLACING ==…==` pseudo-text, a GnuCOBOL usage such as `BINARY-LONG-LONG`, a compiler directive —
+SHALL NOT hide any program, `COPY` statement, static `CALL` or `ENTRY` of the file. Compiler-
+directive lines (`>>…`) SHALL be skipped. A COBOL file SHALL never be counted as stubbed.
 
-#### Scenario: Error in one program keeps the others
-- **WHEN** a file holds three programs and the second one contains a statement the grammar cannot parse
-- **THEN** the extraction holds `Program` nodes for the first and the third program, the file is not counted as stubbed, and an INFO line reports 1 COBOL file parsed with errors
-
-#### Scenario: Clean corpus logs nothing
-- **WHEN** every COBOL file of a run parses without a syntax error
-- **THEN** no parse-error line is logged
+#### Scenario: Pseudo-text and GnuCOBOL usages keep the programs
+- **WHEN** a file holds three programs, the second of which uses `COPY ASSERT REPLACING COND BY ==X > 0==.` and a `BINARY-LONG-LONG` data item
+- **THEN** the extraction holds `Program` nodes for all three programs and the `imports` edge to `ASSERT`, and the file is not counted as stubbed
