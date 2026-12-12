@@ -23,6 +23,7 @@ import qualified Graphos.Domain.Config.CacheSpec
 import qualified Graphos.Domain.Config.TemporalSpec
 import qualified Graphos.Domain.Config.HistoryBoostSpec
 import qualified Graphos.Domain.Config.SemanticSearchSpec
+import qualified Graphos.Domain.Config.SummarizationSpec
 import qualified Graphos.Domain.Config.MemorySpec
 import qualified Graphos.Infrastructure.System.MemorySpec
 import qualified Graphos.Domain.Types.IngestSpec
@@ -71,6 +72,7 @@ import qualified Graphos.UseCase.SelectContextTemporalSpec
 import qualified Graphos.UseCase.SelectContextEquivalenceSpec
 import qualified Graphos.UseCase.TemporalSpec
 import qualified Graphos.UseCase.SemanticSearchSpec
+import qualified Graphos.UseCase.ConversationSummarySpec
 import qualified Graphos.UseCase.FormatContextSpec
 import qualified Graphos.UseCase.FormatContextBudgetSpec
 import qualified Graphos.UseCase.FormatContextHintsSpec
@@ -124,6 +126,7 @@ import qualified Graphos.Infrastructure.Server.MCPQuerySpec
 import qualified Graphos.Infrastructure.Server.MCPResilienceSpec
 import qualified Graphos.Infrastructure.Server.MCPStateSpec
 import qualified Graphos.Infrastructure.Server.MCPSemanticSearchSpec
+import qualified Graphos.Infrastructure.Server.MCPConversationSummarySpec
 import qualified Graphos.Infrastructure.Server.MCPConversationPersistenceSpec
 import qualified Graphos.Infrastructure.Server.MCPConversationReverseIndexSpec
 import qualified Graphos.Infrastructure.Server.MCPDifferentialContextSpec
@@ -194,6 +197,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.Config.TemporalSpec.spec
   Graphos.Domain.Config.HistoryBoostSpec.spec
   Graphos.Domain.Config.SemanticSearchSpec.spec
+  Graphos.Domain.Config.SummarizationSpec.spec
   Graphos.Domain.Config.MemorySpec.spec
   Graphos.Infrastructure.System.MemorySpec.spec
   Graphos.Domain.Types.IngestSpec.spec
@@ -242,6 +246,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.SelectContextEquivalenceSpec.spec
   Graphos.UseCase.TemporalSpec.spec
   Graphos.UseCase.SemanticSearchSpec.spec
+  Graphos.UseCase.ConversationSummarySpec.spec
   Graphos.UseCase.FormatContextSpec.spec
   Graphos.UseCase.FormatContextBudgetSpec.spec
   Graphos.UseCase.FormatContextHintsSpec.spec
@@ -295,6 +300,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.Server.MCPResilienceSpec.spec
   Graphos.Infrastructure.Server.MCPStateSpec.spec
   Graphos.Infrastructure.Server.MCPSemanticSearchSpec.spec
+  Graphos.Infrastructure.Server.MCPConversationSummarySpec.spec
   Graphos.Infrastructure.Server.MCPConversationPersistenceSpec.spec
   Graphos.Infrastructure.Server.MCPConversationReverseIndexSpec.spec
   Graphos.Infrastructure.Server.MCPDifferentialContextSpec.spec

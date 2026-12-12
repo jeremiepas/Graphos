@@ -16,6 +16,7 @@ module Graphos.Domain.Config.Validation
   , temporalSectionErrors
   , historyBoostSectionErrors
   , semanticSearchSectionErrors
+  , summarizationSectionErrors
 
     -- * Single-entry validation
   , validateExtractorEntry
@@ -34,6 +35,7 @@ import Graphos.Domain.Config.Extraction
 import Graphos.Domain.Config.Resolve
 import Graphos.Domain.Config.Temporal (TemporalConfig, validateTemporalConfig, HistoryBoostConfig, validateHistoryBoostConfig)
 import Graphos.Domain.Config.SemanticSearch (SemanticSearchConfig, validateSemanticSearchConfig)
+import Graphos.Domain.Config.Summarization (SummarizationConfig, validateSummarizationConfig)
 
 -- ───────────────────────────────────────────────
 -- Raw section validation
@@ -47,6 +49,7 @@ configSectionErrors (Object o) =
     ++ temporalSectionErrors o
     ++ historyBoostSectionErrors o
     ++ semanticSearchSectionErrors o
+    ++ summarizationSectionErrors o
 configSectionErrors _          = []
 
 -- | Validate the @extractors:@ mapping: every entry must decode and satisfy
@@ -110,6 +113,16 @@ semanticSearchSectionErrors o = case KeyMap.lookup "semantic_search" o of
   Just v    -> case (parseEither parseJSON v :: Either String SemanticSearchConfig) of
     Left err  -> ["semantic_search: " ++ oneLine err]
     Right cfg -> either pure (const []) (validateSemanticSearchConfig cfg)
+
+-- | Validate the @summarization:@ section (conversation-summarization): it
+-- must decode, name a known provider and carry positive limits.
+summarizationSectionErrors :: Object -> [String]
+summarizationSectionErrors o = case KeyMap.lookup "summarization" o of
+  Nothing   -> []
+  Just Null -> []
+  Just v    -> case (parseEither parseJSON v :: Either String SummarizationConfig) of
+    Left err  -> ["summarization: " ++ oneLine err]
+    Right cfg -> either pure (const []) (validateSummarizationConfig cfg)
 
 -- | Decode one section entry and run its typed validator, prefixing decode
 -- failures with @section["extension"]:@ so the message names the entry.

@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Fixed
+- **A project config can opt out of sending data to an LLM provider.**
+  Merging the global (`~/.config/graphos/graphos.yaml`) and project
+  configs kept the global section whenever the project section equalled the
+  defaults, so a project `embedding: {enabled: false}`, `vision: {enabled:
+  false}` or a local-default `labeling:` section was replaced by a global
+  remote one. The sections that decide whether text or images leave the
+  machine (`summarization`, `embedding`, `labeling`, `vision`,
+  `semantic_search`) now win by presence in the project file; every other
+  section keeps the equality-with-default rule (openspec change
+  `conversation-summarization`).
 - **`select_context` no longer returns an empty selection for a match in no
   community.** The community-aware strategy (focused and module-level
   questions) returned nothing when its best match was listed in no
@@ -48,6 +58,25 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **Stored conversations always carry a summary.** `add_conversation`
+  accepts the full `answer`; when `answer_summary` is empty the stored
+  summary is the summary written by the provider of the new graphos.yaml
+  `summarization:` section (`provider: none | ollama | openai | litellm`,
+  `model`, `base_url`, `api_key` with `${VAR}`, `headers`, `max_tokens`
+  default 100, `timeout_seconds` default 10), else the first 200 characters
+  of the answer, else the question. The `(no summary)` placeholder is gone.
+  The response reports `summary` and `summary_source` (`provided`, `llm`,
+  `answer_excerpt`, `question`), plus `summary_fallback_reason`
+  (`provider_error`, `timeout`, `empty_reply`) when the provider was asked
+  but not used; a provider error or timeout never fails the call. The
+  default `provider: none` sends nothing: question and answer leave the
+  process only for a configured provider. The provider call is bounded by
+  `timeout_seconds` and the call's request timeout, runs before the write
+  lock is taken, and the file is written once, so file, live state and
+  `conversation_history` agree. Provider replies lose a leading
+  `<think>…</think>` block and wrapping quotes or backticks; an unused
+  provider call logs one stderr line with the reason and error (openspec
+  change `conversation-summarization`, #8).
 - **`select_context` can send only what the session has not seen.** The
   MCP server now remembers, per session, every node and edge
   `select_context` rendered, with the value it was sent with. With
@@ -301,6 +330,10 @@
   cached Haskell extractions are invalidated by the extraction fingerprint.
 
 ### Changed
+- **Community labelling requests let a caller's timeout through.** The
+  chat client behind labelling now re-throws asynchronous exceptions instead
+  of turning them into an LLM error; its request is otherwise unchanged
+  (openspec change `conversation-summarization`).
 - **`select_context` prepares its per-graph data once.** The MCP server keeps
   a prepared selection context in its live state (code graph and history
   view, rebuilt on every state change): lowercased labels, parsed capture

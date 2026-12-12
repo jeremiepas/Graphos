@@ -405,8 +405,35 @@ The file is written atomically (temporary file, fsync, rename), so it holds eith
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | question | string | **yes** | — | The user's question |
-| answer_summary | string | no | "(no summary)" | Short summary of the answer |
+| answer_summary | string | no | — | Short summary of the answer, stored as given |
+| answer | string | no | — | The full answer text, summarised when `answer_summary` is empty |
 | source_nodes | string[] | no | [] | List of code node IDs referenced |
+
+**Summary**: every stored conversation gets a summary, chosen in this order (`summary_source` in the response):
+
+| `summary_source` | When | Stored summary |
+|------------------|------|----------------|
+| `provided` | `answer_summary` is non-empty | `answer_summary`, verbatim; no provider call |
+| `llm` | `answer` is non-empty and `summarization.provider` is not `none` | The provider's summary of the question and answer: a leading `<think>…</think>` block (or the text before a stray `</think>`) and wrapping quotes or backticks removed, whitespace collapsed, capped at `max_tokens` (four characters per token) |
+| `answer_excerpt` | `answer` is non-empty (no provider, or the provider failed) | The first 200 characters of `answer` |
+| `question` | No summary, no answer | The question |
+
+The summary is produced before the file is written, so the file, the live state and `conversation_history` hold the same text, and it survives a restart. A provider error, a blank reply or a call that runs past `timeout_seconds` (or past the call's request timeout, `mcp.requestTimeout` lowered by `requestTimeoutMs`, if shorter) falls back to the excerpt and adds `summary_fallback_reason` (`provider_error`, `empty_reply`, `timeout`), and the server writes one line to stderr with the reason and the error text (never the API key or headers); the tool call itself never fails because of the provider. The prompt holds the question (first 1,000 characters) and the answer (first 6,000).
+
+The provider is configured in `graphos.yaml`; the default `provider: none` sends nothing anywhere:
+
+```yaml
+summarization:
+  provider: none            # none | ollama | openai | litellm
+  model: llama3.2
+  base_url: http://localhost:11434/v1   # any OpenAI-compatible /chat/completions API
+  api_key: ${OPENAI_API_KEY}            # ${VAR} expanded at call time; not sent to ollama
+  headers: {}                           # extra HTTP headers, ${VAR} expanded in values
+  max_tokens: 100
+  timeout_seconds: 10
+```
+
+**Privacy**: with a provider configured, the question and the answer text of every `add_conversation` call without an `answer_summary` are sent to `base_url`. Answers can quote code, configuration or secrets; keep `provider: none` or point it at a local model (Ollama) unless that is acceptable. An unknown provider, or `max_tokens` / `timeout_seconds` below 1, fails config loading. The section is separate from `labeling:`, so configuring community labelling never turns summaries on. A `summarization:` section in the project `graphos.yaml` replaces the global one (`~/.config/graphos/graphos.yaml`) whenever it is present, even when it only says `provider: none`; the same holds for `embedding:`, `labeling:`, `vision:` and `semantic_search:`.
 
 **Storage format** (YAML frontmatter + markdown):
 ```markdown
@@ -430,6 +457,8 @@ Uses JWT tokens with "Bearer" middleware chain
   "status": "saved",
   "conversation_id": "conv_20260419T100000Z",
   "question": "How does authentication work?",
+  "summary": "Uses JWT tokens with \"Bearer\" middleware chain",
+  "summary_source": "provided",
   "linked_nodes": 2,
   "in_chat_community": true
 }
