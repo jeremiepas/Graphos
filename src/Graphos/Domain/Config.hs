@@ -106,6 +106,11 @@ module Graphos.Domain.Config
   , defaultMCPConfig
   , mergeMCPConfig
 
+     -- * Recency weighting (temporal-context-scoring)
+  , TemporalConfig(..)
+  , defaultTemporalConfig
+  , validateTemporalConfig
+
      -- * Declarative import resolution
   , ResolveKind(..)
   , ResolveConfig(..)
@@ -136,4 +141,5 @@ import Graphos.Domain.Config.Output
 import Graphos.Domain.Config.Resolve
 import Graphos.Domain.Config.Validation
 import Graphos.Domain.Config.Source
+import Graphos.Domain.Config.Temporal
 import Graphos.Domain.Config.Vision

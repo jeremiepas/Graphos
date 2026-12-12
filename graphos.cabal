@@ -165,6 +165,7 @@ library
                       Graphos.UseCase.Detect.Paper
                       -- UseCase - Context optimization
                       Graphos.UseCase.SelectContext
+                      Graphos.UseCase.Temporal
                       Graphos.UseCase.FormatContext
                       Graphos.UseCase.Conversation
                       Graphos.UseCase.LiveGraph
@@ -278,6 +279,7 @@ library
                        Graphos.Domain.Config.Ingest
                        Graphos.Domain.Config.Memory
                        Graphos.Domain.Config.MCP
+                       Graphos.Domain.Config.Temporal
                        Graphos.Domain.Config.Observability
                        Graphos.Domain.Config.Output
                        Graphos.Domain.Config.Resolve
@@ -443,6 +445,7 @@ test-suite graphos-test
     Graphos.Domain.Config.IngestSpec
     Graphos.Domain.Config.SourceSpec
     Graphos.Domain.Config.CacheSpec
+    Graphos.Domain.Config.TemporalSpec
     Graphos.Domain.Config.MemorySpec
     Graphos.Infrastructure.System.MemorySpec
     Graphos.Domain.Types.IngestSpec
@@ -487,6 +490,8 @@ test-suite graphos-test
     Graphos.UseCase.Query.RenderSpec
     Graphos.UseCase.SelectContextSpec
     Graphos.UseCase.SelectContextNoiseSpec
+    Graphos.UseCase.SelectContextTemporalSpec
+    Graphos.UseCase.TemporalSpec
     Graphos.UseCase.FormatContextSpec
     Graphos.UseCase.FormatContextBudgetSpec
     Graphos.UseCase.FormatContextHintsSpec
@@ -520,6 +525,7 @@ test-suite graphos-test
     Graphos.UseCase.CallGraphSpec
     Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec
     Graphos.Infrastructure.Extract.TreeSitter.ImportsSpec
+    Graphos.Infrastructure.Extract.TreeSitter.PythonImportsSpec
     Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammarSpec
     Graphos.Infrastructure.Extract.ImportResolutionSpec
     Graphos.Infrastructure.Extract.ResolveConfigSpec

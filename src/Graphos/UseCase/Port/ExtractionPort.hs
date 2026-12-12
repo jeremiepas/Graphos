@@ -22,7 +22,7 @@ import Graphos.Domain.Types (Extraction, Node, Edge)
 import Graphos.Domain.Config.Extraction
   ( ExtractorConfig, Granularity, LSPServerConfig(..), CallHierarchyMode, lspCallHierarchyMode
   , lspServer )
-import Graphos.Domain.Extraction (CommandOutcome)
+import Graphos.Domain.Extraction (CommandOutcome, ImportContext)
 import Graphos.Domain.Types.Pipeline (PipelineConfig)
 import Graphos.Infrastructure.FileSystem.Ignore (AnnotatedPattern)
 
@@ -101,8 +101,14 @@ data ExtractionPort = ExtractionPort
     -- TreeSitter extraction. The two 'Maybe FilePath' arguments are the
     -- optional runtime grammar library and optional .scm query directory
     -- (custom-extractors 4.1–4.4); 'Nothing' keeps the compiled-in binding.
-  , epParseWithGrammar     :: Granularity -> String -> Maybe FilePath -> Maybe FilePath
+    -- The 'ImportContext' carries what the per-file import resolvers need to
+    -- know about the corpus (python-import-resolution D2).
+  , epParseWithGrammar     :: ImportContext -> Granularity -> String -> Maybe FilePath -> Maybe FilePath
                            -> FilePath -> ByteString -> IO (Maybe Extraction)
+    -- | The import context of a build, from its configuration and the code
+    -- files of the corpus (paths as the extraction sees them). Computed once
+    -- per build, before any file is extracted.
+  , epImportContext        :: PipelineConfig -> [FilePath] -> IO ImportContext
     -- File-level extraction (delegates to sub-modules)
   , epExtractDocFile       :: FilePath -> IO Extraction
   , epExtractOfficeFile    :: PipelineConfig -> FilePath -> IO Extraction

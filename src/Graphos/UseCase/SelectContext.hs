@@ -6,11 +6,22 @@
 -- 2. Relevance-weighted BFS: score nodes by query relevance, BFS within budget
 -- 3. Path-based: find shortest path between two concepts, include path + neighbors
 --
+-- Recency weighting (temporal-context-scoring): the @...At@ entry points take
+-- a 'Recency' — a 'TemporalConfig' and an explicit reference time — and
+-- multiply the relevance of every node carrying a capture timestamp by its
+-- recency boost ('Graphos.UseCase.Temporal'). Undated nodes keep a factor of
+-- exactly 1.0, so code-only selection is unchanged; the entry points without
+-- @At@ select with 'NoRecency'.
+--
 -- All functions are pure (no IO).
 module Graphos.UseCase.SelectContext
   ( selectContext
   , selectContextWithHistory
+  , selectContextWithHistoryAt
   , selectContextBounded
+  , selectContextBoundedAt
+  , Recency(..)
+  , recencyFactor
   , classifyComplexity
   , computeBudget
   , relevanceScore
@@ -32,6 +43,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Text.Short (fromText, toText)
 import Data.Ord (Down(..))
+import Data.Time (UTCTime)
 
 import Graphos.Domain.Types
   ( NodeId, Node(..), Edge(..), Confidence(..)
@@ -42,6 +54,8 @@ import Graphos.Domain.Graph
   , isGeneratedOrVendoredNode
   )
 import Graphos.Domain.Graph.Bounded (Capped(..), capList, boundedExpand)
+import Graphos.Domain.Config.Temporal (TemporalConfig)
+import Graphos.UseCase.Temporal (nodeRecencyFactor)
 import Graphos.Domain.Context
   ( QueryComplexity(..), ContextBudget(..), SelectedContext(..)
   , SelectionStrategy(..), budgetForComplexity, emptySelectedContext
@@ -61,8 +75,14 @@ selectContext = selectContextWithHistory False
 -- | Like selectContext but optionally includes chat history community.
 --   When includeHistory is True, chat history nodes may appear in results.
 selectContextWithHistory :: Bool -> Graph -> CommunityMap -> Analysis -> Text -> ContextBudget -> SelectedContext
-selectContextWithHistory includeHistory g commMap analysis query budget =
-  fst (selectContextBounded maxBound includeHistory g commMap analysis query budget)
+selectContextWithHistory = selectContextWithHistoryAt NoRecency
+
+-- | 'selectContextWithHistory' with recency weighting: dated nodes'
+-- relevance is multiplied by their recency boost at the given reference time.
+selectContextWithHistoryAt :: Recency -> Bool -> Graph -> CommunityMap -> Analysis -> Text -> ContextBudget
+                           -> SelectedContext
+selectContextWithHistoryAt recency includeHistory g commMap analysis query budget =
+  fst (selectContextBoundedAt recency maxBound includeHistory g commMap analysis query budget)
 
 -- | 'selectContextWithHistory' under a node expansion cap
 -- (mcp-request-resilience): every strategy expands at most @cap@ candidate
@@ -72,19 +92,42 @@ selectContextWithHistory includeHistory g commMap analysis query budget =
 -- left out (0 when nothing was cut).
 selectContextBounded :: Int -> Bool -> Graph -> CommunityMap -> Analysis -> Text -> ContextBudget
                      -> (SelectedContext, Int)
-selectContextBounded cap includeHistory g commMap analysis query budget =
+selectContextBounded = selectContextBoundedAt NoRecency
+
+-- | 'selectContextBounded' with recency weighting (temporal-context-scoring).
+-- Every strategy multiplies a node's relevance by @'recencyFactor' recency g@;
+-- with 'NoRecency', or on a graph without timestamps, the factor is 1.0 for
+-- every node and the selection equals 'selectContextBounded'.
+selectContextBoundedAt :: Recency -> Int -> Bool -> Graph -> CommunityMap -> Analysis -> Text -> ContextBudget
+                       -> (SelectedContext, Int)
+selectContextBoundedAt recency cap includeHistory g commMap analysis query budget =
   let effectiveCommMap = if includeHistory then commMap else filterChatCommunity commMap
+      factor = recencyFactor recency g
   in case classifyComplexity query g of
      Focused ->
-       communityAware cap g effectiveCommMap analysis query budget
+       communityAware factor cap g effectiveCommMap analysis query budget
      ModuleLevel ->
-       communityAware cap g effectiveCommMap analysis query budget
+       communityAware factor cap g effectiveCommMap analysis query budget
      CrossModule ->
-       pathBased cap g effectiveCommMap analysis query budget
+       pathBased factor cap g effectiveCommMap analysis query budget
      Architectural ->
-       architectural cap g effectiveCommMap analysis budget
+       architectural factor cap g effectiveCommMap analysis budget
      Exploratory ->
-       relevanceWeighted cap g effectiveCommMap analysis query budget
+       relevanceWeighted factor cap g effectiveCommMap analysis query budget
+
+-- | Whether, and at which reference time, selection weights dated nodes by
+-- recency.
+data Recency
+  = NoRecency                         -- ^ No weighting: every factor is 1.0
+  | RecencyAt TemporalConfig UTCTime  -- ^ Weighting with this config at this reference time
+  deriving (Eq, Show)
+
+-- | The relevance multiplier of a node: its recency boost when it is in the
+-- graph and carries a parsable capture timestamp, exactly 1.0 otherwise.
+recencyFactor :: Recency -> Graph -> NodeId -> Double
+recencyFactor NoRecency _ _ = 1.0
+recencyFactor (RecencyAt cfg now) g nid =
+  maybe 1.0 (nodeRecencyFactor cfg now) (Map.lookup nid (gNodes g))
 
 -- | Remove the chat history community (community 0) from a CommunityMap.
 --   Use this to prevent chat nodes from polluting code-based context selection.
@@ -151,14 +194,14 @@ edgesWithin g selectedSet =
 -- bridge nodes connecting to adjacent communities, and hub nodes.
 selectCommunityAware :: Graph -> CommunityMap -> Analysis -> Text -> ContextBudget -> SelectedContext
 selectCommunityAware g commMap analysis query budget =
-  fst (communityAware maxBound g commMap analysis query budget)
+  fst (communityAware (const 1.0) maxBound g commMap analysis query budget)
 
-communityAware :: Int -> Graph -> CommunityMap -> Analysis -> Text -> ContextBudget -> (SelectedContext, Int)
-communityAware cap g commMap analysis query budget =
+communityAware :: (NodeId -> Double) -> Int -> Graph -> CommunityMap -> Analysis -> Text -> ContextBudget
+               -> (SelectedContext, Int)
+communityAware factor cap g commMap analysis query budget =
   let terms = filter ((> 2) . T.length) (T.words (T.toLower query))
-      -- Find best matching nodes
-      scored = sortOn (\(_, s) -> Down s)
-                [(nid, matchScore n terms) | (nid, n) <- Map.toList (gNodes g), matchScore n terms > 0]
+      -- Find best matching nodes (match score weighted by recency)
+      scored = rankMatches factor g terms
       startNodes = take 5 [nid | (nid, _) <- scored]
   in case startNodes of
        [] -> (emptySelectedContext budget, 0)
@@ -178,7 +221,7 @@ communityAware cap g commMap analysis query budget =
               pool = capList cap (if null commMembers then [] else nubOrd (best : commMembers))
               -- Apply node budget (ties keep ascending id order)
               nodesInBudget = take (cbMaxNodes budget)
-                            $ sortOn (\nid -> Down $ relevanceScore nid g terms)
+                            $ sortOn (\nid -> Down $ relevanceScore nid g terms * factor nid)
                             $ Set.toAscList (Set.fromList (cappedItems pool))
               selectedSet = Set.fromList nodesInBudget
               edgesInBudget = take (cbMaxEdges budget) (edgesWithin g selectedSet)
@@ -206,15 +249,16 @@ communityAware cap g commMap analysis query budget =
 -- | Select context by scoring nodes on relevance and doing BFS within budget.
 selectRelevanceWeighted :: Graph -> CommunityMap -> Analysis -> Text -> ContextBudget -> SelectedContext
 selectRelevanceWeighted g commMap analysis query budget =
-  fst (relevanceWeighted maxBound g commMap analysis query budget)
+  fst (relevanceWeighted (const 1.0) maxBound g commMap analysis query budget)
 
-relevanceWeighted :: Int -> Graph -> CommunityMap -> Analysis -> Text -> ContextBudget -> (SelectedContext, Int)
-relevanceWeighted cap g commMap analysis query budget =
+relevanceWeighted :: (NodeId -> Double) -> Int -> Graph -> CommunityMap -> Analysis -> Text -> ContextBudget
+                  -> (SelectedContext, Int)
+relevanceWeighted factor cap g commMap analysis query budget =
   let terms = filter ((> 2) . T.length) (T.words (T.toLower query))
       -- Find matching start nodes
       scored = sortOn (\(_, s) -> Down s)
-                [(nid, relevanceScore nid g terms) | (nid, n) <- Map.toList (gNodes g)
-                                                  , matchScore n terms > 0]
+                [(nid, relevanceScore nid g terms * factor nid) | (nid, n) <- Map.toList (gNodes g)
+                                                               , matchScore n terms > 0]
       startNodes = take 3 [nid | (nid, _) <- scored]
       -- BFS from the start nodes, collect nodes within depth limit
       bfsDepth = case cbComplexity budget of
@@ -226,7 +270,7 @@ relevanceWeighted cap g commMap analysis query budget =
       visited = boundedExpand cap bfsDepth g startNodes
       -- Score all visited nodes by relevance (ties keep ascending id order)
       scoredNodes = sortOn (\(_, s) -> Down s)
-                     [(nid, relevanceScore nid g terms)
+                     [(nid, relevanceScore nid g terms * factor nid)
                      | nid <- Set.toAscList (Set.fromList (cappedItems visited))]
       -- Take top-N within node budget
       nodesInBudget = take (cbMaxNodes budget) [nid | (nid, _) <- scoredNodes]
@@ -261,22 +305,22 @@ relevanceWeighted cap g commMap analysis query budget =
 -- and including all nodes along the path plus their immediate neighbors.
 selectPathBased :: Graph -> CommunityMap -> Analysis -> Text -> ContextBudget -> SelectedContext
 selectPathBased g commMap analysis query budget =
-  fst (pathBased maxBound g commMap analysis query budget)
+  fst (pathBased (const 1.0) maxBound g commMap analysis query budget)
 
-pathBased :: Int -> Graph -> CommunityMap -> Analysis -> Text -> ContextBudget -> (SelectedContext, Int)
-pathBased cap g commMap analysis query budget =
+pathBased :: (NodeId -> Double) -> Int -> Graph -> CommunityMap -> Analysis -> Text -> ContextBudget
+          -> (SelectedContext, Int)
+pathBased factor cap g commMap analysis query budget =
   let terms = filter ((> 2) . T.length) (T.words (T.toLower query))
       -- Find best matching nodes (we need at least 2 for a path)
-      scored = sortOn (\(_, s) -> Down s)
-                [(nid, matchScore n terms) | (nid, n) <- Map.toList (gNodes g), matchScore n terms > 0]
+      scored = rankMatches factor g terms
       startNodes = [nid | (nid, _) <- take 5 scored]
   in case startNodes of
        [] -> (emptySelectedContext budget, 0)
        [_] -> -- Only one match, fall back to community-aware
-         communityAware cap g commMap analysis query budget
+         communityAware factor cap g commMap analysis query budget
        (from:to:_) -> -- Path between top 2 matches
           case shortestPath g from to of
-            Nothing -> communityAware cap g commMap analysis query budget
+            Nothing -> communityAware factor cap g commMap analysis query budget
             Just path ->
               let -- The path, then the immediate neighbours of its nodes,
                   -- under the expansion cap
@@ -284,7 +328,7 @@ pathBased cap g commMap analysis query budget =
                     path ++ concat [Set.toAscList (neighbors g nid) | nid <- path]
                   -- Score by relevance (ties keep ascending id order) and
                   -- take within budget
-                  scoredNodes = sortOn (\nid -> Down $ relevanceScore nid g terms)
+                  scoredNodes = sortOn (\nid -> Down $ relevanceScore nid g terms * factor nid)
                                 (Set.toAscList (Set.fromList (cappedItems candidates)))
                   nodesInBudget = take (cbMaxNodes budget) scoredNodes
                   selectedSet = Set.fromList nodesInBudget
@@ -318,10 +362,11 @@ pathBased cap g commMap analysis query budget =
 -- Focuses on god nodes, bridge nodes, and community structure.
 selectArchitectural :: Graph -> CommunityMap -> Analysis -> ContextBudget -> SelectedContext
 selectArchitectural g commMap analysis budget =
-  fst (architectural maxBound g commMap analysis budget)
+  fst (architectural (const 1.0) maxBound g commMap analysis budget)
 
-architectural :: Int -> Graph -> CommunityMap -> Analysis -> ContextBudget -> (SelectedContext, Int)
-architectural cap g commMap analysis budget =
+architectural :: (NodeId -> Double) -> Int -> Graph -> CommunityMap -> Analysis -> ContextBudget
+              -> (SelectedContext, Int)
+architectural factor cap g commMap analysis budget =
   let -- Key architectural nodes: god nodes + articulation points
       godIds = map gnId (take 10 (analysisGodNodes analysis))
       bridges = take 10 (analysisBridges g analysis)
@@ -330,7 +375,10 @@ architectural cap g commMap analysis budget =
                   [members | (_, members) <- Map.toList commMap]
       -- Combine all under the expansion cap, prioritize within budget
       candidates = capList cap (Set.toList (Set.fromList (godIds ++ bridges ++ commReps)))
-      nodesInBudget = take (cbMaxNodes budget) (cappedItems candidates)
+      -- Recency only reorders dated candidates (a stable sort: with every
+      -- factor 1.0 the order is unchanged)
+      nodesInBudget = take (cbMaxNodes budget)
+                    $ sortOn (Down . factor) (cappedItems candidates)
       edgesInBudget = take (cbMaxEdges budget) (edgesWithin g (Set.fromList nodesInBudget))
       -- All communities are relevant for architectural view
       commLabels = Map.fromList [(cid, T.pack ("Community " ++ show cid))
@@ -369,6 +417,19 @@ relevanceScore nid g terms =
       edgeBoost = sum [let Confidence d = edgeConfidence e in d * 0.5
                       | e <- Map.elems outgoing]
   in nodeLabelScore + degBoost + edgeBoost
+
+-- | Nodes whose label matches at least one term, best first by match score
+-- times recency factor (ties keep ascending id order), each with its raw
+-- match score. With every factor 1.0 the order is that of the raw score.
+rankMatches :: (NodeId -> Double) -> Graph -> [Text] -> [(NodeId, Int)]
+rankMatches factor g terms =
+  [ (nid, m)
+  | (nid, m, _) <- sortOn (\(_, _, w) -> Down w)
+                     [ (nid', m', fromIntegral m' * factor nid')
+                     | (nid', n) <- Map.toList (gNodes g)
+                     , let m' = matchScore n terms
+                     , m' > 0 ]
+  ]
 
 -- | Score a node's label against query terms (integer version for sorting)
 matchScore :: Node -> [Text] -> Int
