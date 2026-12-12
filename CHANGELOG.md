@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Fixed
+- **Embedding requests no longer swallow a caller's timeout.** The
+  embedding client turned every exception into a provider error, including
+  asynchronous ones (timeouts, cancellation, heap-budget overflow), so a
+  deadline around an embedding request could not interrupt it. Asynchronous
+  exceptions now propagate (openspec change `semantic-node-search`).
 - **MCP conversations from earlier sessions come back as graph memory.**
   At startup the MCP server now restores every conversation stored in its
   memory directory into the live state, as community 0 conversation nodes
@@ -52,8 +57,13 @@
   text-ranked results, `mode_used: "text"` and a `fallback_reason`
   (`no_embeddings`, `embeddings_disabled`, `provider_error`,
   `dimension_mismatch`), never an error; a graph without vectors sends no
-  request. New `graphos.yaml` section `semantic_search:` (`text_weight`,
-  `embedding_weight`, `community_weight`, each `>= 0`, validated at load).
+  request; a call that outlives `requestTimeoutMs` while the query is being
+  embedded returns the text ranking as `partial` (`embedding_timeout`). New
+  `graphos.yaml` section `semantic_search:` (`text_weight`,
+  `embedding_weight`, `community_weight`, each `>= 0` and not all 0, and
+  `embed_queries`, default `true`; `false` never sends query text to the
+  provider), validated at load. The text score is substring matching over
+  query terms longer than two characters.
   Ranking takes about 18 ms for 10,000 nodes × 768 dimensions, excluding the
   embedding request. `select_context` and `query_graph` are unchanged
   (openspec change `semantic-node-search`, #7).

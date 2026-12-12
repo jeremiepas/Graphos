@@ -68,7 +68,9 @@ implementation" rule and makes tests need a fake HTTP server.
 Every degraded case (no vectors, provider disabled, provider error, dimension
 mismatch) yields a text-mode result with `mode_used` and `fallback_reason`
 (`no_embeddings`, `embeddings_disabled`, `provider_error`,
-`dimension_mismatch`, checked in that order). Alternative: a JSON-RPC error —
+`dimension_mismatch`, checked in that order). A returned query vector with a
+zero norm or a non-finite component cannot be compared and counts as
+`provider_error` (review of #356). Alternative: a JSON-RPC error —
 rejected, an agent would then need two tools to get any result. A node with no
 vector simply scores 0 on that component, since the pipeline embeds only some
 node kinds. The stored dimension is that of the first non-empty vector by node
@@ -76,7 +78,9 @@ id; a node whose vector has another length scores 0 on the embedding
 component.
 
 "Provider disabled" means the server has no query embedder (`sssPort =
-Nothing`: the library entry points other than `graphos --mcp`), not
+Nothing`: the library entry points other than `graphos --mcp`) or
+`semantic_search.embed_queries: false` (default `true`, added in review so a
+user can keep the vectors but send no query text to the provider), not
 `embedding.enabled: false`. The build embeds nodes when `--embed` is passed and
 does not read `embedding.enabled`, so keying the fallback on that flag would
 make every graph built with `--embed` fall back under the default config. When
@@ -89,7 +93,7 @@ the graph has no vectors no request is sent at all; a port exception counts as
 new `SemanticSearchConfig` (three weights) and the production `LLMPort` to the
 MCP entry point. The weights live in a new `semantic_search` section
 (`text_weight`, `embedding_weight`, `community_weight`, each a finite number
-`>= 0`, validated at load) in a new module `Domain.Config.SemanticSearch`,
+`>= 0`, not all 0, and `embed_queries`, validated at load) in a new module `Domain.Config.SemanticSearch`,
 following the `temporal:` section's pattern. Alternative: read the config
 inside the MCP module — rejected, config loading belongs to the CLI wiring.
 
@@ -122,8 +126,15 @@ the frozen reference is unaffected.
 ### D7 — Timeout keeps the text ranking
 
 The call runs under the read-tool deadline (`requestTimeoutMs`). Before the
-embedding request the handler publishes the text-mode ranking, so a call that
-times out while the provider is slow still returns that ranking as `partial`.
+embedding request the handler publishes the text-mode ranking with
+`fallback_reason = "embedding_timeout"` (it is only ever seen when the
+deadline passed), so a call that times out while the provider is slow still
+returns that ranking as `partial`. This needed a fix in the embedding client:
+its catch-all turned the deadline's asynchronous exception into a provider
+error, so the call ran on past the deadline. `catchProviderErrors` now
+re-throws asynchronous exceptions; the ingest and build embedding paths go
+through the same client, so a heap-budget overflow during embedding now
+reaches their heap guard instead of failing one batch.
 
 ## Risks / Trade-offs
 

@@ -77,6 +77,7 @@ data FallbackReason
   | EmbeddingsDisabled  -- ^ No query embedder is configured
   | ProviderError       -- ^ The query embedding request failed
   | DimensionMismatch   -- ^ The query vector's dimension differs from the stored vectors'
+  | EmbeddingTimeout    -- ^ The call's deadline passed while the query was being embedded
   deriving (Eq, Show, Enum, Bounded)
 
 fallbackReasonName :: FallbackReason -> Text
@@ -84,12 +85,14 @@ fallbackReasonName NoEmbeddings       = "no_embeddings"
 fallbackReasonName EmbeddingsDisabled = "embeddings_disabled"
 fallbackReasonName ProviderError      = "provider_error"
 fallbackReasonName DimensionMismatch  = "dimension_mismatch"
+fallbackReasonName EmbeddingTimeout   = "embedding_timeout"
 
 -- | What the caller obtained when it tried to embed the query.
 data QueryEmbedding
   = QueryNotEmbedded            -- ^ Not attempted (text mode, or the graph has no vectors)
   | QueryEmbeddingDisabled      -- ^ No embedder configured
   | QueryEmbeddingFailed Text   -- ^ The provider returned an error
+  | QueryEmbeddingPending       -- ^ Still in flight: the ranking published in case the deadline passes
   | QueryVector (VU.Vector Double)
   deriving (Eq, Show)
 
@@ -110,7 +113,10 @@ needsQueryEmbedding mode g = mode /= TextMode && storedDimension g /= Nothing
 
 -- | The mode a search actually runs in (design D3): the requested one with
 -- the query vector, or text mode with the reason. Checked in order: no
--- stored vectors, no embedder, provider error, dimension mismatch.
+-- stored vectors, no embedder, provider error (including a returned vector
+-- with a non-finite component or a zero norm, which cannot be compared),
+-- dimension mismatch. A pending embedding resolves to 'EmbeddingTimeout':
+-- that ranking is only ever seen when the call's deadline passed.
 resolveMode :: SearchMode -> Graph -> QueryEmbedding -> Either FallbackReason (SearchMode, Maybe (VU.Vector Double))
 resolveMode TextMode _ _ = Right (TextMode, Nothing)
 resolveMode mode g qe = case storedDimension g of
@@ -119,7 +125,10 @@ resolveMode mode g qe = case storedDimension g of
     QueryEmbeddingDisabled -> Left EmbeddingsDisabled
     QueryNotEmbedded       -> Left EmbeddingsDisabled
     QueryEmbeddingFailed _ -> Left ProviderError
+    QueryEmbeddingPending  -> Left EmbeddingTimeout
     QueryVector v
+      | VU.any (\x -> isNaN x || isInfinite x) v -> Left ProviderError
+      | VU.all (== 0) v    -> Left ProviderError
       | VU.length v /= dim -> Left DimensionMismatch
       | otherwise          -> Right (mode, Just v)
 

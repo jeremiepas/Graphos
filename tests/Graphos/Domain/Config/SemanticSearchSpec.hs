@@ -27,7 +27,7 @@ loadYaml doc = withSystemTempDirectory "semantic-search-config" $ \dir -> do
 spec :: Spec
 spec = describe "Graphos.Domain.Config.SemanticSearch" $ do
   it "defaults to weights 1.0 / 0.7 / 0.3" $
-    defaultSemanticSearchConfig `shouldBe` SemanticSearchConfig 1.0 0.7 0.3
+    defaultSemanticSearchConfig `shouldBe` SemanticSearchConfig 1.0 0.7 0.3 True
 
   it "uses the defaults when the section is absent" $ do
     yamlErrors "output: out\n" `shouldBe` []
@@ -38,13 +38,13 @@ spec = describe "Graphos.Domain.Config.SemanticSearch" $ do
     let doc = "semantic_search:\n  embedding_weight: 2\n"
     yamlErrors doc `shouldBe` []
     cfg <- loadYaml doc
-    gcSemanticSearch cfg `shouldBe` SemanticSearchConfig 1.0 2 0.3
+    gcSemanticSearch cfg `shouldBe` SemanticSearchConfig 1.0 2 0.3 True
 
   it "parses a complete section" $ do
     let doc = "semantic_search:\n  text_weight: 0.5\n  embedding_weight: 1.5\n  community_weight: 0\n"
     yamlErrors doc `shouldBe` []
     cfg <- loadYaml doc
-    gcSemanticSearch cfg `shouldBe` SemanticSearchConfig 0.5 1.5 0
+    gcSemanticSearch cfg `shouldBe` SemanticSearchConfig 0.5 1.5 0 True
 
   it "rejects a negative weight, naming the key" $
     yamlErrors "semantic_search:\n  community_weight: -1\n"
@@ -54,12 +54,29 @@ spec = describe "Graphos.Domain.Config.SemanticSearch" $ do
     yamlErrors "semantic_search:\n  text_weight: high\n"
       `shouldSatisfy` any ("semantic_search" `isInfixOf`)
 
+  it "rejects weights that sum to 0" $ do
+    yamlErrors "semantic_search:\n  text_weight: 0\n  embedding_weight: 0\n  community_weight: 0\n"
+      `shouldSatisfy` any ("sum to 0" `isInfixOf`)
+    validateSemanticSearchConfig (SemanticSearchConfig 0 0 0 True) `shouldSatisfy` either (const True) (const False)
+    validateSemanticSearchConfig (SemanticSearchConfig 0 0 0.1 True) `shouldBe` Right ()
+
+  it "embed_queries defaults to true and parses false" $ do
+    sscEmbedQueries defaultSemanticSearchConfig `shouldBe` True
+    let doc = "semantic_search:\n  embed_queries: false\n"
+    yamlErrors doc `shouldBe` []
+    cfg <- loadYaml doc
+    gcSemanticSearch cfg `shouldBe` defaultSemanticSearchConfig { sscEmbedQueries = False }
+
+  it "rejects a mistyped embed_queries" $
+    yamlErrors "semantic_search:\n  embed_queries: sometimes\n"
+      `shouldSatisfy` any ("semantic_search" `isInfixOf`)
+
   it "round-trips through JSON" $
-    (decode (encode (SemanticSearchConfig 0.2 0.4 0.6)) :: Maybe SemanticSearchConfig)
-      `shouldBe` Just (SemanticSearchConfig 0.2 0.4 0.6)
+    (decode (encode (SemanticSearchConfig 0.2 0.4 0.6 False)) :: Maybe SemanticSearchConfig)
+      `shouldBe` Just (SemanticSearchConfig 0.2 0.4 0.6 False)
 
   it "merges project over global when the project section is non-default" $ do
-    let global = defaultGraphosConfig { gcSemanticSearch = SemanticSearchConfig 2 0 0 }
-        project = defaultGraphosConfig { gcSemanticSearch = SemanticSearchConfig 1 1 1 }
-    gcSemanticSearch (mergeGraphosConfig global project) `shouldBe` SemanticSearchConfig 1 1 1
-    gcSemanticSearch (mergeGraphosConfig global defaultGraphosConfig) `shouldBe` SemanticSearchConfig 2 0 0
+    let global = defaultGraphosConfig { gcSemanticSearch = SemanticSearchConfig 2 0 0 True }
+        project = defaultGraphosConfig { gcSemanticSearch = SemanticSearchConfig 1 1 1 True }
+    gcSemanticSearch (mergeGraphosConfig global project) `shouldBe` SemanticSearchConfig 1 1 1 True
+    gcSemanticSearch (mergeGraphosConfig global defaultGraphosConfig) `shouldBe` SemanticSearchConfig 2 0 0 True

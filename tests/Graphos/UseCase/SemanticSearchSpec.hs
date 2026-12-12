@@ -116,7 +116,7 @@ spec = describe "Graphos.UseCase.SemanticSearch" $ do
       map shCommunityScore textRun `shouldSatisfy` all (== 0)
 
     it "honours configured weights" $ do
-      let w = SemanticSearchConfig 0 1 0
+      let w = SemanticSearchConfig 0 1 0 True
           hits = rankNodes w nodeComm graph HybridMode (Just authQuery) "csv exporter"
       take 1 (ids hits) `shouldBe` ["login"]
 
@@ -156,6 +156,23 @@ spec = describe "Graphos.UseCase.SemanticSearch" $ do
       storedDimension g768 `shouldBe` Just 768
       (srModeUsed r, srFallback r) `shouldBe` (TextMode, Just DimensionMismatch)
       fallbackReasonName DimensionMismatch `shouldBe` "dimension_mismatch"
+
+    it "a zero-norm query vector falls back with provider_error" $ do
+      let r = semanticSearch defaultSemanticSearchConfig nodeComm graph HybridMode
+                (QueryVector (VU.replicate 3 0)) "login" 10
+      (srModeUsed r, srFallback r) `shouldBe` (TextMode, Just ProviderError)
+      ids (srHits r) `shouldBe` ["login"]
+
+    it "a query vector with a non-finite component falls back with provider_error" $ do
+      let nan = 0 / 0 :: Double
+          inf = 1 / 0 :: Double
+      mapM_ (\v -> resolveMode HybridMode graph (QueryVector (VU.fromList v)) `shouldBe` Left ProviderError)
+        [[nan, 0, 0], [1, inf, 0], [1, 0, negate inf]]
+
+    it "a pending query embedding resolves to embedding_timeout" $ do
+      let r = semanticSearch defaultSemanticSearchConfig nodeComm graph HybridMode QueryEmbeddingPending "login" 10
+      (srModeUsed r, srFallback r) `shouldBe` (TextMode, Just EmbeddingTimeout)
+      fallbackReasonName EmbeddingTimeout `shouldBe` "embedding_timeout"
 
     it "uses the requested mode when the query vector fits" $ do
       let r = semanticSearch defaultSemanticSearchConfig nodeComm graph HybridMode (QueryVector authQuery) "x" 2

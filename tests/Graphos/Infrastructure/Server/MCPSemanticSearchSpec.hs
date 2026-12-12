@@ -4,7 +4,10 @@
 -- the query embedded through a stub 'LLMPort' (no network).
 module Graphos.Infrastructure.Server.MCPSemanticSearchSpec (spec) where
 
+import Control.Concurrent (threadDelay)
 import Control.Exception (ErrorCall(..), throwIO)
+import GHC.Clock (getMonotonicTimeNSec)
+import System.Timeout (timeout)
 import Data.Aeson (Value(..))
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
@@ -19,7 +22,9 @@ import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 
-import Graphos.Domain.Config (EmbeddingConfig(..), defaultEmbeddingConfig, defaultSemanticSearchConfig)
+import Graphos.Domain.Config (EmbeddingConfig(..), defaultEmbeddingConfig, defaultSemanticSearchConfig
+                             , SemanticSearchConfig(..))
+import Graphos.Infrastructure.LLM.Embedding (catchProviderErrors)
 import Graphos.Domain.Graph (Graph, buildGraph, gEmbeddings)
 import Graphos.Domain.Types (Node(..), FileType(..), CommunityMap, extractionFromLists)
 import Graphos.Infrastructure.Server.MCP
@@ -165,6 +170,54 @@ spec = describe "MCP search_semantic (callTool)" $ do
     (field "mode_used" o, field "fallback_reason" o) `shouldBe` (Just (String "text"), Nothing)
     resultIds o `shouldBe` ["csv", "pdf"]
     readIORef calls `shouldReturn` []
+
+  it "embed_queries: false never calls the provider and reports embeddings_disabled" $ do
+    calls <- newIORef []
+    let setup = SemanticSearchSetup defaultSemanticSearchConfig { sscEmbedQueries = False }
+                  defaultEmbeddingConfig (Just (stubPort calls (pure (Right authVector))))
+    o <- okObject =<< search fixture setup [("query", String "login")]
+    (field "mode_used" o, field "fallback_reason" o)
+      `shouldBe` (Just (String "text"), Just (String "embeddings_disabled"))
+    resultIds o `shouldBe` ["login"]
+    readIORef calls `shouldReturn` []
+
+  it "a zero-norm query vector reports provider_error, not hybrid" $ do
+    calls <- newIORef []
+    o <- okObject =<< search fixture
+           (setupWith defaultEmbeddingConfig (Just (stubPort calls (pure (Right (VU.replicate 3 0))))))
+           [("query", String "login")]
+    (field "mode_used" o, field "fallback_reason" o)
+      `shouldBe` (Just (String "text"), Just (String "provider_error"))
+
+  describe "a provider slower than the request deadline" $ do
+    -- The stub blocks behind the real client's exception guard
+    -- ('catchProviderErrors', the catch-all around every embedding request).
+    let slowPort calls = stubPort calls
+          (catchProviderErrors (threadDelay 10000000 >> pure (Right authVector)))
+
+    it "times out in time and returns the text ranking as partial (embedding_timeout)" $ do
+      calls <- newIORef []
+      t0 <- getMonotonicTimeNSec
+      r <- search fixture (setupWith defaultEmbeddingConfig (Just (slowPort calls)))
+             [("query", String "login service"), ("requestTimeoutMs", Number 200)]
+      t1 <- getMonotonicTimeNSec
+      (fromIntegral (t1 - t0) / 1e9 :: Double) `shouldSatisfy` (< 5)
+      case r of
+        ToolTimedOut (Just (Object p)) -> do
+          field "mode_used" p `shouldBe` Just (String "text")
+          field "mode_requested" p `shouldBe` Just (String "hybrid")
+          field "fallback_reason" p `shouldBe` Just (String "embedding_timeout")
+          resultIds p `shouldBe` ["login"]
+        ToolTimedOut other -> expectationFailure ("unexpected partial: " ++ show other)
+        ToolDone v -> expectationFailure ("expected a timeout, got " ++ show v)
+        ToolFailed e -> expectationFailure ("expected a timeout, failed: " ++ T.unpack e)
+      length <$> readIORef calls `shouldReturn` 1
+
+    it "the client guard re-throws a timeout but turns other exceptions into Left" $ do
+      blocked <- timeout 100000 (catchProviderErrors (threadDelay 10000000 >> pure (Right ())))
+      blocked `shouldBe` (Nothing :: Maybe (Either T.Text ()))
+      failed <- catchProviderErrors (throwIO (ErrorCall "refused") :: IO (Either T.Text ()))
+      either (T.isInfixOf "refused") (const False) failed `shouldBe` True
 
   it "Invalid mode: an error naming mode and the accepted values" $ do
     r <- search fixture defaultSemanticSearchSetup [("query", String "login"), ("mode", String "fuzzy")]

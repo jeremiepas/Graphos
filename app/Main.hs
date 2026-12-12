@@ -389,7 +389,7 @@ main = do
          Just graphPath -> do
            hPutStrLn stderr $ "[graphos] Starting MCP server with " ++ graphPath
            startMCPServerFromFileWith (gcMcp graphosCfg) (gcTemporal graphosCfg)
-             SemanticSearchSetup { sssWeights = gcSemanticSearch graphosCfg
+             SemanticSearchSetup { sssConfig = gcSemanticSearch graphosCfg
                                  , sssEmbedding = gcEmbedding graphosCfg
                                  , sssPort = Just productionLLMPort }
              (mcpMemoryDir outputDir)

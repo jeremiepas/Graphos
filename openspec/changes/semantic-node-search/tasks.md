@@ -23,3 +23,12 @@
 - [x] 4.1 Measure ranking on a synthetic 10,000-node, 768-dimension graph; check: median under 100 ms, result recorded in this change directory
   (18.4 ms median in `select-context-timing`; BENCHMARK.md)
 - [x] 4.2 Run `devenv shell -- cabal test graphos-test` and `openspec validate semantic-node-search --strict`; check: both pass
+
+## 5. Review fixes (PR #356)
+
+- [x] 5.1 Re-throw asynchronous exceptions in the embedding client (`catchProviderErrors`), so the request deadline interrupts a slow provider; check: MCP test with a port blocking behind that guard past `requestTimeoutMs` returns `timed_out` with the text ranking as `partial` in under 5 s; ingest/embedding specs unchanged
+- [x] 5.2 Publish the pre-request ranking with `fallback_reason = "embedding_timeout"` instead of `provider_error`; check: the timeout test above and a `resolveMode` test
+- [x] 5.3 Treat a zero-norm or non-finite query vector as `provider_error`; check: UseCase and MCP tests
+- [x] 5.4 Reject `semantic_search` weights summing to 0; check: config test
+- [x] 5.5 Add `semantic_search.embed_queries` (default true; false sends no request, reason `embeddings_disabled`), wired from `app/Main.hs` through `SemanticSearchSetup.sssConfig`; check: config and MCP tests, docs
+- [x] 5.6 Document that the text score is substring matching and drops terms of two characters or fewer; check: `docs/reference/mcp-tools.md`

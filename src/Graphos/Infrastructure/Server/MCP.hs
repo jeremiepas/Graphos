@@ -83,7 +83,7 @@ import Data.Time (getCurrentTime, formatTime, defaultTimeLocale)
  
 import Graphos.Domain.Config (defaultOutputDirName, MCPConfig(..), defaultMCPConfig
                              , TemporalConfig, defaultTemporalConfig
-                             , SemanticSearchConfig, defaultSemanticSearchConfig)
+                             , SemanticSearchConfig(..), defaultSemanticSearchConfig)
 import Graphos.Domain.Types
 import Graphos.Domain.Graph (Graph, gNodes, gEdges, godNodes, degree)
 import Graphos.Domain.Graph.Bounded (Capped(..), cappedTruncated, boundedNeighbors, boundedCommunityMembers)
@@ -324,12 +324,13 @@ data McpServer = McpServer
   }
 
 -- | What @search_semantic@ needs beyond the graph (semantic-node-search D4):
--- the ranking weights, the embedding configuration the sidecar was built
--- with (model, endpoint, @queryPrefix@) and the port that embeds the query.
--- Without a port, searches that need embeddings fall back to text with
--- @fallback_reason = "embeddings_disabled"@.
+-- the @semantic_search:@ section (weights, @embed_queries@), the embedding
+-- configuration the sidecar was built with (model, endpoint, @queryPrefix@)
+-- and the port that embeds the query. Without a port, or with
+-- @embed_queries: false@, searches that need embeddings fall back to text
+-- with @fallback_reason = "embeddings_disabled"@ and send nothing.
 data SemanticSearchSetup = SemanticSearchSetup
-  { sssWeights   :: SemanticSearchConfig
+  { sssConfig    :: SemanticSearchConfig
   , sssEmbedding :: EmbeddingConfig
   , sssPort      :: Maybe LLMPort
   }
@@ -1092,16 +1093,19 @@ handleSearchSemantic cap publish setup live args =
     Left err -> pure (Left err)
     Right mode -> do
       let g = lgGraph live
-          run qe = semanticSearch (sssWeights setup) (lgNodeComm live) g mode qe query limit
+          cfg = sssConfig setup
+          run qe = semanticSearch cfg (lgNodeComm live) g mode qe query limit
       qe <- if not (needsQueryEmbedding mode g)
         then pure QueryNotEmbedded
         else case sssPort setup of
-          Nothing -> pure QueryEmbeddingDisabled
-          Just port -> do
-            publish (searchResultJSON mode (run (QueryEmbeddingFailed "embedding request pending")))
+          Just port | sscEmbedQueries cfg -> do
+            -- Seen only if the deadline passes during the request
+            -- (fallback_reason = "embedding_timeout")
+            publish (searchResultJSON mode (run QueryEmbeddingPending))
             let (embCfg, text) = queryEmbeddingInput (sssEmbedding setup) query
             r <- tryEmbedding (lpGenerateEmbedding port embCfg text)
             pure (either QueryEmbeddingFailed QueryVector r)
+          _ -> pure QueryEmbeddingDisabled
       pure (Right (searchResultJSON mode (run qe)))
   where
     query = textArg args "query"
@@ -1210,7 +1214,7 @@ allTools =
   , ("bridge_nodes", "Find articulation points (bridge nodes) whose removal disconnects the graph", [])
   , ("select_context", "Select relevant context from the graph for an LLM query. Returns compact markdown with key nodes, edges, communities, and bridge nodes, capped to the requested budget. Set include_history=true to include past conversation history. Set verbose=true for per-node metadata. Set edges=semantic (default) to drop AMBIGUOUS/trivia edges; edges=all preserves everything. Set max_hint_community_size to hide mega-communities (default 50). Candidate expansion is capped: truncated=true and expansion_omitted report a cut. Bounded per call: maxRequestNodes (default 5000, graphos.yaml mcp.maxRequestNodes) caps nodes, requestTimeoutMs (default 30000, mcp.requestTimeout) caps wall-clock time; both may only be lowered. A capped result sets truncated=true with an omitted count; a timed-out call returns {truncated: true, timed_out: true, partial} instead of an error.", [("question", "The query to select context for", True), ("budget", "Token budget (default: 3000)", False), ("include_history", "Include chat history in context (default: false)", False), ("verbose", "Include per-node metadata (default: false)", False), ("edges", "semantic or all", False), ("max_hint_community_size", "Max community size to suggest (default: 50)", False), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
   , ("add_conversation", "Store a conversation exchange in the graph for persistent cross-session memory. Saves to the output directory's memory/ folder (graphos-out/memory/ by default); the next server started on that directory restores it as a graph node.", [("question", "The user's question", True), ("answer_summary", "Short summary of the answer", False), ("source_nodes", "List of code node IDs referenced", False)])
-  , ("search_semantic", "Rank code-graph nodes against a free-text query by hybrid score: text_score (share of query terms found in the label), embedding_score (cosine between the query, embedded with the configured embedding model and queryPrefix, and the node vector from the embeddings sidecar, clamped at 0) and community_score (1 when the node shares a community with one of the top 5 hits). score = 1.0*text + 0.7*embedding + 0.3*community by default (graphos.yaml semantic_search). Finds nodes whose labels share no word with the query when the graph was built with --embed. mode=hybrid (default) uses all three, embedding drops the text score, text uses only the text score. Without vectors, embedder or a reachable provider, or on a dimension mismatch, results are text-ranked and mode_used=text with fallback_reason (no_embeddings, embeddings_disabled, provider_error, dimension_mismatch). Returns {mode_requested, mode_used, fallback_reason?, returned, results: [{id, label, kind, source_file, community_id, score, text_score, embedding_score, community_score}]}, ties broken by id.", [("query", "Free-text query", True), ("mode", "hybrid (default), text or embedding", False), ("limit", "Max results (default: 10, clamped to maxRequestNodes)", False), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
+  , ("search_semantic", "Rank code-graph nodes against a free-text query by hybrid score: text_score (share of query terms longer than 2 characters found as substrings of the label), embedding_score (cosine between the query, embedded with the configured embedding model and queryPrefix, and the node vector from the embeddings sidecar, clamped at 0) and community_score (1 when the node shares a community with one of the top 5 hits). score = 1.0*text + 0.7*embedding + 0.3*community by default (graphos.yaml semantic_search). Finds nodes whose labels share no word with the query when the graph was built with --embed. mode=hybrid (default) uses all three, embedding drops the text score, text uses only the text score. Without vectors, embedder or a reachable provider, or on a dimension mismatch, or with graphos.yaml semantic_search.embed_queries=false (no request sent), results are text-ranked and mode_used=text with fallback_reason (no_embeddings, embeddings_disabled, provider_error, dimension_mismatch); a call timing out during the embedding request returns the text ranking as partial (embedding_timeout). Returns {mode_requested, mode_used, fallback_reason?, returned, results: [{id, label, kind, source_file, community_id, score, text_score, embedding_score, community_score}]}, ties broken by id.", [("query", "Free-text query", True), ("mode", "hybrid (default), text or embedding", False), ("limit", "Max results (default: 10, clamped to maxRequestNodes)", False), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
   , ("conversation_history", "Search past conversation exchanges matching a query: those restored from the memory directory at startup and those recorded this session. from_disk is always empty (kept for one release; earlier sessions are in in_memory)", [("query", "Search terms", True), ("limit", "Max results (default: 10, clamped to maxRequestNodes)", False)])
   ]
 
