@@ -343,7 +343,8 @@ The server remembers, for the lifetime of the MCP session (one stdio server proc
 ```
 
 - A node or edge counts as already sent only while the graph still holds it with the value it was sent with: a node deleted by `cypher_mutate` is forgotten (re-created, it is sent again), and a node whose properties changed is sent again.
-- `reset=true` clears the record before selecting (in either mode); use it when your context no longer holds earlier answers, since differential mode assumes it does.
+- The reference line counts every skipped node but names only communities: a skipped node listed in no community (for example one created by `cypher_mutate`) adds none. Its tokens are reserved out of the formatter's budget, so the line does not push the nodes and edges past `budget`.
+- `reset=true` clears the record before selecting (in either mode, even if the call then times out); use it when your context no longer holds earlier answers, since differential mode assumes it does.
 - The record holds at most the nodes and edges of the graph: every state change prunes it to the entries the new graph still holds.
 - Without `differential`, the response is exactly the default one; the call still records what it returned, so differential mode can start at any call.
 

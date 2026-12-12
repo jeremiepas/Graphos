@@ -102,7 +102,15 @@ model reading it. As implemented (`differentialReferenceLine`): "Already
 provided: 12 nodes in communities 3, 7 (omitted; assumes you still hold
 them)", emitted on every differential result (with 0 when nothing was
 skipped) and never on a non-differential one; the response also carries
-`omitted_known_edges` and `omitted_known_communities`.
+`omitted_known_edges` and `omitted_known_communities`. The line names only
+communities: a skipped node listed in no community (e.g. created by
+`cypher_mutate`) counts in N and in `omitted_known` but adds no community,
+so N can exceed what the named communities suggest, and the line has no
+"in communities" part when no skipped node has one. The line's tokens are
+reserved out of the formatter's budget (`formatContextWithReference`), so it
+does not push the nodes and edges past the budget the formatter enforces
+(the formatter's own soft spots — the first node and first edge always kept,
+the omitted footer and the expansion hints — are unchanged).
 
 ## Risks / Trade-offs
 

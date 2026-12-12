@@ -19,7 +19,8 @@ import Graphos.Domain.Types ( Node(..), Edge(..), EdgeId(..), FileType(..), Rela
                             , Confidence(..), CommunityMap, Analysis, extractionFromLists )
 import Graphos.UseCase.DifferentialContext
 import Graphos.UseCase.FormatContext (formatContextForLLM, formatContextForLLMBudgeted
-                                     , formatContextForLLMRendered, Rendered(..), differentialReferenceLine)
+                                     , formatContextForLLMRendered, Rendered(..), differentialReferenceLine
+                                     , formatContextWithReference, countContextTokens)
 import Graphos.UseCase.SelectContext (selectContextWithHistory)
 
 -- ───────────────────────────────────────────────
@@ -201,3 +202,27 @@ spec = describe "DifferentialContext" $ do
           (_, _, omitted, _, r) = formatContextForLLMRendered 20 sc
       omitted `shouldSatisfy` (> 0)
       length (rNodes r) `shouldSatisfy` (< length (scNodes sc))
+
+    it "reserves the reference line's tokens out of the budget" $ do
+      let sc = normal "parseConfig"
+          line = differentialReferenceLine 3 [1]
+          lineToks = countContextTokens line
+          budgets = [10, 20 .. 300]
+          check b =
+            let (txt, toks, omitted, _, r) = formatContextWithReference b line sc
+                (body, _, omitted', _, r') = formatContextForLLMRendered (b - lineToks) sc
+                (naive, _, _, _, rNaive) = formatContextForLLMRendered b sc
+            in do
+              -- The line, then exactly what the formatter renders in the remaining budget
+              txt `shouldBe` line <> "\n" <> body
+              toks `shouldBe` countContextTokens txt
+              (omitted, r) `shouldBe` (omitted', r')
+              -- Never more than the unreserved rendering
+              length (rNodes r) `shouldSatisfy` (<= length (rNodes rNaive))
+              toks `shouldSatisfy` (<= countContextTokens (line <> "\n" <> naive))
+      mapM_ check budgets
+      -- At some budget the reservation renders fewer nodes than a plain prepend would
+      [ b | b <- budgets
+          , let (_, _, _, _, r) = formatContextWithReference b line sc
+                (_, _, _, _, rNaive) = formatContextForLLMRendered b sc
+          , length (rNodes r) < length (rNodes rNaive) ] `shouldSatisfy` (not . null)

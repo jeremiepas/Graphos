@@ -9,6 +9,7 @@ module Graphos.UseCase.FormatContext
   , formatContextForLLMRendered
   , Rendered(..)
   , differentialReferenceLine
+  , formatContextWithReference
   , formatNodeCompact
   , formatEdgeCompact
   , formatCommunityHeader
@@ -143,6 +144,18 @@ formatContextForLLMRendered budget sc =
                   else ""
       final = if T.null footerTxt then body else body <> "\n" <> footerTxt
   in (final, countContextTokens final, totalOmitted, 0, Rendered renderedNodes renderedEdges)
+
+-- | 'formatContextForLLMRendered' preceded by a reference line (a
+-- differential result, differential-context-selection D5). The line's
+-- tokens are reserved out of the budget before the nodes and edges are
+-- rendered, so the line does not push the context past the budget the
+-- formatter enforces. The token count covers the whole text.
+formatContextWithReference :: Int -> Text -> SelectedContext -> (Text, Int, Int, Int, Rendered)
+formatContextWithReference budget line sc =
+  let (body, _, omitted, z, rendered) =
+        formatContextForLLMRendered (max 0 (budget - countContextTokens line)) sc
+      txt = line <> "\n" <> body
+  in (txt, countContextTokens txt, omitted, z, rendered)
 
 -- | The line a differential result starts with
 -- (differential-context-selection D5): how many selected nodes were left

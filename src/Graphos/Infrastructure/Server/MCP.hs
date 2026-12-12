@@ -105,6 +105,7 @@ import Graphos.UseCase.SelectContext
 import Graphos.UseCase.DifferentialContext (SentContext, emptySent, recordSent, pruneSent, Differential(..)
                                           , differentialContext)
 import Graphos.UseCase.FormatContext (formatContextForLLMRendered, Rendered(..), differentialReferenceLine
+                                      , formatContextWithReference
                                       , countContextTokens
                                       , EdgeMode(..), filterAndRankEdges
                                       , formatExpansionHintsBudgeted)
@@ -1076,20 +1077,24 @@ selectContextSession mKnown boost recency cap publish sctx args = do
           filteredCtx = selectedCtx
             { scEdges = filterAndRankEdges edgesMode (scEdges selectedCtx)
             }
-          (formatted, _tokenEstimate, omittedCount, _, rendered) = formatContextForLLMRendered budget filteredCtx
+          -- A differential context starts with its reference line, whose
+          -- tokens come out of the formatter's budget. The selection itself
+          -- keeps the full budget (the result stays a subset of the normal
+          -- selection).
+          (formatted, _tokenEstimate, omittedCount, _, rendered) = case mDiff of
+            Nothing -> formatContextForLLMRendered budget filteredCtx
+            Just d -> formatContextWithReference budget
+                        (differentialReferenceLine (length (dfOmitted d)) (Map.keys (dfOmittedByCommunity d)))
+                        filteredCtx
           finalCtx = if edgesMode == Semantic
                      then filteredCtx
                      else selectedCtx
           bridgeSet = Set.fromList (scBridgeNodes finalCtx)
           nodeMetadata = buildNodeMetadata g nodeCommMap bridgeSet (scNodes finalCtx)
           hints = formatExpansionHintsBudgeted 8 maxHintCommSize finalCtx
-          bodyFormatted = if T.null hints
+          fullFormatted = if T.null hints
                           then formatted
                           else formatted <> "\n" <> hints
-          fullFormatted = case mDiff of
-            Nothing -> bodyFormatted
-            Just d -> differentialReferenceLine (length (dfOmitted d)) (Map.keys (dfOmittedByCommunity d))
-                        <> "\n" <> bodyFormatted
           fullTokenEstimate = countContextTokens fullFormatted
           baseResult = [ "context" .= fullFormatted
                        , "complexity" .= showComplexity complexity

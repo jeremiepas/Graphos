@@ -116,6 +116,8 @@ spec = describe "MCP select_context differential mode" $ do
       second <- select srv "parseConfig" diffOn
       intField "nodes_selected" second `shouldBe` Just 0
       intField "omitted_known" second `shouldBe` n
+      intField "omitted_known_edges" second `shouldBe` intField "edges_selected" first
+      intField "edges_selected" second `shouldBe` Just 0
       textField "strategy" second `shouldBe` Just "differential_context"
       fmap (T.isPrefixOf "Already provided: ") (textField "context" second) `shouldBe` Just True
       fmap (T.isInfixOf "in communities 1, 2") (textField "context" second) `shouldBe` Just True
@@ -188,3 +190,58 @@ spec = describe "MCP select_context differential mode" $ do
       _ <- select srv "parseConfig" []
       o <- select other "parseConfig" diffOn
       intField "omitted_known" o `shouldBe` Just 0
+
+  it "a timed-out call records nothing" $
+    withServer $ \srv -> do
+      out <- callTool srv "select_context" (args [("question", String "parseConfig"), ("requestTimeoutMs", Number 0)])
+      case out of
+        ToolTimedOut _ -> pure ()
+        _ -> expectationFailure "expected a timeout"
+      sent <- readSentContext srv
+      sentNodeCount sent `shouldBe` 0
+
+  it "reset clears the record even when the call then times out" $
+    withServer $ \srv -> do
+      _ <- select srv "parseConfig" []
+      out <- callTool srv "select_context"
+               (args [("question", String "parseConfig"), ("reset", Bool True), ("requestTimeoutMs", Number 0)])
+      case out of
+        ToolTimedOut _ -> pure ()
+        _ -> expectationFailure "expected a timeout"
+      sent <- readSentContext srv
+      sentNodeCount sent `shouldBe` 0
+
+  it "a call with an empty question records nothing" $
+    withServer $ \srv -> do
+      out <- callTool srv "select_context" (args [("question", String "")])
+      case out of
+        ToolDone (Left _) -> pure ()
+        _ -> expectationFailure "expected a missing-argument error"
+      sent <- readSentContext srv
+      sentNodeCount sent `shouldBe` 0
+
+  it "differential mode works on history-aware selection" $
+    withServer $ \srv -> do
+      _ <- toolObject srv "add_conversation"
+             [ ("question", String "how is parseConfig validated")
+             , ("answer_summary", String "validateConfig checks it")
+             , ("source_nodes", Array (V.fromList [String "parse_config"])) ]
+      let hist = [("include_history", Bool True)]
+      first <- select srv "parseConfig" hist
+      intField "nodes_selected" first `shouldSatisfy` maybe False (> 0)
+      second <- select srv "parseConfig" (hist ++ diffOn)
+      intField "nodes_selected" second `shouldBe` Just 0
+      intField "omitted_known" second `shouldBe` intField "nodes_selected" first
+      textField "strategy" second `shouldBe` Just "differential_context"
+
+  it "nodes the token budget cut come back in the differential call" $
+    withServer $ \srv -> do
+      cut <- select srv "parseConfig" [("budget", Number 20)]
+      intField "omitted" cut `shouldSatisfy` maybe False (> 0)
+      sent <- readSentContext srv
+      let rendered = sentNodeIds sent
+      length rendered `shouldSatisfy` (< length (selectedIds cut))
+      again <- select srv "parseConfig" diffOn
+      intField "omitted_known" again `shouldBe` Just (length rendered)
+      Set.fromList (selectedIds again)
+        `shouldBe` Set.fromList (filter (`notElem` rendered) (selectedIds cut))
