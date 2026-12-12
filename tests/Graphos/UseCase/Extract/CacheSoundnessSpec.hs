@@ -62,6 +62,7 @@ commandExtractor argv = ExtractorConfig
   , ecTimeoutSeconds = Just 60
   , ecGrammarPath    = Nothing
   , ecQueries        = Nothing
+  , ecSourceFormat = Nothing
   }
 
 runtimeGrammarExtractor :: FilePath -> Maybe FilePath -> ExtractorConfig
@@ -75,6 +76,7 @@ runtimeGrammarExtractor grammarPath queries = ExtractorConfig
   , ecTimeoutSeconds = Nothing
   , ecGrammarPath    = Just grammarPath
   , ecQueries        = queries
+  , ecSourceFormat = Nothing
   }
 
 withExtractor :: String -> ExtractorConfig -> GraphosConfig -> GraphosConfig
@@ -247,6 +249,7 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
           , ecTimeoutSeconds = Nothing
           , ecGrammarPath    = Nothing
           , ecQueries        = Nothing
+          , ecSourceFormat = Nothing
           }
         ts  = pipeline (withExtractor ".ts" (entry "typescript") defaultGraphosConfig)
         tsx = pipeline (withExtractor ".ts" (entry "tsx") defaultGraphosConfig)

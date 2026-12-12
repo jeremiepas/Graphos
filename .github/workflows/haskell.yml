@@ -236,6 +236,135 @@ jobs:
           path: graphos-fixture/
           retention-days: 14
 
+  cobolcraft:
+    # cobol-language-support (cobol-corpus-validation "CI job on the reference
+    # corpus"): build the COBOL reference corpus three ways with the binary of
+    # `build` (tree-sitter, Bunch twice with one seed, SuperBOL LSP) and check
+    # each graph against ground truth counted from disk. Nothing is compiled:
+    # dist-newstyle comes from build-products, as in `test` and `fixture`.
+    if: github.actor == 'jeremiepas'
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      CORPUS: ${{ github.workspace }}/cobol-corpus
+      OUT: ${{ github.workspace }}/graphos-cobolcraft
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+
+      - uses: cachix/cachix-action@3ba601ff5bbb07c7220846facfa2cd81eeee15a1 # v16
+        with:
+          name: devenv
+
+      - name: Install devenv.sh (nixpkgs rev from devenv.lock)
+        run: |
+          rev=$(jq -r '.nodes.nixpkgs.locked.rev' devenv.lock)
+          echo "Bootstrapping devenv from nixpkgs@${rev}"
+          nix profile add "github:NixOS/nixpkgs/${rev}#devenv"
+
+      - name: Restore cabal store cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.local/state/cabal/store
+            ~/.cabal/store
+            ~/.local/state/cabal/packages
+            ~/.cabal/packages
+            ~/.cache/cabal/packages
+          key: cabal-${{ runner.os }}-ghc910-${{ hashFiles('graphos.cabal', 'cabal.project', 'devenv.nix') }}
+          restore-keys: |
+            cabal-${{ runner.os }}-ghc910-${{ hashFiles('graphos.cabal', 'cabal.project', 'devenv.nix') }}-
+            cabal-${{ runner.os }}-ghc910-
+
+      - name: Download build products
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: build-products
+          path: .
+
+      - name: Restore executable bits
+        run: chmod -R u+x dist-newstyle
+
+      - name: Locate graphos binary (devenv tasks run ci:bin)
+        run: |
+          set -euo pipefail
+          OUT_BIN=$(devenv tasks run ci:bin --show-output 2>&1 || true)
+          BIN=$(printf '%s\n' "$OUT_BIN" | sed -E 's/^[[:space:]]+//' | grep -E '^/' | tail -n 1 || true)
+          if [ -z "$BIN" ]; then
+            BIN=$(devenv shell -- cabal list-bin graphos 2>/dev/null | grep -E '^/' | tail -n 1 || true)
+          fi
+          if [ -z "$BIN" ] || [ ! -f "$BIN" ]; then
+            echo "graphos binary not found" >&2
+            exit 1
+          fi
+          echo "BIN_PATH=$BIN" >> "$GITHUB_ENV"
+
+      - name: Fetch the corpus (examples/cobol/corpus.lock)
+        run: scripts/fetch-cobol-corpus.sh "$CORPUS"
+
+      - name: Fetch SuperBOL (examples/cobol/superbol.lock)
+        run: |
+          set -euo pipefail
+          scripts/fetch-superbol.sh "$RUNNER_TEMP/superbol" | tail -n 1 >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/superbol/bin" >> "$GITHUB_PATH"
+
+      - name: Tree-sitter build
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+          cp examples/cobol/graphos.yaml "$CORPUS/graphos.yaml"
+          cd "$CORPUS"
+          "$BIN_PATH" . --output "$OUT/tree-sitter" --no-viz --no-observability \
+            --cluster-algorithm leiden 2>&1 | tee "$OUT/tree-sitter.log"
+
+      - name: Bunch builds (same seed, twice)
+        run: |
+          set -euo pipefail
+          cd "$CORPUS"
+          for run in bunch-1 bunch-2; do
+            "$BIN_PATH" . --output "$OUT/$run" --no-viz --no-observability 2>&1 | tee "$OUT/$run.log"
+          done
+
+      - name: LSP build (SuperBOL)
+        run: |
+          set -euo pipefail
+          cp examples/cobol/graphos.lsp.yaml "$CORPUS/graphos.yaml"
+          cp examples/cobol/superbol.toml "$CORPUS/superbol.toml"
+          cd "$CORPUS"
+          "$BIN_PATH" . --output "$OUT/lsp" --no-viz --no-observability 2>&1 | tee "$OUT/lsp.log"
+
+      - name: Check the graphs against the corpus
+        env:
+          GRAPHOS_FIDELITY_ROOT: ${{ github.workspace }}/cobol-corpus
+          GRAPHOS_FIDELITY_GRAPH: ${{ github.workspace }}/graphos-cobolcraft/tree-sitter/graph.json
+          GRAPHOS_COBOL_BUNCH_OUTS: ${{ github.workspace }}/graphos-cobolcraft/bunch-1:${{ github.workspace }}/graphos-cobolcraft/bunch-2
+          GRAPHOS_COBOL_LSP_OUT: ${{ github.workspace }}/graphos-cobolcraft/lsp
+          GRAPHOS_COBOL_LSP_LOG: ${{ github.workspace }}/graphos-cobolcraft/lsp.log
+        run: |
+          set -euo pipefail
+          devenv shell -- cabal test graphos-test \
+            --test-options='--match "COBOL corpus oracle" --fail-on=pending' 2>&1 | tee "$OUT/oracle.log"
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### COBOL reference corpus ($(sed -n 's/^commit=//p' examples/cobol/corpus.lock | cut -c1-7))"
+            echo
+            echo '```'
+            grep -E 'COBOL corpus oracle:|truth=|Partition quality|LSP: ' "$OUT/oracle.log" 2>/dev/null || echo "no oracle output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload graphs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: graphos-cobolcraft
+          path: graphos-cobolcraft/
+          retention-days: 14
+
   haddock:
     # runtimes, which were already default since June 2026). No Haskell source
     # changed between the green and red runs, so this is purely environmental.

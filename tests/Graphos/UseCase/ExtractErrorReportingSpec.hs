@@ -70,6 +70,7 @@ commandConfig argv = ExtractorConfig
   , ecTimeoutSeconds = Just 10
   , ecGrammarPath    = Nothing
   , ecQueries        = Nothing
+  , ecSourceFormat = Nothing
   }
 
 analysis0 :: Analysis

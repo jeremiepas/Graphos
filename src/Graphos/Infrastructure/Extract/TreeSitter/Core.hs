@@ -16,6 +16,7 @@ module Graphos.Infrastructure.Extract.TreeSitter.Core
    , cFamilyExtensions
    , shellExtensions
    , hclExtensions
+   , cobolExtensions
    , mkSourceFile
    , extractedSourceFile
    , sourceDirHash
@@ -277,7 +278,7 @@ sourceDirHash (SourceFile p _ _) =
 sourceStem :: SourceFile -> Text
 sourceStem (SourceFile p _ isScript)
   | isScript = T.pack (takeFileName fp) <> "."
-  | map toLower (takeExtension fp) `elem` (cFamilyExtensions ++ shellExtensions ++ hclExtensions) = T.pack (takeFileName fp)
+  | map toLower (takeExtension fp) `elem` (cFamilyExtensions ++ shellExtensions ++ hclExtensions ++ cobolExtensions) = T.pack (takeFileName fp)
   | otherwise = T.pack (takeBaseName fp)
   where fp = T.unpack p
 
@@ -291,6 +292,12 @@ shellExtensions = [".sh", ".bash", ".zsh"]
 -- and their node ids keyed on the full file name ('sourceStem').
 hclExtensions :: [String]
 hclExtensions = [".tf", ".tfvars", ".hcl"]
+
+-- | Extensions of COBOL files: read by the built-in COBOL extractor and
+-- their node ids keyed on the full file name ('sourceStem'), since a program and
+-- a copybook often share a stem (cobol-language-support D3).
+cobolExtensions :: [String]
+cobolExtensions = [".cob", ".cbl", ".cpy"]
 
 -- | Extensions of the C/C++ family: parsed with the @c@ / @cpp@ grammars,
 -- their @#include@ directives resolved by the include resolver, and their

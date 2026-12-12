@@ -325,6 +325,8 @@ library
                      Graphos.Domain.Scaffold
                      Graphos.Domain.ComponentScript
                      Graphos.Domain.Shebang
+                     Graphos.Domain.Cobol
+                     Graphos.Infrastructure.Extract.Cobol
                      -- CLI
                      Graphos.CLI.Parser
                      Graphos.CLI.Readers
@@ -590,6 +592,7 @@ test-suite graphos-test
     Graphos.Infrastructure.Extract.ImportResolutionSpec
     Graphos.Infrastructure.Extract.ResolveConfigSpec
     Graphos.Infrastructure.Extract.CommandExtractorSpec
+    Graphos.Infrastructure.Extract.CobolSpec
     Graphos.Infrastructure.Extract.TreeSitterSpec
     Graphos.Infrastructure.LSP.ClientSpec
     Graphos.Infrastructure.LSP.TransportSpec
@@ -643,10 +646,13 @@ test-suite graphos-test
     Graphos.Domain.Query.ResearchSpec
     Graphos.UseCase.DetectSpec
     Graphos.Domain.ShebangSpec
+    Graphos.Domain.CobolSpec
+    Graphos.UseCase.CobolCallResolutionSpec
     Graphos.UseCase.TerraformReferencesSpec
     Graphos.UseCase.DetectClassificationSpec
     Graphos.Fidelity.ImportEdgesSpec
     Graphos.Fidelity.GraphCoverageSpec
+    Graphos.Fidelity.CobolCorpusSpec
     Graphos.UseCase.ExportSpec
     Graphos.UseCase.PipelineIncrementalSpec
     Graphos.UseCase.InferBetweennessWiringSpec

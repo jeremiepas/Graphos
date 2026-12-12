@@ -19,6 +19,10 @@ module Graphos.UseCase.Extract.Core
   , includeAwareFingerprint
   , includeContextDigest
   , includeResolutionVersion
+  , cobolAwareFingerprint
+  , cobolContextDigest
+  , cobolResolutionVersion
+  , mergeSavedCobolContext
   , pruneMissingIncludes
   , scriptAwareFingerprint
   , watchCacheable
@@ -73,6 +77,7 @@ import Graphos.Domain.Config (PdfExtractionMode(..), ResolveConfig(..))
 import Graphos.Domain.Types (PipelineConfig(..), Extraction(..), ExtractionError(..), emptyExtraction, extractionFromLists, Detection(..), FileCategory(..), FileClass(..), isSourceClass, ExtractorMode(..), ExtractorConfig(..), ecMode, GraphosConfig(..), gcExtractors, gcGranularity, gcVision, gcPdfExtraction, gcResolve, Granularity(..), VisionConfig(..)  , NodeId, Node(..), Edge(..), EdgeId(..), FileType(..)  , bitNodeKind, bitNodeExtra, bitNodeSource, relationToText, setFieldPresent)
 import Graphos.Domain.Graph (mergeExtractions)
 import Graphos.Domain.Extraction (CommandOutcome(..), ImportContext(..))
+import Graphos.Domain.Cobol (isCobolPath)
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..), AnnotatedPattern)
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..), CommandGate(..))
@@ -154,8 +159,9 @@ extractAll appEnv config0 detection mProvenance = do
   saveImportContext (cfgOutputDir config) importCtx
   let cacheFp = scriptAwareFingerprint (effectiveExtension config) (importContextDigest importCtx)
                 (corpusDigest codeFiles)
-                (includeAwareFingerprint (includeContextDigest importCtx)
-                  (importAwareFingerprint (importContextDigest importCtx) fingerprint))
+                (cobolAwareFingerprint (cobolContextDigest importCtx)
+                  (includeAwareFingerprint (includeContextDigest importCtx)
+                    (importAwareFingerprint (importContextDigest importCtx) fingerprint)))
   let consultCache :: [FilePath] -> IO (Maybe ([(FilePath, Extraction)], [FilePath]))
       consultCache files
         | not cacheEnabled = pure Nothing
@@ -1114,6 +1120,41 @@ pruneMissingIncludes index =
 -- | Version of the C/C++ @#include@ resolution, part of the cache key of
 -- every C/C++ file ('includeAwareFingerprint'). @1@: include @imports@ edges
 -- (tree-sitter-missing-grammars).
+-- | Version of the COBOL extraction that depends on the corpus (source
+-- format choice, @COPY@ resolution, call-site records): part of the cache
+-- key of COBOL files (cobol-language-support).
+cobolResolutionVersion :: String
+cobolResolutionVersion = "1"
+
+-- | @base@ plus, for a COBOL file, 'cobolResolutionVersion' and the digest
+-- of the COBOL context: the whole COBOL file set and the format chosen for
+-- each. Adding, removing or renaming a COBOL file, or a change of format,
+-- re-extracts every COBOL file and no other (import-resolution "A new
+-- copybook re-resolves unchanged files"). The whole set, not top-level names:
+-- the review of python-import-resolution (#343) found that a coarser digest
+-- leaves stale edges.
+cobolAwareFingerprint :: Text -> (FilePath -> Text) -> FilePath -> Text
+cobolAwareFingerprint ctxDigest base fp
+  | isCobolPath fp = base fp <> ";cobol=" <> T.pack cobolResolutionVersion
+                             <> ";cobolContext=" <> ctxDigest
+  | otherwise = base fp
+
+-- | SHA-256 (hex) of what COBOL extraction reads from the corpus.
+cobolContextDigest :: ImportContext -> Text
+cobolContextDigest ctx =
+  T.pack $ concatMap (printf "%02x") $ BS.unpack $ SHA256.hash $ TE.encodeUtf8 $ T.pack $
+    show (icCobolFiles ctx, Map.toAscList (icCobolFormats ctx))
+
+-- | Watch mode: the COBOL files the last full build saw plus the changed
+-- ones, minus those deleted since; formats of the changed files win.
+mergeSavedCobolContext :: ImportContext -> ImportContext -> IO ImportContext
+mergeSavedCobolContext saved changed = do
+  kept <- filterM doesFileExist (nub (icCobolFiles changed ++ icCobolFiles saved))
+  pure changed
+    { icCobolFiles = List.sort kept
+    , icCobolFormats = Map.filterWithKey (\f _ -> f `elem` kept)
+        (Map.union (icCobolFormats changed) (icCobolFormats saved)) }
+
 includeResolutionVersion :: String
 includeResolutionVersion = "2"  -- 2: nearest enclosing include/ first, ambiguity counted
 
@@ -1268,18 +1309,23 @@ extractChangedFiles appEnv config0 changedFiles = do
         | otherwise = fromMaybe changedCtx savedCtx
   -- C/C++ includes resolve against the whole corpus the last full build
   -- saw, not the changed files alone, minus the files deleted since.
-  importCtx <- case savedCtx of
+  importCtx0 <- case savedCtx of
     Just saved | not (Map.null (icIncludeFiles saved)) -> do
       kept <- pruneMissingIncludes (Map.union (icIncludeFiles changedCtx) (icIncludeFiles saved))
       pure pyCtx { icIncludeRoots = icIncludeRoots saved, icIncludeFiles = kept }
     _ -> pure pyCtx
+  -- COBOL: COPY resolves against the whole corpus the last full build saw.
+  importCtx <- case savedCtx of
+    Just saved | not (null (icCobolFiles saved)) -> mergeSavedCobolContext saved importCtx0
+    _ -> pure importCtx0
   -- Shell scripts and .tf files are not written through here
   -- ('watchCacheable'), so the corpus part of their key is never used in
   -- watch mode.
   let cacheFp = scriptAwareFingerprint (effectiveExtension config) (importContextDigest importCtx)
                 (corpusDigest changedFiles)
-                (includeAwareFingerprint (includeContextDigest importCtx)
-                  (importAwareFingerprint (importContextDigest importCtx) fingerprint))
+                (cobolAwareFingerprint (cobolContextDigest importCtx)
+                  (includeAwareFingerprint (includeContextDigest importCtx)
+                    (importAwareFingerprint (importContextDigest importCtx) fingerprint)))
   let (tsFiles, lspFiles, commandFiles, stubFiles) = partitionByExtractor config changedFiles
 
   tsExtractions <- mapM (\fp -> do
