@@ -8,6 +8,8 @@ module Graphos.Domain.Config.Core
 
     -- * Config merging
   , mergeGraphosConfig
+  , mergeGraphosConfigPresent
+  , egressSections
 
     -- * Output directory resolution
   , effectiveOutputDir
@@ -125,7 +127,24 @@ defaultGraphosConfig = GraphosConfig
 --     from defaults; otherwise global wins
 --   * File extensions: full override (project wins if set)
 mergeGraphosConfig :: GraphosConfig -> GraphosConfig -> GraphosConfig
-mergeGraphosConfig global project = GraphosConfig
+mergeGraphosConfig = mergeGraphosConfigPresent []
+
+-- | The sections whose settings decide whether data leaves the machine (an
+-- LLM, embedding or vision provider receives text or images): summarization,
+-- embedding, labeling, vision and semantic_search. For these, a section
+-- written in the project file wins over the global one even when it equals
+-- the defaults, so an explicit project opt-out (@summarization: {provider:
+-- none}@, @embedding: {enabled: false}@, a local @labeling:@ endpoint) is
+-- never replaced by a global opt-in.
+egressSections :: [String]
+egressSections = ["summarization", "embedding", "labeling", "vision", "semantic_search"]
+
+-- | 'mergeGraphosConfig' knowing which top-level sections the project file
+-- contains: an 'egressSections' entry present there wins by presence, not
+-- by differing from the defaults. Every other section keeps the
+-- equality-with-default rule.
+mergeGraphosConfigPresent :: [String] -> GraphosConfig -> GraphosConfig -> GraphosConfig
+mergeGraphosConfigPresent present global project = GraphosConfig
   { gcLsp = Map.union (gcLsp project) (gcLsp global)
   , gcLanguageIds = Map.union (gcLanguageIds project) (gcLanguageIds global)
   , gcFileExtensions = if gcFileExtensions project == defaultFileExtensions
@@ -144,20 +163,14 @@ mergeGraphosConfig global project = GraphosConfig
   , gcMemgraph = if gcMemgraph project == defaultMemgraphConfig
                     then gcMemgraph global
                     else gcMemgraph project
-  , gcLabeling = if gcLabeling project == defaultLabelingConfig
-                    then gcLabeling global
-                    else gcLabeling project
+  , gcLabeling = egress "labeling" gcLabeling defaultLabelingConfig
   , gcObservability = mergeObservabilityConfig (gcObservability global)
                                                  (gcObservability project)
-  , gcEmbedding = if gcEmbedding project == defaultEmbeddingConfig
-                       then gcEmbedding global
-                       else gcEmbedding project
+  , gcEmbedding = egress "embedding" gcEmbedding defaultEmbeddingConfig
   , gcSemanticEdges = if gcSemanticEdges project == defaultSemanticEdgesConfig
                          then gcSemanticEdges global
                          else gcSemanticEdges project
-  , gcVision = if gcVision project == defaultVisionConfig
-                    then gcVision global
-                    else gcVision project
+  , gcVision = egress "vision" gcVision defaultVisionConfig
    , gcIngest = mergeIngestConfig (gcIngest global) (gcIngest project)
    , gcDetection = if gcDetection project == defaultDetectionConfig
                      then gcDetection global
@@ -181,13 +194,15 @@ mergeGraphosConfig global project = GraphosConfig
    , gcHistoryBoost = if gcHistoryBoost project == defaultHistoryBoostConfig
                         then gcHistoryBoost global
                         else gcHistoryBoost project
-   , gcSemanticSearch = if gcSemanticSearch project == defaultSemanticSearchConfig
-                          then gcSemanticSearch global
-                          else gcSemanticSearch project
-   , gcSummarization = if gcSummarization project == defaultSummarizationConfig
-                         then gcSummarization global
-                         else gcSummarization project
+   , gcSemanticSearch = egress "semantic_search" gcSemanticSearch defaultSemanticSearchConfig
+   , gcSummarization = egress "summarization" gcSummarization defaultSummarizationConfig
    }
+  where
+    egress :: Eq a => String -> (GraphosConfig -> a) -> a -> a
+    egress key field dflt
+      | key `elem` present && key `elem` egressSections = field project
+      | field project == dflt = field global
+      | otherwise = field project
 -- ───────────────────────────────────────────────
 -- Output directory resolution
 -- ───────────────────────────────────────────────

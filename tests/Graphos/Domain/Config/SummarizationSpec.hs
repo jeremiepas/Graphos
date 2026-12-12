@@ -13,7 +13,7 @@ import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 
 import Graphos.Domain.Config
-import Graphos.Infrastructure.Config (loadConfigFrom)
+import Graphos.Infrastructure.Config (loadConfigFrom, loadConfigLayered)
 import Graphos.Infrastructure.LLM.OpenAI (ChatRequest(..), resolveEnvVars, summarizationRequest, summarizeWithLLM)
 
 -- | Validation errors of a YAML document (as the loader computes them).
@@ -28,8 +28,70 @@ loadYaml doc = withSystemTempDirectory "summarization-config" $ \dir -> do
   writeFile path doc
   loadConfigFrom path
 
+-- | Merge a global and a project graphos.yaml as the CLI does.
+layered :: String -> String -> IO GraphosConfig
+layered globalDoc projectDoc = withSystemTempDirectory "summarization-layered" $ \dir -> do
+  let g = dir </> "global.yaml"
+      p = dir </> "graphos.yaml"
+  writeFile g globalDoc
+  writeFile p projectDoc
+  loadConfigLayered False g p
+
 spec :: Spec
 spec = describe "Graphos.Domain.Config.Summarization" $ do
+  describe "global + project merge (data-egress sections win by presence)" $ do
+    it "a project provider: none beats a global provider" $ do
+      cfg <- layered "summarization:\n  provider: openai\n  model: gpt-4o-mini\n"
+                     "summarization:\n  provider: none\n"
+      smProvider (gcSummarization cfg) `shouldBe` "none"
+
+    it "the global section applies when the project has none" $ do
+      cfg <- layered "summarization:\n  provider: openai\n  model: gpt-4o-mini\n" "output: out\n"
+      smProvider (gcSummarization cfg) `shouldBe` "openai"
+
+    it "a project embedding.enabled: false beats a global enabled embedding" $ do
+      cfg <- layered "embedding:\n  enabled: true\n  baseUrl: https://remote.example.test/v1\n"
+                     "embedding:\n  enabled: false\n"
+      embEnabled (gcEmbedding cfg) `shouldBe` False
+      embBaseUrl (gcEmbedding cfg) `shouldBe` embBaseUrl defaultEmbeddingConfig
+
+    it "a project labeling section equal to the local default beats a global remote one" $ do
+      cfg <- layered "labeling:\n  provider: openai\n  baseUrl: https://remote.example.test/v1\n"
+                     "labeling:\n  provider: ollama\n"
+      gcLabeling cfg `shouldBe` defaultLabelingConfig
+
+    it "a project vision.enabled: false beats a global enabled vision" $ do
+      cfg <- layered "vision:\n  enabled: true\n" "vision:\n  enabled: false\n"
+      vcEnabled (gcVision cfg) `shouldBe` False
+
+    it "a project semantic_search section beats a global embed_queries: false or true" $ do
+      optOut <- layered "semantic_search:\n  text_weight: 2\n" "semantic_search:\n  embed_queries: false\n"
+      sscEmbedQueries (gcSemanticSearch optOut) `shouldBe` False
+      explicitDefault <- layered "semantic_search:\n  embed_queries: false\n" "semantic_search:\n  embed_queries: true\n"
+      sscEmbedQueries (gcSemanticSearch explicitDefault) `shouldBe` True
+
+    it "every data-egress section falls back to the global one when the project omits it" $ do
+      cfg <- layered "embedding:\n  enabled: true\nvision:\n  enabled: true\n" "output: out\n"
+      embEnabled (gcEmbedding cfg) `shouldBe` True
+      vcEnabled (gcVision cfg) `shouldBe` True
+
+    it "other sections keep the equality-with-default rule" $ do
+      let g = defaultGraphosConfig { gcSummarization = defaultSummarizationConfig { smProvider = "openai" } }
+      smProvider (gcSummarization (mergeGraphosConfig g defaultGraphosConfig)) `shouldBe` "openai"
+      smProvider (gcSummarization (mergeGraphosConfigPresent ["summarization"] g defaultGraphosConfig))
+        `shouldBe` "none"
+      egressSections `shouldBe` ["summarization", "embedding", "labeling", "vision", "semantic_search"]
+
+  it "shows a chat request without its API key or header values" $ do
+    let cfg = defaultSummarizationConfig
+          { smProvider = "openai", smApiKey = "sk-live-secret"
+          , smHeaders = Map.fromList [("X-Token", "hdr-secret")] }
+        shown = show (summarizationRequest cfg "p")
+    shown `shouldSatisfy` (not . ("sk-live-secret" `isInfixOf`))
+    shown `shouldSatisfy` (not . ("hdr-secret" `isInfixOf`))
+    shown `shouldSatisfy` ("<redacted>" `isInfixOf`)
+    shown `shouldSatisfy` ("X-Token" `isInfixOf`)
+
   it "defaults to provider none, 100 tokens and 10 seconds" $ do
     smProvider defaultSummarizationConfig `shouldBe` "none"
     smMaxTokens defaultSummarizationConfig `shouldBe` 100

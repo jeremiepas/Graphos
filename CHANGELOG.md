@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Fixed
+- **A project config can opt out of sending data to an LLM provider.**
+  Merging the global (`~/.config/graphos/graphos.yaml`) and project
+  configs kept the global section whenever the project section equalled the
+  defaults, so a project `embedding: {enabled: false}`, `vision: {enabled:
+  false}` or a local-default `labeling:` section was replaced by a global
+  remote one. The sections that decide whether text or images leave the
+  machine (`summarization`, `embedding`, `labeling`, `vision`,
+  `semantic_search`) now win by presence in the project file; every other
+  section keeps the equality-with-default rule (openspec change
+  `conversation-summarization`).
 - **`select_context` no longer returns an empty selection for a match in no
   community.** The community-aware strategy (focused and module-level
   questions) returned nothing when its best match was listed in no
@@ -63,8 +73,10 @@
   process only for a configured provider. The provider call is bounded by
   `timeout_seconds` and the call's request timeout, runs before the write
   lock is taken, and the file is written once, so file, live state and
-  `conversation_history` agree (openspec change
-  `conversation-summarization`, #8).
+  `conversation_history` agree. Provider replies lose a leading
+  `<think>…</think>` block and wrapping quotes or backticks; an unused
+  provider call logs one stderr line with the reason and error (openspec
+  change `conversation-summarization`, #8).
 - **Which conversations discussed this node?** The MCP server keeps a
   reverse index from node id to the conversations that reference it, kept
   with the conversations (updated by `add_conversation` in the same state

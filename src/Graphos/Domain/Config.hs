@@ -91,6 +91,8 @@ module Graphos.Domain.Config
 
      -- * Config merging
   , mergeGraphosConfig
+  , mergeGraphosConfigPresent
+  , egressSections
   , mergeObservabilityConfig
 
      -- * Multi-source configuration

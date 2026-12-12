@@ -97,6 +97,16 @@ merged; where this design predated them the code was followed:
 - Prompt budget: question 1,000 characters, answer 6,000; the excerpt is
   taken after trimming the answer's surrounding whitespace. The provided
   summary and the question are stored verbatim.
+- Review fixes (PR #359): a project `summarization:` section wins over the
+  global one by presence, not by differing from the defaults, so a project
+  `provider: none` is never replaced by a global provider. The same applies
+  to the other sections that decide whether data leaves the machine
+  (`embedding`, `labeling`, `vision`, `semantic_search`;
+  `mergeGraphosConfigPresent`), where a project opt-out equal to the defaults
+  was ignored before. Provider replies lose a leading `<think>` block and
+  wrapping quotes or backticks before whitespace is collapsed; an unused
+  provider call logs one stderr line (reason and error text); `Show
+  ChatRequest` masks the API key and header values.
 - The MCP server gets the provider through a `SummarizationSetup` (config
   plus optional `LLMPort`), set with `withSummarization`; `graphos --mcp`
   passes `gcSummarization` and the production port.

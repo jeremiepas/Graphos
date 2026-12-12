@@ -16,3 +16,9 @@
 
 - [x] 4.1 Accept `answer` in `add_conversation`, apply the summary choice, return `summary_source`, and update the tool description; check: MCP tests for all five scenarios of `specs/mcp-server/spec.md` with a stub port
 - [x] 4.2 Run `devenv shell -- cabal test graphos-test` and `openspec validate conversation-summarization --strict`; check: both pass
+
+## 5. Review fixes (PR #359)
+
+- [x] 5.1 A project `summarization:` section wins over the global one by presence (also `embedding`, `labeling`, `vision`, `semantic_search`); check: layered-load tests (global provider + project `none` gives `none`; project absent keeps the global section; embedding, labeling, vision and semantic_search opt-outs)
+- [x] 5.2 Strip a leading `<think>` block, a stray `</think>` and wrapping quotes or backticks from provider replies; check: unit cases
+- [x] 5.3 Log one stderr line per unused provider call (reason and error text, no secrets) and mask the API key and headers in `Show ChatRequest`; check: Show test, full suite and `openspec validate --strict`

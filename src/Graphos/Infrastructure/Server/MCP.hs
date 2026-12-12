@@ -1155,14 +1155,23 @@ summarizeConversationFor setup reqTimeout question provided answer = do
     _ -> pure Nothing
   let providerResult = fmap (fromMaybe (Left "summarization timed out")) asked
       (summary, source) = chooseSummary maxTokens question provided answer providerResult
-      fallbackWhy = case asked of
+      fallback = case asked of
         Nothing -> Nothing
-        Just Nothing -> Just "timeout"
-        Just (Just (Left _)) -> Just "provider_error"
+        Just Nothing -> Just ("timeout", "no reply within " <> T.pack (show (micros `div` 1000)) <> " ms")
+        Just (Just (Left err)) -> Just ("provider_error", err)
         Just (Just (Right reply))
-          | Nothing <- cleanProviderSummary maxTokens reply -> Just "empty_reply"
+          | Nothing <- cleanProviderSummary maxTokens reply -> Just ("empty_reply", "blank reply")
           | otherwise -> Nothing
-  pure (summary, source, fallbackWhy)
+  -- One stderr line per unused provider call: the reason and the error
+  -- text (curl's message or the exception; the API key and headers travel
+  -- in a curl config file, never in these messages). stdout is the
+  -- protocol channel and is never written here.
+  mapM_ (\(why, detail) -> hPutStrLn stderr $ T.unpack $
+           "[graphos] add_conversation: summarization " <> why <> " ("
+             <> T.take 300 (T.unwords (T.words detail)) <> "); stored summary_source="
+             <> summarySourceName source)
+        fallback
+  pure (summary, source, fmap fst fallback)
   where
     tryProvider act = do
       r <- try act

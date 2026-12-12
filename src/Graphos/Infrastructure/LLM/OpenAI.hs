@@ -44,7 +44,23 @@ data ChatRequest = ChatRequest
   , crTemperature    :: Double
   , crMaxTokens      :: Int
   , crTimeoutSeconds :: Int                -- ^ curl @--max-time@
-  } deriving (Eq, Show)
+  } deriving (Eq)
+
+-- | Masks the API key (and header values, which may carry tokens), so a
+-- request can be logged or shown in a test failure without leaking them.
+instance Show ChatRequest where
+  showsPrec d r = showParen (d > 10) $ showString "ChatRequest {"
+    . showString "crProvider = " . shows (crProvider r)
+    . showString ", crModel = " . shows (crModel r)
+    . showString ", crBaseUrl = " . shows (crBaseUrl r)
+    . showString ", crApiKey = " . showString (if null (crApiKey r) then "\"\"" else "<redacted>")
+    . showString ", crHeaders = " . shows (Map.map (const ("<redacted>" :: String)) (crHeaders r))
+    . showString ", crSystemPrompt = " . shows (crSystemPrompt r)
+    . showString ", crPrompt = " . shows (crPrompt r)
+    . showString ", crTemperature = " . shows (crTemperature r)
+    . showString ", crMaxTokens = " . shows (crMaxTokens r)
+    . showString ", crTimeoutSeconds = " . shows (crTimeoutSeconds r)
+    . showString "}"
 
 -- | Call an OpenAI-compatible chat completion API via curl. A synchronous
 -- failure (curl error, malformed response, unreadable temp file) is a

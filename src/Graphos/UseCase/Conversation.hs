@@ -355,15 +355,47 @@ chooseSummary maxTokens question providedSummary answer providerResult
   | not (blank answer) = (T.take answerExcerptChars (T.strip answer), SummaryAnswerExcerpt)
   | otherwise = (question, SummaryQuestion)
 
--- | A provider reply as a stored summary: whitespace runs (newlines
--- included) collapsed to one space, surrounding whitespace removed, capped
--- at @maxTokens@ tokens estimated at four characters per token (as
--- "Graphos.Domain.Embedding" does). An empty reply is no summary.
+-- | A provider reply as a stored summary: a leading reasoning block
+-- (@<think>…</think>@, or everything up to a stray @</think>@) dropped,
+-- wrapping quotes or backticks removed, whitespace runs (newlines included)
+-- collapsed to one space, capped at @maxTokens@ tokens estimated at four
+-- characters per token (as "Graphos.Domain.Embedding" does). An empty
+-- reply, or an unterminated @<think>@ block, is no summary.
 cleanProviderSummary :: Int -> Text -> Maybe Text
 cleanProviderSummary maxTokens reply =
-  let collapsed = T.unwords (T.words reply)
+  let unwrapped = unwrapQuotes (stripThinking reply)
+      collapsed = T.unwords (T.words unwrapped)
       capped = T.strip (T.take (4 * max 1 maxTokens) collapsed)
   in if T.null capped then Nothing else Just capped
+
+-- | Drop leading reasoning output of "thinking" models: every leading
+-- @<think>…</think>@ block, and a reply's text up to a @</think>@ whose
+-- opening tag is missing. An unterminated leading @<think>@ leaves nothing.
+stripThinking :: Text -> Text
+stripThinking = go (8 :: Int)
+  where
+    go 0 t = t
+    go n t =
+      let s = T.stripStart t
+          (before, rest) = T.breakOn closeTag s
+      in if "<think>" `T.isPrefixOf` s
+           then if T.null rest then "" else go (n - 1) (T.drop (T.length closeTag) rest)
+           else if not (T.null rest) && not ("<think>" `T.isInfixOf` before)
+             then go (n - 1) (T.drop (T.length closeTag) rest)
+             else s
+    closeTag = "</think>"
+
+-- | Remove matching wrapping quotes or backticks (@"…"@, @'…'@, @`…`@,
+-- @```…```@), repeatedly, trimming whitespace in between.
+unwrapQuotes :: Text -> Text
+unwrapQuotes = go (8 :: Int) . T.strip
+  where
+    go 0 t = t
+    go n t = case (T.uncons t, T.unsnoc t) of
+      (Just (a, _), Just (_, z))
+        | T.length t >= 2, a == z, a `elem` ['"', '\'', '`'] -> go (n - 1) (T.strip (T.init (T.tail t)))
+        | T.length t >= 2, a == '\8220', z == '\8221' -> go (n - 1) (T.strip (T.init (T.tail t)))
+      _ -> t
 
 -- | The user prompt sent to the summarisation provider: instructions, then
 -- the question and the answer, each truncated to its fixed character budget

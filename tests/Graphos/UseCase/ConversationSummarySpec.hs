@@ -65,6 +65,38 @@ spec = describe "Graphos.UseCase.Conversation summaries" $ do
     it "caps the reply at four characters per token" $
       fmap T.length (cleanProviderSummary 10 (T.replicate 100 "word ")) `shouldSatisfy` maybe False (<= 40)
 
+    it "drops a leading <think> block" $
+      cleanProviderSummary 100 "<think>\nThe user asks about auth.\nLet me answer.\n</think>\n\nAuth goes through LoginService."
+        `shouldBe` Just "Auth goes through LoginService."
+
+    it "drops several leading <think> blocks" $
+      cleanProviderSummary 100 "<think>a</think> <think>b</think> Summary here."
+        `shouldBe` Just "Summary here."
+
+    it "drops the text before a stray closing </think>" $
+      cleanProviderSummary 100 "reasoning without an opening tag</think> Auth uses JWT."
+        `shouldBe` Just "Auth uses JWT."
+
+    it "treats an unterminated <think> block as no summary" $
+      cleanProviderSummary 100 "<think>still thinking about it" `shouldBe` Nothing
+
+    it "keeps a <think> mention that is not a leading block" $
+      cleanProviderSummary 100 "Explains why <think> tags appear." `shouldBe` Just "Explains why <think> tags appear."
+
+    it "removes wrapping quotes and backticks" $ do
+      cleanProviderSummary 100 "\"Auth goes through LoginService.\"" `shouldBe` Just "Auth goes through LoginService."
+      cleanProviderSummary 100 "'Auth goes through LoginService.'" `shouldBe` Just "Auth goes through LoginService."
+      cleanProviderSummary 100 "`LoginService.validate`" `shouldBe` Just "LoginService.validate"
+      cleanProviderSummary 100 "```\nAuth goes\nthrough LoginService.\n```" `shouldBe` Just "Auth goes through LoginService."
+      cleanProviderSummary 100 "<think>x</think> \" Auth uses JWT. \"" `shouldBe` Just "Auth uses JWT."
+
+    it "keeps inner quotes and unmatched ones" $ do
+      cleanProviderSummary 100 "Uses \"Bearer\" tokens." `shouldBe` Just "Uses \"Bearer\" tokens."
+      cleanProviderSummary 100 "\"Bearer\" tokens are used" `shouldBe` Just "\"Bearer\" tokens are used"
+
+    it "treats wrapping quotes around nothing as no summary" $
+      cleanProviderSummary 100 "\"  \"" `shouldBe` Nothing
+
     it "treats a blank reply as no summary" $
       cleanProviderSummary 100 " \n\t " `shouldBe` Nothing
 
