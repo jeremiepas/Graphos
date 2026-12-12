@@ -8,6 +8,7 @@ module Graphos.Domain.Config.Extraction
     ExtractorMode(..)
   , ExtractorConfig(..)
   , defaultExtractors
+  , builtInExtractorGrammars
   , defaultCommandTimeoutSeconds
 
     -- * Extraction granularity
@@ -222,6 +223,13 @@ lowerFirst :: String -> String
 lowerFirst []     = []
 lowerFirst (c:cs) = toLower c : cs
 
+-- | Grammar names of tree-sitter-mode entries served by a built-in extractor
+-- rather than a compiled-in grammar binding: markdown documents and the
+-- script blocks of single-file components (@.svelte@, @.vue@), which are
+-- parsed with the TypeScript / TSX grammars.
+builtInExtractorGrammars :: [String]
+builtInExtractorGrammars = ["markdown", "svelte", "vue"]
+
 -- | Default extractor assignments per extension.
 -- Languages where LSP is unreliable (TypeScript) prefer tree-sitter.
 -- Languages where LSP is mature (Haskell, Go, Rust) prefer LSP.
@@ -244,10 +252,12 @@ defaultExtractors = Map.fromList
     -- Python: tree-sitter (zero-dependency; uncomment for LSP)
   , ts ".py"   "python"     "python"
   , ts ".pyw"  "python"     "python"
-    -- C/C++: tree-sitter (zero-dependency; uncomment for LSP)
+    -- C/C++: tree-sitter (zero-dependency; uncomment for LSP). A `.h` header
+    -- is parsed with the C++ grammar, which also reads C declarations;
+    -- header-only C++ libraries are the common `.h` case.
   , ts ".c"    "c"          "c"
   , ts ".cpp"  "cpp"        "cpp"
-  , ts ".h"    "c"          "c"
+  , ts ".h"    "cpp"        "cpp"
   , ts ".hpp"  "cpp"        "cpp"
   , ts ".cc"   "cpp"        "cpp"
   , ts ".cxx"  "cpp"        "cpp"
@@ -270,6 +280,16 @@ defaultExtractors = Map.fromList
   , ts ".psgi" "perl"       "perl"
     -- C#
   , ts ".cs"   "csharp"     "csharp"
+    -- Scala (vendored tree-sitter-scala)
+  , ts ".scala" "scala"     "scala"
+  , ts ".sbt"  "scala"      "scala"
+    -- Elixir (vendored tree-sitter-elixir)
+  , ts ".ex"   "elixir"     "elixir"
+  , ts ".exs"  "elixir"     "elixir"
+    -- Single-file components: built-in extractor that parses the <script>
+    -- blocks with the TypeScript / TSX grammar
+  , ts ".svelte" "svelte"   "svelte"
+  , ts ".vue"  "vue"        "vue"
     -- JSON: tree-sitter parser; data files collapse to one node per file
     -- so lock files and config JSON do not inflate the graph
   , atFileGranularity (ts ".json" "json" "json")
@@ -504,6 +524,7 @@ defaultFileExtensions = FileExtensionConfig
                  , ".yaml", ".yml"               -- YAML (vendored tree-sitter-yaml)
                  , ".sql"                        -- SQL (vendored tree-sitter-sql)
                  , ".pl", ".pm", ".psgi"         -- Perl (vendored tree-sitter-perl)
+                 , ".sbt"                        -- Scala build definitions (vendored tree-sitter-scala)
                  , ".json"                       -- JSON (vendored tree-sitter-json, file granularity)
                  , ".xml"                        -- XML: file-level node only (see 'fileLevelExtensions')
                  ]

@@ -15,6 +15,31 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **C, Scala, Elixir, Svelte and Vue are parsed; C/C++ `#include` becomes
+  an `imports` edge.** `tree-sitter-c` (ABI 11, `99151b1`) is compiled in, so
+  `.c` files stop logging `No grammar for c` and give functions, structs,
+  unions and enums with a body, typedefs and includes. `.h` files now use the
+  `cpp` grammar (which parses C headers and header-only C++ libraries alike),
+  matching the grammar registry. `tree-sitter-scala` (`211bb72`) and
+  `tree-sitter-elixir` (regenerated at ABI 11 with CLI 0.16.9) are compiled
+  in and `.scala`, `.sbt`, `.ex`, `.exs` get default extractors: Scala
+  classes, objects, traits and functions; Elixir `defmodule` modules and
+  `def`/`defp`/`defmacro` functions, `alias`/`import`/`require`/`use` as
+  `Import` nodes. The `<script>` blocks of `.svelte` and `.vue` files are
+  parsed with the TypeScript or TSX grammar, with line numbers of the
+  component file; the component is the module node and its imports resolve
+  like TypeScript ones. Every `#include` of a C/C++ file becomes one
+  `imports` edge per target: a quoted include resolves against the including
+  directory, then the include roots (repository root, `src/`, every
+  `include/` directory); an angle include against the include roots, else
+  `external:<name>`; a macro include gives no edge and no `Import` node. The
+  build logs the resolved/external/unresolved include counts. Graphs of C,
+  C++, Scala, Elixir, Svelte and Vue corpora gain symbols and edges, so their
+  communities change; the extraction cache is redone once, and adding or
+  removing a C/C++ file re-extracts the C/C++ files. A struct, union or enum
+  specifier without a body (`struct item *p`) is no longer a node in C++
+  either. Only `.nix` still has no grammar (openspec change
+  `tree-sitter-missing-grammars`, #158, #164).
 - **Bunch hierarchy: clusters of clusters (`--bunch-levels N|auto`).** With
   `--cluster-algorithm bunch`, level `k+1` is a Bunch search on the graph
   whose nodes are the clusters of level `k`, weighted by the number of file

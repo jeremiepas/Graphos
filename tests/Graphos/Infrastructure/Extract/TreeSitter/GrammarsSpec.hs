@@ -9,7 +9,7 @@ module Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec (spec) where
 import Test.Hspec
 import Control.Exception (catch, IOException)
 import Data.ByteString (ByteString)
-import Data.Maybe (isJust, mapMaybe)
+import Data.Maybe (isJust)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -18,7 +18,7 @@ import Data.Text.Short (toText)
 
 import Graphos.Domain.Config
   ( Granularity(..), ExtractorConfig(..), ExtractorMode(..), defaultExtractors
-  , FileExtensionConfig(..), defaultFileExtensions )
+  , FileExtensionConfig(..), defaultFileExtensions, builtInExtractorGrammars )
 import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Extraction)
 import Graphos.Domain.Types.Graph (extractionNodes, extractionEdges, extractionFromLists)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
@@ -94,10 +94,34 @@ noNodeWithLabel nodes needle =
 
 spec :: Spec
 spec = describe "tree-sitter grammars" $ do
-  it "binds every grammar named in defaultExtractors except c/nix/markdown" $ do
-    let grammars = mapMaybe ecGrammar (Map.elems defaultExtractors)
-        unbound = filter (not . isJust . getGrammarPtr) grammars
-    filter (`notElem` ["c", "nix", "markdown"]) unbound `shouldBe` []
+  -- `extraction` spec, "Every default extractor resolves to a linked
+  -- grammar": `nix` is the one declared exception (startup warning).
+  it "binds every tree-sitter grammar named in defaultExtractors (nix excepted)" $ do
+    let grammars = [ (ext, g) | (ext, ec) <- Map.toList defaultExtractors
+                              , ecMode ec == ExtractTreeSitter, Just g <- [ecGrammar ec] ]
+        unbound = [ (ext, g) | (ext, g) <- grammars
+                             , not (isJust (getGrammarPtr g))
+                             , g `notElem` builtInExtractorGrammars ]
+    filter ((/= "nix") . snd) unbound `shouldBe` []
+
+  it "routes .c to c and .h to cpp, consistently with the grammar registry" $ do
+    fmap ecGrammar (Map.lookup ".c" defaultExtractors) `shouldBe` Just (Just "c")
+    fmap ecGrammar (Map.lookup ".h" defaultExtractors) `shouldBe` Just (Just "cpp")
+    fmap ecLanguageId (Map.lookup ".h" defaultExtractors) `shouldBe` Just (Just "cpp")
+    sequence_
+      [ fmap liGrammarName (languageForExt ext) `shouldBe` (ecGrammar =<< Map.lookup ext defaultExtractors)
+      | ext <- [".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh", ".hxx"] ]
+
+  it "registers the Scala, Elixir, Svelte and Vue extensions end to end" $ do
+    let expected =
+          [ (".scala", "scala"), (".sbt", "scala"), (".ex", "elixir"), (".exs", "elixir")
+          , (".svelte", "svelte"), (".vue", "vue") ]
+    sequence_
+      [ do Map.lookup ext defaultExtractors `shouldSatisfy`
+             maybe False (\ec -> ecMode ec == ExtractTreeSitter && ecGrammar ec == Just g)
+           fmap liGrammarName (languageForExt ext) `shouldBe` Just g
+           fecCode defaultFileExtensions `shouldContain` [ext]
+      | (ext, g) <- expected ]
 
   -- `extraction` spec: the default extractor table and the grammar
   -- extension registry agree on the languages added by AVI-1765, and the
@@ -138,6 +162,72 @@ spec = describe "tree-sitter grammars" $ do
     hasNode ns "Struct" "Item"
     hasNode ns "Function" "helper"
     hasNode ns "Import" "#include <vector>"
+
+  -- ── tree-sitter-missing-grammars: C, `.h` through cpp, Scala, Elixir ──
+
+  it "C: module, struct, function and include" $ do
+    ns <- extract "c" GranularityFunction "a.c" $
+      "#include \"util.h\"\nstruct item { int n; };\nint main(void) { return 0; }\n"
+    hasNode ns "Module" "a.c"
+    hasNode ns "Struct" "item"
+    hasNode ns "Function" "main"
+    hasNode ns "Import" "util.h"
+
+  it "C: enums, unions and typedefs with a body; a struct reference is no node" $ do
+    ns <- extract "c" GranularityFunction "b.c" $
+      "enum color { RED, GREEN };\nunion val { int i; float f; };\ntypedef struct pt { int x; } pt_t;\nstatic struct item *find(struct item *xs, int n);\n"
+    hasNode ns "Enum" "color"
+    hasNode ns "Union" "val"
+    hasNode ns "Struct" "pt"
+    kinds ns `shouldContain` ["Type"]
+    -- `struct item *find(struct item *xs, …)` only refers to struct item
+    [ l | (k, l) <- ns, k == "Struct" ] `shouldBe` ["pt"]
+
+  it ".h through cpp: header-only C++ library (namespace and class)" $ do
+    ns <- extract "cpp" GranularityFunction "core.h" $
+      "namespace fmt { template <typename T> class buffer {}; }\n"
+    hasNode ns "Module" "core.h"
+    hasNode ns "Namespace" "fmt"
+    hasNode ns "Class" "buffer"
+
+  it ".h through cpp: plain C header" $ do
+    ns <- extract "cpp" GranularityFunction "tmux.h" $
+      "struct cmd_entry { const char *name; };\nint cmd_find(const char *);\n"
+    hasNode ns "Module" "tmux.h"
+    hasNode ns "Struct" "cmd_entry"
+
+  it "Scala: object, class, function and import" $ do
+    ns <- extract "scala" GranularityFunction "Main.scala" $
+      "package shop\nimport shop.model.Item\nobject Main { def run(): Unit = () }\nclass Cart\n"
+    hasNode ns "Module" "Main.scala"
+    hasNode ns "Object" "Main"
+    hasNode ns "Class" "Cart"
+    hasNode ns "Function" "run"
+    hasNode ns "Import" "shop.model.Item"
+
+  it "Scala: traits in an .sbt-style file parse with a module node" $ do
+    ns <- extract "scala" GranularityFunction "build.sbt" $
+      "trait Shape { def area: Double }\nval x = 1\n"
+    hasNode ns "Module" "build.sbt"
+    hasNode ns "Trait" "Shape"
+
+  it "Elixir: defmodule, def/defp and alias" $ do
+    ns <- extract "elixir" GranularityFunction "cart.ex" $
+      "defmodule Shop.Cart do\n  alias Shop.Item\n  def total(c), do: 0\n  defp helper, do: 1\nend\n"
+    hasNode ns "Module" "cart.ex"
+    hasNode ns "Module" "Shop.Cart"
+    hasNode ns "Function" "total"
+    hasNode ns "Function" "helper"
+    hasNode ns "Import" "Shop.Item"
+
+  it "Elixir: guarded heads, do blocks and import/require/use" $ do
+    ns <- extract "elixir" GranularityFunction "b.exs" $
+      "defmodule A do\n  import Enum\n  require Logger\n  use GenServer\n  def pos(x) when x > 0 do\n    x\n  end\nend\n"
+    hasNode ns "Function" "pos"
+    let importLabels = [ l | (k, l) <- ns, k == "Import" ]
+    importLabels `shouldSatisfy` (\ls -> all (`elem` ls) ["Enum", "Logger", "GenServer"])
+    -- the body of a def is opaque at function granularity
+    noNodeWithLabel ns "x"
 
   it "Python: classes and functions" $ do
     ns <- extract "python" GranularityFunction "a.py" $

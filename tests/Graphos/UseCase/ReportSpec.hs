@@ -153,13 +153,13 @@ spec = do
           }
 
     it "reports files detected, files with structure, and the stubbed breakdown by extension" $ do
-      -- .ts is a recognized default extractor (structural); .scala has none
+      -- .ts is a recognized default extractor (structural); .swift has none
       -- (#158) and routes to ExtractStub.
-      let codeFiles = replicate 8 "a.ts" ++ replicate 34 "a.scala"
+      let codeFiles = replicate 8 "a.ts" ++ replicate 34 "a.swift"
           report = generateReport g baseAnalysis defaultConfig (detectionWithCode codeFiles) [] Nothing
       report `shouldSatisfy` T.isInfixOf "Files detected: 42"
       report `shouldSatisfy` T.isInfixOf "Files with structure: 8"
-      report `shouldSatisfy` T.isInfixOf "Stubbed: 34 (.scala 34)"
+      report `shouldSatisfy` T.isInfixOf "Stubbed: 34 (.swift 34)"
 
     it "reports zero stubbed when every code file resolves to a real extractor" $ do
       let report = generateReport g baseAnalysis defaultConfig (detectionWithCode (replicate 5 "a.ts")) [] Nothing

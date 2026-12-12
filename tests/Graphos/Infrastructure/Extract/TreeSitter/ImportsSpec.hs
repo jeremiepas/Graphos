@@ -22,7 +22,7 @@ import System.IO.Temp (withSystemTempDirectory)
 
 import Graphos.Domain.Config (Granularity(..))
 import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Extraction(..))
-import Graphos.Domain.Extraction (emptyImportContext)
+import Graphos.Domain.Extraction (ImportContext(..), emptyImportContext)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Imports
@@ -75,8 +75,105 @@ sourcesAreModule ex =
   | e <- Map.elems (extractionEdges ex), edgeRelation e == Imports ]
     `shouldSatisfy` all (== Just "Module")
 
+-- | The include context of an in-memory corpus rooted at the current
+-- directory (paths as a single-root build of @.@ writes them).
+includeCtx :: [FilePath] -> ImportContext
+includeCtx files =
+  let (roots, index) = includeContext ["."] files
+  in emptyImportContext { icIncludeRoots = roots, icIncludeFiles = index }
+
+-- | Where the include of @spec@ (quoted unless @angle@) in @file@ resolves.
+includeTarget :: [FilePath] -> FilePath -> Bool -> Text -> ImportTarget
+includeTarget files file angle spec' =
+  resolveIncludeSite (includeCtx files) file
+    (ImportSite LangC (if angle then "include <>" else "include") spec' Nothing 1 [] 0 [] False False)
+
+-- | Parse a C/C++ source in memory and add its include edges against @ctx@.
+extractC :: ImportContext -> String -> FilePath -> Text -> IO Extraction
+extractC ctx grammar path body = do
+  Just lang <- pure (getGrammarPtr grammar)
+  parsed <- parseWithGrammar lang (TE.encodeUtf8 body)
+  case parsed of
+    Nothing -> fail ("parse failed: " ++ path)
+    Just ts -> withImportEdges ctx grammar path ts
+                 (tsNodesToExtraction (mkSourceFile path "") GranularityFunction defaultTruncationBudget ts)
+
+-- | Id of the module node the extraction of @path@ emits.
+moduleIdOf :: String -> FilePath -> Text -> IO Text
+moduleIdOf grammar path body = do
+  ex <- extractC emptyImportContext grammar path body
+  case [ nodeId n | n <- Map.elems (extractionNodes ex), fmap toText (nodeKind n) == Just "Module" ] of
+    (i : _) -> pure i
+    [] -> fail ("no module node for " ++ path)
+
 spec :: Spec
 spec = describe "tree-sitter imports edges (Go, Rust, Ruby, Java, Kotlin)" $ do
+  -- import-resolution, "C and C++ include resolution" (tree-sitter-missing-grammars)
+  describe "C/C++ includes" $ do
+    let corpus = [ "src/cmd.c", "src/tmux.h", "src/format.cc", "include/fmt/core.h"
+                 , "lib/include/util.h", "README.md" ]
+
+    it "computes include roots: repository root, src, then include directories" $
+      fst (includeContext ["."] corpus) `shouldBe` ["", "src", "include", "lib/include"]
+
+    it "resolves a quoted include next to the including file" $
+      includeTarget corpus "src/cmd.c" False "tmux.h" `shouldBe` TargetFiles ["src/tmux.h"]
+
+    it "resolves a quoted include through an include root" $
+      includeTarget corpus "src/format.cc" False "fmt/core.h" `shouldBe` TargetFiles ["include/fmt/core.h"]
+
+    it "prefers the including directory over an include root" $
+      includeTarget (corpus ++ ["include/tmux.h"]) "src/cmd.c" False "tmux.h"
+        `shouldBe` TargetFiles ["src/tmux.h"]
+
+    it "resolves ../ in a quoted include" $
+      includeTarget corpus "include/fmt/core.h" False "../../src/tmux.h" `shouldBe` TargetFiles ["src/tmux.h"]
+
+    it "keeps the path form of the corpus (./ prefix)" $
+      includeTarget ["./src/cmd.c", "./src/tmux.h"] "./src/cmd.c" False "tmux.h"
+        `shouldBe` TargetFiles ["./src/tmux.h"]
+
+    it "an angle include resolves against the include roots only" $ do
+      includeTarget corpus "src/cmd.c" True "fmt/core.h" `shouldBe` TargetFiles ["include/fmt/core.h"]
+      -- src/ is an include root, so <tmux.h> reaches src/tmux.h; a sibling
+      -- header outside every root is not reached by <...>
+      includeTarget corpus "src/cmd.c" True "tmux.h" `shouldBe` TargetFiles ["src/tmux.h"]
+      includeTarget ["a/x.c", "a/y.h"] "a/x.c" True "y.h" `shouldBe` TargetExternal "y.h"
+
+    it "a system header is external:stdio.h" $
+      includeTarget corpus "src/cmd.c" True "stdio.h" `shouldBe` TargetExternal "stdio.h"
+
+    it "an unresolved quoted include is external and counted unresolved" $ do
+      let ctx = includeCtx corpus
+      ex <- extractC ctx "c" "src/cmd.c" "#include \"missing.h\"\n#include <stdio.h>\n#include \"tmux.h\"\n"
+      includeCounts ex `shouldBe` (1, 1, 1)
+      targetFiles ex `shouldBe` sort ["external:missing.h", "external:stdio.h", "src/tmux.h"]
+
+    it "the edge targets the module node the included file's extraction emits" $ do
+      let ctx = includeCtx corpus
+      ex <- extractC ctx "c" "src/cmd.c" "#include \"tmux.h\"\nint main(void) { return 0; }\n"
+      header <- moduleIdOf "cpp" "src/tmux.h" "struct cmd_entry { const char *name; };\n"
+      src <- moduleIdOf "c" "src/cmd.c" "int main(void) { return 0; }\n"
+      [ (edgeSource e, edgeTarget e) | e <- Map.elems (extractionEdges ex), edgeRelation e == Imports ]
+        `shouldBe` [(src, header)]
+      sourcesAreModule ex
+      noOrphanImports ex
+
+    it "one edge per including file and target, whatever the number of directives" $ do
+      ex <- extractC (includeCtx corpus) "c" "src/cmd.c" "#include \"tmux.h\"\n#include \"tmux.h\"\n"
+      length [ () | e <- Map.elems (extractionEdges ex), edgeRelation e == Imports ] `shouldBe` 1
+
+    it "a macro include produces no edge and leaves no orphan Import node" $ do
+      ex <- extractC (includeCtx corpus) "c" "src/cmd.c" "#include CONFIG_HEADER\nint x;\n"
+      importTargets ex `shouldBe` []
+      [ n | n <- Map.elems (extractionNodes ex), fmap toText (nodeKind n) == Just "Import" ] `shouldBe` []
+
+    it "C++: <vector> becomes an edge to external:vector, no orphan Import" $ do
+      ex <- extractC emptyImportContext "cpp" "a.cpp" "#include <vector>\nnamespace shop { int f(); }\n"
+      targetFiles ex `shouldBe` ["external:vector"]
+      sourcesAreModule ex
+      noOrphanImports ex
+
   describe "parseUseTree" $ do
     it "expands groups, self, globs and aliases" $
       map (\u -> (upSegs u, upGlob u, upAlias u)) (parseUseTree "crate::a::{self, b::C, d::*, e as f}")

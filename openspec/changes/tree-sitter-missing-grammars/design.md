@@ -116,3 +116,42 @@ reverting the change; no stored format changes.
 `4ed3535`, scala-play-realworld `4dffcb6`, elixir-phoenix-realworld `8620fb2`, sveltejs/realworld
 `df79670`, nuxt/movies `4d05739`: zero `No grammar for` lines and the stub-coverage section of
 `GRAPH_REPORT.md` lists none of the touched extensions.
+
+## Implementation notes (deviations found while applying)
+
+- **Elixir revision (D1).** No published revision of `tree-sitter-elixir` is
+  at ABI 11 (elixir-lang starts at 13, the older ananthakumaran grammar at
+  12), so the D1 fallback applies: `parser.c` is regenerated from upstream
+  `549a016` with CLI 0.16.9. CLI 0.16.9 rejects Unicode property classes
+  (`\p{ID_Start}`, `\p{ID_Continue}`, `\p{Ll}…`), so three regular expressions
+  of `grammar.js` are narrowed to Latin ranges (recorded in
+  `vendor/README.md`, the patched `grammar.js` is vendored). Identifiers
+  outside those ranges parse as `ERROR`. C is `99151b1` and Scala `211bb72`,
+  the last upstream revisions at ABI 11.
+- **Elixir and C specifiers through one pre-pass.** The type-driven tables of
+  `Convert.hs` cannot tell `def` from any other `call`, nor a struct
+  definition from a reference, so `Convert.normalizeTree` renames the nodes
+  before the walk: Elixir `call`s whose `target` is a definition macro become
+  synthetic types with a leading `name` child, and a C/C++
+  `struct`/`union`/`enum` specifier without a `body` becomes
+  `<type>_reference`. The latter also applies to C++ files: a body-less
+  `struct x` there stops being a `Struct` node. Elixir's root `source` is a
+  module type.
+- **Include context (D3).** The include roots and the C/C++ file index are
+  two new `ImportContext` fields (read back as empty from a context saved
+  before them), so resolution is a pure lookup in the detected file list
+  rather than a disk probe. Because a new header can change where an
+  unchanged file's include resolves, the cache key of every C/C++ file
+  carries a digest of that context: adding or removing a C/C++ file
+  re-extracts the C/C++ files. Watch mode resolves against the context of the
+  last full build. The resolution statistics are a `c_includes` count on each
+  module node, summed into a `[resolve] c/c++ includes` build log line.
+- **Components (D4).** The block locator is `Graphos.Domain.ComponentScript`;
+  `Infrastructure.Extract.TreeSitter.Component` gathers the shifted top-level
+  nodes of every block under one synthetic `program` root, so the component
+  has a single module node. `.svelte`/`.vue` are `tree-sitter` entries with
+  grammar `svelte`/`vue`, served by the port like `markdown`
+  (`builtInExtractorGrammars`); they are also listed in `knownExtensions`.
+  Imports keep the TypeScript shape and are bound to `store.ts` by the
+  existing corpus pass (`ImportResolution`, which already treats `.vue` and
+  `.svelte` as importers).

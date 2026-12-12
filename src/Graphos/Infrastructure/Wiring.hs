@@ -37,6 +37,7 @@ import Graphos.Domain.Extraction (ImportContext(..), emptyImportContext)
 import System.FilePath (dropTrailingPathSeparator, isAbsolute, normalise, takeExtension, (</>))
 import System.Directory (canonicalizePath)
 import Data.List (nub, stripPrefix)
+import Data.Char (toLower)
 
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
@@ -53,7 +54,7 @@ import qualified Graphos.Infrastructure.LSP.Client as LSP
 import qualified Graphos.Infrastructure.LSP.Protocol as LSPProtocol
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
-import Graphos.Infrastructure.Extract.TreeSitter.Imports (withImportEdges, discoverPythonContext, pythonContext)
+import Graphos.Infrastructure.Extract.TreeSitter.Imports (withImportEdges, discoverPythonContext, pythonContext, includeContext, cFamilyExtensions)
 import qualified Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar as RG
 import qualified Graphos.Infrastructure.Extract.Command as Cmd
 import qualified Graphos.Infrastructure.Export.Neo4j as Neo4j
@@ -97,6 +98,7 @@ import qualified TreeSitter.Java as TSJava
 import qualified TreeSitter.PHP as TSPhp
 import qualified TreeSitter.Language as TS_LANG
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Vendored as TSVendored
+import qualified Graphos.Infrastructure.Extract.TreeSitter.Component as Component
 
 -- UseCase imports (for delegation to sub-modules)
 import Graphos.UseCase.Extract.Haskell (extractHaskellStub)
@@ -368,15 +370,22 @@ importContextFor config files = do
                          in if n == absInput then input
                             else maybe n (\rel -> dropTrailingPathSeparator (input </> rel)) (stripPrefix (absInput ++ "/") n)
         | otherwise    = dropTrailingPathSeparator (input </> normalise r)
-  case Map.lookup ".py" (gcResolve gcfg) of
+  pyCtx <- case Map.lookup ".py" (gcResolve gcfg) of
     Just rc | rcKind rc == ResolvePackage, roots@(_ : _) <- filter (not . null) (rcRoots rc) ->
       pure (pythonContext bounds True (map inForm roots) files)
     _ | not (null pyFiles) -> discoverPythonContext bounds files
       | otherwise -> pure emptyImportContext { icCorpusBounds = bounds }
+  -- C/C++ include roots (tree-sitter-missing-grammars): the repository
+  -- root(s) in the path form of the C/C++ files, then src/ and include/.
+  let repoRoots | any isAbsolute cFiles = nub (absInput : sourceRoots)
+                | otherwise             = [input]
+      (incRoots, incFiles) = includeContext repoRoots cFiles
+  pure pyCtx { icIncludeRoots = incRoots, icIncludeFiles = incFiles }
   where
     gcfg = cfgGraphosConfig config
     input = dropTrailingPathSeparator (cfgInputPath config)
     pyFiles = filter (\f -> takeExtension f `elem` [".py", ".pyw"]) files
+    cFiles = filter (\f -> map toLower (takeExtension f) `elem` cFamilyExtensions) files
     clean = dropTrailingPathSeparator . normalise
     canonicalOr p = either (const (clean p)) id
       <$> (try (canonicalizePath p) :: IO (Either SomeException FilePath))
@@ -401,9 +410,14 @@ parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath conte
         Right runtime ->
           finally (parseWithLang (RG.rgLanguage runtime) mQueries)
                   (RG.unloadRuntimeGrammar runtime)
-    Nothing -> case getGrammarPtr grammar of
-      Nothing -> pure Nothing
-      Just lang -> parseWithLang lang mQueries
+    Nothing
+      -- single-file components: their <script> blocks are parsed with the
+      -- TypeScript / TSX grammars (tree-sitter-missing-grammars D4)
+      | grammar `elem` ["svelte", "vue"] ->
+          Just <$> Component.extractComponent gran filePath content
+      | otherwise -> case getGrammarPtr grammar of
+          Nothing -> pure Nothing
+          Just lang -> parseWithLang lang mQueries
   where
     warn text = hPutStrLn stderr ("[tree-sitter] " ++ T.unpack text)
 
@@ -464,6 +478,9 @@ getGrammarPtr "c_sharp"      = Just TSVendored.tree_sitter_c_sharp
 getGrammarPtr "cpp"          = Just TSVendored.tree_sitter_cpp
 getGrammarPtr "yaml"         = Just TSVendored.tree_sitter_yaml
 getGrammarPtr "sql"          = Just TSVendored.tree_sitter_sql
+getGrammarPtr "c"            = Just TSVendored.tree_sitter_c
+getGrammarPtr "scala"        = Just TSVendored.tree_sitter_scala
+getGrammarPtr "elixir"       = Just TSVendored.tree_sitter_elixir
 getGrammarPtr _              = Nothing
 
 -- | Production source reader for @graphos source@ (function-source-access).
