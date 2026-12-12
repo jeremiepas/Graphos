@@ -51,6 +51,7 @@ module Graphos.CLI.Parser
   , renderCommandReference
   ) where
 
+import qualified Data.Map.Strict as Map
 import Options.Applicative
 import Data.Text (Text)
 import Data.Char (toLower)
@@ -228,6 +229,7 @@ pipelineOpts = PipelineConfig
              <> help ("graph.html data mode: " ++ enumHelp htmlModeFlag ++ " (default: embedded; auto embeds below --html-embed-threshold and otherwise emits a remote document, remote never embeds — both need a viewer with remote-mode support served by `graphos serve`)"))
       <*> option (boundedIntReader "--html-embed-threshold" 0 maxBound) (long "html-embed-threshold" <> metavar "BYTES" <> value defaultHtmlEmbedThreshold
              <> help "Estimated payload bytes (200 B/node + 24 B/edge) above which --html-mode auto emits a remote document (default: 33554432; ignored by the default embedded mode)")
+      <*> pure Map.empty                     -- cfgScriptExtensions: set by the extract stage from detection
 
 -- | Build flags selecting and tuning the clustering algorithm
 -- (bunch-search-based-modularization D7). Every value is optional: an

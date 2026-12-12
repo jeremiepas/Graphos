@@ -18,6 +18,7 @@ FFI symbols are bound in `Graphos.Infrastructure.Extract.TreeSitter.Vendored`.
 | `tree-sitter-c` | <https://github.com/tree-sitter/tree-sitter-c> | `99151b1` (2020-05-14) | 11 | MIT | last upstream revision at ABI 11; upstream `src/` copied as-is |
 | `tree-sitter-scala` | <https://github.com/tree-sitter/tree-sitter-scala> | `211bb72` (2020-07-13) | 11 | MIT | last upstream revision at ABI 11; Scala 2 syntax (no Scala 3 indentation); upstream `src/` copied as-is |
 | `tree-sitter-elixir` | <https://github.com/elixir-lang/tree-sitter-elixir> | `549a016` (2026-11-27) | 11 | Apache-2.0 | no upstream revision is below ABI 13: `parser.c` regenerated from `grammar.js` with tree-sitter CLI **0.16.9**, after narrowing the Unicode property classes CLI 0.16.9 rejects (see the Elixir note below); `scanner.c` copied as-is |
+| `tree-sitter-bash` | <https://github.com/tree-sitter/tree-sitter-bash> | `v0.25.1` (`a06c2e4`, 2025-12-02) | 11 | MIT | the last ABI-11 upstream revision (`8ece09c`, 2020) parses modern scripts poorly (on nvm's `nvm.sh`, an `elif case … esac` and a `done <<EOF` turn the rest of the file into `ERROR`: 36 of 149 functions): `parser.c` regenerated from the unmodified `grammar.js` (kept next to `src/`) with tree-sitter CLI **0.16.9**; `scanner.c` and its `tree_sitter/array.h` / `alloc.h` copied as-is (see the Shell note below) |
 
 `getGrammarPtr "tsx"` and `"javascript"` (`.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`) use `tree-sitter-tsx`: with the plain TypeScript grammar, JSX parsed to an `ERROR` root and the file had no module node. Hackage `tree-sitter-tsx 0.1.0.0` requires `tree-sitter < 0.3` and does not build here.
 
@@ -101,6 +102,27 @@ macro name, so `Convert.normalizeTree` renames the calls to `defmodule` /
 (kind `Import`). The `Import` nodes get `imports` edges in `Imports.hs`: a
 module name resolves to the `defmodule` node of `lib/<underscored path>.ex`
 under the nearest `mix.exs`, else to `external:<module>`.
+
+## Shell note
+
+Serves `.sh`, `.bash`, `.zsh` and the extensionless scripts detected by a
+shell shebang (`Graphos.Domain.Shebang`). Root `program`;
+`function_definition` (both `f() { … }` and `function f { … }`, field `name`,
+kind `Function`); a `command` has a `name` field (`command_name`) and
+`argument` fields. `source` / `.` commands are read in
+`Extract/TreeSitter/Shell.hs` and resolved in `Imports.hs` (`LangShell`).
+zsh-only syntax parses to `ERROR` subtrees. The regenerated parser still
+leaves some constructs of very large scripts as `ERROR` (on `nvm.sh`, 135 of
+149 functions are recovered).
+
+The grammar glues a line that starts with a backslash in the first column
+(`\. ../nvm.sh`, the alias-bypass idiom) onto the previous command when that
+command has arguments, losing the `source`; `Shell.shellParseInput` replaces
+that backslash by a space before parsing (same length, so every offset is
+kept).
+
+The vendored `src/tree_sitter/parser.h` is the one CLI 0.16.9 writes,
+byte-identical to the other grammars'.
 
 ## Kotlin note
 

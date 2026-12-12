@@ -99,6 +99,7 @@ import qualified TreeSitter.PHP as TSPhp
 import qualified TreeSitter.Language as TS_LANG
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Vendored as TSVendored
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Component as Component
+import qualified Graphos.Infrastructure.Extract.TreeSitter.Shell as Shell
 
 -- UseCase imports (for delegation to sub-modules)
 import Graphos.UseCase.Extract.Haskell (extractHaskellStub)
@@ -434,8 +435,13 @@ parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath conte
           finally (parseAndConvert lang (Just queries))
                   (RG.deleteRuntimeQueries queries)
 
+    -- see 'Shell.shellParseInput': a leading `\.` would be glued to the
+    -- previous command by the vendored bash grammar
+    parseInput | grammar == "bash" = Shell.shellParseInput content
+               | otherwise         = content
+
     parseAndConvert lang mq = do
-      result <- parseWithGrammar lang content
+      result <- parseWithGrammar lang parseInput
       case result of
         Nothing -> pure Nothing
         Just nodes -> do
@@ -481,6 +487,7 @@ getGrammarPtr "sql"          = Just TSVendored.tree_sitter_sql
 getGrammarPtr "c"            = Just TSVendored.tree_sitter_c
 getGrammarPtr "scala"        = Just TSVendored.tree_sitter_scala
 getGrammarPtr "elixir"       = Just TSVendored.tree_sitter_elixir
+getGrammarPtr "bash"         = Just TSVendored.tree_sitter_bash
 getGrammarPtr _              = Nothing
 
 -- | Production source reader for @graphos source@ (function-source-access).

@@ -27,8 +27,11 @@ import Graphos.Domain.Extraction (ImportContext(..), emptyImportContext)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Imports
+import Graphos.Infrastructure.Extract.TreeSitter.Shell (sourcePath, shellParseInput, shellSources, ShellSource(..))
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
 import Graphos.UseCase.Extract.Core (includeAwareFingerprint, includeContextDigest, pruneMissingIncludes)
+import Graphos.UseCase.CallResolution (resolvePendingCalls)
+import Graphos.Domain.Graph (mergeExtractions)
 
 -- | Write @files@ (relative path, content) under @root@.
 writeTree :: FilePath -> [(FilePath, Text)] -> IO ()
@@ -282,6 +285,114 @@ spec = describe "tree-sitter imports edges (Go, Rust, Ruby, Java, Kotlin)" $ do
       elixirModulePath "Shop.CartItem" `shouldBe` Just "shop/cart_item.ex"
       elixirModulePath "MyApp.HTTPClient" `shouldBe` Just "my_app/http_client.ex"
       elixirModulePath ":lists" `shouldBe` Nothing
+
+  -- shell-script-extraction 1.3 / 4.1 / 4.2: import-resolution "Shell
+  -- source resolution", extraction "Shell functions and calls".
+  describe "shell sources and calls" $ around (withSystemTempDirectory "graphos-imports-sh") $ do
+    let corpus tmp = writeTree tmp
+          [ ("nvm.sh", T.unlines
+              [ "#!/usr/bin/env bash", "nvm_echo() {", "  command printf %s\\\\n \"$*\"", "}"
+              , "function nvm_install {", "  nvm_echo \"x\"", "  curl -fsSL \"$url\"", "}"
+              , "nvm_install", ". \"$NVM_DIR/nvm.sh\"" ])
+          , ("test/fast/a.sh", "source ../../nvm.sh\nnvm_echo hi\ngrep -q x y\n")
+          , ("test/fast/Unit tests/nvm_echo", "#!/bin/sh\n\n: nvm.sh\n\\. ../../../nvm.sh\n")
+          , ("scripts/release.sh", "source \"$(dirname \"$0\")/lib.sh\"\nlib_fn\n")
+          , ("scripts/lib.sh", "lib_fn() { :; }\n")
+          , ("scripts/rootrel.sh", ". nvm.sh\n")
+          , ("scripts/missing.sh", "source ./nowhere.sh\nsource \"${BASH_SOURCE%/*}/gone.sh\"\n")
+          , ("nvm.sh.bak", "")
+          ]
+        ctxOf tmp = emptyImportContext { icCorpusBounds = [tmp] }
+        -- the bytes the production parse sees ('shellParseInput')
+        extractSh tmp rel = do
+          body <- BS.readFile (tmp </> rel)
+          extractC (ctxOf tmp) "bash" (tmp </> rel) (TE.decodeUtf8 (shellParseInput body))
+        labelOf ex i = maybe "" (toText . nodeLabel) (Map.lookup i (extractionNodes ex))
+        callPairs ex = sort [ (labelOf ex (edgeSource e), labelOf ex (edgeTarget e))
+                            | e <- Map.elems (extractionEdges ex), edgeRelation e == Calls ]
+        moduleOf ex = case [ nodeId n | n <- Map.elems (extractionNodes ex)
+                                      , fmap toText (nodeKind n) == Just "Module"
+                                      , nodeLineStart n /= Nothing ] of
+          (i : _) -> i
+          [] -> "no module node"
+
+    it "functions in both forms, an internal call, no edge for an external command" $ \tmp -> do
+      corpus tmp
+      ex <- extractSh tmp "nvm.sh"
+      sort [ toText (nodeLabel n) | n <- Map.elems (extractionNodes ex), fmap toText (nodeKind n) == Just "Function" ]
+        `shouldBe` ["nvm_echo", "nvm_install"]
+      callPairs ex `shouldBe` [("nvm.sh", "nvm_install"), ("nvm_install", "nvm_echo")]
+      -- `. "$NVM_DIR/nvm.sh"` is dynamic: no imports edge
+      importTargets ex `shouldBe` []
+      extractionPendingCalls ex `shouldBe` []
+
+    it "a relative source from a test targets the module node of the sourced file" $ \tmp -> do
+      corpus tmp
+      nvm <- extractSh tmp "nvm.sh"
+      a <- extractSh tmp "test/fast/a.sh"
+      unitTest <- extractSh tmp "test/fast/Unit tests/nvm_echo"
+      targetFiles a `shouldBe` [T.pack (tmp </> "nvm.sh")]
+      targetFiles unitTest `shouldBe` [T.pack (tmp </> "nvm.sh")]
+      [ edgeTarget e | e <- Map.elems (extractionEdges unitTest), edgeRelation e == Imports ]
+        `shouldBe` [moduleOf nvm]
+      sourcesAreModule a
+      shellSourceCounts a `shouldBe` (1, 0)
+
+    it "a call into a sourced file ends on its function after call resolution" $ \tmp -> do
+      corpus tmp
+      nvm <- extractSh tmp "nvm.sh"
+      a <- extractSh tmp "test/fast/a.sh"
+      let (merged, _) = resolvePendingCalls (mergeExtractions a nvm)
+          echoId = mconcat (take 1 [ nodeId n | n <- Map.elems (extractionNodes nvm), toText (nodeLabel n) == "nvm_echo" ])
+          calls = [ (edgeSource e, edgeTarget e) | e <- Map.elems (extractionEdges merged), edgeRelation e == Calls ]
+      calls `shouldContain` [(moduleOf a, echoId)]
+      -- `grep` names no function of the sourced file: no edge from a.sh
+      [ t | (src, t) <- calls, src == moduleOf a ] `shouldBe` [echoId]
+
+    it "the script-directory idiom resolves against the script's directory" $ \tmp -> do
+      corpus tmp
+      rel <- extractSh tmp "scripts/release.sh"
+      lib <- extractSh tmp "scripts/lib.sh"
+      targetFiles rel `shouldBe` [T.pack (tmp </> "scripts/lib.sh")]
+      let (merged, _) = resolvePendingCalls (mergeExtractions rel lib)
+      callPairs merged `shouldBe` [("release.sh", "lib_fn")]
+
+    it "a path absent from the script directory resolves against the repository root" $ \tmp -> do
+      corpus tmp
+      ex <- extractSh tmp "scripts/rootrel.sh"
+      targetFiles ex `shouldBe` [T.pack (tmp </> "nvm.sh")]
+
+    it "a literal path that resolves nowhere targets an external node and counts as unresolved" $ \tmp -> do
+      corpus tmp
+      ex <- extractSh tmp "scripts/missing.sh"
+      targetFiles ex `shouldBe` ["external:./nowhere.sh", "external:gone.sh"]
+      shellSourceCounts ex `shouldBe` (0, 2)
+      [ edgeTarget e | e <- Map.elems (extractionEdges ex), edgeRelation e == Imports ]
+        `shouldSatisfy` all ("shell:" `T.isInfixOf`)
+
+    it "unglues a first-column backslash command from the previous command, offsets unchanged" $ \_ -> do
+      let src = ": nvm.sh\n\\. ../../../nvm.sh\n  \\cd x\n\\\n" :: BS.ByteString
+      shellParseInput src `shouldBe` ": nvm.sh\n . ../../../nvm.sh\n  \\cd x\n\\\n"
+      BS.length (shellParseInput src) `shouldBe` BS.length src
+      Just lang <- pure (getGrammarPtr "bash")
+      Just ts <- parseWithGrammar lang (shellParseInput src)
+      map ssPath (shellSources ts) `shouldBe` ["../../../nvm.sh"]
+      Just glued <- parseWithGrammar lang src
+      -- the quirk this works around: without it the source is lost
+      shellSources glued `shouldBe` []
+
+    it "reads static paths only" $ \_ -> do
+      sourcePath "../../nvm.sh" `shouldBe` Just ("../../nvm.sh", False)
+      sourcePath "\"lib dir/a.sh\"" `shouldBe` Just ("lib dir/a.sh", False)
+      sourcePath "'lib.sh'" `shouldBe` Just ("lib.sh", False)
+      sourcePath "\"$(dirname \"$0\")/lib.sh\"" `shouldBe` Just ("lib.sh", True)
+      sourcePath "\"${BASH_SOURCE%/*}/lib.sh\"" `shouldBe` Just ("lib.sh", True)
+      sourcePath "\"$(dirname \"${BASH_SOURCE[0]}\")/lib/x.sh\"" `shouldBe` Just ("lib/x.sh", True)
+      sourcePath "\"$NVM_DIR/nvm.sh\"" `shouldBe` Nothing
+      sourcePath "$(pwd)/a.sh" `shouldBe` Nothing
+      sourcePath "lib/*.sh" `shouldBe` Nothing
+      sourcePath "~/.bashrc" `shouldBe` Nothing
+      sourcePath "\"$(dirname \"$0\")/$x.sh\"" `shouldBe` Nothing
 
   describe "parseUseTree" $ do
     it "expands groups, self, globs and aliases" $

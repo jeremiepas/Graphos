@@ -38,6 +38,23 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **Shell scripts enter the graph; extensionless scripts are detected by
+  their shebang.** `.sh`, `.bash` and `.zsh` are code extensions, parsed with
+  a vendored `tree-sitter-bash` (`v0.25.1`, `parser.c` regenerated at ABI 11
+  with CLI 0.16.9): a module node per script and a `Function` node per
+  `f() { … }` / `function f { … }`. A file with no extension whose first line
+  is a shebang naming `sh`/`bash`/`zsh`/`dash`/`ksh` (directly or through
+  `env`) is detected as shell; `python`, `node`, `ruby` and `perl` shebangs
+  route to those languages' extractors. `source PATH` / `. PATH` with a
+  static path (or the `$(dirname "$0")/`, `${BASH_SOURCE%/*}/` idioms)
+  becomes an `imports` edge to the sourced repository file, else to
+  `external:<path>` (a dynamic path gives none); a command naming a function
+  of the script, or of a file it sources, becomes a `calls` edge. Shell node
+  ids include the extension (`foo.sh` / `foo` do not collide), so the
+  extraction cache is redone once. On nvm-sh/nvm `5e38bc0c` the graph goes from the
+  318 nodes of #160 (markdown and text only) to 1,757: `nvm.sh` with 135 functions,
+  254 `test/fast` scripts with an `imports` edge to it (openspec change
+  `shell-script-extraction`, #160).
 - **C, Scala, Elixir, Svelte and Vue are parsed; C/C++ `#include` becomes
   an `imports` edge.** `tree-sitter-c` (ABI 11, `99151b1`) is compiled in, so
   `.c` files stop logging `No grammar for c` and give functions, structs,

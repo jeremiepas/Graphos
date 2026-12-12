@@ -829,6 +829,7 @@ main = do
                         , detectionFiles = Map.empty
                         , detectionClassification = Map.empty
                         , detectionExclusions = emptyExclusionCounts
+                        , detectionScriptExtensions = Map.empty
                         }
               logInfo env "[merge] Exporting..."
               exports <- Export.exportAll (exportPort appEnv) mergedGraph analysis config detection [] Nothing []

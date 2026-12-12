@@ -41,6 +41,7 @@ spec = describe "exportAll" $ do
             , detectionFiles = Map.empty
             , detectionClassification = Map.empty
             , detectionExclusions = emptyExclusionCounts
+            , detectionScriptExtensions = Map.empty
             }
           labels = Just (Map.fromList [(1 :: Int, T.pack "Auth")])
           port = ExportPort

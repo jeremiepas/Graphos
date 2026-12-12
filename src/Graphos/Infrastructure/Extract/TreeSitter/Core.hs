@@ -14,6 +14,7 @@ module Graphos.Infrastructure.Extract.TreeSitter.Core
   , truncateWithElision
    , SourceFile(..)
    , cFamilyExtensions
+   , shellExtensions
    , mkSourceFile
    , sourceDirHash
    , sourceStem
@@ -243,15 +244,24 @@ sourceDirHash (SourceFile p _) =
   in T.pack $ show h
 
 -- | File stem used as the id prefix: the file name without extension, or,
--- for a C/C++ file, the whole file name. A C/C++ source and its header
--- usually share a stem in one directory (@foo.c@ / @foo.h@, @foo.cpp@ /
--- @foo.h@), and without the extension their nodes would share ids
--- (tree-sitter-missing-grammars).
+-- for a C/C++ file or a shell script, the whole file name. A C/C++ source
+-- and its header usually share a stem in one directory (@foo.c@ / @foo.h@,
+-- @foo.cpp@ / @foo.h@), and without the extension their nodes would share
+-- ids (tree-sitter-missing-grammars). A shell script often sits next to an
+-- extensionless script of the same stem (@install.sh@ and the @install@
+-- wrapper, @nvm.sh@ and @nvm-exec@'s siblings), and an extensionless file is
+-- keyed on its whole name already (shell-script-extraction).
 sourceStem :: SourceFile -> Text
 sourceStem (SourceFile p _)
-  | map toLower (takeExtension fp) `elem` cFamilyExtensions = T.pack (takeFileName fp)
+  | map toLower (takeExtension fp) `elem` (cFamilyExtensions ++ shellExtensions) = T.pack (takeFileName fp)
   | otherwise = T.pack (takeBaseName fp)
   where fp = T.unpack p
+
+-- | Extensions of shell scripts: parsed with the @bash@ grammar, their
+-- @source@ commands resolved to repository files, and their node ids keyed
+-- on the full file name ('sourceStem').
+shellExtensions :: [String]
+shellExtensions = [".sh", ".bash", ".zsh"]
 
 -- | Extensions of the C/C++ family: parsed with the @c@ / @cpp@ grammars,
 -- their @#include@ directives resolved by the include resolver, and their
