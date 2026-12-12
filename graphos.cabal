@@ -187,6 +187,7 @@ library
                       Graphos.UseCase.FormatContext
                       Graphos.UseCase.Conversation
                       Graphos.UseCase.LiveGraph
+                      Graphos.UseCase.DifferentialContext
                       -- UseCase - Ports (dependency injection)
                       Graphos.UseCase.Port.ExtractionPort
                       Graphos.UseCase.Port.ExportPort
@@ -536,6 +537,7 @@ test-suite graphos-test
     Graphos.UseCase.FormatContextSpec
     Graphos.UseCase.FormatContextBudgetSpec
     Graphos.UseCase.FormatContextHintsSpec
+    Graphos.UseCase.DifferentialContextSpec
     Graphos.UseCase.ConversationSpec
     Graphos.UseCase.ConversationReverseIndexSpec
     Graphos.UseCase.LoadSpec
@@ -589,6 +591,7 @@ test-suite graphos-test
     Graphos.Infrastructure.Server.MCPConversationSummarySpec
     Graphos.Infrastructure.Server.MCPConversationPersistenceSpec
     Graphos.Infrastructure.Server.MCPConversationReverseIndexSpec
+    Graphos.Infrastructure.Server.MCPDifferentialContextSpec
     Graphos.Infrastructure.Server.QueryAPISpec
     Graphos.Infrastructure.Server.SliceAPISpec
     Graphos.UseCase.Query.SliceSpec

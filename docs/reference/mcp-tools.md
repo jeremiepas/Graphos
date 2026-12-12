@@ -290,6 +290,8 @@ This is the core tool for **LLM context optimization**: a small LLM classifies t
 | budget | integer | no | 3000 | Token budget |
 | include_history | boolean | no | false | Include past conversation history in context, and boost code nodes past conversations discussed |
 | verbose | boolean | no | false | Include per-node metadata (kind, signature, line range, community_id, degree, is_bridge) |
+| differential | boolean | no | false | Return only the selected nodes and edges this session was not already sent |
+| reset | boolean | no | false | Forget what this session was already sent, before selecting |
 | maxRequestNodes | integer | no | 5000 | Lower the cap on candidate nodes expanded (community members, BFS neighbourhood, path neighbours) |
 | requestTimeoutMs | integer | no | 30000 | Lower the timeout for this call |
 
@@ -323,6 +325,28 @@ With `include_history=true` a code node's relevance is also multiplied by a disc
 ```
 
 `truncated` is `true` when the expansion cap left candidate nodes out; `expansion_omitted` counts them (`omitted` counts nodes the token budget dropped from the markdown).
+
+**Differential mode** (`differential=true`):
+
+The server remembers, for the lifetime of the MCP session (one stdio server process serves one client), every node and edge `select_context` rendered into its markdown, in any mode. Nodes the token budget cut are not recorded, and neither is anything from a call that failed or timed out. With `differential=true` the normal selection runs unchanged, then every node and edge already sent is removed, so the result is always a subset of the non-differential answer; communities are kept only while one of their selected members remains. The markdown starts with one reference line, and the response adds `strategy` and the `omitted_known` counts:
+
+```json
+{
+  "context": "Already provided: 6 nodes in communities 1, 2 (omitted; assumes you still hold them)\n## Relevant Code Graph (differential, 2 nodes, 1 edges, 1 communities)\n...",
+  "nodes_selected": 2,
+  "strategy": "differential_context",
+  "omitted_known": 6,
+  "omitted_known_edges": 5,
+  "omitted_known_communities": [1, 2],
+  "...": "the default fields"
+}
+```
+
+- A node or edge counts as already sent only while the graph still holds it with the value it was sent with: a node deleted by `cypher_mutate` is forgotten (re-created, it is sent again), and a node whose properties changed is sent again.
+- The reference line counts every skipped node but names only communities: a skipped node listed in no community (for example one created by `cypher_mutate`) adds none. Its tokens are reserved out of the formatter's budget, so the line does not push the nodes and edges past `budget`.
+- `reset=true` clears the record before selecting (in either mode, even if the call then times out); use it when your context no longer holds earlier answers, since differential mode assumes it does.
+- The record holds at most the nodes and edges of the graph: every state change prunes it to the entries the new graph still holds.
+- Without `differential`, the response is exactly the default one; the call still records what it returned, so differential mode can start at any call.
 
 **Returns** (verbose mode, `verbose=true`):
 ```json

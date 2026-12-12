@@ -45,6 +45,7 @@ module Graphos.Infrastructure.Server.MCP
   , defaultSummarizationSetup
   , withSummarization
   , readMcpState
+  , readSentContext
   , callTool
   -- * Request limits and the request loop (mcp-request-resilience)
   , McpLimits(..)
@@ -60,7 +61,8 @@ module Graphos.Infrastructure.Server.MCP
   ) where
 
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
-import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVarIO, writeTVar)
+import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVar, readTVarIO, writeTVar, modifyTVar')
+import Control.Monad (when)
 import Control.DeepSeq (NFData, force)
 import Control.Exception (AsyncException(..), IOException, SomeAsyncException, SomeException, catch, displayException, fromException, throwIO, try)
 import qualified Control.Exception as E
@@ -105,7 +107,11 @@ import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
 import Graphos.UseCase.SelectContext
   ( Recency(..), SelectionContext, prepareSelection, selectContextClassifiedWith
   , DiscussedBoost, noDiscussedBoost, selectionGraph, selectionNodeCommunity )
-import Graphos.UseCase.FormatContext (formatContextForLLMBudgeted, countContextTokens
+import Graphos.UseCase.DifferentialContext (SentContext, emptySent, recordSent, pruneSent, Differential(..)
+                                          , differentialContext)
+import Graphos.UseCase.FormatContext (formatContextForLLMRendered, Rendered(..), differentialReferenceLine
+                                      , formatContextWithReference
+                                      , countContextTokens
                                       , EdgeMode(..), filterAndRankEdges
                                       , formatExpansionHintsBudgeted)
 import Graphos.UseCase.Conversation (queryConversationsFromCommunity, summarizeConversation, withOverlaySummaries
@@ -344,6 +350,10 @@ data McpServer = McpServer
   , msSemantic  :: SemanticSearchSetup  -- ^ search_semantic weights and query embedder (semantic-node-search)
   , msSummarization :: SummarizationSetup
     -- ^ Provider of add_conversation summaries (conversation-summarization)
+  , msSent      :: TVar SentContext
+    -- ^ What select_context already returned in this session, the value of
+    -- every node and edge included (differential-context-selection). One
+    -- stdio server serves one client, so the server is the session.
   }
 
 -- | What @search_semantic@ needs beyond the graph (semantic-node-search D4):
@@ -392,9 +402,10 @@ newMcpServer limits memDir st = do
   live <- forceLive (mcpLive st)
   stVar <- newTVarIO st { mcpLive = live }
   lock <- newMVar ()
+  sent <- newTVarIO emptySent
   pure McpServer { msState = stVar, msWriteLock = lock, msMemDir = memDir, msLimits = limits
                    , msTemporal = defaultTemporalConfig, msHistoryBoost = defaultHistoryBoostConfig
-                   , msSemantic = defaultSemanticSearchSetup
+                   , msSemantic = defaultSemanticSearchSetup, msSent = sent
                    , msSummarization = defaultSummarizationSetup }
 
 -- | Set the recency weighting @select_context@ applies (graphos.yaml @temporal:@).
@@ -418,6 +429,11 @@ newSessionServer limits memDir g commMap =
 readMcpState :: McpServer -> IO McpState
 readMcpState = readTVarIO . msState
 
+-- | What @select_context@ already returned in this session
+-- (differential-context-selection).
+readSentContext :: McpServer -> IO SentContext
+readSentContext = readTVarIO . msSent
+
 -- | Evaluate a live state before it is published: every field to weak head
 -- normal form (the record is strict) and the analysis, communities, node →
 -- community map and bridge set in full.
@@ -431,9 +447,15 @@ forceLive lg = do
 withWriteLock :: McpServer -> IO a -> IO a
 withWriteLock srv act = withMVar (msWriteLock srv) (const act)
 
--- | Publish a new state in one atomic replacement.
+-- | Publish a new state in one atomic replacement. In the same transaction
+-- the session's sent record forgets every node and edge the new state no
+-- longer holds with the value that was sent (differential-context-selection
+-- D4): whatever path mutated the graph, a deleted, changed or re-created
+-- node is never reported as already known.
 publishState :: McpServer -> McpState -> IO ()
-publishState srv st = atomically (writeTVar (msState srv) st)
+publishState srv st = atomically $ do
+  writeTVar (msState srv) st
+  modifyTVar' (msSent srv) (pruneSent (lgHistory (mcpLive st)))
 
 -- | Everything the request loop needs.
 data ServerEnv = ServerEnv
@@ -679,12 +701,13 @@ callTool srv toolName args =
         ToolTimedOut p      -> pure (ToolTimedOut p)
     "add_conversation" ->
       runToolBounded Nothing $ \_ -> handleAddConversation srv (requestTimeout limits args) args
+    "select_context" -> selectContextCall srv deadline cap args
     _ -> do
       live <- mcpLive <$> readMcpState srv
       runToolBounded deadline $ \publish ->
         if toolName == "search_semantic"
           then handleSearchSemantic cap publish (msSemantic srv) live args
-          else readTool cap publish (msTemporal srv) (msHistoryBoost srv) live toolName args
+          else readTool cap live toolName args
   where
     limits = msLimits srv
     cap = requestNodeCap limits args
@@ -694,9 +717,8 @@ callTool srv toolName args =
 -- the code graph; history-aware reads (@select_context include_history=true@,
 -- @conversation_history@) read the history view, code graph plus the
 -- conversations restored at startup and recorded this session.
-readTool :: Int -> (Value -> IO ()) -> TemporalConfig -> HistoryBoostConfig -> LiveGraph -> Text -> KM.KeyMap Value
-         -> IO (Either Text Value)
-readTool cap publish temporal hboost live toolName args =
+readTool :: Int -> LiveGraph -> Text -> KM.KeyMap Value -> IO (Either Text Value)
+readTool cap live toolName args =
   case toolName of
     "query_graph"          -> handleQueryGraphWith cap g idx cfg args
     "cypher_query"         -> handleCypherQueryWith cap g idx args
@@ -707,20 +729,6 @@ readTool cap publish temporal hboost live toolName args =
     "graph_stats"          -> handleGraphStats g args
     "shortest_path"        -> handleShortestPath g idx cfg args
     "bridge_nodes"         -> handleBridgeNodes (lgAnalysis live)
-    "select_context"       -> do
-      -- History-aware reads see the conversations (the history
-      -- view); one clock read per call weights them by recency
-      -- (temporal-context-scoring). Undated code nodes keep factor 1.0.
-      -- The prepared selection context of the live state is built once per
-      -- state change and shared by every call (context-selection-performance).
-      -- History-aware calls also boost the code nodes past conversations
-      -- discussed (conversation-reverse-index).
-      let withHistory = fromMaybe False (boolArgMaybe args "include_history")
-          (sctx, boost)
-            | withHistory = (lgHistorySelection live, discussedBoost hboost live)
-            | otherwise   = (lgSelection live, noDiscussedBoost)
-      now <- getCurrentTime
-      handleSelectContextBoosted boost (RecencyAt temporal now) cap publish sctx args
     "conversation_history" -> pure (handleConversationHistory cap live args)
     _ -> pure (Left ("Unknown tool: " <> toolName))
   where
@@ -728,6 +736,44 @@ readTool cap publish temporal hboost live toolName args =
     idx = lgIndex live
     cfg = lgCachedFGL live
     commMap = lgCommunities live
+
+-- | @select_context@ in the session (differential-context-selection).
+-- @reset=true@ first clears what the session was sent. The selection reads
+-- one state snapshot under the call deadline, exactly as a read-only tool;
+-- with @differential=true@ it then leaves out what the session already
+-- holds. Only a call that completes records what it rendered: a failed or
+-- timed-out call sent no context. Recording keeps only the nodes and edges
+-- whose value the current state still holds, so a mutation published while
+-- the call ran is never masked.
+--
+-- History-aware reads see the conversations (the history view); one clock
+-- read per call weights them by recency (temporal-context-scoring). Undated
+-- code nodes keep factor 1.0. The prepared selection context of the live
+-- state is built once per state change and shared by every call
+-- (context-selection-performance). History-aware calls also boost the code
+-- nodes past conversations discussed (conversation-reverse-index).
+selectContextCall :: McpServer -> Maybe Int -> Int -> KM.KeyMap Value -> IO (ToolOutcome (Either Text Value))
+selectContextCall srv deadline cap args = do
+  when (boolArg args "reset") $ atomically (writeTVar (msSent srv) emptySent)
+  live <- mcpLive <$> readMcpState srv
+  known <- readTVarIO (msSent srv)
+  now <- getCurrentTime
+  let withHistory = fromMaybe False (boolArgMaybe args "include_history")
+      (sctx, boost)
+        | withHistory = (lgHistorySelection live, discussedBoost (msHistoryBoost srv) live)
+        | otherwise   = (lgSelection live, noDiscussedBoost)
+      mKnown = if boolArg args "differential" then Just known else Nothing
+  outcome <- runToolBounded deadline $ \publish ->
+    selectContextSession mKnown boost (RecencyAt (msTemporal srv) now) cap publish sctx args
+  case outcome of
+    ToolDone (Right (v, nodes, edges)) -> do
+      atomically $ do
+        cur <- readTVar (msState srv)
+        modifyTVar' (msSent srv) (recordSent (lgHistory (mcpLive cur)) nodes edges)
+      pure (ToolDone (Right v))
+    ToolDone (Left err) -> pure (ToolDone (Left err))
+    ToolFailed msg      -> pure (ToolFailed msg)
+    ToolTimedOut p      -> pure (ToolTimedOut p)
 
 -- ───────────────────────────────────────────────
 -- Tool handlers
@@ -1021,7 +1067,19 @@ handleSelectContextPrepared = handleSelectContextBoosted noDiscussedBoost
 -- only when the call sets @include_history=true@.
 handleSelectContextBoosted :: DiscussedBoost -> Recency -> Int -> (Value -> IO ()) -> SelectionContext
                            -> KM.KeyMap Value -> IO (Either Text Value)
-handleSelectContextBoosted boost recency cap publish sctx args = do
+handleSelectContextBoosted boost recency cap publish sctx args =
+  fmap (\(v, _, _) -> v) <$> selectContextSession Nothing boost recency cap publish sctx args
+
+-- | 'handleSelectContextBoosted' against what the session already holds
+-- (differential-context-selection): with @Just known@ the selection is
+-- reduced by 'differentialContext', the context starts with the
+-- 'differentialReferenceLine' and the response adds @strategy@ and the
+-- @omitted_known@ counts; with 'Nothing' the response is exactly the
+-- non-differential one. Also returns the nodes and edges the context
+-- rendered, which the session records as sent.
+selectContextSession :: Maybe SentContext -> DiscussedBoost -> Recency -> Int -> (Value -> IO ()) -> SelectionContext
+                     -> KM.KeyMap Value -> IO (Either Text (Value, [(NodeId, Node)], [Edge]))
+selectContextSession mKnown boost recency cap publish sctx args = do
   let question = textArg args "question"
       budget = fromMaybe 3000 (intArgMaybe args "budget")
       includeHistory = fromMaybe False (boolArgMaybe args "include_history")
@@ -1033,9 +1091,12 @@ handleSelectContextBoosted boost recency cap publish sctx args = do
     else do
       let g = selectionGraph sctx
           -- Classification and selection share one pass over the labels
-          (complexity, (selectedCtx, expansionOmitted)) =
+          (complexity, (normalCtx, expansionOmitted)) =
             selectContextClassifiedWith boost recency cap includeHistory sctx question
               (`budgetForComplexity` budget)
+          nodeCommMap = selectionNodeCommunity sctx
+          mDiff = fmap (\known -> differentialContext known nodeCommMap normalCtx) mKnown
+          selectedCtx = maybe normalCtx dfContext mDiff
       publish (object
         [ "complexity"        .= showComplexity complexity
         , "node_ids"          .= map fst (scNodes selectedCtx)
@@ -1047,11 +1108,18 @@ handleSelectContextBoosted boost recency cap publish sctx args = do
           filteredCtx = selectedCtx
             { scEdges = filterAndRankEdges edgesMode (scEdges selectedCtx)
             }
-          (formatted, _tokenEstimate, omittedCount, _) = formatContextForLLMBudgeted budget filteredCtx
+          -- A differential context starts with its reference line, whose
+          -- tokens come out of the formatter's budget. The selection itself
+          -- keeps the full budget (the result stays a subset of the normal
+          -- selection).
+          (formatted, _tokenEstimate, omittedCount, _, rendered) = case mDiff of
+            Nothing -> formatContextForLLMRendered budget filteredCtx
+            Just d -> formatContextWithReference budget
+                        (differentialReferenceLine (length (dfOmitted d)) (Map.keys (dfOmittedByCommunity d)))
+                        filteredCtx
           finalCtx = if edgesMode == Semantic
                      then filteredCtx
                      else selectedCtx
-          nodeCommMap = selectionNodeCommunity sctx
           bridgeSet = Set.fromList (scBridgeNodes finalCtx)
           nodeMetadata = buildNodeMetadata g nodeCommMap bridgeSet (scNodes finalCtx)
           hints = formatExpansionHintsBudgeted 8 maxHintCommSize finalCtx
@@ -1069,10 +1137,17 @@ handleSelectContextBoosted boost recency cap publish sctx args = do
                        , "expansion_omitted" .= expansionOmitted
                        , "include_history" .= includeHistory
                        ]
+          diffResult = case mDiff of
+            Nothing -> []
+            Just d -> [ "strategy" .= scStrategy selectedCtx
+                      , "omitted_known" .= length (dfOmitted d)
+                      , "omitted_known_edges" .= dfOmittedEdges d
+                      , "omitted_known_communities" .= Map.keys (dfOmittedByCommunity d)
+                      ]
           fullResult = if verbose
-                       then baseResult ++ ["node_metadata" .= nodeMetadata]
-                       else baseResult
-      pure (Right (object fullResult))
+                       then baseResult ++ diffResult ++ ["node_metadata" .= nodeMetadata]
+                       else baseResult ++ diffResult
+      pure (Right (object fullResult, rNodes rendered, rEdges rendered))
 
 -- | Store a conversation exchange for persistent cross-session memory.
 -- The summary is chosen first, outside the write lock
@@ -1349,7 +1424,7 @@ allTools =
   , ("graph_stats", "Get graph statistics (nodes, edges, avg degree)", [])
   , ("shortest_path", "Find shortest path between two nodes", [("from", "Source concept", True), ("to", "Target concept", True)])
   , ("bridge_nodes", "Find articulation points (bridge nodes) whose removal disconnects the graph", [])
-  , ("select_context", "Select relevant context from the graph for an LLM query. Returns compact markdown with key nodes, edges, communities, and bridge nodes, capped to the requested budget. Set include_history=true to include past conversation history; code nodes past conversations discussed are then boosted by min(cap, 1 + weight * sum of their conversations' recency boosts) (graphos.yaml history_boost, defaults 0.25 and 2.0). Set verbose=true for per-node metadata. Set edges=semantic (default) to drop AMBIGUOUS/trivia edges; edges=all preserves everything. Set max_hint_community_size to hide mega-communities (default 50). Candidate expansion is capped: truncated=true and expansion_omitted report a cut. Bounded per call: maxRequestNodes (default 5000, graphos.yaml mcp.maxRequestNodes) caps nodes, requestTimeoutMs (default 30000, mcp.requestTimeout) caps wall-clock time; both may only be lowered. A capped result sets truncated=true with an omitted count; a timed-out call returns {truncated: true, timed_out: true, partial} instead of an error.", [("question", "The query to select context for", True), ("budget", "Token budget (default: 3000)", False), ("include_history", "Include chat history in context (default: false)", False), ("verbose", "Include per-node metadata (default: false)", False), ("edges", "semantic or all", False), ("max_hint_community_size", "Max community size to suggest (default: 50)", False), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
+  , ("select_context", "Select relevant context from the graph for an LLM query. Returns compact markdown with key nodes, edges, communities, and bridge nodes, capped to the requested budget. Set include_history=true to include past conversation history; code nodes past conversations discussed are then boosted by min(cap, 1 + weight * sum of their conversations' recency boosts) (graphos.yaml history_boost, defaults 0.25 and 2.0). Set verbose=true for per-node metadata. Set edges=semantic (default) to drop AMBIGUOUS/trivia edges; edges=all preserves everything. Set max_hint_community_size to hide mega-communities (default 50). Candidate expansion is capped: truncated=true and expansion_omitted report a cut. Bounded per call: maxRequestNodes (default 5000, graphos.yaml mcp.maxRequestNodes) caps nodes, requestTimeoutMs (default 30000, mcp.requestTimeout) caps wall-clock time; both may only be lowered. A capped result sets truncated=true with an omitted count; a timed-out call returns {truncated: true, timed_out: true, partial} instead of an error. The server remembers, for this session, every node and edge select_context returned; set differential=true to receive only what was not already sent (strategy=differential_context, omitted_known counts the skipped nodes, the context starts with an 'Already provided' line naming their communities). Nodes changed or deleted since they were sent count as new. Differential mode assumes you still hold the earlier answers: if your context dropped them, set reset=true to forget what was sent before selecting.", [("question", "The query to select context for", True), ("budget", "Token budget (default: 3000)", False), ("include_history", "Include chat history in context (default: false)", False), ("verbose", "Include per-node metadata (default: false)", False), ("differential", "Return only nodes and edges not already sent in this session (default: false)", False), ("reset", "Forget what this session was already sent before selecting (default: false)", False), ("edges", "semantic or all", False), ("max_hint_community_size", "Max community size to suggest (default: 50)", False), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
   , ("add_conversation", "Store a conversation exchange in the graph for persistent cross-session memory. Saves to the output directory's memory/ folder (graphos-out/memory/ by default); the next server started on that directory restores it as a graph node. The stored summary is answer_summary when given; otherwise, when answer is given and graphos.yaml summarization.provider names a provider (default none: nothing is sent), that provider's summary of the question and answer, capped at summarization.max_tokens and bounded by summarization.timeout_seconds; otherwise the first 200 characters of answer; otherwise the question. A provider error or timeout falls back to the excerpt and never fails the call. Returns {status, conversation_id, question, summary, summary_source (provided, llm, answer_excerpt or question), summary_fallback_reason? (provider_error, timeout, empty_reply), linked_nodes, in_chat_community}.", [("question", "The user's question", True), ("answer_summary", "Short summary of the answer; when given it is stored as is", False), ("answer", "The full answer text, summarised when answer_summary is empty", False), ("source_nodes", "List of code node IDs referenced", False)])
   , ("search_semantic", "Rank code-graph nodes against a free-text query by hybrid score: text_score (share of query terms longer than 2 characters found as substrings of the label), embedding_score (cosine between the query, embedded with the configured embedding model and queryPrefix, and the node vector from the embeddings sidecar, clamped at 0) and community_score (1 when the node shares a community with one of the top 5 hits). score = 1.0*text + 0.7*embedding + 0.3*community by default (graphos.yaml semantic_search). Finds nodes whose labels share no word with the query when the graph was built with --embed. mode=hybrid (default) uses all three, embedding drops the text score, text uses only the text score. Without vectors, embedder or a reachable provider, or on a dimension mismatch, or with graphos.yaml semantic_search.embed_queries=false (no request sent), results are text-ranked and mode_used=text with fallback_reason (no_embeddings, embeddings_disabled, provider_error, dimension_mismatch); a call timing out during the embedding request returns the text ranking as partial (embedding_timeout). Returns {mode_requested, mode_used, fallback_reason?, returned, results: [{id, label, kind, source_file, community_id, score, text_score, embedding_score, community_score}]}, ties broken by id.", [("query", "Free-text query", True), ("mode", "hybrid (default), text or embedding", False), ("limit", "Max results (default: 10, clamped to maxRequestNodes)", False), ("maxRequestNodes", "Lower the per-call node cap (default and ceiling: 5000, graphos.yaml mcp.maxRequestNodes)", False), ("requestTimeoutMs", "Lower the per-call timeout in ms (default and ceiling: 30000, graphos.yaml mcp.requestTimeout)", False)])
   , ("conversation_history", "Search past conversation exchanges matching a query, or list the conversations that discussed a node (node_id): those restored from the memory directory at startup and those recorded this session. With node_id the conversations referencing that node are returned newest first, filtered by query when one is given; give query, node_id or both. conversation_ids lists the returned ids. from_disk is always empty (kept for one release; earlier sessions are in in_memory)", [("query", "Search terms (required unless node_id is given)", False), ("node_id", "Return the conversations whose source nodes include this node id, newest first", False), ("limit", "Max results (default: 10, clamped to maxRequestNodes)", False)])

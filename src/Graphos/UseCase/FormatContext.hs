@@ -6,6 +6,10 @@
 module Graphos.UseCase.FormatContext
   ( formatContextForLLM
   , formatContextForLLMBudgeted
+  , formatContextForLLMRendered
+  , Rendered(..)
+  , differentialReferenceLine
+  , formatContextWithReference
   , formatNodeCompact
   , formatEdgeCompact
   , formatCommunityHeader
@@ -51,6 +55,21 @@ formatContextForLLM sc =
 -- Always preserves the highest-ranked node.  Emits an omitted footer.
 formatContextForLLMBudgeted :: Int -> SelectedContext -> (Text, Int, Int, Int)
 formatContextForLLMBudgeted budget sc =
+  let (txt, toks, omitted, z, _) = formatContextForLLMRendered budget sc
+  in (txt, toks, omitted, z)
+
+-- | The nodes and edges a budgeted rendering actually wrote out
+-- (differential-context-selection): the ones the token budget cut are
+-- absent, so a client never counts them as received.
+data Rendered = Rendered
+  { rNodes :: [(NodeId, Node)]
+  , rEdges :: [Edge]
+  } deriving (Eq, Show)
+
+-- | 'formatContextForLLMBudgeted' that also returns what it rendered. The
+-- text and counts are exactly those of 'formatContextForLLMBudgeted'.
+formatContextForLLMRendered :: Int -> SelectedContext -> (Text, Int, Int, Int, Rendered)
+formatContextForLLMRendered budget sc =
   let header = formatCommunityHeader sc
       headerToks = countContextTokens header
       -- Nodes sorted by descending relevance score (first element of tuple)
@@ -60,25 +79,25 @@ formatContextForLLMBudgeted budget sc =
       sortedEdges = sortOn (\(score, _) -> Down score)
                        [(edgeRelevanceScore e, e) | e <- scEdges sc]
       -- Greedy node rendering
-      goNodes acc toksSoFar [] = (acc, toksSoFar, 0, 0)
-      goNodes acc toksSoFar ((_score, nid, n):rest) =
+      goNodes acc toksSoFar done [] = (acc, toksSoFar, 0, reverse done)
+      goNodes acc toksSoFar done ((_score, nid, n):rest) =
         let line = "- " <> formatNodeCompact nid n
             lineToks = countContextTokens line
             newToks = toksSoFar + lineToks
         in if newToks > budget && not (T.null acc)
-            then (acc, toksSoFar, length rest + 1, length sortedEdges)
-            else goNodes (acc <> line <> "\n") newToks rest
-      (nodeBody, nodeToks, omittedNodes, _) = goNodes "" headerToks sortedNodes
+            then (acc, toksSoFar, length rest + 1, reverse done)
+            else goNodes (acc <> line <> "\n") newToks ((nid, n) : done) rest
+      (nodeBody, nodeToks, omittedNodes, renderedNodes) = goNodes "" headerToks [] sortedNodes
       -- Greedy edge rendering
-      goEdges acc toksSoFar [] = (acc, toksSoFar, 0)
-      goEdges acc toksSoFar ((_score, e):rest) =
+      goEdges acc toksSoFar done [] = (acc, toksSoFar, 0, reverse done)
+      goEdges acc toksSoFar done ((_score, e):rest) =
         let line = formatEdgeCompact e
             lineToks = countContextTokens line
             newToks = toksSoFar + lineToks
         in if newToks > budget && not (T.null acc)
-            then (acc, toksSoFar, length rest)
-            else goEdges (acc <> line <> "\n") newToks rest
-      (edgeBody, edgeToks, omittedEdges) = goEdges "" nodeToks sortedEdges
+            then (acc, toksSoFar, length rest, reverse done)
+            else goEdges (acc <> line <> "\n") newToks (e : done) rest
+      (edgeBody, edgeToks, omittedEdges, renderedEdges) = goEdges "" nodeToks [] sortedEdges
       -- Bridge section
       bridgeSection = if null (scBridgeNodes sc)
                       then (mempty, edgeToks, 0)
@@ -124,7 +143,36 @@ formatContextForLLMBudgeted budget sc =
                        <> T.pack (show omittedEdges) <> " edges_"
                   else ""
       final = if T.null footerTxt then body else body <> "\n" <> footerTxt
-  in (final, countContextTokens final, totalOmitted, 0)
+  in (final, countContextTokens final, totalOmitted, 0, Rendered renderedNodes renderedEdges)
+
+-- | 'formatContextForLLMRendered' preceded by a reference line (a
+-- differential result, differential-context-selection D5). The line's
+-- tokens are reserved out of the budget before the nodes and edges are
+-- rendered, so the line does not push the context past the budget the
+-- formatter enforces. The token count covers the whole text.
+formatContextWithReference :: Int -> Text -> SelectedContext -> (Text, Int, Int, Int, Rendered)
+formatContextWithReference budget line sc =
+  let (body, _, omitted, z, rendered) =
+        formatContextForLLMRendered (max 0 (budget - countContextTokens line)) sc
+      txt = line <> "\n" <> body
+  in (txt, countContextTokens txt, omitted, z, rendered)
+
+-- | The line a differential result starts with
+-- (differential-context-selection D5): how many selected nodes were left
+-- out as already provided, and the communities they belong to, so the model
+-- reading the context knows it is meant to still hold them.
+--
+-- >>> differentialReferenceLine 12 [3, 7]
+-- "Already provided: 12 nodes in communities 3, 7 (omitted; assumes you still hold them)"
+differentialReferenceLine :: Int -> [CommunityId] -> Text
+differentialReferenceLine n comms =
+  "Already provided: " <> T.pack (show n) <> (if n == 1 then " node" else " nodes")
+    <> communities <> " (omitted; assumes you still hold them)"
+  where
+    communities = case comms of
+      []  -> ""
+      [c] -> " in community " <> T.pack (show c)
+      cs  -> " in communities " <> T.intercalate ", " (map (T.pack . show) cs)
 
 -- | Relevance score for a node (used for truncation ordering).
 relevanceScore' :: NodeId -> Node -> Double

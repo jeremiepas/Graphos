@@ -147,19 +147,34 @@ Best for: "Tell me about error handling" (broad, unclear scope)
 4. Sort by score, include top-N within budget
 ```
 
-### Strategy 5: Differential (Cross-Session Memory)
+### Strategy 5: Differential (within one MCP session)
 
-Across multiple exchanges in the same conversation:
+Differential is not a fifth way to pick nodes: it runs on top of whichever
+strategy the question gets. The MCP server remembers every node and edge
+`select_context` rendered in the session (one stdio server process = one
+client), with the value each was sent with. With `differential=true` the
+normal selection runs, then everything already sent is subtracted:
 
 ```
-Exchange 1: Include community A + bridges (1000 tokens)
-Exchange 2: Query matches community A → reuse context
-           + expand to community B via bridges (+300 tokens)
-Exchange 3: Topic shifted to community C
-           → Drop community A context
-           → Keep community B bridges
-           → Add community C
+Call 1: "parseConfig"                 → community 1, 6 nodes (all recorded)
+Call 2: "parseConfig" differential    → 0 nodes, "Already provided: 6 nodes in communities 1, 2"
+Call 3: "parseConfig error handling"
+        differential                  → only the 2 error-handling nodes not sent before
+Call 4: any question, reset=true      → record cleared first: a full answer again
 ```
+
+- The result is always a subset of the non-differential answer, marked
+  `strategy = differential_context`, and starts with an `Already provided`
+  line naming how many selected nodes were skipped and their communities;
+  `omitted_known` carries the count.
+- A node deleted (and possibly re-created) or changed by a mutation is no
+  longer "known": every state change prunes the record to the nodes and
+  edges the graph still holds with the same value, so the record never
+  outgrows the graph.
+- Nodes the token budget cut from the markdown, and calls that failed or
+  timed out, are not recorded.
+- The server cannot see the client's context window: if earlier answers were
+  dropped, call with `reset=true`.
 
 ---
 
