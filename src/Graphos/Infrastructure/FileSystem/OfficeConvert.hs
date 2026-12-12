@@ -82,6 +82,8 @@ docxToMarkdown path = do
         Right doc -> pure (Right $ extractDocxMarkdown doc)
 
 -- | Extract markdown from a parsed DOCX document cursor.
+-- Text runs are read from the text children of each @w:t@ element
+-- ('C.&/' 'C.content'); 'C.content' on the element itself yields nothing.
 extractDocxMarkdown :: C.Cursor -> Text
 extractDocxMarkdown cursor = T.unlines $ concatMap extractParagraph paragraphs
   where
@@ -89,14 +91,14 @@ extractDocxMarkdown cursor = T.unlines $ concatMap extractParagraph paragraphs
 
     extractParagraph para =
       let styleVal = getStyleVal para
-          textContent = T.concat $ concatMap C.content (para C.$// C.element wT)
+          textContent = T.concat (para C.$// C.element wT C.&/ C.content)
           trimmed = T.strip textContent
       in if T.null trimmed
          then []
          else [prefixForStyle styleVal trimmed]
 
     getStyleVal para =
-      let pStyleCursors = para C.$/ C.element wPStyle
+      let pStyleCursors = para C.$// C.element wPStyle  -- w:p/w:pPr/w:pStyle
           allVals = concatMap (C.attribute wVal) pStyleCursors
       in case allVals of
            (v:_) -> v
@@ -153,7 +155,7 @@ extractSlideText archive slidePath = case findEntry slidePath archive of
   Just entry ->
     case parseXML (fromEntry entry) of
       Left _ -> ""
-      Right doc -> T.concat $ concatMap C.content (doc C.$// C.element aT)
+      Right doc -> T.concat (doc C.$// C.element aT C.&/ C.content)
 
 -- | Extract media file paths from a PPTX archive.
 pptxExtractMediaPaths :: FilePath -> IO [FilePath]
@@ -223,7 +225,7 @@ extractRow row =
   in map extractCell cells
 
 extractCell :: C.Cursor -> Text
-extractCell cell = T.concat $ concatMap C.content (cell C.$/ C.element sV)
+extractCell cell = T.concat (cell C.$/ C.element sV C.&/ C.content)
 
 -- ───────────────────────────────────────────────
 -- Legacy format stubs

@@ -2,7 +2,33 @@
 
 ## Unreleased
 
+### Fixed
+- **Office documents are extracted from their converted markdown.**
+  `.docx`/`.pptx`/`.xlsx` files were converted to markdown and then the
+  original ZIP was re-read as text, so every office document became one
+  empty `stub (read error)` node. The converted markdown is now extracted in
+  memory with the document parser: the file node's `doc_body` holds the text,
+  `.docx` heading styles become `Header` nodes, `.pptx` slides `Slide N` and
+  `.xlsx` sheets `Sheet N` headers, all keyed on the office file's path. A file
+  that does not convert still gives one stub and a warning. Graphs of
+  corpora with office documents gain these nodes (openspec change
+  `office-and-xml-extraction`, #163).
+
 ### Added
+- **`.xml` files are detected, one `File` node each.** `pom.xml`, Android
+  layouts and manifests now appear in the graph and in the coverage report
+  as file-level nodes (no element structure). They count as detected files
+  but never as stubbed ones (new `File-level only:` line in the report when
+  any is present), so Android/Maven repositories do not trip the
+  stub-coverage warning. Drop `.xml` from `file_extensions.code` to opt out
+  (#163).
+- **`.json` files are detected by default pipeline runs.** `.json` had a
+  default extractor (file granularity) but was missing from the default
+  `file_extensions.code`, so only directory-only detection saw it. Each JSON
+  file now adds one node; on this repository that is 25 nodes. The
+  directory-only fallback list is now derived from `file_extensions`
+  defaults instead of being a second hand-kept copy, which also makes it
+  detect `.pl`/`.pm`/`.psgi` (#163).
 - **Haskell `calls` edges.** The Haskell extractor reads each top-level
   function's body through its line range (type signature, comments, string
   and character literals left out) and emits a `calls` edge (confidence 0.8)

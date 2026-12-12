@@ -114,6 +114,8 @@ import qualified Graphos.UseCase.Query.SliceSpec
 import qualified Graphos.UseCase.Query.GroupsSpec
 import qualified Graphos.Infrastructure.Server.StaticSpec
 import qualified Graphos.Infrastructure.FileSystem.OfficeConvertSpec
+import qualified Graphos.Infrastructure.Extract.OfficeSpec
+import qualified Graphos.UseCase.OfficeXmlExtractionSpec
 import qualified Graphos.Infrastructure.FileSystem.IgnoreSpec
 import qualified Graphos.Infrastructure.FileSystem.AtomicWriteSpec
 import qualified Graphos.Infrastructure.Scaffold.WriterSpec
@@ -262,6 +264,8 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.Query.GroupsSpec.spec
   Graphos.Infrastructure.Server.StaticSpec.spec
   Graphos.Infrastructure.FileSystem.OfficeConvertSpec.spec
+  Graphos.Infrastructure.Extract.OfficeSpec.spec
+  Graphos.UseCase.OfficeXmlExtractionSpec.spec
   Graphos.Infrastructure.FileSystem.IgnoreSpec.spec
   Graphos.Infrastructure.FileSystem.AtomicWriteSpec.spec
   Graphos.Infrastructure.Scaffold.WriterSpec.spec

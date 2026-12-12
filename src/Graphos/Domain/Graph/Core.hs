@@ -29,6 +29,7 @@ module Graphos.Domain.Graph.Core
   , isConceptNode
   , isGeneratedOrVendoredNode
   , makeStubNode
+  , makeFileLevelNode
   ) where
 
 import Control.DeepSeq (NFData(..))
@@ -360,6 +361,22 @@ makeStubNode filePath =
      , nodeKind         = Nothing
      , nodeSignature    = Nothing
      , nodePresentBits  = 0
+     }
+
+-- | The single node of a file-level format (office-and-xml-extraction): kind
+-- @File@, labelled with the file name (extension kept), @source_file@ set to
+-- the path. The id carries the extension so @pom.xml@ never collides with a
+-- stub or module node of @pom.java@ in the same directory.
+makeFileLevelNode :: FilePath -> Node
+makeFileLevelNode filePath =
+  let fileName = T.pack $ reverse $ takeWhile (/= '/') $ reverse filePath
+      dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
+      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
+   in (makeStubNode filePath)
+     { nodeId           = T.pack (show dirHash) <> T.pack "_file_" <> fileName
+     , nodeLabel        = fromText fileName
+     , nodeKind         = Just (fromText (T.pack "File"))
+     , nodePresentBits  = bitNodeKind
      }
 
 -- | Check if a node is a file-level hub (synthetic AST node)

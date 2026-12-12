@@ -1,14 +1,16 @@
 -- | Office file extraction - routes .docx/.pptx/.xlsx/.doc/.ppt
--- through OfficeConvert then through extractDocFile.
+-- through OfficeConvert, then extracts the converted markdown in memory with
+-- the document parser ('extractDocText'). The office binary is never read as
+-- text (GH #163).
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 module Graphos.Infrastructure.Extract.Office
   ( extractOfficeFile
+  , officeExtraction
   ) where
 
 import Control.Exception (SomeException, catch)
 import Data.Char (toLower)
-import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import Data.Text.Short (fromText)
 import System.FilePath (takeExtension, takeFileName)
@@ -19,10 +21,11 @@ import Graphos.Infrastructure.FileSystem.OfficeConvert
   , docToMarkdown, pptToMarkdown
   )
 import Graphos.Infrastructure.Logging (LogEnv, logWarn)
-import Graphos.Infrastructure.Extract.Markdown (extractDocFile)
+import Graphos.Infrastructure.Extract.Markdown (extractDocText)
 
--- | Extract an office file by converting it to markdown
--- and feeding through the existing document extraction pipeline.
+-- | Extract an office file by converting it to markdown and extracting that
+-- markdown with the document parser. Conversion errors, empty conversions and
+-- unexpected exceptions yield the single office stub node and a warning.
 extractOfficeFile :: PipelineConfig -> LogEnv -> FilePath -> IO Extraction
 extractOfficeFile _config env filePath = catch (do
   let ext = map toLower (takeExtension filePath)
@@ -33,20 +36,30 @@ extractOfficeFile _config env filePath = catch (do
     ".doc"  -> docToMarkdown filePath
     ".ppt"  -> pptToMarkdown filePath
     _       -> pure (Left $ "Unsupported office format: " <> T.pack ext)
-
-  case mdResult of
-    Left err -> do
-      logWarn env $ T.pack $ "  [office] Error converting " ++ filePath ++ ": " ++ T.unpack err
-      pure (extractionFromLists [officeStubNode filePath] [])
-    Right _md -> do
-      extraction <- extractDocFile env filePath
-      let nodes = Map.elems (extractionNodes extraction)
-      if null nodes
-        then pure (extractionFromLists [officeStubNode filePath] [])
-        else pure extraction
+  let (mWarning, extraction) = officeExtraction filePath mdResult
+  mapM_ (logWarn env) mWarning
+  pure extraction
   ) $ \(e :: SomeException) -> do
     logWarn env $ T.pack $ "  [office] Error processing " ++ filePath ++ ": " ++ show e
     pure (extractionFromLists [officeStubNode filePath] [])
+
+-- | Turn a conversion result into an extraction, plus the warning to log.
+-- Pure, so the decision is testable: a conversion error or a conversion to
+-- blank markdown gives the office stub; otherwise the markdown is extracted
+-- with node ids and @source_file@ keyed on the office path, and the file
+-- node's @doc_body@ is the converted markdown.
+officeExtraction :: FilePath -> Either T.Text T.Text -> (Maybe T.Text, Extraction)
+officeExtraction filePath mdResult = case mdResult of
+  Left err ->
+    ( Just (T.pack ("  [office] Error converting " ++ filePath ++ ": ") <> err)
+    , stub )
+  Right md
+    | T.null (T.strip md) ->
+        ( Just (T.pack ("  [office] " ++ filePath ++ " converted to empty markdown -> stub"))
+        , stub )
+    | otherwise -> (Nothing, extractDocText filePath md)
+  where
+    stub = extractionFromLists [officeStubNode filePath] []
 
 -- | Create a stub node for an office file that couldn't be extracted.
 officeStubNode :: FilePath -> Node

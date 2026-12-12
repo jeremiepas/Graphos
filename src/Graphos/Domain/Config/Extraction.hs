@@ -33,6 +33,8 @@ module Graphos.Domain.Config.Extraction
     -- * File extension configuration
   , FileExtensionConfig(..)
   , defaultFileExtensions
+  , fileLevelExtensions
+  , isFileLevelFile
 
     -- * Helpers
   , lowerFirst
@@ -45,6 +47,7 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import GHC.Generics (Generic)
+import System.FilePath (takeExtension)
 import Data.Aeson.Types (Object, Parser, defaultOptions, fieldLabelModifier)
 
 -- ───────────────────────────────────────────────
@@ -491,7 +494,7 @@ instance FromJSON FileExtensionConfig where
 -- | Default file extension categories (hardcoded fallback).
 defaultFileExtensions :: FileExtensionConfig
 defaultFileExtensions = FileExtensionConfig
-  { fecCode  = [ ".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".c", ".cpp", ".h", ".hpp"
+  { fecCode  = [ ".py", ".pyw", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".c", ".cpp", ".h", ".hpp"
                 , ".rb", ".cs", ".kt", ".kts", ".scala", ".php", ".swift", ".lua", ".zig", ".hs", ".lhs"
                 , ".ex", ".exs", ".m", ".mm", ".jl", ".vue", ".svelte", ".dart", ".ps1"
                  , ".nix"  -- Nix DSL
@@ -499,6 +502,8 @@ defaultFileExtensions = FileExtensionConfig
                  , ".yaml", ".yml"               -- YAML (vendored tree-sitter-yaml)
                  , ".sql"                        -- SQL (vendored tree-sitter-sql)
                  , ".pl", ".pm", ".psgi"         -- Perl (vendored tree-sitter-perl)
+                 , ".json"                       -- JSON (vendored tree-sitter-json, file granularity)
+                 , ".xml"                        -- XML: file-level node only (see 'fileLevelExtensions')
                  ]
   , fecDoc   = [ ".md", ".txt", ".rst", ".adoc", ".org"
                , ".text", ".raml"  -- NEW
@@ -508,3 +513,14 @@ defaultFileExtensions = FileExtensionConfig
   , fecVideo = [ ".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mp3", ".wav", ".m4a", ".ogg" ]
   , fecOffice = [ ".docx", ".pptx", ".xlsx", ".doc", ".ppt" ]
   }
+
+-- | Code extensions represented by one file-level node (kind @File@) instead
+-- of parsed structure, when no extractor is configured for them. Such files
+-- count as detected in the extraction coverage report but never as stubbed,
+-- so they do not raise the stub-coverage warning (office-and-xml-extraction).
+fileLevelExtensions :: [String]
+fileLevelExtensions = [ ".xml" ]
+
+-- | Whether a path has a 'fileLevelExtensions' extension (case-insensitive).
+isFileLevelFile :: FilePath -> Bool
+isFileLevelFile fp = map toLower (takeExtension fp) `elem` fileLevelExtensions

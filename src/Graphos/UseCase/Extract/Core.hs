@@ -13,6 +13,7 @@ module Graphos.UseCase.Extract.Core
   , callEdgesVersion
   , fileCacheFingerprint
   , isStubExtraction
+  , stubRouteExtraction
   , StubCoverage(..)
   , stubCoverage
   , stubDominanceThreshold
@@ -37,7 +38,7 @@ import Control.Monad (forM, forM_, unless, void, when)
 import Data.List (nub, nubBy, sortBy, intercalate, maximumBy)
 import Data.Ord (comparing)
 import Data.Bits ((.|.))
-import qualified Data.List as List (foldl')
+import qualified Data.List as List (foldl', partition)
 import qualified Data.Map.Strict as Map
 import Data.IORef (IORef, newIORef, readIORef, atomicModifyIORef')
 import qualified Data.Text as T
@@ -58,7 +59,8 @@ import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..), AnnotatedPattern)
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..), CommandGate(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
-import Graphos.Domain.Graph (makeStubNode)
+import Graphos.Domain.Graph (makeStubNode, makeFileLevelNode)
+import Graphos.Domain.Config.Extraction (isFileLevelFile)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId)
 import Graphos.Infrastructure.Extract.Resolve
   ( resolveExtraction, resolveOverrideWarnings, resolveTotal
@@ -340,7 +342,7 @@ extractAll appEnv config detection mProvenance = do
 
         mapM_ (\fp -> do
           logDebug $ T.pack $ "  [stub] " ++ fp
-          let ext = extractionFromLists [makeStubNode fp] []
+          let ext = stubRouteExtraction fp
           fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
           produce ext
           logProgress
@@ -747,9 +749,13 @@ granularityName GranularityFile     = "file"
 -- many were routed to a real extractor (tree-sitter or LSP) versus fell
 -- through to 'ExtractStub' because no 'defaultExtractors'/config entry
 -- matched their extension, broken down by extension for the stubbed half.
+-- Files of a declared file-level format ('isFileLevelFile', e.g. @.xml@) on
+-- the stub route are counted as detected and in 'scFileLevel', never as
+-- stubbed: their single @File@ node is the intended representation.
 data StubCoverage = StubCoverage
   { scDetected     :: Int
   , scStructural   :: Int
+  , scFileLevel    :: Int
   , scStubbedByExt :: [(String, Int)]
   } deriving (Eq, Show)
 
@@ -759,9 +765,19 @@ stubCoverage :: [FilePath] -> [FilePath] -> StubCoverage
 stubCoverage structuralFiles stubFiles = StubCoverage
   { scDetected     = length structuralFiles + length stubFiles
   , scStructural   = length structuralFiles
+  , scFileLevel    = length fileLevel
   , scStubbedByExt = Map.toAscList $ Map.fromListWith (+)
-      [ (takeExtension fp, 1 :: Int) | fp <- stubFiles ]
+      [ (takeExtension fp, 1 :: Int) | fp <- stubbed ]
   }
+  where
+    (fileLevel, stubbed) = List.partition isFileLevelFile stubFiles
+
+-- | The extraction of a file on the 'ExtractStub' route: one @File@ node for
+-- a declared file-level format ('isFileLevelFile'), the bare stub otherwise.
+stubRouteExtraction :: FilePath -> Extraction
+stubRouteExtraction fp
+  | isFileLevelFile fp = extractionFromLists [makeFileLevelNode fp] []
+  | otherwise          = extractionFromLists [makeStubNode fp] []
 
 -- | Fraction of stubbed code files above which 'stubCoverageWarning' states
 -- that the graph likely under-represents the corpus.
@@ -1000,7 +1016,7 @@ extractChangedFiles appEnv config changedFiles = do
 
   stubExtractions <- mapM (\fp -> do
     logDebug $ T.pack $ "  [stub] " ++ fp
-    let ext = extractionFromLists [makeStubNode fp] []
+    let ext = stubRouteExtraction fp
     fspSaveCachedExtraction fsp (fileCacheFingerprint fingerprint fp) fp ext (cfgOutputDir config)
     pure ext
     ) stubFiles
