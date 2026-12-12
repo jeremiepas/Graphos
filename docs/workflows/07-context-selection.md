@@ -204,6 +204,31 @@ An invalid `temporal:` section fails config loading.
 
 In the relevance-weighted (exploratory) strategy, the reported `match_score` is the sum of the top three weighted relevance scores. The community-aware and path-based strategies still report the raw match-score sum, and only their ranking is weighted.
 
+### Performance
+
+Everything selection reads that does not depend on the query is prepared once
+per graph state: lowercased labels, parsed capture timestamps, node →
+community maps (with and without the chat community), bridges from the
+precomputed analysis, one representative per community and a successor table
+for shortest paths. The MCP server keeps two prepared contexts in its live
+state, one over the code graph and one over the history view, and rebuilds
+them on every mutation or recorded conversation; each structure is built on
+first use. A call then makes one pass over the labels — shared by
+classification and selection — and otherwise works on its candidates: edges
+come from the selected nodes' key ranges, and the path-based strategy runs a
+breadth-first search that returns the same path the FGL search did.
+
+Library callers that select repeatedly over one graph can do the same with
+`prepareSelection` and `selectContextPrepared` (`Graphos.UseCase.SelectContext`);
+the graph-taking functions prepare a context per call and return the same
+results.
+
+`cabal bench select-context-timing` times every complexity class on synthetic
+10k, 50k and 100k-node graphs (`--graph FILE` adds a real `graph.json`); the
+recorded results are in
+`openspec/changes/context-selection-performance/BENCHMARK.md`. On the
+reference machine a call stays under 50 ms at 100k nodes for every class.
+
 ---
 
 ## Prerequisite

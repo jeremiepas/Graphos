@@ -144,6 +144,23 @@
   cached Haskell extractions are invalidated by the extraction fingerprint.
 
 ### Changed
+- **`select_context` prepares its per-graph data once.** The MCP server keeps
+  a prepared selection context in its live state (code graph and history
+  view, rebuilt on every state change): lowercased labels, parsed capture
+  timestamps, node → community maps, bridges, community representatives and
+  a successor table for shortest paths. A call makes one pass over the labels
+  (shared by classification and selection, which the handler used to do
+  twice) and otherwise works on its candidates; edges are read from the
+  selected nodes' key ranges instead of a scan of every edge, and the
+  path-based strategy runs a breadth-first search over the successor table
+  instead of converting the graph to FGL per call. Results are identical —
+  same nodes, order, edges, communities and bridges, with or without the
+  recency boost — which a QuickCheck property checks against a copy of the
+  previous implementation. On a synthetic 100k-node graph the median call
+  drops from 92–1,554 ms to 0.7–46 ms depending on the query class (see
+  `openspec/changes/context-selection-performance/BENCHMARK.md`); the new
+  `select-context-timing` benchmark (`cabal bench select-context-timing`)
+  measures it (openspec change `context-selection-performance`, #13).
 - **A cross-file call ends on the called function.** A call to an imported
   name now ends on the definition of that name in the imported file when the
   corpus declares exactly one, instead of on that file's module node; a
