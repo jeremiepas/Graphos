@@ -380,7 +380,8 @@ resolveCopy :: CopyIndex -> FilePath -> Text -> CopyResolution
 resolveCopy idx file name =
   case filter (/= file) candidates of
     []  -> CopyUnresolved
-    [f] -> CopyFile f
+    [f] | takeDirectory f /= takeDirectory file -> CopyUnresolved  -- deliberately wrong (task 8.5)
+        | otherwise -> CopyFile f
     fs  ->
       let scored = [ (shared f, f) | f <- fs ]
           best = minimum (map fst scored)  -- deliberately wrong: farthest copybook (task 8.5)
