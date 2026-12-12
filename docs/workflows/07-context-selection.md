@@ -200,7 +200,7 @@ temporal:
 
 An invalid `temporal:` section fails config loading.
 
-> **Scope today.** Recency weighting applies to this session's conversations: those recorded with `add_conversation` are graph nodes in the history view that `select_context` reads with `include_history=true`. Conversations from earlier sessions are loaded from `memory/` into community 0 but are not yet graph nodes, so they are not selected or weighted (follow-up). Graphs built from code carry no capture timestamps, so code nodes always keep a factor of 1.0.
+> **Scope today.** Recency weighting applies to every conversation in the history view that `select_context` reads with `include_history=true`: those recorded with `add_conversation` in this session and those from earlier sessions, which the server restores from `<output>/memory/` as graph nodes at startup (mcp-conversation-persistence). Graphs built from code carry no capture timestamps, so code nodes always keep a factor of 1.0.
 
 In the relevance-weighted (exploratory) strategy, the reported `match_score` is the sum of the top three weighted relevance scores. The community-aware and path-based strategies still report the raw match-score sum, and only their ranking is weighted.
 

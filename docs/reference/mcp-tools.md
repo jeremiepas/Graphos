@@ -20,8 +20,8 @@ startMCPServerFromFile "graphos-out/graph.json"
 
 On startup, the server:
 1. Loads the graph from disk (nodes, edges, communities, cohesion)
-2. Loads chat history from `graphos-out/memory/` and enriches the community map
-3. Runs analysis (god nodes, surprising connections, suggested questions)
+2. Runs analysis (god nodes, surprising connections, suggested questions)
+3. Restores every conversation stored in `<output>/memory/` (`graphos-out/memory/` by default, the configured `output:` directory otherwise) into the live state: each one becomes a community 0 conversation node with its one-way edges, exactly as if it had been added in this session. A reference to a node id absent from the loaded graph is dropped (the conversation is kept); a file that cannot be parsed is skipped. Stderr reports the restored, dropped-edge and rejected counts and names each skipped file
 4. Enters the JSON-RPC request loop on stdin
 
 ## Architecture: Chat History Community
@@ -30,10 +30,10 @@ Chat history is stored in a **synthetic community** added **after** Leiden detec
 
 ```
 1. LSP extracts code → Leiden community detection → pure code communities
-2. Chat conversations loaded from graphos-out/memory/
-3. enrichWithChatHistory adds community 0 = [conv_001, conv_002, ...]
-4. Analysis runs on the enriched community map
-5. select_context filters out community 0 by default (no pollution)
+2. Analysis runs on the code communities
+3. Conversations restored from <output>/memory/ into the conversation overlay:
+   community 0 = [conv_001, conv_002, ...], plus their nodes and one-way edges
+4. select_context filters out community 0 by default (no pollution)
 ```
 
 **Key design decisions**:
@@ -371,7 +371,9 @@ This is the core tool for **LLM context optimization**: a small LLM classifies t
 
 ### 12. `add_conversation`
 
-Store a conversation exchange for persistent cross-session memory. The conversation is saved to `graphos-out/memory/` and placed in the chat history community (community 0). It is also added to the server's live state before the call returns, so `conversation_history` and `select_context` with `include_history=true` find it in the same session. Conversations stay out of the code graph: code node degrees, `god_nodes`, `bridge_nodes` and `cypher_query` rows are unchanged by them. Two conversations recorded within the same second get distinct ids (`conv_<timestamp>`, then `conv_<timestamp>_2`, ...).
+Store a conversation exchange for persistent cross-session memory. The conversation is saved to `<output>/memory/` (`graphos-out/memory/` by default), the same directory the server restored from at startup, and placed in the chat history community (community 0). It is also added to the server's live state before the call returns, so `conversation_history` and `select_context` with `include_history=true` find it in the same session. Conversations stay out of the code graph: code node degrees, `god_nodes`, `bridge_nodes` and `cypher_query` rows are unchanged by them. Two conversations recorded within the same second get distinct ids (`conv_<timestamp>`, then `conv_<timestamp>_2`, ...); an id whose file already exists is never reused. The next server started on the same memory directory restores the conversation as a graph node.
+
+The file is written atomically (temporary file, fsync, rename), so it holds either the complete previous content or the complete new content. Front-matter values are JSON strings, so a question, summary or node id containing quotes, backslashes or newlines loads back unchanged; files written before this escaping still load.
 
 **Parameters**:
 | Name | Type | Required | Default | Description |
@@ -385,14 +387,14 @@ Store a conversation exchange for persistent cross-session memory. The conversat
 ---
 id: "conv_20260419T100000Z"
 question: "How does authentication work?"
-summary: "Uses JWT tokens with middleware chain"
-timestamp: "2026-04-19T10:00:00Z"
-relevant_nodes: ["Auth.loginHandler", "AuthMiddleware"]
+summary: "Uses JWT tokens with \"Bearer\" middleware chain"
+timestamp: "2026-04-19T100000Z"
+relevant_nodes: ["Auth.loginHandler","AuthMiddleware"]
 tokens_used: 0
 ---
 # Q: How does authentication work?
 
-Uses JWT tokens with middleware chain
+Uses JWT tokens with "Bearer" middleware chain
 ```
 
 **Returns**:
@@ -410,7 +412,7 @@ Uses JWT tokens with middleware chain
 
 ### 13. `conversation_history`
 
-Search past conversation exchanges matching a query. Checks both the in-memory chat community (including the conversations recorded in this session) and disk storage; an exchange found in memory is not listed again under `from_disk`.
+Search past conversation exchanges matching a query. Answers from the live state only: the conversations restored from the memory directory at startup plus those recorded in this session, all listed under `in_memory`. The memory directory is not re-read per call, so a file deleted or added on disk during a session does not change the answer until the next start. `from_disk` is kept for one release and is always empty (**breaking** for clients that read it).
 
 **Parameters**:
 | Name | Type | Required | Default | Description |
@@ -421,14 +423,12 @@ Search past conversation exchanges matching a query. Checks both the in-memory c
 **Returns**:
 ```json
 {
-  "total_matches": 3,
+  "total_matches": 2,
   "in_memory": [
     "Q: How does authentication work?\nA: Uses JWT tokens with middleware chain (2 relevant nodes)",
     "Q: How to add a new API endpoint?\nA: Add route in Router, handler in Handlers (3 relevant nodes)"
   ],
-  "from_disk": [
-    "Q: How does parsing work?\nA: Parser uses AST with recursive descent (5 relevant nodes)"
-  ]
+  "from_disk": []
 }
 ```
 
@@ -536,7 +536,7 @@ What bounds each tool:
 | `cypher_query` | rows (`budget` clamped) | yes |
 | `cypher_mutate` | rows (`budget` clamped) | evaluation only; applying the result is never interrupted |
 | `god_nodes` | `top_n` clamped | yes |
-| `conversation_history` | `limit` clamped (disk matches; in-memory matches are not capped) | yes |
+| `conversation_history` | `limit` clamped (at most 10 matches are listed) | yes |
 | `get_node`, `graph_stats` | not needed (constant-size output) | yes |
 | `shortest_path` | none: the output is one path | yes |
 | `bridge_nodes` | 50 listed, from the precomputed analysis | yes |
@@ -563,5 +563,6 @@ For `select_context`, `partial` holds the selected node ids when selection finis
 4. Agent includes context in prompt to big LLM
 5. Big LLM generates answer using graph context
 6. Agent calls add_conversation(question, summary, source_nodes) to persist memory
-7. Next session: conversation_history finds relevant past exchanges
+7. Next session: the server restores the exchange as a graph node, so
+   conversation_history and select_context(include_history=true) find it
 ```

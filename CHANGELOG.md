@@ -3,6 +3,22 @@
 ## Unreleased
 
 ### Fixed
+- **MCP conversations from earlier sessions come back as graph memory.**
+  At startup the MCP server now restores every conversation stored in its
+  memory directory into the live state, as community 0 conversation nodes
+  with their one-way edges, so `select_context include_history=true`
+  selects (and recency-weights) them and `conversation_history` finds them.
+  Before, only their ids were appended to community 0. A reference to a node
+  id absent from the loaded graph is dropped and counted on stderr (the
+  conversation is kept); an unreadable file is skipped and named. `graphos
+  --mcp` reads and writes conversations in `<output>/memory/`, honouring a
+  configured `output:` (it always used `graphos-out/memory/`). Conversation
+  files are written atomically, their front-matter values are JSON-escaped
+  so quotes, backslashes and newlines round-trip (older files still load),
+  and an id whose file already exists is never reused. **Breaking:**
+  `conversation_history` answers from the live state only; the per-call
+  disk re-scan is gone and `from_disk` is always empty, kept for one release
+  (openspec change `mcp-conversation-persistence`, #6).
 - **Office documents are extracted from their converted markdown.**
   `.docx`/`.pptx`/`.xlsx` files were converted to markdown and then the
   original ZIP was re-read as text, so every office document became one

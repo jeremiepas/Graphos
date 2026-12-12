@@ -10,6 +10,8 @@ module Graphos.UseCase.LiveGraph
   , mkLiveGraph
   , refreshDerived
   , addConversationLive
+  , restoreConversations
+  , RestoreSummary(..)
   , isStructuralMutation
   , nodeCommunityIndex
   ) where
@@ -27,7 +29,7 @@ import Graphos.Domain.Graph.Mutation (MutationSummary(..))
 import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.Context (ConversationNode(..), chatCommunityId)
 import Graphos.UseCase.SelectContext (analysisBridges)
-import Graphos.UseCase.Conversation (ConversationOverlay, emptyOverlay, addConversationToState, historyView)
+import Graphos.UseCase.Conversation (ConversationOverlay(..), emptyOverlay, addConversationToState, addConversationsToState, historyView)
 
 -- | One consistent snapshot of the server's graph state.
 data LiveGraph = LiveGraph
@@ -105,3 +107,39 @@ addConversationLive conv lg =
         , lgHistory = historyView (lgGraph lg) overlay'
         , lgVersion = lgVersion lg + 1
         }
+
+-- | What 'restoreConversations' did.
+data RestoreSummary = RestoreSummary
+  { rsRestored     :: Int  -- ^ Conversations added to the overlay
+  , rsDroppedEdges :: Int  -- ^ References to node ids absent from the graph
+  } deriving (Eq, Show)
+
+-- | The state with conversations from earlier sessions restored into the
+-- overlay and community 0 (mcp-conversation-persistence): the same record as
+-- a conversation added this session. A reference to a node id that is
+-- neither in the code graph nor a restored conversation is dropped (the
+-- graph was re-extracted since) and counted; the conversation itself is
+-- kept. The code graph and everything derived from it are untouched, and so
+-- is the version: a restored state is the session's initial state.
+restoreConversations :: [ConversationNode] -> LiveGraph -> (LiveGraph, RestoreSummary)
+restoreConversations convs lg =
+  let known nid = Map.member nid (gNodes (lgGraph lg)) || Set.member nid convIds
+      convIds = Set.fromList (map convId convs)
+      prune c = c { convRelevantNodes = filter known (convRelevantNodes c) }
+      pruned = map prune convs
+      dropped = sum [ length (convRelevantNodes c) - length (convRelevantNodes p)
+                    | (c, p) <- zip convs pruned ]
+      (overlay', commMap') =
+        addConversationsToState pruned (lgOverlay lg) (lgCommunities lg)
+      lg' | null convs = lg
+          | otherwise = lg
+              { lgOverlay = overlay'
+              , lgCommunities = commMap'
+              , lgAnalysis = (lgAnalysis lg) { analysisCommunities = commMap' }
+              , lgNodeComm = foldl (\m c -> Map.insertWith min (convId c) chatCommunityId m)
+                                   (lgNodeComm lg) pruned
+              , lgHistory = historyView (lgGraph lg) overlay'
+              }
+  in (lg', RestoreSummary { rsRestored = Map.size (coConversations overlay')
+                                         - Map.size (coConversations (lgOverlay lg))
+                          , rsDroppedEdges = dropped })

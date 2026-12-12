@@ -13,6 +13,7 @@ module Graphos.UseCase.Conversation
   , emptyOverlay
   , overlayIds
   , addConversationToState
+  , addConversationsToState
   , historyView
   , withOverlaySummaries
   ) where
@@ -91,6 +92,33 @@ addConversationToState conv overlay commMap =
                    then commMap
                    else Map.insert chatCommunityId (members ++ [cid]) commMap
   in (overlay', commMap')
+
+-- | 'addConversationToState' for many conversations at once, in linear time
+-- (startup restore, mcp-conversation-persistence). The result holds the same
+-- conversations, nodes, edges and community 0 members as folding
+-- 'addConversationToState' over the list (edges may come in another order);
+-- a repeated id keeps its last record.
+addConversationsToState :: [ConversationNode] -> ConversationOverlay -> CommunityMap
+                        -> (ConversationOverlay, CommunityMap)
+addConversationsToState [] overlay commMap = (overlay, commMap)
+addConversationsToState convs overlay commMap =
+  let new = Map.fromList [ (convId c, c) | c <- convs ]
+      ids = Map.keysSet new
+      overlay' = ConversationOverlay
+        { coConversations = Map.union new (coConversations overlay)
+        , coNodes         = Map.union (Map.map conversationNodeToNode new) (coNodes overlay)
+        , coEdges         = filter ((`Set.notMember` ids) . edgeSource) (coEdges overlay)
+                              ++ concatMap chatEdgesForConversation (Map.elems new)
+        }
+      members = Map.findWithDefault [] chatCommunityId commMap
+      newIds = firstOccurrences (Set.fromList members) (map convId convs)
+      commMap' = Map.insert chatCommunityId (members ++ newIds) commMap
+  in (overlay', commMap')
+  where
+    firstOccurrences _ [] = []
+    firstOccurrences seen (x:xs)
+      | Set.member x seen = firstOccurrences seen xs
+      | otherwise = x : firstOccurrences (Set.insert x seen) xs
 
 -- | The code graph plus the overlay: conversation nodes and their one-way
 -- edges. Edges to code nodes absent from the graph are dropped. Without
