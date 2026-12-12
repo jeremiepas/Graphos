@@ -74,6 +74,12 @@ spec = describe "query groups" $ do
       let p = ok $ evaluateGroup lim groupsFixture "token" (Just "src/testAuthToken_1*") Nothing Nothing
       gpTotal p `shouldBe` 11
 
+    it "gives a repeated term the same members and scores as the term once" $ do
+      let once  = ok $ evaluateGroup lim groupsFixture "token" Nothing (Just 50) Nothing
+          many  = ok $ evaluateGroup lim groupsFixture (T.unwords (replicate 200 "token")) Nothing (Just 50) Nothing
+      gpTotal many `shouldBe` gpTotal once
+      gpMembers many `shouldBe` gpMembers once
+
     it "rejects a query with no usable term" $
       evaluateGroup lim groupsFixture "a b" Nothing Nothing Nothing `shouldSatisfy` isLeft
 
