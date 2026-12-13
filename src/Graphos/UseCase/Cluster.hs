@@ -40,6 +40,7 @@ module Graphos.UseCase.Cluster
   , shapePartition
   , shapeLargeGraph
   , bunchPartitionQuality
+  , scorePartitionAs
   , restrictToRelations
   , isBunchPartition
   , autoHierarchyNote
@@ -531,6 +532,19 @@ partitionQuality name g cm skip =
 -- Scoring the whole exported graph instead would count the @depends_on@ /
 -- @inferred@ edges added by edge inference after clustering, so the report
 -- would disagree with the MQ the search optimised.
+-- | Score a partition that no clustering run returned (a watch tick's
+-- bounded-delta update) as the configured algorithm scores its own: over
+-- the MDG relations for Bunch, with the scored relations for agglomerative,
+-- over the whole graph otherwise (@auto@ included, whose choice a tick does
+-- not repeat).
+scorePartitionAs :: ClusterAlgorithm -> Graph -> CommunityMap -> ClusterQuality
+scorePartitionAs algo g cm = case algo of
+  BunchAlgorithm bs -> bunchPartitionQuality (bsRelations bs) g cm
+  AgglomerativeAlgorithm as ->
+    (partitionQuality "agglomerative" g cm Nothing)
+      { cqScoredRelations = Just (map relationToText (mdgRelations (asRelations as))) }
+  _ -> partitionQuality "leiden" g cm Nothing
+
 bunchPartitionQuality :: [Relation] -> Graph -> CommunityMap -> ClusterQuality
 bunchPartitionQuality rels g cm =
   let scored = mdgRelations rels

@@ -35,7 +35,6 @@ module Graphos.Domain.Graph.Core
 import Control.DeepSeq (NFData(..))
 import Data.Aeson (ToJSON(..), FromJSON(..), object, (.=), (.:), (.:?), withObject)
 import Data.Bits (xor, shiftR, (.&.))
-import Data.List (sort)
 import Data.Maybe (isJust, isNothing)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -46,6 +45,7 @@ import qualified Data.Text as T
 import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
 import Data.Text.Short (fromText, toText)
 import Data.Word (Word32)
+import GHC.Float (castDoubleToWord64)
 import qualified Data.Vector.Unboxed as VU
 
 import Graphos.Domain.Types
@@ -420,27 +420,66 @@ isConceptNode n =
 isGeneratedOrVendoredNode :: Node -> Bool
 isGeneratedOrVendoredNode n = fmap toText (nodeKind n) == Just "Collapsed"
 
--- | Deterministic hash over graph structure: sorted node ids + sorted edge tuples.
--- Uses FNV-1a 32-bit, returned as 8-char hex — same scheme as resultHash in Score.hs.
+-- | Deterministic hash over everything a slice response serves, so any
+-- mutation a client could see changes it (#371): per node (in id order) its
+-- id, label, kind, community, file type, source file, start line and bridge
+-- flag; per edge (in endpoint order) its endpoints, relation and weight.
+-- Fields not served by a slice (signature, extra properties, degree cache)
+-- are left out, so editing them does not invalidate clients' caches.
+-- Uses FNV-1a 32-bit over the fields with separator bytes, returned as
+-- 8-char hex — same scheme as resultHash in Score.hs. One pass over the
+-- nodes and edges, no intermediate strings beyond the small numeric fields.
 computeGraphHash :: Map NodeId Node -> Map (NodeId, NodeId) Edge -> Text
 computeGraphHash nodes edges =
-  let ids = Map.keysSet nodes
-      edgeTuples = Map.keys edges
-      sortedIds = Set.toList ids
-      sortedEdges = sort edgeTuples
-      raw = foldl' fnv1a32ByteWord (fromIntegral fnvOffset32)
-            (map show sortedIds <> map (\(a,b) -> show a <> "," <> show b) sortedEdges)
-      hex = printf32 raw
-  in T.pack hex
+  let afterNodes = Map.foldlWithKey' hashNode fnvOffset32 nodes
+      afterEdges = Map.foldlWithKey' hashEdge (fnvChar afterNodes '\x1e') edges
+  in T.pack (printf32 afterEdges)
   where
     fnvOffset32 :: Word32
     fnvOffset32 = 2166136261
 
-    fnv1a32ByteWord :: Word32 -> String -> Word32
-    fnv1a32ByteWord h = foldl' fnv1a32Byte h
-      where
-        fnv1a32Byte :: Word32 -> Char -> Word32
-        fnv1a32Byte h' c = (h' `xor` fromIntegral (fromEnum c)) * 16777619
+    fnvChar :: Word32 -> Char -> Word32
+    fnvChar h c = (h `xor` fromIntegral (fromEnum c)) * 16777619
+
+    -- A field followed by a unit separator, so adjacent fields cannot shift
+    -- characters into one another.
+    field :: Word32 -> Text -> Word32
+    field h t = fnvChar (T.foldl' fnvChar h t) '\x1f'
+
+    showField :: Show a => Word32 -> a -> Word32
+    showField h = field h . T.pack . show
+
+    optField :: Word32 -> Maybe Text -> Word32
+    optField h = maybe (fnvChar h '\x1d') (\t -> field (fnvChar h '+') t)
+
+    hashNode :: Word32 -> NodeId -> Node -> Word32
+    hashNode h nid n =
+      let h1 = field h nid
+          h2 = field h1 (toText (nodeLabel n))
+          h3 = optField h2 (toText <$> nodeKind n)
+          h4 = optField h3 (T.pack . show <$> nodeCommunityId n)
+          h5 = showField h4 (nodeFileType n)
+          h6 = field h5 (toText (nodeSourceFile n))
+          h7 = optField h6 (T.pack . show <$> nodeLineStart n)
+          h8 = optField h7 (T.pack . show <$> nodeIsBridge n)
+      in fnvChar h8 '\x1e'
+
+    hashEdge :: Word32 -> (NodeId, NodeId) -> Edge -> Word32
+    hashEdge h (a, b) e =
+      let h1 = field (field h a) b
+          h2 = field h1 (relationToText (edgeRelation e))
+          h3 = weightField h2 (edgeWeight e)
+      in fnvChar h3 '\x1e'
+
+    -- The weight's IEEE-754 bits, eight bytes little end first. @-0.0@ is
+    -- folded into @0.0@ (they compare equal and @-0.0@ reloads as @0.0@).
+    weightField :: Word32 -> Double -> Word32
+    weightField h w =
+      let bits = castDoubleToWord64 (if w == 0 then 0 else w)
+          byte :: Int -> Word32
+          byte k = fromIntegral ((bits `shiftR` (8 * k)) .&. 0xFF)
+          step acc k = (acc `xor` byte k) * 16777619
+      in fnvChar (foldl' step h [0 .. 7]) '\x1f'
 
     printf32 :: Word32 -> String
     printf32 w =

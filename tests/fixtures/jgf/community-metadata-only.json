@@ -1,0 +1,19 @@
+{"graph": {
+  "directed": true,
+  "type": "graphos.code-knowledge-graph",
+  "nodes": {
+    "auth_login": {"id": "auth_login", "label": "login", "metadata": {"file_type": "code", "source_file": "src/auth.py", "community_id": 0, "kind": "function"}},
+    "auth_token": {"id": "auth_token", "label": "issue_token", "metadata": {"file_type": "code", "source_file": "src/auth.py", "community_id": 0, "kind": "function"}},
+    "store_save": {"id": "store_save", "label": "save", "metadata": {"file_type": "code", "source_file": "src/store.py", "community_id": 3, "kind": "function"}},
+    "readme": {"id": "readme", "label": "README", "metadata": {"file_type": "doc", "source_file": "README.md"}}
+  },
+  "edges": [
+    {"source": "auth_login", "relation": "calls", "target": "auth_token", "directed": true, "metadata": {"id": "e1", "weight": 1.0, "confidence": 1.0}},
+    {"source": "auth_token", "relation": "calls", "target": "store_save", "directed": true, "metadata": {"id": "e2", "weight": 1.0, "confidence": 1.0}}
+  ],
+  "metadata": {
+    "graphos": {
+      "schemaVersion": "1.0"
+    }
+  }
+}}

@@ -14,7 +14,11 @@ import System.FilePath ((</>))
 import Test.Hspec
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (gNodes, gEdges, gEmbeddings, gEmbeddingsPath, gCompositions)
+import Graphos.Domain.Graph (Graph(..), buildGraph, gNodes, gEdges, gEmbeddings, gEmbeddingsPath, gCompositions, gHash)
+import Graphos.Domain.Graph.Core (computeGraphHash)
+import Graphos.Infrastructure.Export.JSON (exportGraphWithLabels, emptyAnalysis)
+import Data.Aeson (Value(..), eitherDecodeFileStrict)
+import qualified Data.Aeson.KeyMap as KM
 import Graphos.Domain.Community.Composition (CommunityComposition(..))
 import qualified Data.Vector.Unboxed as VU
 import Graphos.UseCase.Load (LoadResult(..), loadGraphFromFile, loadGraphFromFileStrict)
@@ -117,8 +121,51 @@ spec = do
           nodeCount lr `shouldBe` 98
           lrSkippedNodes lr `shouldBe` 2
 
+  describe "communities from node metadata (#333)" $ do
+    it "rebuilds the community map of a JGF graph that carries community_id only on its nodes" $ do
+      res <- loadGraphFromFile "tests/fixtures/jgf/community-metadata-only.json"
+      case res of
+        Left e -> fail $ "expected success, got: " <> T.unpack e
+        Right lr ->
+          lrCommunities lr `shouldBe`
+            Map.fromList [(0, ["auth_login", "auth_token"]), (3, ["store_save"])]
+    it "scores the cohesion of the communities it derives" $ do
+      res <- loadGraphFromFile "tests/fixtures/jgf/community-metadata-only.json"
+      case res of
+        Left e -> fail $ "expected success, got: " <> T.unpack e
+        Right lr -> do
+          Map.keys (lrCohesion lr) `shouldBe` [0, 3]
+          -- auth_login -> auth_token: the two-member community is fully connected
+          Map.lookup 0 (lrCohesion lr) `shouldSatisfy` maybe False (> 0)
+    it "keeps a recorded cohesion section next to derived communities" $ do
+      let json = "{\"nodes\":[{\"id\":\"a\",\"label\":\"A\",\"file_type\":\"code\",\"community_id\":2}"
+                 <> ",{\"id\":\"b\",\"label\":\"B\",\"file_type\":\"code\",\"community_id\":2}]"
+                 <> ",\"edges\":[],\"cohesion\":{\"2\":0.25}}"
+      res <- withTempGraph json loadGraphFromFile
+      case res of
+        Left e -> fail $ "expected success, got: " <> T.unpack e
+        Right lr -> lrCohesion lr `shouldBe` Map.fromList [(2, 0.25)]
+    it "rebuilds the community map when the communities section is present but empty" $ do
+      let json = "{\"nodes\":[{\"id\":\"a\",\"label\":\"A\",\"file_type\":\"code\",\"community_id\":2}"
+                 <> ",{\"id\":\"b\",\"label\":\"B\",\"file_type\":\"code\",\"community_id\":2}]"
+                 <> ",\"edges\":[],\"communities\":{}}"
+      res <- withTempGraph json loadGraphFromFile
+      case res of
+        Left e -> fail $ "expected success, got: " <> T.unpack e
+        Right lr -> lrCommunities lr `shouldBe` Map.fromList [(2, ["a", "b"])]
+    it "keeps a non-empty communities section over the node metadata" $ do
+      let json = "{\"nodes\":[{\"id\":\"a\",\"label\":\"A\",\"file_type\":\"code\",\"community_id\":2}"
+                 <> ",{\"id\":\"b\",\"label\":\"B\",\"file_type\":\"code\",\"community_id\":2}]"
+                 <> ",\"edges\":[],\"communities\":{\"7\":[\"a\",\"b\"]}}"
+      res <- withTempGraph json loadGraphFromFile
+      case res of
+        Left e -> fail $ "expected success, got: " <> T.unpack e
+        Right lr -> lrCommunities lr `shouldBe` Map.fromList [(7, ["a", "b"])]
+
   describe "writer/loader round-trip" $ do
     it "preserves all top-level sections" roundTripTest
+    it "writes the graph_hash a reload computes (communities, bridges, non-integer weights) (#371)"
+      exportHashRoundTripTest
 
   describe "compositions section (cluster-composition)" $ do
     it "loads a legacy graph without compositions as Nothing" $ do
@@ -288,3 +335,38 @@ nodeCount = Map.size . gNodes . lrGraph
 
 edgeCount :: LoadResult -> Int
 edgeCount = Map.size . gEdges . lrGraph
+
+-- | Export a graph whose communities and bridge flags were stamped after the
+-- build (so its in-memory gHash is stale) with non-integer and -0.0 edge
+-- weights, reload it, and check the file's graph_hash equals the reloaded
+-- gHash and the hash of the stamped content.
+exportHashRoundTripTest :: IO ()
+exportHashRoundTripTest = withSystemTempDirectory "graphos-hash-roundtrip" $ \dir -> do
+  let path = dir </> "graph.json"
+      mk nid = Node nid (fromText (T.toUpper nid)) CodeFile (fromText (nid <> ".hs")) Nothing (Just 3) Nothing Nothing Nothing (Just (fromText "function")) Nothing Nothing Nothing 0
+      nodes = map mk ["a", "b", "c"]
+      edges = [ Edge (EdgeId "e1") "a" "b" Calls 0.37 (Confidence 0.9) Nothing
+              , Edge (EdgeId "e2") "b" "c" Imports (1 / 3) (Confidence 1.0) Nothing
+              , Edge (EdgeId "e3") "c" "a" References (-0.0) (Confidence 1.0) Nothing ]
+      built = buildGraph False (extractionFromLists nodes edges)
+      stamp n = n { nodeCommunityId = Just (if nodeId n == "c" then 2 else 1)
+                  , nodeIsBridge = Just (nodeId n == "b") }
+      stamped = built { gNodes = Map.map stamp (gNodes built) }
+      commMap = Map.fromList [(1, ["a", "b"]), (2, ["c"])] :: CommunityMap
+  gHash stamped `shouldNotBe` computeGraphHash (gNodes stamped) (gEdges stamped)
+  exportGraphWithLabels stamped emptyAnalysis { analysisCommunities = commMap } Nothing path
+  doc <- eitherDecodeFileStrict path >>= either fail pure
+  let written = case doc of
+        Object o | Just (Object g) <- KM.lookup "graph" o
+                 , Just (Object m) <- KM.lookup "metadata" g
+                 , Just (Object gm) <- KM.lookup "graphos" m
+                 , Just (String h) <- KM.lookup "graph_hash" gm -> Just h
+        _ -> Nothing
+  res <- loadGraphFromFile path
+  case res of
+    Left e -> fail $ "expected success, got: " <> T.unpack e
+    Right lr -> do
+      fmap nodeIsBridge (Map.lookup "b" (gNodes (lrGraph lr))) `shouldBe` Just (Just True)
+      fmap nodeCommunityId (Map.lookup "c" (gNodes (lrGraph lr))) `shouldBe` Just (Just 2)
+      written `shouldBe` Just (gHash (lrGraph lr))
+      gHash (lrGraph lr) `shouldBe` computeGraphHash (gNodes stamped) (gEdges stamped)

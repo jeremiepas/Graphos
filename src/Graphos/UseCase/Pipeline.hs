@@ -10,6 +10,7 @@ module Graphos.UseCase.Pipeline
   ( runPipeline
   , runClusterOnlyPipeline
   , runIncrementalPipeline
+  , dropOutputPaths
   , runSingleFilePipeline
   , PipelineResult(..)
   , SingleFileResult(..)
@@ -22,6 +23,7 @@ import Graphos.UseCase.Pipeline.Core
   )
 import Graphos.UseCase.Pipeline.Incremental
   ( runIncrementalPipeline
+  , dropOutputPaths
   , runSingleFilePipeline
   , SingleFileResult(..)
   )

@@ -6,7 +6,7 @@ import System.Exit (exitWith, ExitCode(..), exitSuccess)
 import Data.Text.Short (toText)
 import qualified Data.Text as T
 import Control.Concurrent.MVar (newMVar)
-import Control.Monad (forM, forM_, when)
+import Control.Monad (forM, forM_, unless, when)
 import Data.Maybe (isJust, fromMaybe)
 import Data.Char (toLower)
 import Data.Aeson (encode)
@@ -51,7 +51,7 @@ import Graphos.Domain.IntentCheck (parseSpecDocument, witnesses)
 import Graphos.Domain.Types (PipelineConfig(..), Node(..), Edge(..), relationToText, edgeConfidence, Confidence(..), Detection(..), emptyExclusionCounts, defaultConfig, Analysis(..), NullModel(..))
 import Graphos.Infrastructure.Export.JSON (exportGraphWithLabels)
 import Graphos.Domain.Types.Pipeline (Neo4jPushMode(..), MemgraphPushMode(..))
-import Graphos.UseCase.Pipeline (runPipeline, runClusterOnlyPipeline, runIncrementalPipeline, runSingleFilePipeline, PipelineResult(..), SingleFileResult(..))
+import Graphos.UseCase.Pipeline (runPipeline, runClusterOnlyPipeline, runIncrementalPipeline, dropOutputPaths, runSingleFilePipeline, PipelineResult(..), SingleFileResult(..))
 import Graphos.Infrastructure.Wiring (productionAppEnvWithConfig, productionLLMPort, productionSourceReaderPort)
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Load (loadGraphFromFile, loadGraphFromFileStrict, LoadResult(..), validateGraphFile, corruptGraphMessage)
@@ -414,24 +414,23 @@ main = do
                    -- Start watcher
                    shutdownVar <- newMVar ()
                    let sourceConfigs = gcSources graphosCfg
+                       -- A tick's own writes under the output directory
+                       -- (graph.json, its temp file, the report) are not
+                       -- changes: they would start the next tick (GH #370).
+                       watchTick changed = do
+                         filePaths <- dropOutputPaths config' changed
+                         unless (null filePaths) $ do
+                           logInfo env $ T.pack $ "[watch] Files changed: " ++ show (length filePaths) ++ " files"
+                           incResult <- runIncrementalPipeline appEnv config' filePaths
+                           case incResult of
+                             Left err' -> logError env $ T.pack $ "[watch] Incremental pipeline failed: " ++ T.unpack err'
+                             Right _ -> logInfo env "[watch] Incremental update complete"
                    if null sourceConfigs
                      then do
-                       let onChange sp = do
-                             let filePaths = map snd sp
-                             logInfo env $ T.pack $ "[watch] Files changed: " ++ show (length filePaths) ++ " files"
-                             incResult <- runIncrementalPipeline appEnv config' filePaths
-                             case incResult of
-                               Left err' -> logError env $ T.pack $ "[watch] Incremental pipeline failed: " ++ T.unpack err'
-                               Right _ -> logInfo env "[watch] Incremental update complete"
+                       let onChange sp = watchTick (map snd sp)
                        watchDirectory (cfgInputPath config') onChange defaultGraphosWatchConfig shutdownVar
                      else do
-                       let onChange sp = do
-                             let filePaths = resolveWatchPaths sourceConfigs sp
-                             logInfo env $ T.pack $ "[watch] Files changed: " ++ show (length filePaths) ++ " files"
-                             incResult <- runIncrementalPipeline appEnv config' filePaths
-                             case incResult of
-                               Left err' -> logError env $ T.pack $ "[watch] Incremental pipeline failed: " ++ T.unpack err'
-                               Right _ -> logInfo env "[watch] Incremental update complete"
+                       let onChange sp = watchTick (resolveWatchPaths sourceConfigs sp)
                        watchSources sourceConfigs onChange defaultGraphosWatchConfig shutdownVar
               else do
                 -- Normal mode: run once and exit

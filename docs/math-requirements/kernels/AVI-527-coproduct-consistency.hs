@@ -63,7 +63,10 @@ merge a b =
 freeChoices :: KV -> KV -> Int
 freeChoices fA fB = length (nub (M.keys fA ++ M.keys fB)) - M.size (M.union fA fB)
 
--- Deterministic structural hash over (nodes, edges) — mirrors computeGraphHash ordering.
+-- Deterministic structural hash over (node ids, edge endpoints) — a simplified
+-- model: the real computeGraphHash also covers each node's and edge's served
+-- fields (label, kind, community, file type, source file, line, bridge flag;
+-- relation, weight; #371), in the same key order.
 gHash :: Graph -> Text
 gHash g =
   let ids = sort (M.keys (gNodes g))

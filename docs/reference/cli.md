@@ -420,7 +420,21 @@ totals and explicit `truncated` flags:
 | `GET /api/groups`, `GET /api/groups/export` | the group set saved in `query-groups.json` beside `graph.json` (export as a download) |
 | `PUT /api/groups` | save (import) a group set; token-gated like `/api/cypher/mutate` |
 
-A cursor issued before the graph was replaced (e.g. by a mutation) is answered with 409.
+`graph_hash` covers every field a slice serves: node ids, labels, kinds, communities,
+file types, source files, start lines and bridge flags, and edge endpoints, relations
+and weights. A property-only mutation such as `SET n.label = …` therefore changes it.
+Clients that key stored state by `graph_hash` (graphos-studio keys its groups, tuning and
+edit log by it) lose that state after any such edit, as after a structural one
+(jeremiepas/graphos-studio#34).
+A cursor issued before the graph changed (e.g. by a mutation) is answered with 409.
+Read responses carry `Access-Control-Allow-Origin: *`. Cross-origin writes are limited to
+allowed origins: loopback (`http(s)://localhost`, `127.0.0.1`, `[::1]`, any port) and the
+comma-separated origins in `GRAPHOS_SERVE_ALLOWED_ORIGINS`. For those, the `OPTIONS` preflight
+echoes the origin with `Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS` and
+`Access-Control-Allow-Headers: Content-Type, X-API-Key, X-Api-Token, Authorization`, and write
+responses echo it too; any other origin gets a 403 preflight. Without `GRAPHOS_API_KEY`, the
+`graphos-dev` token is refused on a request from a non-allowed `Origin`; a configured token is
+accepted from any origin.
 A community page that reaches the 20,000-edge cap ends at that member and its
 `next_cursor` resumes there, so walking the cursors still yields every internal edge.
 

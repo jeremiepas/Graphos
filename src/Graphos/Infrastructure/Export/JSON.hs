@@ -36,7 +36,8 @@ import qualified Graphos.Domain.Types.JGF as JGF
   ( jgfDocument, jgfGraphDirectives, jgfNodesObject, edgeToJGF, graphosMetadata
   )
 import qualified Graphos.Domain.Types.Graph as G (LabeledGraph(..))
-import Graphos.Domain.Graph (Graph, gNodes, gEdges, gHash, gCompositions)
+import Graphos.Domain.Graph (Graph, gNodes, gEdges, gCompositions)
+import Graphos.Domain.Graph.Core (computeGraphHash)
 import Graphos.Infrastructure.FileSystem.AtomicWrite (writeFileAtomic)
 
 -- | Export graph as JSON
@@ -59,7 +60,9 @@ exportGraphWithLabels g analysis mLabels path =
       , ("cohesion",         toJSON (analysisCohesion analysis))
       , ("god_nodes",        toJSON (analysisGodNodes analysis))
       , ("community_labels", toJSON (maybe (Map.empty :: Map Int Text) id mLabels))
-      , ("graph_hash",       toJSON (gHash g))
+      -- Recomputed rather than read from gHash: community and bridge stamping
+      -- after the build leaves gHash behind, and a reload recomputes it.
+      , ("graph_hash",       toJSON (computeGraphHash (gNodes g) (gEdges g)))
       ]
       ++ [ ("compositions", toJSON cs) | Just cs <- [gCompositions g] ]
       ++ [ ("community_hierarchy", toJSON h)
@@ -131,7 +134,7 @@ saveCheckpoint g path provenance =
       , ("god_nodes",    toJSON ([] :: [GodNode]))
       , ("checkpoint",   Bool True)
       , ("input_source", toJSON provenance)
-      , ("graph_hash",   toJSON (gHash g))
+      , ("graph_hash",   toJSON (computeGraphHash (gNodes g) (gEdges g)))
       ]
     _ = emptyAnalysis  -- partial snapshot: analysis sections are empty
 
