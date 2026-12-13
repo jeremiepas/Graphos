@@ -309,7 +309,21 @@ apply, in order:
 
 Only imports from files of the TS/JS family are considered. A suffix match
 (rules 2–3) SHALL resolve only when exactly one corpus file matches. A target
-with no match, or several suffix matches, SHALL stay unchanged. Scoped
+with no match, or several suffix matches, SHALL stay unchanged, except a
+relative one. Rule 1 SHALL ignore a bundler query suffix (`./w?worker`,
+`./a.svg?raw`), SHALL also try `p.d.ts` and `p/index.d.ts`, and SHALL resolve
+a path naming a corpus file that has no module node (`.json`, `.yaml`, `.md`)
+to that file's document or file node. A relative import (`./x`, `../x`, from
+a `.ts`, `.js`, `.svelte`, `.vue` or other TS/JS-family file, including a
+component's `<script>` block) whose path then names no corpus file, in a
+directory that holds files of the corpus, is unresolved: its `imports` edge,
+the `calls` edges and pending call records bound to it are removed, no
+`Module` node SHALL stand for the missing file, and the full and watch build
+logs SHALL count such imports. A relative path leaving the scanned tree, or in
+a directory holding no file of the corpus (an ignored or generated
+directory), SHALL keep its placeholder. In watch mode, when a file is
+created, every TS/JS-family file with a relative import naming it SHALL be
+extracted again, so the import resolves as in a full build. Scoped
 package specifiers (`@scope/name`) that match no `paths` pattern, `node:`
 builtins and bare package names SHALL stay `external:`. Every edge into a
 resolved placeholder is rewritten (`calls` edges bound to an import too), and
@@ -341,6 +355,30 @@ SHALL execute nothing. (PRD §3.2, §3.3)
 #### Scenario: measured corpus baseline
 - **WHEN** the pipeline builds `taxonomy` (Next.js, `@/` aliases) and `jhipster-sample-app` (tsconfig `app/*`) from `dataset-discovery`
 - **THEN** taxonomy has at least 100 files joined by file-to-file `imports` edges (0 before this change) and jhipster gains at least 200 internal `imports` edges
+
+#### Scenario: missing relative import from a TypeScript file
+- **WHEN** `src/main.ts` imports `./z` and `./y`, `src/y.ts` exists and no corpus file matches `src/z`
+- **THEN** `src/main.ts` has one `imports` edge, to the module node of `src/y.ts`; no `Module` node has the source file `src/z`; and the build log counts one unresolved relative import
+
+#### Scenario: missing relative import from a Svelte component
+- **WHEN** `src/App.svelte` has `<script lang="ts">` importing `x` from `./x` and `y` from `./y`, `src/y.ts` exists and no corpus file matches `src/x`
+- **THEN** the component has one `imports` edge, to the module node of `src/y.ts`, and no `Module` node has the source file `src/x`, exactly as for the same imports in a `.ts` file
+
+#### Scenario: call through a missing relative import
+- **WHEN** `src/a.ts` imports `m` from `./missing`, calls `m(b)`, and no corpus file matches `src/missing`
+- **THEN** the extraction has no edge and no pending call record whose target is a node absent from it
+
+#### Scenario: declaration file, query suffix and data file
+- **WHEN** `src/a.ts` imports `./types` (with `src/types.d.ts`), `./w?worker` (with `src/w.ts`) and `./data.json` (with `src/data.json`)
+- **THEN** the three imports end on the module nodes of `types.d.ts` and `w.ts` and on the document node of `data.json`, and none is counted as unresolved
+
+#### Scenario: path outside the scanned tree or in a directory without corpus files
+- **WHEN** `src/app/a.ts` imports `../../../shared/x` and `./generated/api`, and no corpus file lies in those directories
+- **THEN** both imports keep their edge to a placeholder, and none is counted as unresolved
+
+#### Scenario: watch mode heals an import once its file appears
+- **WHEN** `src/a.ts` imports `m` from `./missing` and calls it, the graph was built while `src/missing.ts` did not exist, and the watcher then sees `src/missing.ts` created
+- **THEN** `src/a.ts` is extracted again with it, and the graph has the `imports` edge from `a.ts` to `missing.ts` and the `calls` edge from `run` to `m`, as a full build gives
 
 ### Requirement: Declared module nodes win over import-target placeholders
 
@@ -790,3 +828,97 @@ the COBOL files SHALL then be the ones a full build over the same tree gives.
 #### Scenario: A new copybook re-resolves unchanged files
 - **WHEN** a cached build counted `COPY NEW-ITEM.` of `a.cob` as unresolved, `NEW-ITEM.cpy` is then added, and `a.cob` is unchanged
 - **THEN** the next build has an `imports` edge from `a.cob` to `NEW-ITEM.cpy`
+
+### Requirement: Scope of unresolved relative imports
+
+A relative import from a TS/JS-family file whose path names no corpus file SHALL be removed (with its `calls` edges and pending call records) only when its path lies in the scanned tree, is not ignored by the scan (hard-coded directories, `.gitignore`, `.graphosignore`, `--ignore`) and does not name an asset. An import of an asset (`.css`, `.scss`, `.svg`, `.png`, fonts, media, `.json`, `.yaml`, `.md`, `.txt`, `.wasm`, …) SHALL keep its target node wherever the asset lies and whether or not it is in the corpus. A relative path climbing above the start of the importing file's path SHALL keep its `..` components, so it never names a file of the scanned tree it does not name. When the build reads several source trees (`sources:`), the scanned tree is approximated by the directories holding corpus files.
+
+#### Scenario: Ignored file next to scanned code
+- **WHEN** `src/a.ts` imports `./generated` and `./b`, `src/b.ts` is in the corpus and `src/generated.ts` is ignored by the scan
+- **THEN** `src/a.ts` keeps both `imports` edges, and no import is counted as unresolved
+
+#### Scenario: Path leaving the scanned tree
+- **WHEN** the scan root is `app` and `app/src/a.ts` imports `../../shared/x`
+- **THEN** the import keeps its edge to a target node for `shared/x`, and is not counted as unresolved
+
+#### Scenario: Missing asset in any directory
+- **WHEN** `src/a.ts` imports `./app.css` and `../assets/logo.svg`, neither of which is in the corpus
+- **THEN** both imports keep their edge, with or without a known scan root
+
+#### Scenario: Missing module of the scanned tree
+- **WHEN** the scan root is known and `src/a.ts` imports `./typo` and `./nowhere/deep`, neither of which exists
+- **THEN** both imports are removed and counted as unresolved
+
+#### Scenario: No clamping above the start of a path
+- **WHEN** `src/a.ts` imports `../../shared/x`
+- **THEN** the resolved path is `../shared/x`, not `shared/x`
+
+### Requirement: CommonJS, dynamic imports and re-exports produce import edges
+
+In a JavaScript or TypeScript file (Svelte and Vue script blocks included), `require("…")` and `import("…")` with a single string-literal argument, wherever they stand (top level, function bodies, arrow functions, object literals), SHALL produce an `imports` edge from the file's module node, at every granularity that emits imports, and an `Import` node labelled with the specifier, contained in the module node: one per specifier, and none when an `import` statement of the file already names it. `export { … } from "…"` and `export * from "…"` SHALL produce an `Export` node labelled with the specifier and a re-export `imports` edge from the module node. All SHALL resolve through the same corpus pass as `import` statements. A `require("…")` call in a file of another language SHALL NOT be read as an import.
+
+#### Scenario: The three forms
+- **WHEN** `src/m.ts` holds `export { c } from './ea'`, `export * from './sa'`, `const r = require('./ra')` and `const d = import('./da')`, and the four files exist
+- **THEN** there are `Export` nodes `./ea` and `./sa` and `Import` nodes `./ra` and `./da`, and the four `imports` edges leave the module of `m.ts`
+
+#### Scenario: Calls inside function bodies
+- **WHEN** `src/app.tsx` holds `lazy(() => import('./Page'))`, `[{ component: () => import('./View') }]`, `async function boot() { await import('./Boot') }` and `function run() { return require('./b').b() }`, and the four files exist
+- **THEN** the module of `app.tsx` has `imports` edges to `Page.tsx`, `View.ts`, `Boot.ts` and `b.ts` at function granularity
+
+#### Scenario: One node per specifier
+- **WHEN** `src/m.ts` holds `import './a'` and two `require('./a')`
+- **THEN** it has a single `Import` node `./a` and a single `imports` edge to `a.ts`
+
+#### Scenario: Other languages
+- **WHEN** a Scala file calls `require("./x")`
+- **THEN** no `Import` node is emitted for it
+
+### Requirement: Watch mode re-extracts the importers of created files only
+
+In watch mode, a changed file SHALL count as created only when the retained graph has no node of it and its fresh extraction gives it a module, document or file node. The TS/JS-family files whose relative `import`, `require`, dynamic `import` or `export … from` names a created file SHALL be extracted again in the same tick, so the import resolves as in a full build. A file no extractor emits a node for SHALL never cause importers to be extracted again.
+
+#### Scenario: Saving an asset
+- **WHEN** `src/app.css`, which no extractor reads, is saved again while `src/a.ts` imports it
+- **THEN** `src/app.css` is not counted as created and `src/a.ts` is not extracted again
+
+#### Scenario: Creating a required module
+- **WHEN** `src/a.ts` holds `require('./missing')`, the graph was built without `src/missing.ts`, and the watcher then sees `src/missing.ts` created
+- **THEN** `src/a.ts` is among the files extracted again in that tick
+
+### Requirement: Nix directory imports resolve against the corpus
+
+A Nix `import <path>` / `callPackage <path>` SHALL produce an `Import` node labelled with the
+written path, without redundant `.` segments (`import ././lib.nix` → `./lib.nix`, `import ./.` →
+`.`); a path without a leading `./`, `../`, `/` or `~` (`lib/x.nix`) SHALL be taken as relative.
+The corpus import pass SHALL resolve the import to the corpus file at that path, else to
+`<path>/default.nix` when the corpus holds that file; an extension-less path that is neither SHALL
+NOT be rewritten to `<path>/default.nix`.
+
+#### Scenario: Directory import
+- **WHEN** `hosts/a.nix` holds `import ./hardware` and `import ./.`, and the corpus holds `hosts/hardware/default.nix` and `hosts/default.nix`
+- **THEN** the `imports` edges of `hosts/a.nix` target the module nodes of `hosts/hardware/default.nix` and `hosts/default.nix`
+
+#### Scenario: Extension-less file path
+- **WHEN** `hosts/a.nix` holds `import ../etc/passwd` and the corpus holds no `etc/passwd/default.nix`
+- **THEN** no `imports` edge of `hosts/a.nix` targets `etc/passwd/default.nix`
+
+### Requirement: Path imports of the new grammars follow the unresolved-import rule
+
+A relative path import from a Nix, Zig, Dart, PowerShell, Julia or Lua file that names no file of
+the corpus (for Nix, neither the path nor `<path>/default.nix`) SHALL be unresolved under the
+TS/JS rule: when its path lies in the scanned tree, is not ignored by the scan and names no asset,
+its `imports` edge and its placeholder module node SHALL be removed and the import counted as
+unresolved. A path that climbs above the scan root SHALL keep its `..` and a placeholder of its own,
+distinct from any file of the tree, whether the build's input path is relative or absolute.
+
+#### Scenario: Missing in-tree target
+- **WHEN** `src/a.zig` holds `@import("missing.zig")` and the corpus has no `src/missing.zig`
+- **THEN** the extraction holds no node whose source file is `src/missing.zig` and no `imports` edge to it
+
+#### Scenario: Above-root target
+- **WHEN** `src/a.dart` holds `import '../../up.dart';` in a build of `.`
+- **THEN** its `imports` edge targets a placeholder whose source file is `../up.dart`
+
+#### Scenario: Existing target
+- **WHEN** `src/a.ps1` dot-sources `./b.ps1` and the corpus holds `src/b.ps1`
+- **THEN** its `imports` edge targets the module node of `src/b.ps1`
