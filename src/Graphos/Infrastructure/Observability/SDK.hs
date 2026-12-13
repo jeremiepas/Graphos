@@ -127,6 +127,7 @@ import Graphos.Infrastructure.Logging (LogLevel(..), LogEnv, defaultLogEnv, logI
 -- ───────────────────────────────────────────────
 
 import Graphos.Domain.Config (OtelConfig(..), defaultOtelConfig)
+import Graphos.Infrastructure.Server.OriginPolicy (hostGuard)
 
 -- ───────────────────────────────────────────────
 -- Observability environment
@@ -429,7 +430,9 @@ startMetricsServer ms listenPort = do
                $ setHost "127.0.0.1"
                $ setBeforeMainLoop (logInfo env $ T.pack $ "Metrics server listening on :" ++ show listenPort ++ "/metrics")
                $ defaultSettings
-  runSettings settings app
+  -- Same DNS-rebinding guard as the graph servers: the metrics page is
+  -- loopback-only, so a hostile name resolving to 127.0.0.1 must not read it.
+  runSettings settings (hostGuard "127.0.0.1" app)
 
 -- ───────────────────────────────────────────────
 -- Initialization

@@ -251,9 +251,7 @@ jsonOk = responseLBS status200 jsonHeaders . encode
 
 jsonHeaders :: ResponseHeaders
 jsonHeaders =
-  [ (hContentType, "application/json; charset=utf-8")
-  , ("Access-Control-Allow-Origin", "*")
-  ]
+  [ (hContentType, "application/json; charset=utf-8") ]
 
 textParam :: BS.ByteString -> Params -> Maybe Text
 textParam key ps = case lookup key ps of

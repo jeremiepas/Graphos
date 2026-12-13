@@ -7,8 +7,10 @@
 -- /api/cypher/mutate (POST; explicit write surface, opencypher-write-mutations),
 -- and the bounded slice + query-group routes of
 -- "Graphos.Infrastructure.Server.SliceAPI" (/api/slice/*, /api/groups*).
--- All responses: Content-Type application/json; charset=utf-8 + CORS header.
--- OPTIONS -> 200; unknown /api/* -> 404; reads are GET, the mutation route is POST.
+-- All responses: Content-Type application/json; charset=utf-8; their origin
+-- headers follow "Graphos.Infrastructure.Server.OriginPolicy" (no @*@ unless
+-- opted in). OPTIONS -> 200 (403 for a refused origin); unknown /api/* -> 404;
+-- reads are GET, the mutation route is POST.
 module Graphos.Infrastructure.Server.QueryAPI
   ( apiApp
   , apiAppRef
@@ -46,7 +48,6 @@ import Data.Aeson (object, (.=), (.:), (.:?), (.!=), eitherDecode, withObject, F
 import Data.IORef (IORef, readIORef, writeIORef)
 import System.Environment (lookupEnv)
 import Control.Applicative ((<|>))
-import Data.Char (isDigit, toLower)
 import Graphos.Domain.Graph (gNodes)
 import Graphos.Domain.Graph.Mutation (MutationSummary(..))
 import Graphos.Domain.Query.Cypher.Parser (parseStatement)
@@ -55,6 +56,9 @@ import Graphos.Domain.Query.Cypher.Eval (evaluateStatement, MutationResult(..), 
 import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
 import Graphos.UseCase.Load (LoadResult(..))
 import Graphos.Infrastructure.Server.ResearchAPI (handleResearch)
+import Graphos.Infrastructure.Server.OriginPolicy
+  ( OriginCheck(..), RequestPolicy(..), requestPolicy
+  , allowedOriginHeaders, rewriteOriginHeaders, hostGuard, warnRejectedOrigins )
 import Graphos.UseCase.Query
   ( queryGraphWithIndexScored
   , pathQueryWithIndex
@@ -118,11 +122,13 @@ apiAppRef :: SharedLoad -> Application
 apiAppRef shared req respond = do
   let method = requestMethod req
       path   = pathInfo req
-  origin <- checkOrigin req
-  -- Write routes answer with the caller's origin only when it is allowed,
-  -- never with @*@ (#372 review): a page on any other origin must not read
-  -- the result of a write it could not have sent through a preflight.
-  let respondWrite = respond . mapResponseHeaders (writeCorsHeaders origin)
+  RequestPolicy origin readHeaders <- requestPolicy req
+  -- Every response answers with the caller's origin only when it is allowed,
+  -- never with @*@ (#372, #383): a page on any other origin must not read
+  -- the served graph, nor the result of a write. Reads alone may answer @*@,
+  -- and only under the explicit GRAPHOS_SERVE_ALLOWED_ORIGINS=* opt-in.
+  let respondWrite = respond . mapResponseHeaders (rewriteOriginHeaders (allowedOriginHeaders origin))
+      respondRead  = respond . mapResponseHeaders (rewriteOriginHeaders readHeaders)
   if method == methodOptions
     then respond (preflightResponse origin)
     else case path of
@@ -131,7 +137,7 @@ apiAppRef shared req respond = do
       -- set is the one write here (PUT, token-gated like mutations).
       ["api", "groups", "resolve"] | method == methodPost -> do
         lr <- readShared shared
-        handleGroupResolve defaultSliceLimits lr req >>= respond
+        handleGroupResolve defaultSliceLimits lr req >>= respondRead
       ["api", "groups"] | method == methodPut -> do
         tokResult <- mutationAuthTokenOK origin req
         case tokResult of
@@ -139,26 +145,26 @@ apiAppRef shared req respond = do
           Right () -> do
             lr <- readShared shared
             handleGroupsPut defaultSliceLimits (sharedGraphPath shared) lr req >>= respondWrite
-      _ | method /= methodGet -> respond $ corsResponse status405 "Method not allowed"
+      _ | method /= methodGet -> respondRead $ corsResponse status405 "Method not allowed"
         | otherwise -> do
             lr <- readShared shared
             case path of
-              ["api", "query"]    -> handleQuery lr req respond
-              ["api", "path"]     -> handlePath lr req respond
-              ["api", "explain"]  -> handleExplain lr req respond
-              ["api", "symbols"]  -> handleSymbols lr req respond
-              ["api", "neighbors"] -> handleNeighbors lr req respond
-              ["api", "around"]   -> handleAround lr req respond
-              ["api", "cluster"]  -> handleCluster lr req respond
-              ["api", "research"]              -> handleResearch lr req respond
-              ["api", "slice", "overview"]     -> respond (handleSliceOverview lr)
-              ["api", "slice", "community"]    -> respond (handleSliceCommunity defaultSliceLimits lr req)
-              ["api", "slice", "neighborhood"] -> respond (handleSliceNeighborhood defaultSliceLimits lr req)
-              ["api", "groups", "evaluate"]    -> respond (handleGroupEvaluate defaultSliceLimits lr req)
-              ["api", "groups", "resolve"]     -> respond $ corsResponse status405 "Method not allowed (POST)"
-              ["api", "groups"]                -> handleGroupsGet (sharedGraphPath shared) False >>= respond
-              ["api", "groups", "export"]      -> handleGroupsGet (sharedGraphPath shared) True >>= respond
-              _ -> respond $ corsResponse status404 "Not found"
+              ["api", "query"]    -> handleQuery lr req respondRead
+              ["api", "path"]     -> handlePath lr req respondRead
+              ["api", "explain"]  -> handleExplain lr req respondRead
+              ["api", "symbols"]  -> handleSymbols lr req respondRead
+              ["api", "neighbors"] -> handleNeighbors lr req respondRead
+              ["api", "around"]   -> handleAround lr req respondRead
+              ["api", "cluster"]  -> handleCluster lr req respondRead
+              ["api", "research"]              -> handleResearch lr req respondRead
+              ["api", "slice", "overview"]     -> respondRead (handleSliceOverview lr)
+              ["api", "slice", "community"]    -> respondRead (handleSliceCommunity defaultSliceLimits lr req)
+              ["api", "slice", "neighborhood"] -> respondRead (handleSliceNeighborhood defaultSliceLimits lr req)
+              ["api", "groups", "evaluate"]    -> respondRead (handleGroupEvaluate defaultSliceLimits lr req)
+              ["api", "groups", "resolve"]     -> respondRead $ corsResponse status405 "Method not allowed (POST)"
+              ["api", "groups"]                -> handleGroupsGet (sharedGraphPath shared) False >>= respondRead
+              ["api", "groups", "export"]      -> handleGroupsGet (sharedGraphPath shared) True >>= respondRead
+              _ -> respondRead $ corsResponse status404 "Not found"
 
 -- | GET /api/query?q=<question>&mode=bfs|dfs&budget=<n>
 handleQuery :: LoadResult -> Application
@@ -419,7 +425,8 @@ mcpLoadResultFor = id
 -- | Start a query API server on the given port.
 startQueryServer :: Int -> LoadResult -> IO ()
 startQueryServer port lr = do
-  let app = apiApp lr
+  warnRejectedOrigins
+  let app = hostGuard "127.0.0.1" (apiApp lr)
       warpSettings = setPort port
                    $ setHost "127.0.0.1"
                    $ defaultSettings
@@ -503,64 +510,20 @@ readIntParam def key params =
       _ -> def
     _ -> def
 
--- | Build a JSON response with CORS headers.
+-- | Build a JSON response (origin headers are added by 'apiAppRef').
 jsonResponse :: Text -> Response
 jsonResponse = jsonResponseWithStatus status200
 
--- | Build a JSON response with an explicit status and CORS headers.
+-- | Build a JSON response with an explicit status.
 jsonResponseWithStatus :: Status -> Text -> Response
 jsonResponseWithStatus status body =
   responseLBS status
-    [ (hContentType, "application/json; charset=utf-8")
-    , ("Access-Control-Allow-Origin", "*")
-    ]
+    [ (hContentType, "application/json; charset=utf-8") ]
     (BSL.fromStrict (TE.encodeUtf8 body))
 
 -- ───────────────────────────────────────────────
 -- CORS
 -- ───────────────────────────────────────────────
-
--- | The browser origin of a request, checked against the allowed origins:
--- loopback (@http(s)://localhost@, @127.0.0.1@, @[::1]@ on any port) and
--- the comma-separated list in @GRAPHOS_SERVE_ALLOWED_ORIGINS@.
-data OriginCheck
-  = NoOrigin                     -- ^ no @Origin@ header (curl, same-origin GET)
-  | OriginAllowed BS.ByteString
-  | OriginRefused BS.ByteString
-  deriving (Eq, Show)
-
-checkOrigin :: Request -> IO OriginCheck
-checkOrigin req = case lookup "Origin" (requestHeaders req) of
-  Nothing -> pure NoOrigin
-  Just o
-    | isLoopbackOrigin o -> pure (OriginAllowed o)
-    | otherwise -> do
-        listed <- maybe [] parseOriginList <$> lookupEnv "GRAPHOS_SERVE_ALLOWED_ORIGINS"
-        pure (if o `elem` listed then OriginAllowed o else OriginRefused o)
-  where
-    parseOriginList = filter (not . BS.null) . map (BSC.strip . BSC.pack) . splitOnComma
-    splitOnComma str = case break (== ',') str of
-      (a, [])       -> [a]
-      (a, _ : rest) -> a : splitOnComma rest
-
--- | @http(s)://@ followed by @localhost@, @127.0.0.1@ or @[::1]@, then an
--- optional @:port@ and nothing else.
-isLoopbackOrigin :: BS.ByteString -> Bool
-isLoopbackOrigin o =
-  case BSC.stripPrefix "http://" o <|> BSC.stripPrefix "https://" o of
-    Nothing -> False
-    Just rest ->
-      let lower = BSC.map toLower rest
-          (host, port)
-            | "[" `BS.isPrefixOf` lower =
-                let (h, t) = BSC.break (== ']') lower in (h <> BS.take 1 t, BS.drop 1 t)
-            | otherwise = BSC.break (== ':') lower
-      in host `elem` ["localhost", "127.0.0.1", "[::1]"] && validPort port
-  where
-    validPort p = BS.null p
-      || (case BSC.uncons p of
-            Just (':', digits) -> not (BS.null digits) && BSC.all isDigit digits
-            _                  -> False)
 
 -- | Request headers the API reads cross-origin: the body type and every
 -- header 'providedToken' accepts a token from.
@@ -573,12 +536,6 @@ corsAllowMethods = "GET, POST, PUT, OPTIONS"
 -- | Plain-text body headers shared by 'corsResponse' and 'preflightResponse'.
 textHeaders :: [Header]
 textHeaders = [(hContentType, "text/plain; charset=utf-8")]
-
--- | The origin headers of a response to an allowed origin: the origin
--- echoed (never @*@) and @Vary: Origin@ so caches keep answers apart.
-allowedOriginHeaders :: OriginCheck -> [Header]
-allowedOriginHeaders (OriginAllowed o) = [("Access-Control-Allow-Origin", o), ("Vary", "Origin")]
-allowedOriginHeaders _                 = [("Vary", "Origin")]
 
 -- | Answer to a CORS preflight (@OPTIONS@). An allowed origin gets itself
 -- echoed with the methods and request headers the API accepts, so a Studio
@@ -595,15 +552,8 @@ preflightResponse origin =
       , ("Access-Control-Allow-Headers", corsAllowHeaders) ])
     ""
 
--- | Rewrite the origin headers of a write response: drop the @*@ and echo
--- the origin only when it is allowed.
-writeCorsHeaders :: OriginCheck -> [Header] -> [Header]
-writeCorsHeaders origin hs =
-  filter ((`notElem` ["Access-Control-Allow-Origin", "Vary"]) . fst) hs ++ allowedOriginHeaders origin
-
--- | Build a CORS response with a status and plain text body.
+-- | Build a plain-text response with a status (origin headers are added by
+-- 'apiAppRef').
 corsResponse :: Status -> BS.ByteString -> Response
 corsResponse status body =
-  responseLBS status
-    (textHeaders ++ [("Access-Control-Allow-Origin", "*")])
-    (BSL.fromStrict body)
+  responseLBS status textHeaders (BSL.fromStrict body)

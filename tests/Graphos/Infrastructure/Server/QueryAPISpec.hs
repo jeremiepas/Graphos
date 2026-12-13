@@ -256,11 +256,13 @@ spec = do
       (status, _headers, _body) <- runApi methodGet "/api/unknown"
       status `shouldBe` status404
 
-    it "response has JSON content-type and CORS header" $ do
+    -- No Origin header: nothing to echo, and never @*@ (#383).
+    it "response has JSON content-type and no wildcard origin" $ do
       (status, headers, _body) <- runApi methodGet "/api/query?q=Auth"
       status `shouldBe` status200
       lookup "Content-Type" headers `shouldBe` Just "application/json; charset=utf-8"
-      lookup "Access-Control-Allow-Origin" headers `shouldBe` Just "*"
+      lookup "Access-Control-Allow-Origin" headers `shouldBe` Nothing
+      lookup "Vary" headers `shouldBe` Just "Origin"
 
     it "works without reading any graph.json file" $ do
       -- The handler closes over an in-memory LoadResult, so a query still succeeds

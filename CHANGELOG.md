@@ -3,6 +3,33 @@
 ## Unreleased
 
 ### Fixed
+- **`graphos serve` no longer lets any website read the served graph
+  (#383).** Every read response (`/api/query`, `/api/symbols`,
+  `/api/neighbors`, `/api/research`, `/api/slice/*`, `/api/groups*`) and
+  every static file (`graph.json` included) answered
+  `Access-Control-Allow-Origin: *`, so a page on any site the user visited
+  could read symbol names, file paths, signatures and saved group queries.
+  Reads and static files now follow the allow-list #372 introduced for
+  writes: an allowed origin (loopback on any port, or listed in
+  `GRAPHOS_SERVE_ALLOWED_ORIGINS`) is echoed with `Vary: Origin`; any other
+  origin gets no `Access-Control-Allow-Origin`. Against DNS rebinding,
+  every request whose `Host` is not `localhost`, an IP address, the `--host`
+  bind name or the host of a listed origin is refused with 403. A `*` entry
+  in `GRAPHOS_SERVE_ALLOWED_ORIGINS` is an explicit, unsafe opt-in that
+  restores `*` on reads and turns the Host check off; it does not widen
+  preflights (`OPTIONS` on `/api/*` and static files) or writes. Listed
+  origins are compared case-insensitively with trailing `/` ignored; a
+  `null` entry or one without `scheme://` is ignored with a startup
+  warning (`null` would admit every sandboxed iframe). The Prometheus
+  metrics endpoint gets the same Host check.
+  **Upgrade note:** the graphos-studio dev stack (Studio on
+  `http://127.0.0.1:8090`, API on `127.0.0.1:8080`) and any other loopback
+  client need nothing. A client on another origin must be listed in
+  `GRAPHOS_SERVE_ALLOWED_ORIGINS`; a server reached by a hostname other than
+  `localhost` (LAN name, reverse proxy) must list the origin browsers use,
+  or every request gets 403; a `graph.html` opened from `file://` (Origin
+  `null`) can call the API only through `graphos serve` itself or under
+  the `*` opt-in.
 - **Test suites no longer share fixed temp paths (#382).** `SDKSpec`,
   `IgnoreSpec`, `DetectSpec`, `LabelCacheSpec`, `HTMLSpec` and
   `PipelineSpec` wrote under fixed names in the system temp directory
@@ -69,8 +96,8 @@
   token; it now refuses that token on a request whose `Origin` is not
   allowed, so a page on another site cannot write to the served graph. A
   configured secret token still works from any origin, and requests with
-  no `Origin` (curl, scripts) are unchanged. Read responses keep
-  `Access-Control-Allow-Origin: *`.
+  no `Origin` (curl, scripts) are unchanged. Read responses kept
+  `Access-Control-Allow-Origin: *` until #383 (above).
 - **Watch mode writes `graph.json` on every tick (#370).** A `--watch` tick
   rewrote `GRAPH_REPORT.md` but never `graph.json`, so each tick restarted
   from the initial build's graph (a file added by one tick was gone by the
