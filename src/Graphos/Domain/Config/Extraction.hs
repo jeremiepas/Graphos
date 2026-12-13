@@ -270,8 +270,20 @@ defaultExtractors = Map.fromList
   , ts ".inl"  "cpp"        "cpp"   -- inline / template implementation headers
   , ts ".ipp"  "cpp"        "cpp"
   , ts ".tpp"  "cpp"        "cpp"
-    -- Nix: tree-sitter (zero-dependency; uncomment for LSP)
+    -- Nix (vendored tree-sitter-nix, remaining-language-grammars)
   , ts ".nix"  "nix"        "nix"
+    -- Lua, Zig, Julia, Swift, Dart, Objective-C and PowerShell (vendored
+    -- grammars, remaining-language-grammars); `.mm` (Objective-C++) is read
+    -- with the Objective-C grammar, its C++ constructs parse to ERROR subtrees
+  , ts ".lua"   "lua"       "lua"
+  , ts ".zig"   "zig"       "zig"
+  , ts ".jl"    "julia"     "julia"
+  , ts ".swift" "swift"     "swift"
+  , ts ".dart"  "dart"      "dart"
+  , ts ".m"     "objc"      "objective-c"
+  , ts ".mm"    "objc"      "objective-cpp"
+  , ts ".ps1"   "powershell" "powershell"
+  , ts ".psm1"  "powershell" "powershell"
     -- Ruby: tree-sitter (zero-dependency; uncomment for LSP)
   , ts ".rb"   "ruby"       "ruby"
     -- Java: tree-sitter (zero-dependency; uncomment for LSP)
@@ -519,6 +531,11 @@ defaultLanguageIds = Map.fromList
   , (".ex",    "elixir")
   , (".exs",   "elixir")
   , (".dart",  "dart")
+  , (".jl",    "julia")
+  , (".m",     "objective-c")
+  , (".mm",    "objective-cpp")
+  , (".ps1",   "powershell")
+  , (".psm1",  "powershell")
   , (".vue",   "vue")
   , (".svelte","svelte")
   -- NEW: Nix, JSON, text, RAML
@@ -552,6 +569,7 @@ defaultFileExtensions = FileExtensionConfig
   { fecCode  = [ ".py", ".pyw", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".c", ".cpp", ".h", ".hpp"
                 , ".rb", ".cs", ".kt", ".kts", ".scala", ".php", ".swift", ".lua", ".zig", ".hs", ".lhs"
                 , ".ex", ".exs", ".m", ".mm", ".jl", ".vue", ".svelte", ".dart", ".ps1"
+                 , ".psm1"                       -- PowerShell module (vendored tree-sitter-powershell)
                  , ".nix"  -- Nix DSL
                  , ".cc", ".cxx", ".hh", ".hxx"  -- C++ (vendored tree-sitter-cpp)
                  , ".inl", ".ipp", ".tpp"        -- C++ implementation headers

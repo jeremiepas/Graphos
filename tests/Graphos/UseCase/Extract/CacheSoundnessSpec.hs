@@ -44,7 +44,7 @@ import Graphos.Infrastructure.Wiring (productionFileSystemPort)
 import Graphos.UseCase.Extract.Core
   ( extractionConfigFingerprint, fileCacheFingerprint, partitionByExtractor, callEdgesVersion
   , scriptAwareFingerprint, shellSourcesVersion, terraformModulesVersion, corpusDigest, watchCacheable
-  , declarationShapesVersion, cDeclarationsVersion )
+  , declarationShapesVersion, cDeclarationsVersion, kotlinFunctionsVersion )
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..))
 
 -- ───────────────────────────────────────────────
@@ -133,6 +133,14 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     fp `shouldSatisfy` T.isInfixOf "hclGrammar=hcl-64ad627"
     fp `shouldSatisfy` T.isInfixOf "idScheme=7"
 
+  -- remaining-language-grammars: eight vendored grammars and their reshaping
+  -- pass turn stubs into symbols, so caches from before them miss.
+  it "carries the remaining grammars and the reshape version, so cached stubs of those files miss" $ do
+    fp <- fingerprintOf (pipeline defaultGraphosConfig)
+    mapM_ (\g -> fp `shouldSatisfy` T.isInfixOf g)
+      [ "nix-fa13efe", "lua-10fe005", "zig-a80a6e9", "julia-e0f9dcd", "swift-722a65a"
+      , "dart-0038280", "objc-181a81b", "powershell-65ea691", "reshape=2" ]
+
   -- #362: the directory prefix of every node id widened from a 16-bit
   -- decimal hash to a 64-bit hex one, so every cached id is stale.
   it "carries the widened directory-hash id scheme, so caches with 16-bit ids miss" $ do
@@ -194,6 +202,14 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     cDeclarationsVersion `shouldBe` "1"
     declarationShapesVersion `shouldBe` "2"
     fp `shouldSatisfy` T.isInfixOf "idScheme=7"
+
+  it "carries the Kotlin function version, so Kotlin caches from before rebuilt functions miss (kotlin-expression-body-functions)" $ do
+    fp <- fingerprintOf (pipeline defaultGraphosConfig)
+    -- A fingerprint written before this change has no `kotlinFunctions=`
+    -- entry, so a cached `.kt` extraction holding `fun f() = 1` as a
+    -- Variable is re-extracted once.
+    fp `shouldSatisfy` T.isInfixOf (T.pack ("kotlinFunctions=" ++ kotlinFunctionsVersion))
+    kotlinFunctionsVersion `shouldBe` "1"
 
   it "identical configs fingerprint identically" $ do
     let cfg = pipeline (withCommandExtractor ["perl-extract", "{file}"])

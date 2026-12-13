@@ -142,6 +142,7 @@ importLangForGrammar "kotlin" = Just LangKotlin
 importLangForGrammar "python" = Just LangPython
 importLangForGrammar "c"      = Just LangC
 importLangForGrammar "cpp"    = Just LangC
+importLangForGrammar "objc"   = Just LangC  -- #import / #include, read like C includes
 importLangForGrammar "scala"  = Just LangScala
 importLangForGrammar "elixir" = Just LangElixir
 importLangForGrammar "bash"   = Just LangShell

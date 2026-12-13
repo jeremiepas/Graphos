@@ -17,6 +17,14 @@ module Graphos.Infrastructure.Extract.TreeSitter.Vendored
   , tree_sitter_elixir
   , tree_sitter_bash
   , tree_sitter_hcl
+  , tree_sitter_nix
+  , tree_sitter_lua
+  , tree_sitter_zig
+  , tree_sitter_julia
+  , tree_sitter_swift
+  , tree_sitter_dart
+  , tree_sitter_objc
+  , tree_sitter_powershell
   ) where
 
 import Foreign.Ptr (Ptr)
@@ -67,3 +75,42 @@ foreign import ccall unsafe "vendor/tree-sitter-bash/src/parser.c tree_sitter_ba
 -- unmodified.
 foreign import ccall unsafe "vendor/tree-sitter-hcl/src/parser.c tree_sitter_hcl"
   tree_sitter_hcl :: Ptr Language
+
+-- The grammars below (remaining-language-grammars) have every @parser.c@
+-- regenerated at ABI 11 with tree-sitter CLI 0.16.9 from the pinned upstream
+-- @grammar.js@ kept next to @src/@; the edits a grammar needed to generate
+-- with that CLI are listed in vendor/README.md.
+
+-- | Nix, from upstream @fa13efe@ (nix-community/tree-sitter-nix).
+foreign import ccall unsafe "vendor/tree-sitter-nix/src/parser.c tree_sitter_nix"
+  tree_sitter_nix :: Ptr Language
+
+-- | Lua 5.1–5.4, from upstream @10fe005@ (tree-sitter-grammars/tree-sitter-lua).
+foreign import ccall unsafe "vendor/tree-sitter-lua/src/parser.c tree_sitter_lua"
+  tree_sitter_lua :: Ptr Language
+
+-- | Zig, from upstream @a80a6e9@ (maxxnino/tree-sitter-zig).
+foreign import ccall unsafe "vendor/tree-sitter-zig/src/parser.c tree_sitter_zig"
+  tree_sitter_zig :: Ptr Language
+
+-- | Julia, from upstream @e0f9dcd@ (tree-sitter/tree-sitter-julia).
+foreign import ccall unsafe "vendor/tree-sitter-julia/src/parser.c tree_sitter_julia"
+  tree_sitter_julia :: Ptr Language
+
+-- | Swift, from upstream @722a65a@ (alex-pinkus/tree-sitter-swift).
+foreign import ccall unsafe "vendor/tree-sitter-swift/src/parser.c tree_sitter_swift"
+  tree_sitter_swift :: Ptr Language
+
+-- | Dart, from upstream @0038280@ (UserNobody14/tree-sitter-dart).
+foreign import ccall unsafe "vendor/tree-sitter-dart/src/parser.c tree_sitter_dart"
+  tree_sitter_dart :: Ptr Language
+
+-- | Objective-C (serving @.m@ and @.mm@), from upstream @181a81b@
+-- (tree-sitter-grammars/tree-sitter-objc) over tree-sitter-c @v0.23.4@.
+foreign import ccall unsafe "vendor/tree-sitter-objc/src/parser.c tree_sitter_objc"
+  tree_sitter_objc :: Ptr Language
+
+-- | PowerShell (serving @.ps1@ and @.psm1@), from upstream @65ea691@
+-- (airbus-cert/tree-sitter-powershell).
+foreign import ccall unsafe "vendor/tree-sitter-powershell/src/parser.c tree_sitter_powershell"
+  tree_sitter_powershell :: Ptr Language

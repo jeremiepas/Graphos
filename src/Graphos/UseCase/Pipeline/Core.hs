@@ -680,7 +680,8 @@ runPipelineStages appEnv config = do
         ++ show (rsAlias resolution) ++ " by root alias, "
         ++ show (rsPaths resolution) ++ " by tsconfig paths/suffix ("
         ++ show (length pathsConfigs) ++ " config(s)); "
-        ++ show (rsDropped resolution) ++ " placeholder node(s) dropped"
+        ++ show (rsDropped resolution) ++ " placeholder node(s) dropped; "
+        ++ show (rsUnresolved resolution) ++ " relative import(s) naming no file of the corpus"
       lpLogInfo lp $ T.pack $ "  C" ++ drop 1 (callResolutionLogLine declLinks callResolution)
       let cobolSites = crsScopedResolved callResolution + crsScopedAmbiguous callResolution
                          + crsScopedExternal callResolution

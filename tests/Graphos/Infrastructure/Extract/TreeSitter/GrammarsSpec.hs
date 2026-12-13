@@ -9,6 +9,7 @@ module Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec (spec) where
 import Test.Hspec
 import Control.Exception (catch, IOException)
 import Data.ByteString (ByteString)
+import qualified Data.ByteString as BS
 import Data.List (sort)
 import Data.Maybe (isJust)
 import qualified Data.Map.Strict as Map
@@ -27,6 +28,8 @@ import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Extraction)
 import Graphos.Domain.Types.Graph (extractionNodes, extractionEdges, extractionFromLists)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
+import Graphos.Infrastructure.Extract.TreeSitter.Kotlin (kotlinParseInput, normalizeKotlinRoot)
+import qualified Data.ByteString.Char8 as BC
 import Graphos.Infrastructure.Extract.TreeSitter.Grammar (LanguageInfo(..), languageForExt)
 import Graphos.Infrastructure.Wiring (getGrammarPtr, hasLinkedGrammar)
 import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
@@ -138,14 +141,14 @@ shapeOf n = (extraText "declared_type" n, extraText "initializer_kind" n)
 spec :: Spec
 spec = describe "tree-sitter grammars" $ do
   -- `extraction` spec, "Every default extractor resolves to a linked
-  -- grammar": `nix` is the one declared exception (startup warning).
-  it "binds every tree-sitter grammar named in defaultExtractors (nix excepted)" $ do
+  -- grammar": no exception since `nix` is linked (remaining-language-grammars).
+  it "binds every tree-sitter grammar named in defaultExtractors" $ do
     let grammars = [ (ext, g) | (ext, ec) <- Map.toList defaultExtractors
                               , ecMode ec == ExtractTreeSitter, Just g <- [ecGrammar ec] ]
         unbound = [ (ext, g) | (ext, g) <- grammars
                              , not (hasLinkedGrammar g)
                              , g `notElem` builtInExtractorGrammars ]
-    filter ((/= "nix") . snd) unbound `shouldBe` []
+    unbound `shouldBe` []
 
   it "routes .c to c and .h to cpp, consistently with the grammar registry" $ do
     fmap ecGrammar (Map.lookup ".c" defaultExtractors) `shouldBe` Just (Just "c")
@@ -649,6 +652,176 @@ spec = describe "tree-sitter grammars" $ do
     hasNode ns "Module" "A.kt"
     hasNode ns "Class" "Cart"
     hasNode ns "Import" "foo.Bar"
+
+  -- ── kotlin-expression-body-functions (GH #384): Kotlin functions the Java
+  -- grammar misreads are Function / Method nodes, whatever their body ──
+  describe "kotlin-expression-body-functions" $ do
+    -- what Wiring does for a Kotlin file through the built-in Java alias:
+    -- the parse input, then the tree pass over the parse
+    let kotlin = kotlinParseInput . TE.encodeUtf8
+        kotlinAll path src = do
+          Just lang <- pure (getGrammarPtr "kotlin")
+          Just ts <- parseWithGrammar lang src
+          pure (tsNodesToExtraction (extractedSourceFile path) GranularityFunction defaultTruncationBudget
+                  (map normalizeKotlinRoot ts))
+        kotlinNodes path src = Map.elems . extractionNodes <$> kotlinAll path src
+        kotlinPairs path src = map (\n -> (maybe "" toText (nodeKind n), toText (nodeLabel n))) <$> kotlinNodes path src
+        kotlinApp = T.unlines
+          [ "package demo"
+          , ""
+          , "class App {"
+          , "    fun run(): Int = 1"
+          , "    fun block(): Int { return 1 }"
+          , "    fun bare() = helper()"
+          , "    private fun twice(x: Int): Int = x * 2"
+          , "    override fun toString(): String = \"App\""
+          , "}"
+          , ""
+          , "fun top(): Int = helper()"
+          , "fun area(w: Int, h: Int) = w * h"
+          , "fun twiceTop(x: Int): Int ="
+          , "    x * 2"
+          , "fun helper(): Int {"
+          , "    return 1"
+          , "}"
+          ]
+        idSuffix n = snd (T.breakOn "_" (nodeId n))
+
+    it "a member with an expression body is a Method with the id shape of its block-bodied sibling" $ do
+      ex <- kotlinAll "App.kt" (kotlin kotlinApp)
+      let ns = Map.elems (extractionNodes ex)
+      expr <- nodeNamed ns "Method" "run"
+      blk <- nodeNamed ns "Method" "block"
+      idSuffix expr `shouldBe` "_App_Method:run"
+      idSuffix blk `shouldBe` "_App_Method:block"
+      mapM_ (nodeNamed ns "Method") ["bare", "twice", "toString"]
+      -- the return type is no longer read as a field or variable name
+      [ toText (nodeLabel n) | n <- ns, fmap toText (nodeKind n) `elem` [Just "Variable", Just "Field"] ]
+        `shouldBe` []
+
+    it "a top-level function is a Function with an expression or a block body" $ do
+      ex <- kotlinAll "App.kt" (kotlin kotlinApp)
+      let ns = Map.elems (extractionNodes ex)
+      top <- nodeNamed ns "Function" "top"
+      helper <- nodeNamed ns "Function" "helper"
+      idSuffix top `shouldBe` "_App_Function:top"
+      idSuffix helper `shouldBe` "_App_Function:helper"
+      mapM_ (nodeNamed ns "Function") ["area", "twiceTop"]
+
+    it "a file the Java grammar reads only as an error still has its module node" $ do
+      ns <- kotlinPairs "Handler.kt" $ kotlin $ T.unlines
+        [ "package demo"
+        , "import foo.Bar"
+        , "class Handler(private val bar: Bar) {"
+        , "    fun register() {"
+        , "        get(\"/x\") {"
+        , "            val principal = require()"
+        ]
+      hasNode ns "Module" "Handler.kt"
+      hasNode ns "Function" "register"
+
+    it "the signature stops before the expression body" $ do
+      ns <- kotlinNodes "App.kt" (kotlin kotlinApp)
+      run <- nodeNamed ns "Method" "run"
+      fmap toText (nodeSignature run) `shouldBe` Just "fun run(): Int"
+      twice <- nodeNamed ns "Method" "twice"
+      fmap toText (nodeSignature twice) `shouldBe` Just "private fun twice(x: Int): Int"
+
+    it "a call in an expression body is a calls edge from the function" $ do
+      ex <- kotlinAll "App.kt" (kotlin kotlinApp)
+      let ns = Map.elems (extractionNodes ex)
+      top <- nodeNamed ns "Function" "top"
+      helper <- nodeNamed ns "Function" "helper"
+      [ () | e <- Map.elems (extractionEdges ex), edgeRelation e == Calls
+           , edgeSource e == nodeId top, edgeTarget e == nodeId helper ]
+        `shouldBe` [()]
+
+    it "functions of a class the Java grammar cannot read (primary constructor) are Functions" $ do
+      ns <- kotlinPairs "Svc.kt" $ kotlin $ T.unlines
+        [ "class Service(private val repo: Repo) {"
+        , "    fun total(): Int = repo.count() + 1"
+        , ""
+        , "    private fun helper(x: Int): Int = x * 2"
+        , "}"
+        ]
+      hasNode ns "Function" "total"
+      hasNode ns "Function" "helper"
+      noNodeWithLabel ns "Int"
+
+    it "never writes a statement end inside a string or a comment" $ do
+      -- a raw string over several lines (which the Java grammar cannot read)
+      -- becomes `""` padded to its length, its other lines blank; the `;`
+      -- goes after it, never inside
+      kotlinParseInput "fun tpl() = \"\"\"\nhello\n\"\"\"\nfun after3() = helper()\n"
+        `shouldBe` "fun tpl() = \"\" \n     \n   ;\nfun after3() = helper()\n"
+      -- a declaration-looking line and a JSON body inside a raw string get no `;`,
+      -- and every line keeps its length
+      let rawCases = [ "fun t() = \"\"\"\n  val x = 1\n  fun y() = 2\n\"\"\".trim(\n)\n"
+                     , "fun j() = \"\"\"\n{\n  \"a\": 1\n}\n\"\"\"\n" ]
+      mapM_ (\src -> do
+               let out = kotlinParseInput src
+               BC.count ';' out `shouldBe` 0
+               map BS.length (BC.lines out) `shouldBe` map BS.length (BC.lines src)) rawCases
+      -- a block comment is no code
+      let comment = "/* fun c() = 1\nfun d() = 2 */\nval z = 3\n"
+      kotlinParseInput comment `shouldBe` comment
+      -- a `//` comment ending the line: the `;` goes before it
+      kotlinParseInput "fun a() = 1 // one\nfun b() = 2\n" `shouldBe` "fun a() = 1 ;// one\nfun b() = 2\n"
+      -- a parenthesis or `=` inside a string default value is no part of the header
+      kotlinParseInput "fun f(a: String = \")\", b: Int = 2) {\n  g()\n}\nfun h() = 1\n"
+        `shouldBe` "fun f(a: String = \")\", b: Int = 2) {\n  g()\n}\nfun h() = 1\n"
+      kotlinParseInput "fun s(a: String = \"(\") = a\nfun u() = 1\n"
+        `shouldBe` "fun s(a: String = \"(\") = a;\nfun u() = 1\n"
+      -- a character literal holding a quote opens no string
+      kotlinParseInput "fun q() = '\"'\nfun r() = 1\n" `shouldBe` "fun q() = '\"';\nfun r() = 1\n"
+
+    it "a raw-string expression body does not swallow the next function" $ do
+      ex <- kotlinAll "Tpl.kt" $ kotlin $ T.unlines
+        [ "class Tpl {"
+        , "    fun tpl() = \"\"\""
+        , "hello"
+        , "\"\"\""
+        , "    fun after3() = helper()"
+        , "}"
+        , "fun helper(): Int {"
+        , "    return 1"
+        , "}"
+        ]
+      let ns = Map.elems (extractionNodes ex)
+      tpl <- nodeNamed ns "Method" "tpl"
+      after3 <- nodeNamed ns "Method" "after3"
+      helper <- nodeNamed ns "Function" "helper"
+      [ (edgeSource e, edgeTarget e) | e <- Map.elems (extractionEdges ex), edgeRelation e == Calls ]
+        `shouldBe` [(nodeId after3, nodeId helper)]
+      nodeId tpl `shouldSatisfy` (not . T.null)
+
+    it "a declaration inside a raw string or a block comment is no node" $ do
+      ns <- kotlinPairs "Raw.kt" $ kotlin $ T.unlines
+        [ "fun t() = \"\"\""
+        , "  val x = 1"
+        , "  fun y() = 2"
+        , "\"\"\".trim()"
+        , "/* fun c() = 1 */"
+        , "fun d() = 3"
+        ]
+      hasNode ns "Function" "t"
+      hasNode ns "Function" "d"
+      mapM_ (noNodeWithLabel ns) ["x", "y", "c"]
+
+    it "the end of an expression body before a declaration is a statement end for the Java grammar, and only there" $ do
+      kotlinParseInput "fun a() = w * h\nfun b() = 1\n" `shouldBe` "fun a() = w * h;\nfun b() = 1\n"
+      -- a header over several lines; a body over several lines; a closing brace next
+      kotlinParseInput "fun a(\n  x: Int,\n): Int =\n  x * 2\n}\n" `shouldBe` "fun a(\n  x: Int,\n): Int =\n  x * 2;\n}\n"
+      -- blank lines and comments are skipped when looking for the next line
+      kotlinParseInput "fun z() = 1\n\n// c\nprivate val w = 2\n" `shouldBe` "fun z() = 1;\n\n// c\nprivate val w = 2\n"
+      -- the statements of a block body, a property, a continued line and an annotation keep their bytes
+      let untouched = [ "fun f(): Int {\n  return 1\n}\n"
+                      , "val x = a\nval y = b\n"
+                      , "fun h() = a +\n    b\n"
+                      , "fun i() = foo()\n    .bar()\n"
+                      , "@JvmStatic\nfun j() = 1\n" ]
+      mapM_ (\src -> kotlinParseInput src `shouldBe` src) untouched
+      length (BC.lines (kotlinParseInput (TE.encodeUtf8 kotlinApp))) `shouldBe` length (T.lines kotlinApp)
 
   -- ── declaration-symbol-shapes: top-level C/C++ declarations with an
   -- initialiser are symbols; module-level constants carry their shape ──

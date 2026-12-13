@@ -21,7 +21,7 @@ import Control.Exception (SomeException, finally, try)
 import Control.Monad (void, when)
 import Data.ByteString (ByteString)
 import Data.Dynamic (toDyn, fromDynamic)
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import qualified Data.ByteString as BS
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as TEE
@@ -35,7 +35,7 @@ import System.IO (hPutStrLn, stderr)
 import Graphos.Domain.Types (Extraction(..), extractionFromLists)
 import Graphos.Domain.Graph (makeStubNode)
 import Graphos.Domain.Types.Pipeline (PipelineConfig(..), Neo4jStreamingConfig(..))
-import Graphos.Domain.Config (GraphosConfig(..), Granularity, defaultGraphosConfig)
+import Graphos.Domain.Config (GraphosConfig(..), Granularity(..), defaultGraphosConfig)
 import Graphos.Domain.Config (ResolveConfig(..), ResolveKind(..), SourceConfig(..))
 import Graphos.Domain.Extraction (ImportContext(..), emptyImportContext)
 import System.FilePath (dropTrailingPathSeparator, isAbsolute, normalise, takeExtension, (</>))
@@ -59,7 +59,8 @@ import qualified Graphos.Infrastructure.Config as Cfg
 import qualified Graphos.Infrastructure.LSP.Client as LSP
 import qualified Graphos.Infrastructure.LSP.Protocol as LSPProtocol
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
-import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtractionWith)
+import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction, tsNodesToExtractionWith)
+import Graphos.Infrastructure.Extract.TreeSitter.Reshape (reshapeFor, isForeignDotM)
 import Graphos.Infrastructure.Extract.TreeSitter.Imports (importsFor, discoverPythonContext, pythonContext, includeContext, cFamilyExtensions)
 import qualified Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar as RG
 import qualified Graphos.Infrastructure.Extract.Command as Cmd
@@ -108,6 +109,7 @@ import qualified Graphos.Infrastructure.Extract.TreeSitter.CobolGrammar as Cobol
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Vendored as TSVendored
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Component as Component
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Shell as Shell
+import qualified Graphos.Infrastructure.Extract.TreeSitter.Kotlin as Kotlin
 
 -- UseCase imports (for delegation to sub-modules)
 import Graphos.UseCase.Extract.Haskell (extractHaskellStub)
@@ -477,13 +479,31 @@ parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath conte
 
     -- see 'Shell.shellParseInput': a leading `\.` would be glued to the
     -- previous command by the vendored bash grammar
+    -- Kotlin through the built-in Java alias: the function declarations the
+    -- Java grammar misreads are rebuilt, and the root is the file's module
+    -- (kotlin-expression-body-functions, GH #384). A runtime kotlin grammar
+    -- parses Kotlin itself and is left alone.
+    builtinKotlin = grammar == "kotlin" && isNothing mGrammarPath
+    kotlinTree | builtinKotlin = Kotlin.normalizeKotlinRoot
+               | otherwise     = id
+
     parseInput | grammar == "bash" = Shell.shellParseInput content
+               -- see 'Kotlin.kotlinParseInput': a Kotlin line end is a
+               -- statement end the Java grammar needs spelled `;` (only for
+               -- the built-in Java alias, not a user-supplied grammar)
+               | builtinKotlin = Kotlin.kotlinParseInput content
                | otherwise         = content
 
     parseAndConvert lang mq = do
       result <- parseWithGrammar lang parseInput
-      case result of
+      case fmap (reshapeFor grammar . map kotlinTree) result of
         Nothing -> pure Nothing
+        -- a `.m` file that is MATLAB or Mercury: its module node only
+        Just nodes
+          | grammar == "objc"
+          , isForeignDotM (TE.decodeUtf8With TEE.lenientDecode content) ->
+              pure (Just (tsNodesToExtraction (extractedSourceFile filePath) GranularityFile
+                                              defaultTruncationBudget nodes))
         Just nodes -> do
           -- Compile/apply the optional runtime queries against the same file
           -- content. Their captures are currently advisory; the conversion
@@ -542,6 +562,14 @@ getGrammarPtr "scala"        = Just TSVendored.tree_sitter_scala
 getGrammarPtr "elixir"       = Just TSVendored.tree_sitter_elixir
 getGrammarPtr "bash"         = Just TSVendored.tree_sitter_bash
 getGrammarPtr "hcl"          = Just TSVendored.tree_sitter_hcl
+getGrammarPtr "nix"          = Just TSVendored.tree_sitter_nix
+getGrammarPtr "lua"          = Just TSVendored.tree_sitter_lua
+getGrammarPtr "zig"          = Just TSVendored.tree_sitter_zig
+getGrammarPtr "julia"        = Just TSVendored.tree_sitter_julia
+getGrammarPtr "swift"        = Just TSVendored.tree_sitter_swift
+getGrammarPtr "dart"         = Just TSVendored.tree_sitter_dart
+getGrammarPtr "objc"         = Just TSVendored.tree_sitter_objc
+getGrammarPtr "powershell"   = Just TSVendored.tree_sitter_powershell
 getGrammarPtr _              = Nothing
 
 -- | Production source reader for @graphos source@ (function-source-access).

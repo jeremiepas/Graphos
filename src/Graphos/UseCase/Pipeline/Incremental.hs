@@ -37,7 +37,7 @@ import Graphos.Domain.Types.Pipeline (Neo4jStreamingConfig(..), Neo4jPushMode(..
 import Graphos.Domain.Config (SemanticEdgesConfig(..))
 import Graphos.Domain.Graph (buildGraph, gNodes, gEdges, Graph, gDirected, gCompositions, gEmbeddings, gEmbeddingsPath, gAdjFwd, gAdjBack, subgraph)
 import Graphos.Domain.Graph.Core (mergeExtractions)
-import Graphos.Infrastructure.Extract.ImportResolution (loadPathsConfigs, ResolutionStats(..))
+import Graphos.Infrastructure.Extract.ImportResolution (loadPathsConfigs, ResolutionStats(..), importersOfCreated)
 import Graphos.Domain.Community (Resolution(..), buildReverseIndex, scoreAllCohesion, computeCompositions, resolutionEcho)
 import Graphos.Domain.Community.Shape (resolveResolution, shapeCommunities, ShapeReport(..))
 import Graphos.UseCase.AppEnv (AppEnv(..))
@@ -99,10 +99,27 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
   -- resolves them (cobol-language-support). The tick's own outputs are
   -- never inputs (GH #370).
   (changedOwn, cobolExtra) <- dropOutputPaths config changedFiles0 >>= watchExtractionSets config
-  let changedFiles = changedOwn ++ cobolExtra
+  retainedLoad <- loadCleanRetainedGraph (cfgOutputDir configWithStreaming)
+  -- GH #385: a relative import naming no file leaves nothing in the graph,
+  -- so when a file appears, the TS/JS files whose import names it are
+  -- extracted again and the corpus pass resolves the import.
+  let knownFiles = maybe Set.empty
+        (Set.fromList . map (pathNormalize . toText . nodeSourceFile) . Map.elems . gNodes . fst) retainedLoad
+  createdOwn <- filterM doesFileExist
+    [ f | f <- changedOwn, not (pathNormalize (T.pack f) `Set.member` knownFiles) ]
+  importerCandidates <- filterM doesFileExist $
+    importersOfCreated createdOwn
+      [ (T.unpack (toText (nodeSourceFile n)), toText (nodeLabel n))
+      | Just (old, _) <- [retainedLoad], n <- Map.elems (gNodes old)
+      , fmap toText (nodeKind n) == Just "Import" ]
+  let importerExtra = [ f | f <- importerCandidates, f `notElem` changedOwn, f `notElem` cobolExtra ]
+      changedFiles = changedOwn ++ cobolExtra ++ importerExtra
   when (not (null cobolExtra)) $
     lpLogInfo lp $ T.pack $ "[watch] A COBOL file changed: re-extracting the "
       ++ show (length cobolExtra) ++ " other COBOL file(s) of the corpus"
+  when (not (null importerExtra)) $
+    lpLogInfo lp $ T.pack $ "[watch] New file(s) named by an unresolved import: re-extracting "
+      ++ show (length importerExtra) ++ " importing file(s)"
   lpLogInfo lp $ T.pack $ "[watch] Re-extracting " ++ show (length changedFiles) ++ " changed files..."
 
   -- A deleted file is only removed from the graph; extracting it would
@@ -116,7 +133,6 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
   let graphSpelling f = maybe (T.pack f) snd (provenance >>= Map.lookup (T.pack f))
 
   let directed = cfgDirected configWithStreaming
-  retainedLoad <- loadCleanRetainedGraph (cfgOutputDir configWithStreaming)
   let retained = fmap fst retainedLoad
       retainedLabels = maybe Map.empty snd retainedLoad
   -- Derive the removed/replaced node set R from the retained graph and the
@@ -143,7 +159,8 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
                      + crsScopedExternal callResolution
   lpLogInfo lp $ T.pack $ "  [watch] Corpus import resolution: "
     ++ show (rsExtension resolution + rsAlias resolution + rsPaths resolution)
-    ++ " import target(s) resolved; " ++ callResolutionLogLine declLinks callResolution
+    ++ " import target(s) resolved, " ++ show (rsUnresolved resolution)
+    ++ " relative import(s) naming no file of the corpus; " ++ callResolutionLogLine declLinks callResolution
     ++ (if cobolSites > 0
           then "; COBOL call sites: " ++ show (crsScopedResolved callResolution) ++ " resolved, "
                ++ show (crsScopedAmbiguous callResolution) ++ " ambiguous, "
