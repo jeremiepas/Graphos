@@ -28,7 +28,9 @@
 -- records are removed and its placeholder dropped, so no module node stands
 -- for a file that does not exist (GH #385); the imports are counted. A
 -- relative import of a file without a module node (@./data.json@,
--- @./README.md@) resolves to that file's document / file node.
+-- @./README.md@) resolves to that file's document / file node. A Nix
+-- import of a directory (@import ./hardware@) resolves to the directory's
+-- @default.nix@ when the corpus has one.
 -- The pass reads nothing but the extraction and the parsed configs, and
 -- executes nothing.
 --
@@ -171,6 +173,20 @@ pathCandidates p0 =
       q = if isJsFamily p then dropExtension p else p
       exts = jsFamilyExtensions ++ [".d.ts"]
   in [p] ++ [ q ++ e | e <- exts ] ++ [ q ++ "/index" ++ e | e <- exts ]
+
+-- | A Nix importer (@import ./x@).
+isNix :: FilePath -> Bool
+isNix p = takeExtension p == ".nix"
+
+-- | The corpus file a Nix import of @p@ reads: @p@ itself, else
+-- @p/default.nix@ when @p@ is a directory holding one (@import ./hardware@,
+-- @import ./.@). An extension-less path that is not such a directory
+-- (@import ../../etc/passwd@) names no file.
+nixTarget :: Corpus -> FilePath -> Maybe FilePath
+nixTarget c p0 =
+  let p = normalisePath p0
+      dflt = if null p || p == "." then "default.nix" else p ++ "/default.nix"
+  in listToMaybe [ f | f <- [p, dflt], not (null f), Map.member f (cTargets c) ]
 
 -- | A bundler query suffix (@?worker@, @?raw@, @?url@, …) names no file.
 stripQuery :: FilePath -> FilePath
@@ -396,7 +412,12 @@ resolveCorpusImports cfgs ext =
       decide e = do
         ph <- Map.lookup (edgeTarget e) placeholders
         importer <- fileOf (edgeSource e)
-        if not (isJsFamily importer) then Nothing else do
+        if isNix importer then do
+          PRelative p <- Just ph
+          f <- nixTarget corpus p
+          tgt <- Map.lookup f (cTargets corpus)
+          if tgt == edgeSource e then Nothing else Just (tgt, RExt)
+        else if not (isJsFamily importer) then Nothing else do
           (f, rule) <- resolvePlaceholder corpus cfgs importer ph
           tgt <- Map.lookup f (cTargets corpus)
           if tgt == edgeSource e then Nothing else Just (tgt, rule)

@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Fixed
+- **`.m` detection and Nix directory imports (#394).** A MATLAB, Octave or
+  Mercury `.m` file is now recognised when it starts with a UTF-8 byte-order
+  mark or an Octave `#` comment, and an Objective-C marker counts only at
+  the start of a line, so a `% … #include …` comment no longer makes a
+  MATLAB file Objective-C. A Nix `import ./dir` reads `./dir/default.nix`
+  only when the build holds that file (`import ../../etc/passwd` no longer
+  targets `…/passwd/default.nix`), and the `Import` label keeps the written
+  path without redundant `.` segments.
 - **A missing relative import leaves no phantom module (#385).** In a
   `.svelte` file, `import x from "./x"` with no `x.ts`, `x/index.ts`, …
   in the repository left a `Module` node for `./x` (no source file, no

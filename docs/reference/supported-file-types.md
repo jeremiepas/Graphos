@@ -290,17 +290,23 @@ hiding the rest of the file. Node ids are keyed on the file stem except for
 
 Imports of an absolute path (`import /etc/nixos/x.nix`, `. C:\Scripts\x.ps1`)
 are never repository files: they point to `external:<path>`. A Nix
-`import ./dir` reads `./dir/default.nix`. Lua function expressions are not
+`import ./dir` reads `./dir/default.nix` when the build holds that file;
+otherwise the path is taken as written (`import ../../etc/passwd` never
+becomes `…/passwd/default.nix`). The `Import` node keeps the written path,
+without redundant `.` segments (`import ././lib.nix` is labelled
+`./lib.nix`). Lua function expressions are not
 nodes: `M.f = function() end` is the `Function` `M.f`, and a callback such as
 `pcall(function() end)` gives no node.
 
-### `.m`: Objective-C, MATLAB or Mercury
+### `.m`: Objective-C, MATLAB, Octave or Mercury
 
-`.m` is also the extension of MATLAB and Mercury source. A `.m` file with
-none of `@interface`, `@implementation`, `@protocol`, `#import` or
-`#include`, whose first significant line starts with `function`, `classdef`,
-a `%` comment or `:- module`, is not read as Objective-C: it gets its module
-node only, with no symbol. A MATLAB script that starts with a statement
+`.m` is also the extension of MATLAB, Octave and Mercury source. A `.m` file
+in which no line starts with `@interface`, `@implementation`, `@protocol`,
+`#import` or `#include` (a mention inside a comment does not count), and
+whose first significant line (after a UTF-8 byte-order mark) starts with
+`function`, `classdef`, a `%` comment, an Octave `#` / `##` / `#!` comment
+or `:- module`, is not read as Objective-C: it gets its module node only,
+with no symbol. A MATLAB script that starts with a statement
 rather than a comment is still read as Objective-C, and its assignments can
 show up as `Variable` nodes. In a MATLAB or Mercury repository, route `.m`
 elsewhere in `graphos.yaml`, for example to a runtime grammar or a command
