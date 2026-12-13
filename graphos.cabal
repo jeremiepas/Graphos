@@ -49,6 +49,41 @@ extra-source-files: vendor/README.md
                     vendor/tree-sitter-hcl/make_grammar.js
                     vendor/tree-sitter-hcl/src/tree_sitter/parser.h
                     vendor/tree-sitter-hcl/src/node-types.json
+                    vendor/tree-sitter-nix/LICENSE
+                    vendor/tree-sitter-nix/grammar.js
+                    vendor/tree-sitter-nix/src/tree_sitter/parser.h
+                    vendor/tree-sitter-nix/src/node-types.json
+                    vendor/tree-sitter-lua/LICENSE
+                    vendor/tree-sitter-lua/grammar.js
+                    vendor/tree-sitter-lua/src/tree_sitter/parser.h
+                    vendor/tree-sitter-lua/src/tree_sitter/alloc.h
+                    vendor/tree-sitter-lua/src/node-types.json
+                    vendor/tree-sitter-zig/LICENSE
+                    vendor/tree-sitter-zig/grammar.js
+                    vendor/tree-sitter-zig/src/tree_sitter/parser.h
+                    vendor/tree-sitter-zig/src/node-types.json
+                    vendor/tree-sitter-julia/LICENSE
+                    vendor/tree-sitter-julia/grammar.js
+                    vendor/tree-sitter-julia/src/tree_sitter/parser.h
+                    vendor/tree-sitter-julia/src/node-types.json
+                    vendor/tree-sitter-swift/LICENSE
+                    vendor/tree-sitter-swift/grammar.js
+                    vendor/tree-sitter-swift/src/tree_sitter/parser.h
+                    vendor/tree-sitter-swift/src/node-types.json
+                    vendor/tree-sitter-dart/LICENSE
+                    vendor/tree-sitter-dart/grammar.js
+                    vendor/tree-sitter-dart/src/tree_sitter/parser.h
+                    vendor/tree-sitter-dart/src/node-types.json
+                    vendor/tree-sitter-objc/LICENSE
+                    vendor/tree-sitter-objc/grammar.js
+                    vendor/tree-sitter-objc/c-grammar.js
+                    vendor/tree-sitter-objc/LICENSE.tree-sitter-c
+                    vendor/tree-sitter-objc/src/tree_sitter/parser.h
+                    vendor/tree-sitter-objc/src/node-types.json
+                    vendor/tree-sitter-powershell/LICENSE
+                    vendor/tree-sitter-powershell/grammar.js
+                    vendor/tree-sitter-powershell/src/tree_sitter/parser.h
+                    vendor/tree-sitter-powershell/src/node-types.json
 
 source-repository head
   type:     git
@@ -237,6 +272,7 @@ library
                            Graphos.Infrastructure.Extract.TreeSitter.Kotlin
                            Graphos.Infrastructure.Extract.TreeSitter.Shell
                            Graphos.Infrastructure.Extract.TreeSitter.Terraform
+                           Graphos.Infrastructure.Extract.TreeSitter.Reshape
                       -- Infrastructure - PDF
                       Graphos.Infrastructure.Extract.Pdf
                       -- Infrastructure - Image/Office/Markdown extractors
@@ -350,7 +386,8 @@ library
                     Paths_graphos
 
   -- Vendored tree-sitter grammars (no Hackage package; ABI 11, see vendor/README.md).
-  -- cpp, yaml, sql, perl, c-sharp, c, scala, elixir, bash and hcl ship an identical tree_sitter/parser.h, so one include
+  -- cpp, yaml, sql, perl, c-sharp, c, scala, elixir, bash, hcl, nix, lua, zig, julia, swift, dart, objc and
+  -- powershell ship an identical tree_sitter/parser.h, so one include
   -- dir serves them; tsx includes its own (older) header by relative path.
   include-dirs:     vendor/tree-sitter-cpp/src
                     vendor/tree-sitter-perl/src
@@ -373,6 +410,20 @@ library
                     vendor/tree-sitter-bash/src/scanner.c
                     vendor/tree-sitter-hcl/src/parser.c
                     vendor/tree-sitter-hcl/src/scanner.c
+                    vendor/tree-sitter-nix/src/parser.c
+                    vendor/tree-sitter-nix/src/scanner.c
+                    vendor/tree-sitter-lua/src/parser.c
+                    vendor/tree-sitter-lua/src/scanner.c
+                    vendor/tree-sitter-zig/src/parser.c
+                    vendor/tree-sitter-julia/src/parser.c
+                    vendor/tree-sitter-julia/src/scanner.c
+                    vendor/tree-sitter-swift/src/parser.c
+                    vendor/tree-sitter-swift/src/scanner.c
+                    vendor/tree-sitter-dart/src/parser.c
+                    vendor/tree-sitter-dart/src/scanner.c
+                    vendor/tree-sitter-objc/src/parser.c
+                    vendor/tree-sitter-powershell/src/parser.c
+                    vendor/tree-sitter-powershell/src/scanner.c
   cxx-sources:      vendor/tree-sitter-cpp/src/scanner.cc
                     vendor/tree-sitter-yaml/src/scanner.cc
                     vendor/tree-sitter-sql/src/scanner.cc
@@ -587,6 +638,7 @@ test-suite graphos-test
     Graphos.UseCase.CallGraphSpec
     Graphos.UseCase.CDeclarationsSpec
     Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec
+    Graphos.Infrastructure.Extract.TreeSitter.MoreGrammarsSpec
     Graphos.Infrastructure.Extract.TreeSitter.ShapeSpec
     Graphos.Infrastructure.Extract.TreeSitter.ImportsSpec
     Graphos.Infrastructure.Extract.TreeSitter.ComponentSpec
