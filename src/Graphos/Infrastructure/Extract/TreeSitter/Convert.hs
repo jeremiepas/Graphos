@@ -580,7 +580,8 @@ tsNodesToExtractionWith bindings sf gran budget rawRoots
       -- (c-declaration-prototypes), keyed by (base id, row, column): a
       -- declaration and a definition of one name can share a line
       -- (`int g(int); int g(int a) { … }`). Empty for every other language.
-      cDefs = [ (n, bid) | n <- concatMap (allDefinitions gran) nodes
+      cDefs = [ (n, bid) | any ((== "translation_unit") . tsnType) nodes
+                         , n <- concatMap (allDefinitions gran) nodes
                          , Just bid <- [definitionBaseId sf gran n] ]
       markMap = Map.fromList
         [ ((bid, tsnStartRow n, tsnStartCol n), marks)
@@ -651,8 +652,11 @@ tsNodesToExtractionWith bindings sf gran budget rawRoots
       boundModules = Set.fromList $
         map fst (Map.elems (cbNames bindings)) ++ Map.elems (cbModules bindings)
         ++ concat [ map fst (Map.elems (sbNames sb)) ++ Map.elems (sbModules sb) | sb <- cbScoped bindings ]
+      -- one walk over the call sites gives both the resolved calls and the
+      -- unbound ones (c-declaration-prototypes D5)
+      calls = callResolutions bindings sf gran nodes
       callTriples = [ (s', t', orig)
-                    | (s, t, orig) <- callEdgeTriples bindings sf gran nodes
+                    | (s, _, _, Just (t, orig)) <- calls
                     , let s' = remap2 s
                     , let t' = remap t
                     , s' `Set.member` nodeIds
@@ -667,7 +671,7 @@ tsNodesToExtractionWith bindings sf gran budget rawRoots
       includeCalls =
         [ PendingCall s' m callee [] Nothing ScopeIncludes
         | m : _ <- [filter (`Set.member` nodeIds) moduleIds]
-        , (s, callee) <- unboundCallSites bindings sf gran nodes
+        , (s, callee) <- Set.toList (Set.fromList [ (s0, c) | (s0, c, False, Nothing) <- calls ])
         , let s' = remap2 s
         , s' `Set.member` nodeIds ]
       pendingCalls = Set.toList $ Set.fromList $
@@ -957,7 +961,7 @@ allDefinitions gran = go
 -- KNOWN GAP: @callsCtxImports@ is populated only via 'extractSpecifier' —
 -- the generic "quoted specifier" path TS/JS import syntax exposes. Python
 -- is covered by the resolver's 'CallBindings' instead (issue #361), which
--- 'callEdgeTriples' consults after this map.
+-- 'callResolutions' consults after this map.
 -- Java/Kotlin/C#/PHP/Perl import declarations carry an *unquoted* path
 -- (@import a.b.C;@) that 'extractSpecifier' deliberately returns 'Nothing'
 -- for (see its doc comment): their real resolution lives entirely in the
@@ -966,7 +970,7 @@ allDefinitions gran = go
 -- (`new ClientData()` where `ClientData` comes from another file) or an
 -- *imported* annotation (`@GET` from `javax.ws.rs.GET`) never resolves for
 -- these five grammars in production — only same-file resolution does. Both
--- 'callEdgeTriples' and 'annotationRefPairs' inherit this limitation; wiring
+-- 'callResolutions' and 'annotationRefPairs' inherit this limitation; wiring
 -- @Imports.hs@'s resolved bindings into this map is unimplemented.
 collectCallsCtx :: SourceFile -> Granularity -> [TSNodeInfo] -> CallsCtx
 collectCallsCtx sf gran roots = CallsCtx
@@ -1015,8 +1019,9 @@ collectCallsCtx sf gran roots = CallsCtx
                           | c == '*' -> "*" : identifierRuns rest
            _ -> []
 
--- | (enclosing definition id, callee target id, imported name) for every
--- resolvable call, including calls nested in another call's arguments
+-- | (enclosing definition key, callee name, qualified, (callee target id,
+-- imported name, if the call resolves)) for every
+-- call, including calls nested in another call's arguments
 -- (@parse({ x: f(y) })@) or receiver (@f(x).map(g)@, Java
 -- @helper(1).other()@, PHP @helper()->go()@). The one call node skipped is the
 -- @method@ field of a Ruby @method_call@: that pair is a grammar wrapper
@@ -1044,22 +1049,12 @@ collectCallsCtx sf gran roots = CallsCtx
 -- node it was emitted as, so the caller resolves it per instance: two
 -- same-named local bindings in two functions (@const cb = () => ...@ at
 -- @fine@) stay two sources instead of merging into the last one.
-callEdgeTriples :: CallBindings -> SourceFile -> Granularity -> [TSNodeInfo] -> [((NodeId, Int), NodeId, Maybe Text)]
-callEdgeTriples bindings sf gran roots =
-  [ (src, tgt, orig) | (src, _, _, Just (tgt, orig)) <- callResolutions bindings sf gran roots ]
-
--- | The calls 'callEdgeTriples' leaves without a target whose callee is
--- unqualified: the (caller key, callee name) pairs a C/C++ file looks up
--- through its includes (c-declaration-prototypes D5). @obj.f()@,
--- @p->f()@ and @ns::f()@ are qualified and never listed.
-unboundCallSites :: CallBindings -> SourceFile -> Granularity -> [TSNodeInfo] -> [((NodeId, Int), Text)]
-unboundCallSites bindings sf gran roots =
-  Set.toList $ Set.fromList
-    [ (src, callee) | (src, callee, False, Nothing) <- callResolutions bindings sf gran roots ]
-
--- | Every call site of the tree, as (enclosing caller key, callee name,
--- whether the callee is qualified, its target in the file if any), walked
--- as 'callEdgeTriples' describes.
+--
+-- Every call site is listed, with whether its callee is qualified and its
+-- target in the file if any: the calls without a target and with an
+-- unqualified callee are the ones a C/C++ file looks up through its
+-- includes (c-declaration-prototypes D5; @obj.f()@, @p->f()@ and @ns::f()@
+-- are qualified).
 callResolutions :: CallBindings -> SourceFile -> Granularity -> [TSNodeInfo]
                 -> [((NodeId, Int), Text, Bool, Maybe (NodeId, Maybe Text))]
 callResolutions bindings sf gran roots = concatMap (walk Nothing False False) roots
@@ -1536,7 +1531,7 @@ envVarName n =
 
 -- | (enclosing definition's (base id, line) key, env var name) pairs for
 -- every environment-read reachable anywhere in the file. Unlike
--- 'callEdgeTriples' this walk ignores the granularity's opaque-body gating
+-- 'callResolutions' this walk ignores the granularity's opaque-body gating
 -- entirely, so a `System.getenv(...)` deep in a method body still surfaces
 -- even when that method's body would otherwise be opaque at Function
 -- granularity.
