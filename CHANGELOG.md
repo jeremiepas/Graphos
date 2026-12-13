@@ -3,6 +3,24 @@
 ## Unreleased
 
 ### Fixed
+- **Import resolution edge cases (#393).** Follow-up of #385:
+  `require("./x")`, `import("./x")` and `export … from "./x"` now give
+  `Import` / `Export` nodes and `imports` edges from the file's module
+  (re-exports marked as such), so they resolve, and heal in watch mode,
+  like `import` statements. Calls inside function bodies count too
+  (`lazy(() => import('./Page'))`, `function run() { return require('./b').b() }`),
+  with one `Import` node per specifier, none when an `import` statement
+  already names it, and only in JS-family files. A path climbing above the start of the importing file's path
+  keeps its `..` (`../shared/x`) instead of being clamped into the scanned
+  tree. The full and watch builds pass the scan root and ignore rules to
+  the corpus pass: an unresolved relative import is dropped only when it
+  names a missing module of the scanned tree; an ignored file, a path
+  outside the tree and any asset (`.css`, `.svg`, fonts, media, `.json`,
+  `.md`, …) keep their target node, wherever they lie. In watch mode a
+  changed file counts as created only when it is new to the graph and
+  extraction gives it a node, so saving a `.css` file no longer
+  re-extracts its importers every time. The extraction fingerprint gains
+  `relativeImports=1`.
 - **Kotlin: nested block comments and raw strings ending in a quote (#392).**
   The Kotlin pre-pass in front of the Java grammar blanked a nested block
   comment (`/* a /* b */ fun f() = 1 */`) only in its own view: Java closed

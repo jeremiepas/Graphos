@@ -17,6 +17,8 @@ module Graphos.UseCase.Pipeline.Core
   , pipelineErrorHandler
   , resolveCorpus
   , resolveCorpusWithLinks
+  , resolveCorpusWithLinksIn
+  , importScopeFor
   , callResolutionLogLine
   ) where
 
@@ -84,11 +86,11 @@ import Graphos.UseCase.Pipeline.Staging
   )
 import qualified Graphos.UseCase.Port.ExportPort as UEP
 import Graphos.UseCase.Port.ExportPort (ExportPort(..))
-import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiSources, extensionsByCategory)
+import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiSources, extensionsByCategory, pathIgnoredUnder)
 import Graphos.UseCase.Extract (extractAll, collapseDetectedFiles)
 import Graphos.UseCase.Build (buildGraphFromExtractions, buildGraphFromExtractionsWithStats)
 import Graphos.Infrastructure.Extract.Cobol (cobolParseErrorLine)
-import Graphos.Infrastructure.Extract.ImportResolution (PathsConfig, loadPathsConfigs, resolveCorpusImports, ResolutionStats(..))
+import Graphos.Infrastructure.Extract.ImportResolution (PathsConfig, loadPathsConfigs, ImportScope(..), resolveCorpusImportsIn, ResolutionStats(..))
 import Graphos.UseCase.CallResolution
   ( resolvePendingCalls, CallResolutionStats(..), linkDeclarations, DeclarationLinkStats(..) )
 import Graphos.UseCase.TerraformReferences (resolveTerraformReferences, terraformReferenceCount)
@@ -182,12 +184,31 @@ resolveCorpus pathsConfigs ext =
 -- | 'resolveCorpus' with the declaration-linking counts, for the build log.
 resolveCorpusWithLinks :: [PathsConfig] -> Extraction
                        -> (Extraction, ResolutionStats, DeclarationLinkStats, CallResolutionStats)
-resolveCorpusWithLinks pathsConfigs ext =
-  let (importResolved, resolution) = resolveCorpusImports pathsConfigs ext
+resolveCorpusWithLinks = resolveCorpusWithLinksIn Nothing
+
+-- | 'resolveCorpusWithLinks' with the scanned tree (root and ignore rules),
+-- so an unresolved import of an ignored or out-of-tree file is kept and only
+-- a missing module of the scanned tree is dropped (GH #393).
+resolveCorpusWithLinksIn :: Maybe ImportScope -> [PathsConfig] -> Extraction
+                         -> (Extraction, ResolutionStats, DeclarationLinkStats, CallResolutionStats)
+resolveCorpusWithLinksIn scope pathsConfigs ext =
+  let (importResolved, resolution) = resolveCorpusImportsIn scope pathsConfigs ext
       (linked, links) = linkDeclarations importResolved
       (callsResolved, callResolution) = resolvePendingCalls linked
       (resolved, _) = resolveTerraformReferences callsResolved
   in (resolved, resolution, links, callResolution)
+
+-- | The scanned tree of a single-root build, for 'resolveCorpusWithLinksIn':
+-- its root and the ignore rules detection applies. A @sources:@ build reads
+-- several trees, and gets no scope (the directory fallback applies).
+importScopeFor :: PipelineConfig -> FileSystemPort -> IO (Maybe ImportScope)
+importScopeFor config fsp
+  | not (null (gcSources (cfgGraphosConfig config))) = pure Nothing
+  | otherwise = do
+      let root = cfgInputPath config
+      patterns <- fspLoadIgnorePatterns fsp root
+      let allPatterns = patterns ++ cfgIgnorePatterns config
+      pure (Just (ImportScope root (pathIgnoredUnder (fspShouldIgnore fsp) root allPatterns)))
 
 -- | The build-log line of the corpus-wide call passes.
 callResolutionLogLine :: DeclarationLinkStats -> CallResolutionStats -> String
@@ -674,7 +695,8 @@ runPipelineStages appEnv config = do
       -- bunch-real-projects D4: resolve extension-less, alias and tsconfig
       -- `paths` import targets against the extracted corpus.
       pathsConfigs <- loadPathsConfigs rawExtraction
-      let (extraction, resolution, declLinks, callResolution) = resolveCorpusWithLinks pathsConfigs rawExtraction
+      scope <- importScopeFor configWithStreaming fsp
+      let (extraction, resolution, declLinks, callResolution) = resolveCorpusWithLinksIn scope pathsConfigs rawExtraction
       lpLogInfo lp $ T.pack $ "  Corpus import resolution: "
         ++ show (rsExtension resolution) ++ " by extension/index, "
         ++ show (rsAlias resolution) ++ " by root alias, "

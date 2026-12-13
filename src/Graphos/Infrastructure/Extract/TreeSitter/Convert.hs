@@ -109,6 +109,7 @@ apiSurfaceTypes =
   , "const_declaration", "const_item"
   , "let_declaration"
   , "import_declaration", "import_statement", "import_from_statement"
+  , importCallType, exportFromType  -- JS/TS require(…), import(…), export … from (normalizeTree)
   , "export_statement", "export_default_declaration"
   , "property_signature", "property_definition", "property_declaration"
   , "arrow_function", "generator_function_declaration"
@@ -176,6 +177,7 @@ apiSurfaceTypes =
 importExportTypes :: [String]
 importExportTypes =
   [ "import_declaration", "import_statement", "import_from_statement"
+  , importCallType, exportFromType
   , "export_statement", "export_default_declaration"
   , "using_directive"             -- C#: using System;
   , "use_no_statement"            -- Perl: use Foo; (see apiSurfaceTypes comment)
@@ -422,7 +424,7 @@ bareSpecifierTypes =
 -- @export ... from@).
 plainImportTypes :: [String]
 plainImportTypes =
-  [ "import_declaration", "import_statement", "import_from_statement"
+  [ "import_declaration", "import_statement", "import_from_statement", importCallType
   , "include_expression", "include_once_expression"
   , "require_expression", "require_once_expression"
   , reshapedImportType
@@ -581,7 +583,7 @@ tsNodesToExtractionWith bindings sf gran budget rawRoots
   -- labels (terraform-hcl-extraction)
   | isHclTree rawRoots = hclExtraction sf gran budget rawRoots
   | otherwise =
-  let nodes = map normalizeTree rawRoots
+  let nodes = withImportCalls sf (map normalizeTree rawRoots)
       (rawsAll, containsAll, imports) =
         foldr (\n (r, c, i) ->
           let (ns, ces, ies) = traverseNode sf gran budget Nothing False n
@@ -1800,6 +1802,8 @@ tsTypeToKind t = case t of
   "static_item" -> "Constant"
   "import_declaration" -> "Import"
   "import_statement" -> "Import"
+  "import_call" -> "Import"
+  "export_from_statement" -> "Export"
   "import_from_statement" -> "Import"
   "use_declaration" -> "Import"
   "export_statement" -> "Export"
@@ -1943,9 +1947,69 @@ normalizeNode n =
   case elixirDefinition n of
     Just n' -> n' { tsnChildren = map normalizeNode (tsnChildren n') }
     Nothing
+      | tsnType n == "export_statement", isJust (childByField "source" n)
+      , isNothing (childByField "declaration" n) ->
+          n { tsnType = exportFromType, tsnChildren = map normalizeNode (tsnChildren n) }
       | tsnType n `elem` bodiedSpecifierTypes, isNothing (childByField "body" n) ->
           n { tsnType = tsnType n ++ "_reference", tsnChildren = map normalizeNode (tsnChildren n) }
       | otherwise -> n { tsnChildren = map normalizeNode (tsnChildren n) }
+
+-- | Synthetic node type of a JavaScript / TypeScript @require("./x")@ or
+-- dynamic @import("./x")@ with a literal specifier (GH #393): an @Import@
+-- node whose only child is the specifier string, so it gets an @imports@
+-- edge like an @import@ statement. 'withImportCalls' adds one per
+-- specifier as a child of the file's root, wherever the calls stand.
+importCallType :: String
+importCallType = "import_call"
+
+-- | Synthetic node type of a JavaScript / TypeScript re-export
+-- @export { x } from "./y"@ / @export * from "./y"@ (an @export_statement@
+-- with a @source@ and no declaration): an @Export@ node with a re-export
+-- @imports@ edge, instead of a transparent wrapper with no edge (GH #393).
+exportFromType :: String
+exportFromType = "export_from_statement"
+
+-- | The require / dynamic-import calls of a JavaScript-family file
+-- (@.ts@, @.tsx@, @.js@, @.jsx@, @.mjs@, @.cjs@, @.mts@, @.cts@, and the
+-- script blocks of @.svelte@ / @.vue@ files), found anywhere in the tree —
+-- in function bodies and arrow functions too (@lazy(() => import('./Page'))@),
+-- which are opaque at function granularity — become 'importCallType' nodes
+-- under the file's root: one per specifier, none for a specifier an
+-- @import@ statement of the file already names, so the file's module is the
+-- source of every @imports@ edge, ESM or CommonJS, and no specifier gets two
+-- nodes. Other languages are returned unchanged (a Scala @require("…")@ is
+-- an assertion, not an import).
+withImportCalls :: SourceFile -> [TSNodeInfo] -> [TSNodeInfo]
+withImportCalls sf roots
+  | map toLower (takeExtension (sourceFilePathStr sf)) `notElem` jsFamilyExts = roots
+  | otherwise = map addCalls roots
+  where
+    jsFamilyExts = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".svelte", ".vue"]
+    addCalls root
+      | tsnType root `notElem` moduleTypes = root
+      | otherwise =
+          let calls = [ (n, str) | n <- descendants root, Just str <- [importCallSpecifier n] ]
+              specOf str = stripQuotes (T.strip (tsnText str))
+              esm = Set.fromList
+                [ sp | n <- descendants root, tsnType n == "import_statement"
+                     , Just sp <- [extractSpecifier sf n] ]
+              firstPerSpec = Map.elems (Map.fromListWith (\_ older -> older)
+                [ (specOf str, (n, str)) | (n, str) <- calls, not (Set.member (specOf str) esm) ])
+              synthetic (n, str) = n { tsnType = importCallType, tsnFieldName = Nothing, tsnChildren = [str] }
+          in root { tsnChildren = tsnChildren root ++ map synthetic firstPerSpec }
+    descendants n = n : concatMap descendants (tsnChildren n)
+
+-- | The specifier string of a @require("…")@ / @import("…")@ call whose one
+-- argument is a string literal.
+importCallSpecifier :: TSNodeInfo -> Maybe TSNodeInfo
+importCallSpecifier n = do
+  True <- Just (tsnType n == "call_expression")
+  fn <- childByField "function" n
+  True <- Just ((tsnType fn == "identifier" && tsnText fn == "require") || tsnType fn == "import")
+  args <- childByField "arguments" n
+  [str] <- Just (filter tsnIsNamed (tsnChildren args))
+  True <- Just (tsnType str == "string")
+  pure str
 
 -- | C / C++ nodes whose children stand at file scope when they do
 -- (declaration-symbol-shapes): preprocessor conditionals (include guards),
