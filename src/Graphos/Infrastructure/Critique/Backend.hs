@@ -15,6 +15,7 @@
 module Graphos.Infrastructure.Critique.Backend
   ( selectCritiqueBackend
   , linkedLeanCritique
+  , leanCritiqueLinked
   , leanCritiqueAdapterAbi
   , pinnedLeanCritiqueVersion
   , pinnedLeanCritiqueSemver
@@ -45,6 +46,15 @@ pinnedLeanCritiqueVersion = "0.2.1"
 pinnedLeanCritiqueSemver :: Word32
 pinnedLeanCritiqueSemver = 201
 
+-- | 'True' when this build links @graphos-lean-critique@ (the
+-- @lean-critique@ Cabal flag), known at compile time.
+leanCritiqueLinked :: Bool
+#ifdef LEAN_CRITIQUE
+leanCritiqueLinked = True
+#else
+leanCritiqueLinked = False
+#endif
+
 -- | What the linked library reports, or 'Nothing' when the build does not
 -- link it.
 linkedLeanCritique :: IO (Maybe LinkedLeanCritique)
@@ -65,13 +75,10 @@ linkedLeanCritique = pure Nothing
 #endif
 
 -- | Read @GRAPHOS_CRITIQUE_BACKEND@ and select the backend. An unparsable
--- value is returned as a warning and treated as @auto@.
+-- value falls back to the Haskell reference
+-- ('decideCritiqueBackendFromSetting').
 selectCritiqueBackend :: IO CritiqueBackendSelection
 selectCritiqueBackend = do
   raw <- lookupEnv critiqueBackendEnvVar
   linked <- linkedLeanCritique
-  let (req, parseWarnings) = case parseCritiqueBackendRequest raw of
-        Right r -> (r, [])
-        Left err -> (RequestAuto, [err])
-      sel = decideCritiqueBackend leanCritiqueAdapterAbi linked req
-  pure sel { cbsWarnings = parseWarnings ++ cbsWarnings sel }
+  pure (decideCritiqueBackendFromSetting leanCritiqueAdapterAbi linked raw)

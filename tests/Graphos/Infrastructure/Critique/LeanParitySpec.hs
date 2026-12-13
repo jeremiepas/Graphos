@@ -15,7 +15,7 @@
 -- machine speed.
 module Graphos.Infrastructure.Critique.LeanParitySpec (spec) where
 
-import Control.Exception (evaluate)
+import Control.Exception (evaluate, finally)
 import Control.Monad (forM_, unless, when)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
@@ -104,11 +104,11 @@ spec = describe "Lean critique parity (graphos-lean-critique, AVI-1677)" $ do
       withBackendEnv (Just "haskell") $
         (cbsBackend <$> selectCritiqueBackend) `shouldReturn` HaskellBackend
 
-    it "an unknown value warns and behaves as auto" $
+    it "an unknown value falls back to the Haskell reference" $
       withBackendEnv (Just "rust") $ do
         sel <- selectCritiqueBackend
-        cbsBackend sel `shouldBe` LeanBackend
-        length (cbsWarnings sel) `shouldBe` 1
+        cbsBackend sel `shouldBe` HaskellBackend
+        T.unpack (cbsReason sel) `shouldStartWith` "fallback"
 
     it "an ABI mismatch reported by the linked library falls back to Haskell" $ do
       Just linked <- linkedLeanCritique
@@ -160,11 +160,9 @@ spec = describe "Lean critique parity (graphos-lean-critique, AVI-1677)" $ do
       tLean `shouldSatisfy` (>= 0)
   where
     withBackendEnv v act = do
+      let set = maybe (unsetEnv critiqueBackendEnvVar) (setEnv critiqueBackendEnvVar)
       old <- lookupEnv critiqueBackendEnvVar
-      maybe (unsetEnv critiqueBackendEnvVar) (setEnv critiqueBackendEnvVar) v
-      r <- act
-      maybe (unsetEnv critiqueBackendEnvVar) (setEnv critiqueBackendEnvVar) old
-      pure r
+      (set v >> act) `finally` set old
     allocated = allocated_bytes <$> getRTSStats
     report = mapM_ (putStrLn . ("      " ++))
     ms t = show (round (t * 1000) :: Int) ++ " ms"

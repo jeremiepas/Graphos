@@ -862,17 +862,21 @@ runPipelineStages appEnv config = do
   where
     allFiles d = concat (Map.elems (detectionFiles d))
 
--- | Report the critique backend (AVI-1677). The default case — Haskell
--- because the build does not link Lean and nothing asked for it — stays at
--- debug level; a Lean selection, the explicit Haskell kill switch and every
--- fallback are logged at info level so the choice is observable, and version
--- drift or a bad setting is a warning.
+-- | Report the critique backend (AVI-1677). Every fallback (Lean requested
+-- but not linked, an ABI mismatch, an invalid setting) is a warning; a Lean
+-- selection and the explicit Haskell kill switch are info; the default case —
+-- Haskell because the build does not link Lean and nothing asked for it —
+-- stays at debug level. Version drift is a warning.
 logCritiqueBackend :: LoggingPort -> CritiqueBackendSelection -> IO ()
 logCritiqueBackend lp sel = do
-  let line = "Critique backend: " <> critiqueBackendText (cbsBackend sel) <> " (" <> cbsReason sel <> ")"
-      notable = cbsBackend sel == LeanBackend
-             || not ("Lean backend not linked" `T.isPrefixOf` cbsReason sel)
-  (if notable then lpLogInfo lp else lpLogDebug lp) line
+  let reason = cbsReason sel
+      line = "Critique backend: " <> critiqueBackendText (cbsBackend sel) <> " (" <> reason <> ")"
+      level
+        | "fallback" `T.isPrefixOf` reason = lpLogWarn lp
+        | cbsBackend sel == LeanBackend = lpLogInfo lp
+        | "Lean backend not linked" `T.isPrefixOf` reason = lpLogDebug lp
+        | otherwise = lpLogInfo lp
+  level line
   mapM_ (lpLogWarn lp . ("Critique backend: " <>)) (cbsWarnings sel)
 
 -- | Shared clustering + analysis stage (Steps 4-5). Used by both the full

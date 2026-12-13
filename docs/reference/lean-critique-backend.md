@@ -23,17 +23,35 @@ The encoding of an edge into the four ABI arguments is
 | switch | values | default | effect |
 | --- | --- | --- | --- |
 | Cabal flag `lean-critique` | on / off | off | off: Lean is not linked and every request resolves to Haskell. On: `libgraphoslean.a` is linked statically and the adapter `Graphos.Infrastructure.Critique.Lean` is compiled. |
-| `GRAPHOS_CRITIQUE_BACKEND` | `auto`, `haskell`, `lean` | `auto` | `auto`: Lean when linked and compatible. `haskell`: the reference, even when Lean is linked (kill switch, no rebuild). `lean`: Lean, falling back to Haskell with a logged reason when it is not linked or incompatible. Any other value is a warning and behaves as `auto`. |
+| `GRAPHOS_CRITIQUE_BACKEND` | `auto`, `haskell`, `lean` | `auto` | `auto`: Lean when linked and compatible. `haskell`: the reference, even when Lean is linked (kill switch, no rebuild). `lean`: Lean, falling back to Haskell with a logged reason when it is not linked or incompatible. Any other value is a fallback to `haskell`, logged as a warning: a typo never switches backends. |
 
 The pipeline logs its choice when the analyze stage starts:
 
 ```text
 [ INFO] Critique backend: lean (graphos-lean-critique 0.2.1 linked (ABI 0))
 [ INFO] Critique backend: haskell (Haskell reference requested (GRAPHOS_CRITIQUE_BACKEND=haskell))
-[ INFO] Critique backend: haskell (fallback: Lean backend requested but this build does not link graphos-lean-critique (cabal flag lean-critique is off))
+[ WARN] Critique backend: haskell (fallback: Lean backend requested but this build does not link graphos-lean-critique (cabal flag lean-critique is off))
+[ WARN] Critique backend: haskell (fallback: unknown GRAPHOS_CRITIQUE_BACKEND value "bogus" (expected auto, haskell or lean); serving the Haskell reference)
 ```
 
-The default case (flag off, nothing requested) is logged at debug level only.
+Every fallback is a warning; the default case (flag off, nothing requested)
+is logged at debug level only.
+
+## Where the switch applies
+
+Only the clustering + analysis stage of the pipeline (`clusterGraph` in
+`Graphos.UseCase.Pipeline.Core`) selects the backend, so it applies to a full
+build (`graphos <path>`) and to `--cluster-only`. Every other analysis path
+uses the Haskell reference regardless of the flag and the variable:
+
+- the incremental / `--watch` pipeline (`Graphos.UseCase.Pipeline.Incremental`),
+- `graphos merge` (`Graphos.UseCase.Merge`),
+- the live graph behind the MCP server's mutation tools
+  (`Graphos.UseCase.LiveGraph`) and the MCP server's own analysis
+  (`Graphos.Infrastructure.Server.MCP`).
+
+The scores are identical under both backends (see the parity suite), so the
+difference is which code computes them, not what the report says.
 
 ## Version checks
 
@@ -52,15 +70,20 @@ warning, as the `lean-critique-bridge` spec requires.
 
 ## The pinned release
 
-`scripts/lean-critique/pin.env` pins the exact release and the SHA256 of the
-release asset, of `SHA256SUMS`, and of the archive and header inside it. The
-default test suite checks that the pin, `pinnedLeanCritiqueVersion` and the
-adapter ABI agree.
+`scripts/lean-critique/pin.env` pins the exact release, the commit its tag
+names, and the SHA256 of the release asset, of `SHA256SUMS`, and of the
+archive and header inside it. `fetch.sh` checks every one: the tag resolves
+to the pinned commit (`git ls-remote`, peeled tag), `SHA256SUMS` has its
+pinned hash and lists the asset with the asset's pinned hash, and the asset,
+archive and header match. Offline (`LEAN_CRITIQUE_ASSET_FILE` and
+`LEAN_CRITIQUE_SUMS_FILE` set) every check but the tag commit runs, with a
+warning. The default test suite checks that the pin,
+`pinnedLeanCritiqueVersion` and the adapter ABI agree.
 
 | file | role |
 | --- | --- |
 | `scripts/lean-critique/pin.env` | version, tag commit, checksums |
-| `scripts/lean-critique/fetch.sh` | download, verify every checksum, stage `include/` and `static/` under `.lean-critique/<version>/` |
+| `scripts/lean-critique/fetch.sh` | check the tag commit, download, verify `SHA256SUMS` and every checksum, stage `include/` and `static/` under `.lean-critique/<version>/` |
 | `scripts/lean-critique/test.sh` | fetch, build with the flag in `dist-newstyle-lean-critique/`, run `graphos-lean-parity` |
 
 The static archive links without a Lean toolchain: the ABI entry points need

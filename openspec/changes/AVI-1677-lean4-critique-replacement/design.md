@@ -22,7 +22,8 @@
 ## Bridge
 
 - OSS library exposes `graphos_lean_critique.h`, symbol naming/version macros, and a
-  version query `graphos_lean_critique_version`.
+  version queries `graphos_lean_critique_abi_version` and
+  `graphos_lean_critique_semver`.
 - Haskell side: thin FFI module marshals Domain types to C arrays and back; backend
   selection is a Cabal flag or a runtime capability check against the linked library
   version.
@@ -98,12 +99,17 @@ require them. They were evaluated for the bridge (`graphos-lean-critique`
   library is linked; `GRAPHOS_CRITIQUE_BACKEND=auto|haskell|lean` chooses at
   run time (`haskell` is the kill switch). An ABI mismatch between adapter,
   header and library falls back to Haskell; a release-version mismatch keeps
-  Lean and warns. The pipeline logs the choice at the start of the analyze
-  stage (info for Lean, the kill switch and every fallback; debug for the
-  default flag-off case).
+  Lean and warns; an unknown value falls back to Haskell (never Lean). The
+  pipeline logs the choice at the start of the analyze stage (warning for
+  every fallback, info for Lean and the kill switch, debug for the default
+  flag-off case). Scope: only `clusterGraph` (full pipeline and
+  `--cluster-only`) honours the switch; the incremental/watch pipeline,
+  `merge`, the live graph and the MCP server keep the Haskell reference.
 - Pin (V.3): `scripts/lean-critique/pin.env` pins release 0.2.1 by tag,
   tag commit and SHA256 of the asset, `SHA256SUMS`, the archive and the
-  header; `fetch.sh` verifies all of them. The static archive links without
+  header; `fetch.sh` verifies all of them (tag commit through
+  `git ls-remote`, `SHA256SUMS` hash and its entry for the asset, then the
+  asset, archive and header hashes). The static archive links without
   a Lean toolchain (the ABI entry points need no Lean runtime symbols and
   GHC links with `--gc-sections`, which drops the module initialiser); the flag-on `graphos` executable needs
   only GHC's own `libgmp` at run time.

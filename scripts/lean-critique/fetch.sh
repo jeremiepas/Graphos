@@ -4,7 +4,14 @@
 #
 # Usage: scripts/lean-critique/fetch.sh [DEST]
 #   DEST defaults to $LEAN_CRITIQUE_DIR or .lean-critique (git-ignored).
-#   LEAN_CRITIQUE_ASSET_FILE=<path> uses an already downloaded asset (offline).
+#   Offline: LEAN_CRITIQUE_ASSET_FILE=<asset> and LEAN_CRITIQUE_SUMS_FILE=<SHA256SUMS>
+#   use already downloaded files; the tag-commit check (network) is then
+#   skipped with a warning.
+#
+# Checks, all against pin.env: the tag resolves to LEAN_CRITIQUE_TAG_COMMIT
+# (git ls-remote, peeled tag); SHA256SUMS has LEAN_CRITIQUE_SHA256SUMS_SHA256
+# and lists the asset with LEAN_CRITIQUE_ASSET_SHA256; the asset has that
+# hash; the archive and header inside it have their pinned hashes.
 #
 # Prints the staged prefix on stdout. Layout:
 #   <prefix>/include/graphos_lean_critique.h
@@ -33,14 +40,46 @@ check_sha() { # file expected
   fi
 }
 
-mkdir -p "$prefix"
-if [[ -n "${LEAN_CRITIQUE_ASSET_FILE:-}" ]]; then
-  cp "$LEAN_CRITIQUE_ASSET_FILE" "$asset"
-elif [[ ! -f "$asset" ]] || ! check_sha "$asset" "$LEAN_CRITIQUE_ASSET_SHA256" 2>/dev/null; then
-  echo "lean-critique: downloading $url" >&2
+base="https://github.com/$LEAN_CRITIQUE_REPO/releases/download/$LEAN_CRITIQUE_TAG"
+sums="$prefix/SHA256SUMS"
+
+download() { # url dest
+  echo "lean-critique: downloading $1" >&2
   curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 \
-    --output "$asset.part" "$url"
-  mv "$asset.part" "$asset"
+    --output "$2.part" "$1"
+  mv "$2.part" "$2"
+}
+
+mkdir -p "$prefix"
+if [[ -n "${LEAN_CRITIQUE_ASSET_FILE:-}" || -n "${LEAN_CRITIQUE_SUMS_FILE:-}" ]]; then
+  [[ -n "${LEAN_CRITIQUE_ASSET_FILE:-}" && -n "${LEAN_CRITIQUE_SUMS_FILE:-}" ]] \
+    || { echo "lean-critique: offline mode needs both LEAN_CRITIQUE_ASSET_FILE and LEAN_CRITIQUE_SUMS_FILE" >&2; exit 1; }
+  cp "$LEAN_CRITIQUE_ASSET_FILE" "$asset"
+  cp "$LEAN_CRITIQUE_SUMS_FILE" "$sums"
+  echo "lean-critique: warning: offline mode, tag commit not checked" >&2
+  checked="SHA256SUMS, asset, archive, header; tag commit NOT checked (offline)"
+else
+  checked="tag commit, SHA256SUMS, asset, archive, header"
+  # The release tag must still name the pinned commit (annotated tag, peeled).
+  remote_commit=$(git ls-remote "https://github.com/$LEAN_CRITIQUE_REPO" \
+    "refs/tags/$LEAN_CRITIQUE_TAG^{}" | cut -f1)
+  if [[ "$remote_commit" != "$LEAN_CRITIQUE_TAG_COMMIT" ]]; then
+    echo "lean-critique: tag $LEAN_CRITIQUE_TAG resolves to '${remote_commit:-nothing}', pinned $LEAN_CRITIQUE_TAG_COMMIT" >&2
+    exit 1
+  fi
+  if [[ ! -f "$sums" ]] || ! check_sha "$sums" "$LEAN_CRITIQUE_SHA256SUMS_SHA256" 2>/dev/null; then
+    download "$base/SHA256SUMS" "$sums"
+  fi
+  if [[ ! -f "$asset" ]] || ! check_sha "$asset" "$LEAN_CRITIQUE_ASSET_SHA256" 2>/dev/null; then
+    download "$url" "$asset"
+  fi
+fi
+check_sha "$sums" "$LEAN_CRITIQUE_SHA256SUMS_SHA256"
+# SHA256SUMS must list the asset with the pinned hash.
+listed=$(awk -v f="$LEAN_CRITIQUE_ASSET" '{ n = $2; sub(/^\*?(\.\/)?/, "", n); if (n == f) print $1 }' "$sums")
+if [[ "$listed" != "$LEAN_CRITIQUE_ASSET_SHA256" ]]; then
+  echo "lean-critique: SHA256SUMS lists '${listed:-no entry}' for $LEAN_CRITIQUE_ASSET, pinned $LEAN_CRITIQUE_ASSET_SHA256" >&2
+  exit 1
 fi
 check_sha "$asset" "$LEAN_CRITIQUE_ASSET_SHA256"
 
@@ -58,5 +97,5 @@ check_sha "$root/include/graphos_lean_critique.h" "$LEAN_CRITIQUE_HEADER_SHA256"
 mkdir -p "$prefix/include" "$prefix/static"
 cp "$root/include/graphos_lean_critique.h" "$prefix/include/"
 cp "$root/lib/libgraphoslean.a" "$prefix/static/"
-echo "lean-critique: graphos-lean-critique $LEAN_CRITIQUE_VERSION verified (sha256 $LEAN_CRITIQUE_ASSET_SHA256)" >&2
+echo "lean-critique: graphos-lean-critique $LEAN_CRITIQUE_VERSION verified ($checked)" >&2
 cd "$prefix" && pwd

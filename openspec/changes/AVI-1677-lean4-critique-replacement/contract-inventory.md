@@ -164,7 +164,9 @@ inputs. Graphos should link through pkg-config (`--static`) or the equivalent
 
 Graphos pin (V.3): `scripts/lean-critique/pin.env` names release 0.2.1, its
 tag commit and the SHA256 of the asset, `SHA256SUMS`, `libgraphoslean.a` and
-the header; `scripts/lean-critique/fetch.sh` verifies them and stages only the
+the header; `scripts/lean-critique/fetch.sh` verifies them (tag commit via
+`git ls-remote`, `SHA256SUMS` and its entry for the asset, then the asset,
+archive and header) and stages only the
 static archive, so the link is static. In practice the release archive links
 into GHC programs without the Lean runtime libraries: the ABI entry points
 reference no Lean runtime symbol, and GHC links with `-Wl,--gc-sections`, so

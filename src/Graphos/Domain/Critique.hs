@@ -34,6 +34,7 @@ module Graphos.Domain.Critique
   , LinkedLeanCritique(..)
   , CritiqueBackendSelection(..)
   , decideCritiqueBackend
+  , decideCritiqueBackendFromSetting
   , packedSemverText
   ) where
 
@@ -150,7 +151,8 @@ critiqueBackendEnvVar :: String
 critiqueBackendEnvVar = "GRAPHOS_CRITIQUE_BACKEND"
 
 -- | Parse the configured request. Unset or empty means 'RequestAuto'; an
--- unknown value is an error the caller reports (and treats as auto).
+-- unknown value is an error ('decideCritiqueBackendFromSetting' falls back to
+-- the Haskell reference on it).
 parseCritiqueBackendRequest :: Maybe String -> Either Text CritiqueBackendRequest
 parseCritiqueBackendRequest Nothing = Right RequestAuto
 parseCritiqueBackendRequest (Just raw) =
@@ -218,6 +220,17 @@ decideCritiqueBackend expectedAbi (Just l) _
         <> " differs from the pinned " <> packedSemverText (llcPinnedSemver l)
       | llcLibrarySemver l /= llcPinnedSemver l ]
 
+-- | 'decideCritiqueBackend' on the raw @GRAPHOS_CRITIQUE_BACKEND@ value. An
+-- unparsable value selects the Haskell reference as a fallback (never Lean):
+-- a typo must not switch backends.
+decideCritiqueBackendFromSetting
+  :: Word32 -> Maybe LinkedLeanCritique -> Maybe String -> CritiqueBackendSelection
+decideCritiqueBackendFromSetting expectedAbi linked raw =
+  case parseCritiqueBackendRequest raw of
+    Right req -> decideCritiqueBackend expectedAbi linked req
+    Left err  -> haskellWith ("fallback: " <> err <> "; serving the Haskell reference") []
+
+-- | The Haskell reference, with the reason it was selected.
 haskellWith :: Text -> [Text] -> CritiqueBackendSelection
 haskellWith reason ws = CritiqueBackendSelection HaskellBackend ReferenceScoring reason ws
 

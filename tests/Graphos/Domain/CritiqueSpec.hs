@@ -16,7 +16,7 @@ import Test.QuickCheck
 import Graphos.CritiqueFixtures
 import Graphos.Domain.Critique
 import Graphos.Infrastructure.Critique.Backend
-  ( leanCritiqueAdapterAbi, linkedLeanCritique
+  ( leanCritiqueAdapterAbi, leanCritiqueLinked, linkedLeanCritique
   , pinnedLeanCritiqueSemver, pinnedLeanCritiqueVersion )
 
 spec :: Spec
@@ -79,9 +79,9 @@ spec = describe "Critique scoring contract (AVI-1677)" $ do
         decide = decideCritiqueBackend 0
         backend = cbsBackend
 
-    it "default build: the Lean library is not linked" $ do
+    it "reports a linked library exactly when built with lean-critique" $ do
       linked <- linkedLeanCritique
-      maybe True (const False) linked `shouldBe` True
+      maybe False (const True) linked `shouldBe` leanCritiqueLinked
 
     it "without the library every request serves the Haskell reference" $
       [ backend (decide Nothing r) | r <- [minBound .. maxBound] ]
@@ -107,6 +107,11 @@ spec = describe "Critique scoring contract (AVI-1677)" $ do
       let sel = decide (Just fakeLinked { llcLibrarySemver = 202 }) RequestAuto
       backend sel `shouldBe` LeanBackend
       length (cbsWarnings sel) `shouldBe` 2
+
+    it "an invalid setting falls back to Haskell even when Lean is linked" $ do
+      let sel = decideCritiqueBackendFromSetting 0 (Just fakeLinked) (Just "rust")
+      backend sel `shouldBe` HaskellBackend
+      T.unpack (cbsReason sel) `shouldSatisfy` ("fallback" `isPrefixOf`)
 
     it "parses the configuration values" $ do
       map (parseCritiqueBackendRequest . Just) ["", "auto", " Lean ", "HASKELL"]
