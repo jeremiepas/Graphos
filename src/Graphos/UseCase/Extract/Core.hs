@@ -56,7 +56,7 @@ import Control.Monad (filterM, forM, forM_, unless, void, when)
 import Data.List (nub, nubBy, sortBy, intercalate, maximumBy)
 import Data.Ord (comparing)
 import Data.Bits ((.|.))
-import qualified Data.List as List (foldl', partition, sort)
+import qualified Data.List as List (foldl', partition, sort, stripPrefix)
 import qualified Data.Map.Strict as Map
 import Data.IORef (IORef, newIORef, readIORef, atomicModifyIORef')
 import qualified Data.Text as T
@@ -69,7 +69,7 @@ import qualified Data.ByteString as BS
 import qualified Data.Text.Encoding as TE
 import Text.Printf (printf)
 import System.Directory (canonicalizePath, doesFileExist)
-import System.FilePath (normalise, takeExtension, takeFileName, (</>))
+import System.FilePath (addTrailingPathSeparator, isAbsolute, normalise, takeExtension, takeFileName, (</>))
 import Data.Char (toLower)
 import System.Mem (performGC)
 import System.Posix.Files (FileStatus, getFileStatus, fileSize, modificationTime)
@@ -1147,13 +1147,47 @@ cobolContextDigest ctx =
 
 -- | Watch mode: the COBOL corpus after a change, the COBOL files the last
 -- full build saw ('icCobolFiles' of the saved context) and the changed
--- ones, minus those deleted since. A path is compared after
--- 'System.FilePath.normalise'; the changed file's own spelling wins.
+-- ones, minus those deleted since. Paths are compared canonicalised, so one
+-- file spelled two ways is listed once; the changed file's spelling wins.
 watchCobolCorpus :: Maybe ImportContext -> [FilePath] -> IO [FilePath]
-watchCobolCorpus saved changed =
-  filterM doesFileExist
-    (nubBy (\a b -> normalise a == normalise b)
-       (filter isCobolPath changed ++ maybe [] icCobolFiles saved))
+watchCobolCorpus saved changed = do
+  existing <- filterM doesFileExist (filter isCobolPath changed ++ maybe [] icCobolFiles saved)
+  keyed <- mapM (\f -> (,) f <$> canonicalOrSelf f) existing
+  pure (map fst (nubBy (\a b -> snd a == snd b) keyed))
+
+-- | A path canonicalised, or as it is when that fails.
+canonicalOrSelf :: FilePath -> IO FilePath
+canonicalOrSelf f = either (const (normalise f)) id
+  <$> (try (canonicalizePath f) :: IO (Either SomeException FilePath))
+
+-- | Watch mode: a changed COBOL file in the spelling the full build gives
+-- it. The watcher reports absolute paths (fsnotify canonicalises the
+-- watched directory) while a build with a relative input spells its files
+-- relative to the working directory; under two spellings one file would be
+-- extracted twice, under two node ids. A file the saved corpus holds takes
+-- its saved spelling; a new file under the input directory takes the
+-- input's form when the saved corpus is relative (or, with none saved, the
+-- input is). Any other path is returned as it is.
+respellCobolPaths :: PipelineConfig -> Maybe ImportContext -> [FilePath] -> IO [FilePath]
+respellCobolPaths config saved changed = do
+  let savedFiles = maybe [] icCobolFiles saved
+      input = cfgInputPath config
+      relativeForm = case savedFiles of
+        (f : _) -> not (isAbsolute f)
+        []      -> not (isAbsolute input)
+  savedByCanon <- Map.fromList <$> mapM (\f -> flip (,) f <$> canonicalOrSelf f) savedFiles
+  absInput <- canonicalOrSelf input
+  let respell f
+        | not (isCobolPath f) = pure f
+        | otherwise = do
+            c <- canonicalOrSelf f
+            pure $ case Map.lookup c savedByCanon of
+              Just s -> s
+              Nothing
+                | relativeForm && isAbsolute f
+                , Just rel <- List.stripPrefix (addTrailingPathSeparator absInput) c -> input </> rel
+                | otherwise -> f
+  mapM respell changed
 
 -- | Watch mode: the files to re-extract for a set of changed files. When one
 -- of them is a COBOL file, every COBOL file of the corpus joins the set
@@ -1162,15 +1196,18 @@ watchCobolCorpus saved changed =
 -- a new majority can change the edges of a file that did not change. Re-
 -- extracting them all gives the edges a full build gives (cobol-language-
 -- support, import-resolution "Watch mode re-resolves every COBOL file").
+-- Changed COBOL files take the full build's spelling ('respellCobolPaths').
 -- Any other change set is returned as it is.
 watchExtractionSet :: PipelineConfig -> [FilePath] -> IO [FilePath]
 watchExtractionSet config changed
   | not (any isCobolPath changed) = pure changed
   | otherwise = do
       saved <- loadImportContext (cfgOutputDir config)
-      corpus <- watchCobolCorpus saved changed
-      let seen = map normalise changed
-      pure (changed ++ [ f | f <- corpus, normalise f `notElem` seen ])
+      changed' <- respellCobolPaths config saved changed
+      corpus <- watchCobolCorpus saved changed'
+      seen <- mapM canonicalOrSelf changed'
+      extra <- filterM (fmap (`notElem` seen) . canonicalOrSelf) corpus
+      pure (changed' ++ extra)
 
 includeResolutionVersion :: String
 includeResolutionVersion = "2"  -- 2: nearest enclosing include/ first, ambiguity counted

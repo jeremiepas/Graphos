@@ -647,6 +647,7 @@ test-suite graphos-test
     Graphos.Domain.CobolSpec
     Graphos.UseCase.CobolCallResolutionSpec
     Graphos.UseCase.CobolWatchSpec
+    Graphos.UseCase.CobolLspDispatchSpec
     Graphos.UseCase.TerraformReferencesSpec
     Graphos.UseCase.DetectClassificationSpec
     Graphos.Fidelity.ImportEdgesSpec

@@ -28,7 +28,9 @@ In watch mode, a change to a COBOL file (edited, added or deleted) SHALL re-extr
 of the corpus: the files the last full build saw that still exist, plus the changed ones. The
 source format of each SHALL be chosen as a full build chooses it (rules 1–5 of "COBOL source
 format", the majority taken over that whole corpus), and the corpus the next change resolves
-against SHALL include the files added by this one. The `imports`, `calls` and `references` edges of
+against SHALL include the files added by this one. A changed file SHALL be taken under the path
+spelling the full build gave it (an absolute path reported by the file watcher for a build run
+with a relative input is the same file), so no COBOL file is extracted twice. The `imports`, `calls` and `references` edges of
 the COBOL files SHALL then be the ones a full build over the same tree gives.
 
 #### Scenario: Copybook in a library directory

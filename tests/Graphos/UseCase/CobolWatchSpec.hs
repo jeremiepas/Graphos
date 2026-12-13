@@ -19,9 +19,9 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
 import Data.Text.Short (toText)
-import System.Directory (createDirectoryIfMissing, makeAbsolute)
-import System.FilePath ((</>), takeDirectory, takeFileName)
-import System.IO.Temp (withSystemTempDirectory)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, makeAbsolute)
+import System.FilePath ((</>), isAbsolute, normalise, takeDirectory, takeFileName)
+import System.IO.Temp (withSystemTempDirectory, withTempDirectory)
 
 import Graphos.Domain.Config (defaultOtelConfig)
 import Graphos.Domain.Graph (Graph, gEdges, gNodes)
@@ -55,7 +55,7 @@ nodeIds :: Graph -> Set.Set Text
 nodeIds = Set.fromList . Map.keys . gNodes
 
 spec :: Spec
-spec = describe "COBOL in watch mode" $
+spec = describe "COBOL in watch mode" $ do
   it "re-resolves unchanged COBOL files as a full build does" $
     withSystemTempDirectory "graphos-cobol-watch" $ \tmp0 -> do
       tmp <- makeAbsolute tmp0
@@ -110,6 +110,45 @@ spec = describe "COBOL in watch mode" $
       full2 <- pipeline appEnv (cfg (tmp </> "full2"))
       cobolEdges watch2 `shouldBe` cobolEdges full2
       cobolEdges watch2 `shouldSatisfy` Set.member ("a.cob", "NEWBOOK.CPY", Imports, "a.cob", "NEWBOOK.CPY")
+
+  -- The watcher reports absolute paths (fsnotify canonicalises the watched
+  -- directory), while a build with a relative --input spells its files
+  -- relative to the working directory. A changed COBOL file must be
+  -- extracted once, under the spelling of the full build.
+  it "takes absolute watcher paths under a relative input as the full build's files" $
+    withTempDirectory "dist-newstyle" "graphos-cobol-watch-rel" $ \tmp -> do
+      isAbsolute tmp `shouldBe` False
+      let input = tmp </> "repo"
+          write rel body = do
+            createDirectoryIfMissing True (takeDirectory (input </> rel))
+            TIO.writeFile (input </> rel) (T.unlines body)
+      logEnv <- defaultLogEnv LogError
+      obsEnv <- initObservability LogError defaultOtelConfig Nothing (tmp </> "debug")
+      let appEnv = productionAppEnv logEnv obsEnv
+          cfg out = defaultConfig
+            { cfgInputPath = input, cfgOutputDir = out, cfgNoViz = True
+            , cfgNoCluster = True, cfgFresh = True, cfgMetricsPort = Nothing
+            , cfgNoObservability = True }
+          watchOut = tmp </> "watch"
+      write "src/a.cob"
+        [ "IDENTIFICATION DIVISION.", "PROGRAM-ID. A.", "PROCEDURE DIVISION."
+        , "    CALL \"Helper\".", "    GOBACK.", "END PROGRAM A." ]
+      write "lib/b.cob"
+        [ "IDENTIFICATION DIVISION.", "PROGRAM-ID. Helper.", "PROCEDURE DIVISION."
+        , "    GOBACK.", "END PROGRAM Helper." ]
+      full0 <- pipeline appEnv (cfg watchOut)
+      write "src/a.cob"
+        [ "IDENTIFICATION DIVISION.", "PROGRAM-ID. A.", "PROCEDURE DIVISION."
+        , "    CALL \"Helper\".", "    CALL \"Other\".", "    GOBACK.", "END PROGRAM A." ]
+      write "lib2/new.cpy" [ "       01 X PIC 9." ]
+      absChanged <- mapM (canonicalizePath . (input </>)) ["src/a.cob", "lib2/new.cpy"]
+      changed <- watchExtractionSet (cfg watchOut) absChanged
+      -- every COBOL file once, in the full build's spelling
+      changed `shouldMatchList` map (input </>) ["src/a.cob", "lib2/new.cpy", "lib/b.cob"]
+      watch1 <- incremental appEnv (cfg watchOut) full0 absChanged
+      full1 <- pipeline appEnv (cfg (tmp </> "full1"))
+      nodeIds watch1 `shouldBe` nodeIds full1
+      cobolEdges watch1 `shouldBe` cobolEdges full1
   where
     pipeline :: AppEnv -> PipelineConfig -> IO Graph
     pipeline appEnv c = runPipeline appEnv c >>= loaded
@@ -119,7 +158,7 @@ spec = describe "COBOL in watch mode" $
       ex <- extractChangedFiles appEnv c changed
       let removed = Set.fromList
             [ nodeId n | n <- Map.elems (gNodes retained)
-            , T.unpack (toText (nodeSourceFile n)) `elem` changed ]
+            , normalise (T.unpack (toText (nodeSourceFile n))) `elem` map normalise changed ]
           (resolved, _, _) = resolveCorpus [] (incrementalCorpus removed (Just retained) ex)
       pure (buildGraphFromExtractions True [resolved])
     loaded r = case r of
