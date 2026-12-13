@@ -25,16 +25,16 @@ Module `Graphos.Domain.Graph.Core` SHALL export pure functions: `buildGraph :: [
 - **WHEN** `buildGraph` runs on a list of extractions
 - **THEN** `gAdjFwd` and `gAdjBack` SHALL be populated by deriving from the edge set
 
-### Requirement: Domain.Graph.FGL — bidirectional adapter to FGL Gr
-Module `Graphos.Domain.Graph.FGL` SHALL export: `type FGLGraph = Gr FGLNodeLabel FGLEdgeLabel`, `toFGL :: Map NodeId Node -> Map EdgeId Edge -> FGLGraph`, `fromFGL :: FGLGraph -> Map NodeId Node -> Map EdgeId Edge -> (Map NodeId Node, Map EdgeId Edge)`, `nidToInt :: NodeId -> Int`. The module SHALL NOT import `Graphos.Domain.Graph` (avoids cyclic deps). It SHALL operate on raw `Map`/`Set` components. Conversion SHALL use `nidToInt` (hash Text → Int) for FGL's Int-indexed `Gr`. (PRD §4.3)
+### Requirement: Domain.Graph.FGL — bijective conversion to FGL Gr
+Module `Graphos.Domain.Graph.FGL` SHALL export the label types and `type FGLGraph = Gr FGLNodeLabel FGLEdgeLabel`, and SHALL NOT import `Graphos.Domain.Graph`. The conversion to FGL SHALL be `Analysis.toCachedFGL`, which numbers nodes `0 .. N-1` through a `Map NodeId Int` and is bijective (`fgl-adapter` spec). No hash-keyed conversion (the removed `toFGL`/`nidToInt`) SHALL exist. (PRD §4.3)
 
-#### Scenario: Round-trip preserves graph structure
-- **WHEN** `toFGL` converts a graph and `fromFGL` converts it back
-- **THEN** the resulting `gNodes` and `gEdges` SHALL contain the same node and edge count as the original
+#### Scenario: Conversion preserves graph structure
+- **WHEN** `toCachedFGL` converts a graph
+- **THEN** the FGL graph SHALL carry every `NodeId` of `gNodes` exactly once and the incidence of every edge of `gEdges`
 
-#### Scenario: nidToInt is injective for distinct NodeIds
-- **WHEN** two distinct `NodeId` values are hashed via `nidToInt`
-- **THEN** the resulting `Int` values SHALL be distinct (no hash collisions for realistic node counts)
+#### Scenario: Distinct NodeIds get distinct indices
+- **WHEN** two distinct `NodeId` values are converted, including a pair whose base-31 polynomial hashes collide
+- **THEN** `cfgIdxMap` SHALL give them distinct `Int` indices and both nodes SHALL be present in the FGL graph
 
 ### Requirement: Domain.Graph.Query — BFS, DFS, shortest path, subgraph
 Module `Graphos.Domain.Graph.Query` SHALL export pure functions: `breadthFirstSearch :: LabeledGraph -> NodeId -> Int -> [NodeId]` (BFS with depth limit), `depthFirstSearch :: LabeledGraph -> NodeId -> Int -> [NodeId]` (DFS with depth limit), `shortestPath :: LabeledGraph -> NodeId -> NodeId -> Maybe [NodeId]`, `subgraph :: LabeledGraph -> [NodeId] -> LabeledGraph`. All via FGL adapter internally. (PRD §3.2, §7)

@@ -5,6 +5,8 @@
 **Status:** requirements document — grounded in the domain model + openspec specs.
 **Scope:** math-requirements only. No Haskell is written here; every requirement names the concrete surface it constrains and carries a checkable acceptance criterion. A reproducible `runghc` kernel (§6) is the concrete deliverable.
 
+> **Update (#375).** The hash-keyed `toFGL`, `fromFGL` and `nidToInt` described below were removed from `Domain/Graph/FGL.hs`: the collision this document predicts (§2.3, AC-2) made `toFGL` merge distinct nodes, and only tests used it. `toCachedFGL` (sequential, bijective) is the single FGL conversion, so `η` is now the identity on the one remaining scheme. The analysis below is kept as the record of why; `NaturTransformationSpec` checks `toSeqFGL` against the graph itself and pins the collision pair.
+
 > **Grounding.** Every object is pinned to `src/Graphos/Domain/` or `openspec/specs/`. Graphos maintains *several* representations of "the graph" — an extraction view, a labeled graph, the core `Graph`, an FGL graph (`CachedFGL`), Aeson `Value`, and a pushed graph-database representation — produced by different functors from a common source. This doc formalizes the **natural transformations** between those representations and pins each to a surface with a checkable criterion. It complements [AVI-524](/AVI/issues/AVI-524) (functors: extraction→merge→cluster) and [AVI-536](/AVI/issues/AVI-536) (colimit of views); together the three establish "objects/morphisms → functors → natural transformations".
 
 ---
