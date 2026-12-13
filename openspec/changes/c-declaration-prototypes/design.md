@@ -101,6 +101,22 @@ prototype with a qualified name (`T A::f(…);` declares nothing at namespace sc
 file-scope function definition also carries `extra.linkage = "internal"`, which the link pass needs
 for the "static definitions do not satisfy a declaration" scenario.
 
+Review follow-up (PR #373):
+
+- The filter keys raw nodes by (base id, row, column), not (base id, row): a prototype and its
+  definition on one line (`int g(int); int g(int a) { … }`) are two raw nodes, and the definition
+  must survive. When a declaration and a definition share a base id, the definition keeps the
+  plain id and the declaration takes `#L<line>` (`resolveCollisions` sorts declarators without
+  initialiser last), so no id of a definition moves even when both are kept.
+- Groups are (label, kind family, scope). `extra.scope` holds the enclosing namespaces and the
+  qualifier of a qualified name (`void A::f() {}` has scope `A`), so `namespace a { int k(); }`
+  is not dropped by `namespace b { int k() {} }`. Prototypes carry their parameter list without
+  names (a non-exported mark), so C++ overloads `int f(int); int f(double);` are two nodes; an empty
+  list (`()`, `(void)`) is compatible with any, which keeps C's `int f();` a forward declaration.
+- Anonymous-namespace members carry `extra.linkage = "internal"`. Namespace-scope `const` objects
+  in C++ also have internal linkage, but headers parsed as C++ are often C, where they do not; they
+  stay unmarked.
+
 ### D4. Declaration → definition link is a build-stage pass with an `implements` edge
 
 A pure pass in `UseCase/CallResolution.hs` (`linkDeclarations`), run on the merged extraction after
@@ -124,6 +140,14 @@ edges (the name match is exact).
   scoping is kept as the disambiguation for *calls* (D5), where the caller's includes are the
   relevant scope.
 - *Rejected: linking in the extractor.* A per-file extractor never sees the other file.
+
+Review follow-up (PR #373): a `static` declaration is not linked at all. Its definition must be in
+its own file, where D3 drops the declaration whenever the definition exists; a surviving `static`
+declaration therefore has no definition in its file, and a same-named external definition elsewhere
+is a different function. Candidates must also have the declaration's scope (`extra.scope`, both
+absent or equal): a free prototype `f` is not implemented by `void A::f() {}`, and `namespace ns {
+void f(); }` is implemented by `void ns::f() {}`. C/C++ files are the extractor's own list
+(`cFamilyExtensions`, `.inl`, `.ipp`, `.tpp` included).
 
 ### D5. C/C++ calls resolve through the include closure, via a third pending-call scope
 
@@ -162,7 +186,7 @@ change; the corpus check reports the macro-only headers that remain symbol-less.
 
 ### D7. Versioning
 
-`callEdgesVersion` becomes `5` (include-scoped pending calls, a new `PendingCall` field in cached
+`callEdgesVersion` becomes `6` (`5` is taken by a concurrent change; include-scoped pending calls, a new `PendingCall` field in cached
 extractions) and a new fingerprint entry `cDeclarations=1` covers the node changes; `idScheme` and
 `declShapes` stay as they are — no existing id changes, and the shape rules are unchanged. Both
 bumps are one-time full re-extractions of cached files.
@@ -177,6 +201,29 @@ definition; anything else stays ambiguous as before.
 
 - *Rejected: excluding declaration nodes from the label index.* `graphos symbols strlcpy` must still
   find a library API that only a header declares.
+
+Review follow-up (PR #373): candidates are `Function`, `Variable` and `Constant` nodes only (a
+`struct stat` tag made a call to `stat` ambiguous). They come from one index of the corpus's C/C++
+function and object nodes by label, kept when their file is in the caller module's closure, instead
+of a walk over the closure's files per record.
+
+### D9. Incremental builds re-resolve the edges this change made
+
+`--watch` / `--update` resolve the retained graph (minus the changed files) merged with the changed
+files' new extraction; only the changed files carry pending records. A `calls` edge an earlier
+resolution ended through the includes, or moved from a declaration to its definition, would stay
+on that definition after it disappears or becomes ambiguous. Such edges therefore record how they
+were made (`extra.resolution = "includes"` with `extra.callee`, or `"declaration"` with
+`extra.declaration`), and `resolvePendingCalls` first turns them back into an include-scoped record
+or the extractor's edge to the declaration, then resolves the corpus as a full build does.
+`linkDeclarations` drops and recomputes every `implements` edge to a declaration for the same
+reason.
+
+Known limitation: a call of an unchanged caller that had no edge (unresolved or ambiguous) leaves no
+trace in the graph, so it is not looked up again when another file makes it resolvable (two
+definitions of `init`, one removed); a full build resolves it. Keeping every unresolved record in
+`graph.json` would cost one record per libc call site; this is left as is and covered by a test
+that shows the current behaviour.
 
 ## Risks / Trade-offs
 

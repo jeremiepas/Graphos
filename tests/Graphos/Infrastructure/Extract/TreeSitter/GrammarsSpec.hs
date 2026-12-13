@@ -9,6 +9,7 @@ module Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec (spec) where
 import Test.Hspec
 import Control.Exception (catch, IOException)
 import Data.ByteString (ByteString)
+import Data.List (sort)
 import Data.Maybe (isJust)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
@@ -952,6 +953,46 @@ spec = describe "tree-sitter grammars" $ do
     it "a qualified prototype at namespace scope is no symbol" $ do
       ns <- extract "cpp" GranularityFunction "q.cc" "bool Mock::VerifyAndClearExpectationsLocked(void* mock_obj);\n"
       noNodeWithLabel ns "VerifyAndClearExpectationsLocked"
+
+    it "f2: overloads, namespaces and member definitions keep their own nodes; definitions keep the plain id" $ do
+      ns <- extractNodes "cpp" GranularityFunction "o.cpp"
+        "int f(int);\nint f(double);\nnamespace a { int k(); }\nnamespace b { int k() { return 1; } }\nstruct S { int m(); };\nint S::m() { return 0; }\nint m();\nint callm() { return m(); }\n"
+      let fns = sort [ (snd (T.breakOnEnd "_Function:" (nodeId n)), extraText "scope" n, isDecl n)
+                     | n <- ns, fmap toText (nodeKind n) == Just "Function" ]
+      fns `shouldBe` sort
+        [ ("f", Nothing, True), ("f#L1", Nothing, True)
+        , ("k", Just "b", False), ("k#L2", Just "a", True)
+        , ("m", Just "S", False), ("m#L6", Nothing, True)
+        , ("callm", Nothing, False) ]
+
+    it "f2: repeated declarations in C keep one node each, a definition or tentative definition winning" $ do
+      ns <- extractNodes "c" GranularityFunction "s.c"
+        "int g(int);\nextern int x;\nint y;\nstatic const int tbl[];\nint y;\nint g(int);\nstatic const int tbl[] = {1};\nint x = 2;\nvoid h(void) { g(1); }\nint g(int a) { return a; }\nint z;\nextern int z;\n"
+      sort [ (toText (nodeLabel n), nodeLineStart n, isDecl n) | n <- ns
+           , fmap toText (nodeKind n) `elem` map Just ["Function", "Variable", "Constant"] ]
+        `shouldBe` [ ("g", Just 10, False), ("h", Just 9, False), ("tbl", Just 7, False)
+                   , ("x", Just 8, False), ("y", Just 3, False), ("z", Just 11, False) ]
+      [ nodeId n | n <- ns, "#L" `T.isInfixOf` nodeId n ] `shouldBe` []
+
+    it "a forward declaration whose definition's parameters carry attribute macros (tmux status.c)" $ do
+      let src = "static void cb(int, short, void *);\nstatic void start(void) { cb(0, 0, 0); }\nstatic void\ncb(__unused int fd, __unused short events, void *arg) { }\n"
+      exC <- extractAll "c" GranularityFunction "status.c" src
+      let cbs = [ n | n <- Map.elems (extractionNodes exC), toText (nodeLabel n) == "cb" ]
+      map isDecl cbs `shouldBe` [False]
+      [ edgeTarget e | e <- Map.elems (extractionEdges exC), edgeRelation e == Calls ] `shouldBe` map nodeId cbs
+      -- through the C++ grammar (a .h) the lists differ and both nodes stay,
+      -- but the call and the plain id go to the definition
+      exH <- extractAll "cpp" GranularityFunction "status.h" src
+      let defH = [ n | n <- Map.elems (extractionNodes exH), toText (nodeLabel n) == "cb", not (isDecl n) ]
+      map (T.isInfixOf "#L" . nodeId) defH `shouldBe` [False]
+      [ edgeTarget e | e <- Map.elems (extractionEdges exH), edgeRelation e == Calls ] `shouldBe` map nodeId defH
+
+    it "anonymous namespaces give internal linkage and their scope" $ do
+      ns <- extractNodes "cpp" GranularityFunction "t.cpp" "namespace { int anon_f(int x) { return x; } int hidden; }\n"
+      f <- nodeNamed ns "Function" "anon_f"
+      v <- nodeNamed ns "Variable" "hidden"
+      map linkage [f, v] `shouldBe` [Just "internal", Just "internal"]
+      map (extraText "scope") [f, v] `shouldBe` [Just "(anonymous)", Just "(anonymous)"]
 
     it "a repeated prototype gives one node, the first" $ do
       ns <- extractNodes "c" GranularityFunction "r.h" "int twice(void);\nint other(void);\nint twice(void);\n"

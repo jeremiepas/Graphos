@@ -116,8 +116,8 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     fp <- fingerprintOf (pipeline defaultGraphosConfig)
     -- The fingerprint of 0.3.2 has no `callEdges=` entry at all.
     fp `shouldSatisfy` T.isInfixOf (T.pack ("callEdges=" ++ callEdgesVersion))
-    -- 5: C/C++ include-scoped pending call records (c-declaration-prototypes).
-    callEdgesVersion `shouldBe` "5"
+    -- 6: C/C++ include-scoped pending call records (c-declaration-prototypes).
+    callEdgesVersion `shouldBe` "6"
 
   -- shell-script-extraction: the bash grammar, the shell id scheme and the
   -- source resolution all change the output of unchanged files.
@@ -181,8 +181,9 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     -- extraction without prototype nodes or include-scoped calls is
     -- re-extracted once.
     fp `shouldSatisfy` T.isInfixOf (T.pack ("cDeclarations=" ++ cDeclarationsVersion))
-    fp `shouldSatisfy` T.isInfixOf "callEdges=5"
+    fp `shouldSatisfy` T.isInfixOf "callEdges=6"
     fp `shouldNotSatisfy` T.isInfixOf "callEdges=4"
+    fp `shouldNotSatisfy` T.isInfixOf "callEdges=5"
     cDeclarationsVersion `shouldBe` "1"
     declarationShapesVersion `shouldBe` "2"
     fp `shouldSatisfy` T.isInfixOf "idScheme=6"

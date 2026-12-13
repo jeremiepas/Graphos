@@ -895,12 +895,12 @@ stubCoverageWarning sc
 -- binding of a nameless function is the caller of the calls inside it, and
 -- a nameless function is never a caller (anonymous-and-module-level-callers).
 -- @4@: a qualified callee no longer resolves through an import binding, and a
--- default plus namespace import binds both names. @5@: a C/C++ call to a
--- name the file neither defines nor binds is an include-scoped pending call
--- record, a new 'PendingCall' scope in cached extractions
--- (c-declaration-prototypes).
+-- default plus namespace import binds both names. @5@ is taken by a
+-- concurrent change. @6@: a C/C++ call to a name the file neither defines
+-- nor binds is an include-scoped pending call record, a new 'PendingCall'
+-- scope in cached extractions (c-declaration-prototypes).
 callEdgesVersion :: String
-callEdgesVersion = "5"
+callEdgesVersion = "6"
 
 -- | Version of the C/C++ declaration output, part of the extraction
 -- fingerprint. @1@: file- and namespace-level prototypes, @extern@

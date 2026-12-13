@@ -51,7 +51,7 @@ module Graphos.UseCase.CallResolution
 import Data.List (partition, nub)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Data.Aeson (Value(..))
+import Data.Aeson (Value(..), object, (.=))
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
 import Data.Char (toLower)
@@ -59,6 +59,8 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Text.Short (toText)
 import System.FilePath (takeExtension)
+
+import Graphos.Infrastructure.Extract.TreeSitter.Core (cFamilyExtensions)
 
 import Graphos.Domain.Types
   ( Node(..), Edge(..), EdgeId(..), Extraction(..), PendingCall(..), PendingScope(..)
@@ -88,19 +90,23 @@ definitionKinds =
 
 -- | Retarget the @calls@ edges of the pending calls (see module header).
 resolvePendingCalls :: Extraction -> (Extraction, CallResolutionStats)
-resolvePendingCalls ext0
-  | null (extractionPendingCalls ext0) && Map.null (linkedDefinitions ext0) =
+resolvePendingCalls ext00
+  | null (extractionPendingCalls ext0) && Map.null declDef0 =
       (ext0, CallResolutionStats 0 0 0 0 0 0 0 0 0 0 0)
   | otherwise =
       let (scopedRecs, rest) = partition (\pc -> pcRelation pc /= Nothing) (extractionPendingCalls ext0)
           (scopedExt, (sr, sa, sx)) = resolveScopedCalls scopedRecs ext0
-          (ext, stats) = resolveImportBound (scopedExt { extractionPendingCalls = rest })
+          (ext, stats) = resolveImportBound declDef0 (scopedExt { extractionPendingCalls = rest })
       in (ext, stats { crsScopedResolved = sr, crsScopedAmbiguous = sa, crsScopedExternal = sx })
+  where
+    ext0 = reopenDeclarationCalls ext00
+    declDef0 = linkedDefinitions ext0
 
 -- | The import-bound, candidate-module and include-scoped records, and the
--- calls ending on a linked declaration (see module header).
-resolveImportBound :: Extraction -> (Extraction, CallResolutionStats)
-resolveImportBound ext
+-- calls ending on a linked declaration (see module header). @declDef@ is
+-- 'linkedDefinitions' of the input.
+resolveImportBound :: Map.Map NodeId NodeId -> Extraction -> (Extraction, CallResolutionStats)
+resolveImportBound declDef ext
   | null (extractionPendingCalls ext) && Map.null declDef =
       (ext, CallResolutionStats 0 0 0 0 0 0 0 0 0 0 0)
   | otherwise =
@@ -147,22 +153,37 @@ resolveImportBound ext
               _                        -> Nothing
           inferredHits = [ (pcCaller pc, d) | pc <- inferred, Just d <- [inferOne pc] ]
           -- Include-scoped records (c-declaration-prototypes D5): the
-          -- closure of each caller module is computed once.
+          -- closure of each caller module is computed once, as the set of
+          -- its files; the callee's candidates come from one index of the
+          -- C/C++ function and object nodes by label, kept when their file
+          -- is in the closure.
           closures = Map.fromList
-            [ (m, includeClosure includeGraph m) | m <- nub (map pcImportTarget includeRecs) ]
+            [ (m, Set.fromList [ fileOf mn | c <- Set.toList (includeClosure includeGraph m)
+                                           , Just mn <- [Map.lookup c nodes] ])
+            | m <- nub (map pcImportTarget includeRecs) ]
+          symbolIndex = Map.fromListWith (++)
+            [ (toText (nodeLabel n), [(fileOf n, nodeId n)])
+            | not (null includeRecs)
+            , n <- Map.elems nodes, isCFamilyNode n, Just _ <- [kindFamily n]
+            , nodeLineStart n /= Nothing ]
           includeOne pc =
-            let files = [ fileOf mn | m <- Set.toList (Map.findWithDefault Set.empty (pcImportTarget pc) closures)
-                                    , Just mn <- [Map.lookup m nodes] ]
+            let files = Map.findWithDefault Set.empty (pcImportTarget pc) closures
                 found = nub [ Map.findWithDefault c c declDef
-                            | f <- files, c <- Map.findWithDefault [] (f, pcCallee pc) defIndex ]
+                            | (f, c) <- Map.findWithDefault [] (pcCallee pc) symbolIndex
+                            , Set.member f files ]
             in filter (/= pcCaller pc) found
           includeOutcomes = [ (pc, includeOne pc) | pc <- includeRecs ]
-          includeHits = [ (pcCaller pc, d) | (pc, [d]) <- includeOutcomes ]
+          includeHits = [ (pcCaller pc, d, pcCallee pc) | (pc, [d]) <- includeOutcomes ]
           includeAmbiguousN = length [ () | (_, _ : _ : _) <- includeOutcomes ]
-          inferredEdges = Map.fromList
+          inferredEdges = Map.fromList $
             [ (edgeId e, e)
-            | (caller, d) <- inferredHits ++ includeHits
+            | (caller, d) <- inferredHits
             , let e = callEdge caller d (Confidence inferredCallConfidence) inferredCallConfidence ]
+            ++
+            [ (edgeId e, e)
+            | (caller, d, callee) <- includeHits
+            , let e = (callEdge caller d (Confidence inferredCallConfidence) inferredCallConfidence)
+                        { edgeExtra = Just (object [ "resolution" .= ("includes" :: Text), "callee" .= callee ]) } ]
           inferredN = Map.size (Map.fromList [ (callEdgeId c d, ()) | (c, d) <- inferredHits ])
           -- A call ending on a linked declaration ends on its definition,
           -- keeping its confidence and weight.
@@ -174,11 +195,12 @@ resolveImportBound ext
                                (length includeOutcomes - length includeHits - includeAmbiguousN)
                                includeAmbiguousN retargetedN 0 0 0 )
   where
-    declDef = linkedDefinitions ext
     includeGraph = cIncludeGraph ext
     retargetDeclarationCalls es =
-      let moved = [ (edgeId e, callEdge (edgeSource e) d (edgeConfidence e) (edgeWeight e))
-                  | e <- Map.elems es, edgeRelation e == Calls
+      let moved = [ (edgeId e, (callEdge (edgeSource e) d (edgeConfidence e) (edgeWeight e))
+                                 { edgeExtra = Just (object [ "resolution" .= ("declaration" :: Text)
+                                                            , "declaration" .= edgeTarget e ]) })
+                  | e <- Map.elems es, edgeRelation e == Calls, edgeExtra e == Nothing
                   , Just d <- [Map.lookup (edgeTarget e) declDef]
                   , d /= edgeSource e ]
           without = Map.withoutKeys es (Set.fromList (map fst moved))
@@ -258,6 +280,42 @@ scopedEdge rel src tgt = case rel of
     , edgeExtra      = Nothing
     }
 
+-- | Undo what an earlier resolution of the same corpus did to C/C++ calls
+-- (c-declaration-prototypes, incremental builds): a @calls@ edge it ended
+-- through the includes (@extra.resolution = "includes"@) becomes an
+-- include-scoped record again, and one it moved from a declaration to its
+-- definition (@extra.resolution = "declaration"@) ends on the declaration
+-- again, if that node still exists. A retained graph then resolves like a
+-- full build: a definition that disappeared or became ambiguous no longer
+-- keeps the calls of unchanged callers. A full build has no such edge.
+reopenDeclarationCalls :: Extraction -> Extraction
+reopenDeclarationCalls ext
+  | null marked = ext
+  | otherwise =
+      ext { extractionEdges = Map.union restored (Map.withoutKeys (extractionEdges ext) (Set.fromList (map edgeId marked)))
+          , extractionPendingCalls = extractionPendingCalls ext ++ records }
+  where
+    nodes = extractionNodes ext
+    marked = [ e | e <- Map.elems (extractionEdges ext), edgeRelation e == Calls
+                 , Just _ <- [resolutionOf e] ]
+    resolutionOf e = case edgeExtra e of
+      Just (Object o) | Just (String r) <- KM.lookup "resolution" o -> Just (r, o)
+      _ -> Nothing
+    moduleOfFile = Map.fromList
+      [ (normaliseFile (toText (nodeSourceFile n)), nodeId n)
+      | n <- Map.elems nodes, fmap toText (nodeKind n) == Just "Module", isCFamilyNode n ]
+    fileOfId i = normaliseFile . toText . nodeSourceFile <$> Map.lookup i nodes
+    records =
+      [ PendingCall (edgeSource e) m callee [] Nothing ScopeIncludes
+      | e <- marked, Just ("includes", o) <- [resolutionOf e]
+      , Just (String callee) <- [KM.lookup "callee" o]
+      , Just f <- [fileOfId (edgeSource e)], Just m <- [Map.lookup f moduleOfFile] ]
+    restored = Map.fromList
+      [ (edgeId e', e')
+      | e <- marked, Just ("declaration", o) <- [resolutionOf e]
+      , Just (String d) <- [KM.lookup "declaration" o], Map.member d nodes
+      , let e' = callEdge (edgeSource e) d (edgeConfidence e) (edgeWeight e) ]
+
 -- | The definition each linked C/C++ declaration is linked to: the source of
 -- the @implements@ edge ending on a node marked @extra.declaration = true@.
 linkedDefinitions :: Extraction -> Map.Map NodeId NodeId
@@ -281,9 +339,9 @@ cIncludeGraph ext = Map.fromListWith (++)
     nodes = extractionNodes ext
     isCModule n = fmap toText (nodeKind n) == Just "Module" && isCFamilyNode n
 
--- | The module nodes reachable from @m@ in the include graph, @m@ excluded
--- unless a cycle returns to it (it holds no node of the name anyway). The
--- visited set cuts cycles; there is no depth limit.
+-- | The module nodes reachable from @m@ in the include graph, @m@ itself
+-- always excluded (it holds no node of the name, or the call would be bound
+-- in the file). The visited set cuts cycles; there is no depth limit.
 includeClosure :: Map.Map NodeId [NodeId] -> NodeId -> Set.Set NodeId
 includeClosure g m = Set.delete m (go Set.empty (Map.findWithDefault [] m g))
   where
@@ -319,12 +377,15 @@ linkDeclarations ext
   where
     nodes = extractionNodes ext
     cNodes = filter isCFamilyNode (Map.elems nodes)
-    decls = filter isDeclarationNode cNodes
+    -- A `static` declaration names a definition of its own file, which the
+    -- file does not emit beside it (it would be a forward declaration), so
+    -- it links to nothing.
+    decls = filter (\n -> isDeclarationNode n && not (isInternalNode n)) cNodes
     index = Map.fromListWith (++)
-      [ ((toText (nodeLabel n), fam), [nodeId n])
+      [ ((toText (nodeLabel n), fam, scopeOf n), [nodeId n])
       | n <- cNodes, not (isDeclarationNode n), not (isInternalNode n)
       , Just fam <- [kindFamily n] ]
-    outcomes = [ (d, Map.findWithDefault [] (toText (nodeLabel d), fam) index)
+    outcomes = [ (d, Map.findWithDefault [] (toText (nodeLabel d), fam, scopeOf d) index)
                | d <- decls, Just fam <- [kindFamily d] ]
     links = Map.fromList [ (edgeId e, e) | (d, [def]) <- outcomes, let e = implementsEdge def (nodeId d) ]
     isOldLink e = edgeRelation e == Implements
@@ -337,11 +398,18 @@ kindFamily n = case fmap toText (nodeKind n) of
   Just k | k `elem` ["Variable", "Constant"] -> Just 1
   _ -> Nothing
 
--- | A node of a C or C++ file, told by its source file's extension.
+-- | A node of a C or C++ file, told by its source file's extension (the
+-- extensions the extractor parses as C/C++).
 isCFamilyNode :: Node -> Bool
 isCFamilyNode n =
-  map toLower (takeExtension (T.unpack (toText (nodeSourceFile n))))
-    `elem` [".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh", ".hxx"]
+  map toLower (takeExtension (T.unpack (toText (nodeSourceFile n)))) `elem` cFamilyExtensions
+
+-- | The scope of a C/C++ node (@extra.scope@: enclosing namespaces and the
+-- qualifier of a qualified name), empty at file scope.
+scopeOf :: Node -> Text
+scopeOf n = case extraKey "scope" n of
+  Just (String t) -> t
+  _               -> ""
 
 -- | A node marked @extra.declaration = true@.
 isDeclarationNode :: Node -> Bool

@@ -30,8 +30,8 @@ module Graphos.Infrastructure.Extract.TreeSitter.Convert
   , normalizeTree
     ) where
 
-import Data.Char (isAlpha)
-import Data.List (sortBy, groupBy)
+import Data.Char (isAlpha, toLower)
+import Data.List (sortBy, groupBy, sortOn)
 import Data.Ord (comparing)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -41,7 +41,7 @@ import Data.Aeson (object, (.=), Value(..), toJSON)
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
 import Data.Word (Word64)
-import System.FilePath (takeFileName)
+import System.FilePath (takeFileName, takeExtension)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 
@@ -519,6 +519,11 @@ data RawNode = RawNode
   { rnNode     :: Node            -- nodeId = base id (replaced after resolution)
   , rnBaseId   :: NodeId
   , rnLine     :: Int             -- start row (0-based) for `#L` suffix
+  , rnCol      :: Int             -- start column (0-based): tells apart two
+                                  -- nodes of one base id on one line
+  , rnBare     :: Bool            -- a C/C++ declarator without initialiser
+                                  -- (c-declaration-prototypes): yields its
+                                  -- plain id to a definition of its base id
   }
 
 -- | A containment edge referencing a (base id, start line) key for both
@@ -558,31 +563,43 @@ tsNodesToExtraction sf gran budget rawRoots
           let (ns, ces, ies) = traverseNode sf gran budget Nothing False n
           in (r ++ ns, c ++ ces, i ++ ies)) ([], [], []) nodes
 
-      -- C/C++ declaration marks (c-declaration-prototypes), keyed like
-      -- 'annMap'; empty for every other language.
+      -- C/C++ declaration marks and parameter signatures
+      -- (c-declaration-prototypes), keyed by (base id, row, column): a
+      -- declaration and a definition of one name can share a line
+      -- (`int g(int); int g(int a) { … }`). Empty for every other language.
+      cDefs = [ (n, bid) | n <- concatMap (allDefinitions gran) nodes
+                         , Just bid <- [definitionBaseId sf gran n] ]
       markMap = Map.fromList
-        [ ((bid, tsnStartRow n), marks)
-        | n <- concatMap (allDefinitions gran) nodes
-        , let marks = cDeclarationMarks n
-        , not (null marks)
-        , Just bid <- [definitionBaseId sf gran n] ]
+        [ ((bid, tsnStartRow n, tsnStartCol n), marks)
+        | (n, bid) <- cDefs, let marks = cDeclarationMarks n, not (null marks) ]
+      -- C has no overloads, and attribute macros in parameter lists
+      -- (`__unused int fd`) differ between a prototype and its definition:
+      -- parameter lists only tell C++ overloads apart.
+      paramsMap = Map.fromList
+        [ ((bid, tsnStartRow n, tsnStartCol n), ps)
+        | map toLower (takeExtension (sourceFilePathStr sf)) /= ".c"
+        , (n, bid) <- cDefs, Just ps <- [cParameterSignature n] ]
       -- D3: a declaration of a name the file defines (a forward
       -- declaration), or repeating an earlier declaration, is not emitted,
-      -- so a file never holds two nodes of one name and kind family.
-      bareKeys = Set.fromList
-        [ (bid, tsnStartRow n)
-        | n <- concatMap (allDefinitions gran) nodes, isBareCDeclarator n
-        , Just bid <- [definitionBaseId sf gran n] ]
-      dropped = forwardDeclarations markMap bareKeys rawsAll
-      raws = [ r | r <- rawsAll, not (Set.member (rnBaseId r, rnLine r) dropped) ]
-      contains = [ e | e <- containsAll, not (Set.member (ceTarget e) dropped) ]
+      -- so a file never holds two nodes of one name, kind family, scope and
+      -- parameter list.
+      dropped = forwardDeclarations markMap paramsMap rawsAll
+      raws = [ r | r <- rawsAll, not (Set.member (rawKey r) dropped) ]
+      -- A dropped node takes its `contains` edge with it, unless a kept node
+      -- of the same (base id, row) key shares that edge.
+      keptRowKeys = Set.fromList [ (rnBaseId r, rnLine r) | r <- raws ]
+      droppedRowKeys = Set.fromList [ (b, l) | (b, l, _) <- Set.toList dropped ]
+                       `Set.difference` keptRowKeys
+      contains = [ e | e <- containsAll, not (Set.member (ceTarget e) droppedRowKeys) ]
 
       -- Phase 2: resolve per-file collisions → (RawNode, finalId)
       resolved = resolveCollisions sf raws
       -- Text-keyed map: last-base-id-instance-wins. Used only where an exact
       -- per-instance key isn't available (call-edge resolution is already
       -- best-effort/name-based, so this ambiguity is accepted there).
-      idAt     = Map.fromList [ (rnBaseId r, fid) | (r, fid) <- resolved ]
+      -- A C/C++ declarator without initialiser comes first, so a
+      -- definition of the same base id wins the name (c-declaration-prototypes).
+      idAt     = Map.fromList [ (rnBaseId r, fid) | (r, fid) <- sortOn (not . rnBare . fst) resolved ]
       remap x  = case Map.lookup x idAt of Just f -> f; Nothing -> x
       -- (base id, line)-keyed map: exact per-instance resolution, used for
       -- `contains`/`imports` so duplicate base ids never collide.
@@ -602,7 +619,7 @@ tsNodesToExtraction sf gran budget rawRoots
       -- Shapes of module-level constants and variables
       -- (declaration-symbol-shapes), keyed like 'annMap'.
       shapeMap = Map.fromList
-        [ ((bid, tsnStartRow n), shape)
+        [ ((bid, tsnStartRow n, tsnStartCol n), shape)
         | n <- concatMap (moduleLevelBindings gran) nodes
         , let shape = bindingShape n
         , not (null shape)
@@ -659,7 +676,10 @@ resolveCollisions _sf raws =
     (groupBy (\a b -> rnBaseId a == rnBaseId b) (sortBy (comparing rnBaseId) raws))
   where
     resolveGroup rs =
-      let sorted = sortBy (comparing rnLine) rs
+      -- A C/C++ declarator without initialiser sorts after every other
+      -- node, so a definition of its base id keeps the plain id
+      -- (c-declaration-prototypes); no other node has the flag.
+      let sorted = sortBy (comparing (\r -> (rnBare r, rnLine r, rnCol r))) rs
           go [] = []
           go (r : rest)
             | null rest  = [ (r, rnBaseId r) ]
@@ -720,7 +740,8 @@ traverseNode sf gran budget parentEmitted isExported node =
                 , nodeKind         = Just (fromText kind)
                 , nodePresentBits  = presentBits sig isExported
                 }
-              rawNode = RawNode { rnNode = emitNode, rnBaseId = baseId, rnLine = tsnStartRow node }
+              rawNode = RawNode { rnNode = emitNode, rnBaseId = baseId, rnLine = tsnStartRow node
+                                , rnCol = tsnStartCol node, rnBare = isBareCDeclarator node }
               importParts = importPartsFor sf parentKey tType node
           in (rawNode : csns, containEdge ++ cces, importParts ++ cims)
 
@@ -1266,46 +1287,59 @@ mergeExtraValues kvs existing =
   let base = case existing of Just (Object o) -> o; _ -> KM.empty
   in Just (Object (foldr (\(k, v) acc -> KM.insert (Key.fromText k) v acc) base kvs))
 
--- | The (base id, line) keys of the raw nodes a C/C++ file does not emit
--- (c-declaration-prototypes D3). Among the nodes of one label and kind
--- family (@Function@; @Variable@ / @Constant@) that a declarator without
--- initialiser gave (prototypes, @extern@ declarations, tentative
--- definitions):
+-- | The (base id, row, column) key of a raw node.
+rawKey :: RawNode -> (NodeId, Int, Int)
+rawKey r = (rnBaseId r, rnLine r, rnCol r)
+
+-- | The keys of the raw nodes a C/C++ file does not emit
+-- (c-declaration-prototypes D3). Nodes are grouped by label, kind family
+-- (@Function@; @Variable@ / @Constant@) and scope (@extra.scope@: the
+-- enclosing namespaces and the qualifier of a qualified name). Within a
+-- group, a node of a declarator without initialiser (a prototype, an
+-- @extern@ declaration, a tentative definition):
 --
---   * all are dropped when the file also emits that name from a definition
---     with a body or an initialiser (a forward declaration of a function the
---     file defines; @static const T tbl[];@ ahead of @static const T tbl[] =
---     {…};@);
---   * otherwise a tentative definition wins over the declarations
---     (@extern int x;@ then @int x;@ in one file keeps @int x;@), and of
---     several the earliest by line is kept (a repeated prototype).
+--   * is dropped when the group holds a function definition or an
+--     initialised declarator of a compatible parameter list (a forward
+--     declaration of a function the file defines; @static const T tbl[];@
+--     ahead of @static const T tbl[] = {…};@);
+--   * otherwise, among the declarators without initialiser of one parameter
+--     list, a tentative definition wins over the declarations (@extern int
+--     x;@ then @int x;@ keeps @int x;@), and the earliest is kept (a
+--     repeated prototype).
 --
--- So a file never holds two nodes of one name and kind family that it did
--- not hold before declarations were nodes, and every node id emitted before
--- is unchanged. Per file and order-independent. Only nodes of declarators
--- without initialiser are ever dropped.
-forwardDeclarations :: Map.Map (NodeId, Int) [(Text, Value)] -> Set.Set (NodeId, Int) -> [RawNode]
-                    -> Set.Set (NodeId, Int)
-forwardDeclarations markMap bareKeys rs
-  | Set.null bareKeys = Set.empty
-  | otherwise = Set.fromList (map keyOf (concatMap droppedOf (Map.elems groups)))
+-- Parameter lists tell C++ overloads apart (@int f(int); int f(double);@
+-- keeps both); an empty one (@()@, @(void)@) is compatible with any.
+-- Objects have none. Per file and order-independent. Only nodes of
+-- declarators without initialiser are ever dropped.
+forwardDeclarations :: Map.Map (NodeId, Int, Int) [(Text, Value)] -> Map.Map (NodeId, Int, Int) Text
+                    -> [RawNode] -> Set.Set (NodeId, Int, Int)
+forwardDeclarations markMap paramsMap rs
+  | not (any rnBare rs) = Set.empty
+  | otherwise = Set.fromList (map rawKey (concatMap droppedOf (Map.elems groups)))
   where
-    keyOf r = (rnBaseId r, rnLine r)
-    isBare r = Set.member (keyOf r) bareKeys
-    isDecl r = maybe False (\ms -> lookup "declaration" ms == Just (Bool True)) (Map.lookup (keyOf r) markMap)
+    marksOf r = Map.findWithDefault [] (rawKey r) markMap
+    isDecl r = lookup "declaration" (marksOf r) == Just (Bool True)
+    scopeOf r = case lookup "scope" (marksOf r) of
+      Just (String t) -> t
+      _               -> ""
+    paramsOf r = Map.findWithDefault "" (rawKey r) paramsMap
+    compatible a b = T.null (paramsOf a) || T.null (paramsOf b) || paramsOf a == paramsOf b
     family r = case fmap toText (nodeKind (rnNode r)) of
       Just "Function" -> Just (0 :: Int)
       Just k | k `elem` ["Variable", "Constant"] -> Just 1
       _ -> Nothing
     groups = Map.fromListWith (++)
-      [ ((toText (nodeLabel (rnNode r)), f), [r]) | r <- rs, Just f <- [family r] ]
-    droppedOf grp
-      | not (any isBare grp)   = []
-      | any (not . isBare) grp = bare
-      | otherwise = case sortBy (comparing rnLine) (filter (not . isDecl) bare) of
-          (_ : later) -> later ++ filter isDecl bare
-          []          -> drop 1 (sortBy (comparing rnLine) bare)
-      where bare = filter isBare grp
+      [ ((toText (nodeLabel (rnNode r)), f, scopeOf r), [r]) | r <- rs, Just f <- [family r] ]
+    byPosition = sortBy (comparing (\r -> (rnLine r, rnCol r)))
+    droppedOf grp =
+      let (bare, full) = (filter rnBare grp, filter (not . rnBare) grp)
+          (forward, rest) = partitionBy (\b -> any (compatible b) full) bare
+          lists = Map.elems (Map.fromListWith (flip (++)) [ (paramsOf r, [r]) | r <- byPosition rest ])
+      in forward ++ concatMap keepOne lists
+    keepOne rs' = case filter (not . isDecl) rs' of
+      (_ : later) -> later ++ filter isDecl rs'
+      []          -> drop 1 rs'
+    partitionBy p xs = (filter p xs, filter (not . p) xs)
 
 -- | The binding forms of a tree that stand at module or namespace level and
 -- are emitted at @gran@ (declaration-symbol-shapes): the walk does not enter
@@ -1502,12 +1536,12 @@ mkReferencesEdge conf src tgt =
 -- Edge + endpoint-node construction
 -- ───────────────────────────────────────────────
 
-rnFinalNode :: Map.Map (NodeId, Int) [Annotation] -> Map.Map (NodeId, Int) [(Text, Text)]
-            -> Map.Map (NodeId, Int) [(Text, Value)] -> RawNode -> NodeId -> Node
+rnFinalNode :: Map.Map (NodeId, Int) [Annotation] -> Map.Map (NodeId, Int, Int) [(Text, Text)]
+            -> Map.Map (NodeId, Int, Int) [(Text, Value)] -> RawNode -> NodeId -> Node
 rnFinalNode annMap shapeMap markMap r fid =
   let anns = Map.findWithDefault [] (rnBaseId r, rnLine r) annMap
-      shape = Map.findWithDefault [] (rnBaseId r, rnLine r) shapeMap
-      marks = Map.findWithDefault [] (rnBaseId r, rnLine r) markMap
+      shape = Map.findWithDefault [] (rawKey r) shapeMap
+      marks = Map.findWithDefault [] (rawKey r) markMap
       base = rnNode r
       extra' = mergeExtraValues marks (mergeExtraKeys shape (mergeAnnotationExtra anns (nodeExtra base)))
   in base
@@ -1834,8 +1868,21 @@ cFileScopeTypes =
 -- granularity. The declaration's @type@ specifier is copied, childless, onto
 -- each renamed object declarator under the @type@ field
 -- ('cDeclaredTypeType'), for its declared type.
+--
+-- Every renamed declarator and file-scope function definition inside a
+-- namespace, or named by a qualified name (@void A::f() {}@, @int
+-- Query::mode_ = 0;@), gets a 'cScopeMarkType' child holding its scope
+-- (@a::b@, @A@), read back as @extra.scope@; one inside an anonymous
+-- namespace has internal linkage. A prototype and a function definition get
+-- a 'cParamsMarkType' child holding their parameter list without names, for
+-- 'forwardDeclarations'.
 markCFileScope :: TSNodeInfo -> TSNodeInfo
-markCFileScope scope = scope { tsnChildren = map visit (tsnChildren scope) }
+markCFileScope = markCScope [] False
+
+-- | 'markCFileScope' within the namespaces @path@ (outermost first);
+-- @anonymous@: inside an anonymous namespace.
+markCScope :: [Text] -> Bool -> TSNodeInfo -> TSNodeInfo
+markCScope path anonymous scope = scope { tsnChildren = map visit (tsnChildren scope) }
   where
     -- `extern "C" int x;`: the linkage specification's body is the one
     -- declaration, which is then an extern declaration.
@@ -1843,17 +1890,32 @@ markCFileScope scope = scope { tsnChildren = map visit (tsnChildren scope) }
     visit c
       | tsnType c == "declaration"         = markDeclaration (externBody c) c
       | tsnType c == "function_definition" = markDefinition c
-      | tsnType c `elem` cFileScopeTypes   = markCFileScope c
+      | tsnType c == "namespace_definition" =
+          case childByField "name" c of
+            Just nm -> markCScope (path ++ [T.filter (/= ' ') (normalizeText (tsnText nm))]) anonymous c
+            Nothing -> markCScope (path ++ ["(anonymous)"]) True c
+      | tsnType c `elem` cFileScopeTypes   = markCScope path anonymous c
       | otherwise                          = c
-    markDefinition f
-      | "static" `elem` storageClasses f = f { tsnChildren = tsnChildren f ++ [markNode f cInternalLinkageMarkType] }
-      | otherwise = f
+    -- The scope mark of a node named through @declarator@: the enclosing
+    -- namespaces, then the qualifier of a qualified name.
+    scopeMark at declarator =
+      case path ++ maybe [] pure (declarator >>= qualifierOf) of
+        [] -> []
+        segs -> [ (markNode at cScopeMarkType) { tsnText = T.intercalate "::" (filter (not . T.null) segs) } ]
+    paramsMark at declarator =
+      [ (markNode at cParamsMarkType) { tsnText = ps } | Just ps <- [declarator >>= parameterSignature] ]
+    markDefinition f =
+      let decl = childByField "declarator" f
+          internal = anonymous || "static" `elem` storageClasses f
+      in f { tsnChildren = tsnChildren f
+                           ++ [ markNode f cInternalLinkageMarkType | internal ]
+                           ++ scopeMark f decl ++ paramsMark f decl }
     markDeclaration externC d
       | misparsed d = d
       | otherwise =
           let storage = storageClasses d
               isExtern = externC || "extern" `elem` storage
-              linkMark = [ markNode d cInternalLinkageMarkType | "static" `elem` storage ]
+              linkMark = [ markNode d cInternalLinkageMarkType | anonymous || "static" `elem` storage ]
               typeCopy = [ t { tsnType = cDeclaredTypeType, tsnFieldName = Just "type"
                              , tsnText = specifierHeader t, tsnChildren = [] }
                          | Just t <- [childByField "type" d] ]
@@ -1872,7 +1934,8 @@ markCFileScope scope = scope { tsnChildren = map visit (tsnChildren scope) }
                 , Just (nameLeaf, nearestPointer, _) <- childByField "declarator" k >>= cDeclaratorChain
                 , named nameLeaf =
                     k { tsnType = objectType nearestPointer
-                      , tsnChildren = nameNode nameLeaf : typeCopy ++ tsnChildren k ++ linkMark }
+                      , tsnChildren = nameNode nameLeaf : typeCopy ++ tsnChildren k ++ linkMark
+                                      ++ scopeMark k (childByField "declarator" k) }
                 | tsnFieldName k == Just "declarator"
                 , not (hasMissing d)
                 , Just (nameLeaf, nearestPointer, isFunction) <- cDeclaratorChain k
@@ -1886,14 +1949,51 @@ markCFileScope scope = scope { tsnChildren = map visit (tsnChildren scope) }
                              , tsnText = T.strip (specText <> " " <> tsnText k)
                              , tsnChildren = nameNode nameLeaf : tsnChildren k
                                              ++ markNode k cBareDeclaratorMarkType
-                                             : markNode k cDeclarationMarkType : linkMark }
+                                             : markNode k cDeclarationMarkType : linkMark
+                                             ++ scopeMark k (Just k) ++ paramsMark k (Just k) }
                       else k { tsnType = objectType nearestPointer
                              , tsnChildren = nameNode nameLeaf : typeCopy ++ tsnChildren k
                                              ++ markNode k cBareDeclaratorMarkType
-                                             : [ markNode k cDeclarationMarkType | isExtern ] ++ linkMark }
+                                             : [ markNode k cDeclarationMarkType | isExtern ] ++ linkMark
+                                             ++ scopeMark k (Just k) }
                 | otherwise = k
           in d { tsnChildren = map rename (tsnChildren d) }
     storageClasses n = [ T.strip (tsnText c) | c <- tsnChildren n, tsnType c == "storage_class_specifier" ]
+    -- The qualifier of a qualified declarator name (`A::f` gives `A`,
+    -- `a::B::f` gives `a::B`), if the chain reaches one.
+    qualifierOf n
+      | tsnType n `elem` ["qualified_identifier", "scoped_identifier"] =
+          let t = T.filter (/= ' ') (normalizeText (tsnText n))
+              (pre, _) = T.breakOnEnd "::" t
+          in if T.null pre then Nothing else Just (T.dropEnd 2 pre)
+      | otherwise = declaratorChild n >>= qualifierOf
+    declaratorChild n = case childByField "declarator" n of
+      Just c  -> Just c
+      Nothing | tsnType n `elem` ["reference_declarator", "parenthesized_declarator"] ->
+        listToMaybe [ c | c <- tsnChildren n, tsnIsNamed c
+                        , "_declarator" `T.isSuffixOf` T.pack (tsnType c)
+                          || tsnType c `elem` ["identifier", "qualified_identifier", "scoped_identifier"] ]
+              | otherwise -> Nothing
+    -- The parameter list of the function declarator nearest the name, each
+    -- parameter without its name and whitespace (`const char *s` gives
+    -- `constchar*`); `(void)` is the empty list.
+    parameterSignature n =
+      case [ f | f <- chainOf n, tsnType f == "function_declarator" ] of
+        [] -> Nothing
+        fs -> do
+          plist <- childByField "parameters" (last fs)
+          let ps = [ paramText p | p <- tsnChildren plist, tsnIsNamed p ]
+          pure (if ps == ["void"] then "" else T.intercalate "," ps)
+    chainOf n = n : maybe [] chainOf (declaratorChild n)
+    paramText p =
+      let txt = normalizeText (tsnText p)
+          noDefault = T.strip (fst (T.breakOn "=" txt))
+          named' = case childByField "declarator" p >>= cDeclaratorChain of
+            Just (leaf, _, _) | not (T.null (tsnText leaf)) ->
+              let (pre, post) = T.breakOnEnd (tsnText leaf) noDefault
+              in if T.null pre then noDefault else T.dropEnd (T.length (tsnText leaf)) pre <> post
+            _ -> noDefault
+      in T.filter (/= ' ') named'
     qualifiedChain n = tsnType n `elem` ["qualified_identifier", "scoped_identifier"]
                        || maybe False qualifiedChain (childByField "declarator" n)
     markNode at ty = at { tsnType = ty, tsnFieldName = Nothing, tsnText = "", tsnIsNamed = False, tsnChildren = [] }
@@ -1940,6 +2040,22 @@ cInternalLinkageMarkType = "c_internal_linkage_mark"
 cBareDeclaratorMarkType :: String
 cBareDeclaratorMarkType = "c_bare_declarator_mark"
 
+-- | Synthetic, unnamed and childless child of a C/C++ symbol inside a
+-- namespace or named by a qualified name; its text is the scope (@a::b@).
+-- Read back as @extra.scope@ ('cDeclarationMarks').
+cScopeMarkType :: String
+cScopeMarkType = "c_scope_mark"
+
+-- | Synthetic, unnamed and childless child of a C/C++ prototype or function
+-- definition; its text is the parameter list without names, for
+-- 'forwardDeclarations' ('cParameterSignature'); no @extra@ key.
+cParamsMarkType :: String
+cParamsMarkType = "c_params_mark"
+
+-- | The parameter list a C/C++ prototype or function definition carries.
+cParameterSignature :: TSNodeInfo -> Maybe Text
+cParameterSignature n = listToMaybe [ tsnText c | c <- tsnChildren n, tsnType c == cParamsMarkType ]
+
 -- | Whether a node is a renamed C/C++ declarator without initialiser.
 isBareCDeclarator :: TSNodeInfo -> Bool
 isBareCDeclarator n = any (\c -> tsnType c == cBareDeclaratorMarkType) (tsnChildren n)
@@ -1950,6 +2066,7 @@ cDeclarationMarks :: TSNodeInfo -> [(Text, Value)]
 cDeclarationMarks n =
   [ ("declaration", Bool True) | has cDeclarationMarkType ]
   ++ [ ("linkage", String "internal") | has cInternalLinkageMarkType ]
+  ++ [ ("scope", String (tsnText c)) | c <- take 1 (filter ((== cScopeMarkType) . tsnType) (tsnChildren n)) ]
   where has t = any (\c -> tsnType c == t) (tsnChildren n)
 
 -- | The declared type of a C / C++ declaration as written before its

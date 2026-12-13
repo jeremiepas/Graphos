@@ -31,18 +31,27 @@ marks SHALL be:
   SHALL carry `extra.declaration = true`; an object declarator with an initialiser, or without
   initialiser and without `extern` (a C tentative definition, a C++ definition), is a definition and
   SHALL NOT carry the mark;
-- a node of a declaration whose storage class is `static`, and the node of a file-scope function
-  definition whose storage class is `static`, SHALL carry `extra.linkage = "internal"`; no other
-  node SHALL carry the `linkage` key.
+- a node of a declaration whose storage class is `static`, the node of a file-scope function
+  definition whose storage class is `static`, and every such node inside an anonymous namespace
+  SHALL carry `extra.linkage = "internal"`; no other node SHALL carry the `linkage` key;
+- such a node (a declarator or a file-scope function definition) inside a namespace, or named by a
+  qualified name (`void A::f() {}`, `int Query::mode_ = 0;`), SHALL carry `extra.scope`: the
+  enclosing namespace names, then the qualifier, joined by `::` (`a::b`, `A`; `(anonymous)` for an
+  anonymous namespace).
 
-Within one file and one kind family (`Function`; `Variable` / `Constant`), a declarator without
-initialiser SHALL NOT produce a node when the same file emits a node of the same label from a
-function definition or an initialised declarator (a forward declaration of a function the file
-defines; a tentative definition `static const T tbl[];` ahead of `static const T tbl[] = { … };`).
-Of several declarators without initialiser of one label and family, a tentative definition SHALL
-win over the declarations, and the earliest SHALL be the one emitted (a repeated prototype; `extern
-int x;` followed by `int x;` emits `int x;`). So every node id emitted before this requirement stays
-emitted, for the same declaration. A declaration with a parse error in its specifiers or
+Within one file, one kind family (`Function`; `Variable` / `Constant`) and one scope, a declarator
+without initialiser SHALL NOT produce a node when the same file emits a node of the same label from a
+function definition or an initialised declarator with a compatible parameter list (a forward
+declaration of a function the file defines; a tentative definition `static const T tbl[];` ahead of
+`static const T tbl[] = { … };`), also when both stand on one line. Two parameter lists are
+compatible when they are equal without parameter names and whitespace, or when either is empty
+(`()`, `(void)`); objects have none. Of several declarators without initialiser of one label,
+family, scope and parameter list, a tentative definition SHALL win over the declarations, and the
+earliest SHALL be the one emitted (a repeated prototype; `extern int x;` followed by `int x;` emits
+`int x;`); C++ overloads (`int f(int); int f(double);`) are each emitted. When two emitted nodes
+share a base id, a node of a declarator with initialiser or a function definition SHALL keep the
+plain id and the declarator without initialiser SHALL take the `#L<line>` suffix. So every node id
+emitted before this requirement stays emitted, for the same declaration. A declaration with a parse error in its specifiers or
 declarators, or whose declarator is named by a C/C++ keyword, SHALL NOT produce a node; nor SHALL a
 declarator without initialiser of a declaration holding a token the parser inserted as missing, nor
 a prototype whose name is qualified (`T A::f(…);`, which declares no namespace-scope function). Declarations inside function bodies and
@@ -98,9 +107,13 @@ granularity. At file granularity none of these nodes SHALL be emitted. Preproces
 - **WHEN** a function body declares `int n = 0;`, a struct body declares `int (*fn)(void);` and extraction runs at function granularity
 - **THEN** no node `n` and no node `fn` is emitted
 
-#### Scenario: Local variable excluded
-- **WHEN** a function body declares `int n = 0;` and extraction runs at function granularity
-- **THEN** no node `n` is emitted
+#### Scenario: Declaration and definition on one line
+- **WHEN** a `.c` file contains `int g(int); int g(int a) { return a; }`, `extern int x; int x = 1;` and `int y = 2; extern int y;`, each on one line, and `void h(void) { g(x); }`
+- **THEN** the nodes `g`, `x` and `y` are the definitions, without `extra.declaration`, and the graph contains a `calls` edge from `h` to `g`
+
+#### Scenario: Namespaces, overloads and member definitions
+- **WHEN** a `.cpp` file contains `int f(int); int f(double);`, `namespace a { int k(); }`, `namespace b { int k() { return 1; } }`, `int S::m() { return 0; }` and `int m();`
+- **THEN** both prototypes `f` are nodes, `a::k` is a declaration node with `extra.scope = "a"` beside the definition `k` with `extra.scope = "b"`, which keeps the plain id, and the free prototype `m` is a node beside the definition `m` with `extra.scope = "S"`
 
 #### Scenario: Macro-only header
 - **WHEN** a `.h` file contains only `#define TAILQ_FIRST(head) ((head)->tqh_first)` inside an include guard
@@ -108,9 +121,13 @@ granularity. At file granularity none of these nodes SHALL be emitted. Preproces
 
 ### Requirement: C and C++ declarations link to their definition
 
-The built graph SHALL link every C/C++ node carrying `extra.declaration = true` to its definition
-when the corpus holds exactly one. The candidates are the nodes of C or C++ files (`.c`, `.h`,
-`.cpp`, `.hpp`, `.cc`, `.cxx`, `.hh`, `.hxx`) that have the same label, are not marked as
+The built graph SHALL link every C/C++ node carrying `extra.declaration = true` and no
+`extra.linkage = "internal"` to its definition when the corpus holds exactly one; a `static`
+declaration names a definition of its own file, which that file does not emit beside it, and SHALL
+NOT be linked. The candidates are the nodes of C or C++ files (`.c`, `.h`, `.cpp`, `.hpp`, `.cc`,
+`.cxx`, `.hh`, `.hxx`, `.inl`, `.ipp`, `.tpp`) that have the same label and the same
+`extra.scope` (both absent, or equal: a free prototype `f` is not implemented by `void A::f() {}`,
+and `namespace ns { void f(); }` is implemented by `void ns::f() {}`), are not marked as
 declarations, do not carry `extra.linkage = "internal"`, and are in the same kind family as the
 declaration (`Function` for a `Function` declaration; `Variable` or `Constant` for a `Variable` or
 `Constant` declaration). When there is exactly one candidate the graph SHALL contain an `implements`
@@ -135,6 +152,14 @@ prototype in two headers) SHALL each be linked to the same definition.
 #### Scenario: static definitions do not satisfy a declaration
 - **WHEN** `util.h` declares `void log_line(const char *);`, `a.c` defines `static void log_line(const char *s) { }` and `b.c` defines `void log_line(const char *s) { }`
 - **THEN** the declaration is linked to the definition in `b.c` only
+
+#### Scenario: static declaration and member definitions are not linked
+- **WHEN** `api.h` declares `static void sp(void);` and `void f(void);`, and `m.cpp` defines `struct A { void f(); }; void A::f() {}` and `void sp(void) {}`
+- **THEN** neither declaration has an `implements` edge
+
+#### Scenario: Definition in an .ipp file
+- **WHEN** `api.hpp` includes `impl.ipp` and declares `int work(int);`, and `impl.ipp` defines `int work(int x) { … }`
+- **THEN** the graph contains an `implements` edge from the `work` node of `impl.ipp` to the one of `api.hpp`
 
 #### Scenario: Ambiguous definitions are not guessed
 - **WHEN** a header declares `int main_loop(void);` and two source files each define a non-static `main_loop`

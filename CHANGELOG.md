@@ -81,20 +81,25 @@
   declares now holds a `Function` node per prototype and a `Variable` /
   `Constant` node per `extern` object, marked `extra.declaration = true`; a
   tentative definition (`struct options *global_options;`) is a definition
-  node, and `static` declarations and function definitions carry
-  `extra.linkage = "internal"`. A forward declaration of a same-file
-  definition is not emitted, so no existing node id changes. The build links
-  each declaration to its single external definition with an `implements`
-  edge (none for a library API, none when the name is defined twice), and a
+  node; `static` declarations and function definitions, and anonymous
+  namespace members, carry `extra.linkage = "internal"`, and namespaced or
+  qualified ones carry `extra.scope` (`a::b`, `A` for `void A::f() {}`). A
+  forward declaration of a same-file definition is not emitted, and a
+  definition keeps the plain id of its name, so no existing node id changes.
+  The build links each non-`static` declaration to its single external
+  definition of the same scope with an `implements` edge (none for a library
+  API, none when the name is defined twice), and a
   C/C++ call to a name the file neither defines nor binds is resolved through
   the transitive closure of the file's in-corpus `#include`s, ending on the
   definition (or on the declaration of a library function) at confidence 0.8.
-  On tmux 1,578 declarations appear (1,551 linked) and `calls` edges grow from
-  4,455 to 10,831; symbol-less headers drop from 10 to 5 on ugrep and from 5
+  Calls resolved this way record it in `extra.resolution`, so `--watch` and
+  `--update` resolve them again when a definition disappears or becomes
+  ambiguous. On tmux 1,578 declarations appear (1,551 linked) and `calls`
+  edges grow from 4,455 to 10,853; symbol-less headers drop from 10 to 5 on ugrep and from 5
   to 2 on tmux. A label naming a definition and its linked declarations
   resolves to the definition in `callers`, `neighbors` and the other node
   queries. The cache fingerprint gains `cDeclarations=1` and `callEdges`
-  becomes `5`, so C/C++ files are re-extracted once (openspec change
+  becomes `6`, so C/C++ files are re-extracted once (openspec change
   `c-declaration-prototypes`).
 - **Nodes recorded through `cypher_mutate` join a community.** A node
   created at runtime now joins the community holding the largest summed edge

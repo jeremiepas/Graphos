@@ -26,7 +26,7 @@
 
 ## 5. Versioning and documentation
 
-- [x] 5.1 Bump `callEdgesVersion` to `5` and add `cDeclarations=1` to `extractionConfigFingerprint` with comments naming this change; verify the fingerprint test (or a new one) shows a cached C extraction from before the change is not reused
+- [x] 5.1 Bump `callEdgesVersion` to `6` (`5` went to a concurrent change) and add `cDeclarations=1` to `extractionConfigFingerprint` with comments naming this change; verify the fingerprint test (or a new one) shows a cached C extraction from before the change is not reused
 - [x] 5.2 Document `extra.declaration`, `extra.linkage`, the `implements` declaration link and include-scoped call resolution in `docs/reference/graph-json.md`, with a jq example listing unlinked declarations; verify the doc's examples run against the tmux `graph.json`
 
 ## 6. Corpus checks

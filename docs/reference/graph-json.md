@@ -184,22 +184,26 @@ Two keys of `metadata.extra` tell them apart:
 | Key | Value |
 |---|---|
 | `declaration` | `true` on a prototype and on an `extern` object without initialiser (also `extern "C" int x;`): the node declares a name defined elsewhere. Absent on definitions, tentative definitions included. |
-| `linkage` | `"internal"` on a node whose declaration or function definition is `static`. Absent otherwise. |
+| `linkage` | `"internal"` on a node whose declaration or function definition is `static`, or that stands in an anonymous namespace. Absent otherwise. |
+| `scope` | On a declaration or function definition inside a namespace or named by a qualified name: the namespaces, then the qualifier, joined by `::` (`a::b`; `A` for `void A::f() {}`; `(anonymous)`). Absent at file scope. |
 
-A file holds one node per name and kind family: a prototype of a function the
-file defines (a forward declaration), a repeated prototype, and a tentative
-definition of a name the file also initialises (`static const T tbl[];` ahead
-of `static const T tbl[] = { … };`) are not emitted, so no node id of a
-definition changes. A prototype the parser misreads around a macro (a parse
+A file holds one node per name, kind family, scope and parameter list: a
+prototype of a function the file defines (a forward declaration, also on the
+same line), a repeated prototype, and a tentative definition of a name the file
+also initialises (`static const T tbl[];` ahead of `static const T tbl[] = { …
+};`) are not emitted; C++ overloads (`int f(int); int f(double);`) are two
+nodes. When a declaration and a definition share an id, the definition keeps
+the plain id, so no node id of a definition changes. A prototype the parser misreads around a macro (a parse
 error, a token the parser had to insert, or a qualified name such as
 `T A::f(…);`, which no namespace-scope prototype has) is left out, like the
 misread declarations above.
 
 **Declaration links.** The build links each declaration to its definition with
 an `implements` edge from the definition to the declaration, when the corpus
-holds exactly one candidate: a node of a C/C++ file with the same label, in the
-same kind family (`Function`; `Variable` / `Constant`), neither a declaration
-nor `linkage: "internal"`. Linking is by name, corpus-wide (the linker's one
+holds exactly one candidate: a node of a C/C++ file (`.inl`, `.ipp`, `.tpp`
+included) with the same label and `scope`, in the same kind family (`Function`;
+`Variable` / `Constant`), neither a declaration nor `linkage: "internal"`. A
+`static` declaration is never linked. Linking is by name, corpus-wide (the linker's one
 namespace for external names), never by parameter types. A library API (no
 definition) or a name defined twice (overloads, platform alternatives such as
 tmux's `osdep-*.c`, two programs of one repository) stays unlinked; the build
@@ -210,8 +214,8 @@ name both link to the same definition.
 defines nor otherwise binds ends on a node reachable through the file's
 `#include`s: the files of the transitive closure of `imports` edges from the
 file's module node to module nodes of corpus C/C++ files (headers outside the
-corpus, `external:<path>`, are not followed). Among the definition nodes of
-those files labelled with the callee, a linked declaration counts as its
+corpus, `external:<path>`, are not followed). Among the `Function`, `Variable`
+and `Constant` nodes of those files labelled with the callee, a linked declaration counts as its
 definition; exactly one survivor gets a `calls` edge with confidence 0.8, none
 or several give no edge (counted as unresolved or ambiguous). So a call from
 `cmd-attach-session.c` to `cmd_find_target`, declared in `tmux.h`, ends on its
@@ -219,7 +223,10 @@ definition in `cmd-find.c`, a call to a library function declared in a corpus
 header (`strlcpy` in `compat.h`) ends on the declaration, and `printf` from
 `<stdio.h>` gets no edge. `obj.f()`, `p->f()` and `ns::f()` are never resolved
 this way. A call that ends on a prototype in the caller's own file moves to the
-linked definition, keeping its confidence.
+linked definition, keeping its confidence. Both kinds of edge say how they were
+made in `metadata.extra`: `resolution: "includes"` with `callee`, or
+`resolution: "declaration"` with `declaration` (the prototype's id), which an
+incremental build uses to resolve them again.
 
 The declarations of a corpus that no definition implements:
 

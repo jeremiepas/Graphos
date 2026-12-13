@@ -31,7 +31,7 @@ thousand functions in `tmux.h`; none of the cross-file calls into them is in the
   it has none, and emits nothing when the name is ambiguous. A `calls` edge that ends on a linked
   declaration in the same file is moved to the definition the same way.
 - **Function-like and object-like macros stay out** (non-goal; see design).
-- Cache fingerprint bumps (`callEdges` 5, a new `cDeclarations` key); `docs/reference/graph-json.md`
+- Cache fingerprint bumps (`callEdges` 6, a new `cDeclarations` key); `docs/reference/graph-json.md`
   documents `extra.declaration`, `extra.linkage` and the `implements` link.
 
 ## Capabilities
