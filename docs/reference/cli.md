@@ -423,6 +423,9 @@ totals and explicit `truncated` flags:
 `graph_hash` covers every field a slice serves: node ids, labels, kinds, communities,
 file types, source files, start lines and bridge flags, and edge endpoints, relations
 and weights. A property-only mutation such as `SET n.label = …` therefore changes it.
+Clients that key stored state by `graph_hash` (graphos-studio keys its groups, tuning and
+edit log by it) lose that state after any such edit, as after a structural one
+(jeremiepas/graphos-studio#34).
 A cursor issued before the graph changed (e.g. by a mutation) is answered with 409.
 A community page that reaches the 20,000-edge cap ends at that member and its
 `next_cursor` resumes there, so walking the cursors still yields every internal edge.

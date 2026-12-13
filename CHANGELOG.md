@@ -12,8 +12,15 @@
   relation and weight), so such an edit changes it and the server answers
   409 to older cursors. Fields no slice serves (signature, extra properties)
   still leave it unchanged. The `graph_hash` written to `graph.json` is
-  recomputed at export, so it matches what a reload computes. Every
-  existing `graph_hash` value changes once.
+  recomputed at export, so it matches what a reload computes. Edge weights
+  are hashed by their IEEE-754 bits, with `-0.0` counted as `0.0`.
+  **Upgrade note for graphos-studio:** Studio keys its saved groups, tuning
+  and edit log by `graph_hash`. Every existing `graph_hash` value changes
+  once on upgrade, so those stored entries are orphaned once. From now on a
+  property edit (Studio's own Relabel or Retype, i.e. `SET n.label` or
+  `SET n.kind`) also changes the hash, so after such an edit and a
+  reconnect Studio no longer finds that graph's groups and tuning. The
+  Studio-side migration is tracked in jeremiepas/graphos-studio#34.
 - **Node ids no longer collide across directories (#362).** The directory
   prefix of every node id was a 16-bit hash, so two directories could share
   it (on langgraph, `libs/sdk-py/langgraph_sdk/stream/transport/` and

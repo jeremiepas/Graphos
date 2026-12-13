@@ -91,6 +91,16 @@ spec = do
     it "changes on a source file or line change" $ do
       gHash (withNode "a" (\n -> n { nodeSourceFile = fromText "other.hs" }) g0) `shouldNotBe` gHash g0
       gHash (withNode "a" (\n -> n { nodeLineStart = Just 2 }) g0) `shouldNotBe` gHash g0
+    it "changes on a file type change" $
+      gHash (withNode "a" (\n -> n { nodeFileType = DocFile }) g0) `shouldNotBe` gHash g0
+    it "changes on a bridge flag change" $ do
+      let bridged = withNode "a" (\n -> n { nodeIsBridge = Just True }) g0
+      gHash bridged `shouldNotBe` gHash g0
+      gHash (withNode "a" (\n -> n { nodeIsBridge = Just False }) bridged) `shouldNotBe` gHash bridged
+    it "treats a -0.0 weight as 0.0" $ do
+      let zero = withEdge (\e -> e { edgeWeight = 0 }) g0
+      gHash (withEdge (\e -> e { edgeWeight = -0.0 }) g0) `shouldBe` gHash zero
+      gHash zero `shouldNotBe` gHash g0
     it "changes on an edge relation or weight change" $ do
       gHash (withEdge (\e -> e { edgeRelation = Imports }) g0) `shouldNotBe` gHash g0
       gHash (withEdge (\e -> e { edgeWeight = 0.5 }) g0) `shouldNotBe` gHash g0

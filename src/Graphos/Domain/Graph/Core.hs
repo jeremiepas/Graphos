@@ -45,6 +45,7 @@ import qualified Data.Text as T
 import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
 import Data.Text.Short (fromText, toText)
 import Data.Word (Word32)
+import GHC.Float (castDoubleToWord64)
 import qualified Data.Vector.Unboxed as VU
 
 import Graphos.Domain.Types
@@ -467,8 +468,18 @@ computeGraphHash nodes edges =
     hashEdge h (a, b) e =
       let h1 = field (field h a) b
           h2 = field h1 (relationToText (edgeRelation e))
-          h3 = showField h2 (edgeWeight e)
+          h3 = weightField h2 (edgeWeight e)
       in fnvChar h3 '\x1e'
+
+    -- The weight's IEEE-754 bits, eight bytes little end first. @-0.0@ is
+    -- folded into @0.0@ (they compare equal and @-0.0@ reloads as @0.0@).
+    weightField :: Word32 -> Double -> Word32
+    weightField h w =
+      let bits = castDoubleToWord64 (if w == 0 then 0 else w)
+          byte :: Int -> Word32
+          byte k = fromIntegral ((bits `shiftR` (8 * k)) .&. 0xFF)
+          step acc k = (acc `xor` byte k) * 16777619
+      in fnvChar (foldl' step h [0 .. 7]) '\x1f'
 
     printf32 :: Word32 -> String
     printf32 w =
