@@ -216,12 +216,40 @@ spec = describe "Corpus-aware import resolution (bunch-real-projects D4)" $ do
                             , toText (nodeSourceFile s') == T.pack (root </> "src/m.ts")
                             , Just t <- [Map.lookup (edgeTarget e) (extractionNodes ex)] ]
             rel t = maybe t id (T.stripPrefix (T.pack root <> "/") t)
-        -- re-exports leave the module; require / import() leave the binding they initialise
+        -- every import form leaves the file's module, as ESM imports do
         fromFile `shouldBe` sort [ (Just "Module", "src/ea.ts"), (Just "Module", "src/sa.ts")
-                                 , (Just "Variable", "src/ra.ts"), (Just "Variable", "src/da.ts") ]
+                                 , (Just "Module", "src/ra.ts"), (Just "Module", "src/da.ts") ]
         sort [ (fmap toText (nodeKind n), toText (nodeLabel n)) | n <- Map.elems (extractionNodes ex)
              , fmap toText (nodeKind n) `elem` [Just "Import", Just "Export"] ]
           `shouldBe` sort [ (Just "Export", "./ea"), (Just "Export", "./sa"), (Just "Import", "./ra"), (Just "Import", "./da") ]
+
+    it "require() and import() inside function bodies give the module an imports edge (lazy routes, boot, CommonJS calls)" $
+      resolveTree [ ("src/app.tsx", T.unlines
+                      [ "const Page = lazy(() => import('./Page'));"
+                      , "export const routes = [{ component: () => import('./View') }];"
+                      , "async function boot() { await import('./Boot'); }"
+                      , "function run() { return require('./b').b(); }"
+                      , "export { boot, run };" ])
+                  , ("src/Page.tsx", "export default 1;\n"), ("src/View.ts", "export default 1;\n")
+                  , ("src/Boot.ts", "export default 1;\n"), ("src/b.ts", "export const b = () => 1;\n") ] $ \root ex stats -> do
+        importsFrom root "src/app.tsx" ex `shouldBe` ["src/Boot.ts", "src/Page.tsx", "src/View.ts", "src/b.ts"]
+        sort [ fmap toText (nodeKind s') | e <- Map.elems (extractionEdges ex), edgeRelation e == Imports
+                                         , Just s' <- [Map.lookup (edgeSource e) (extractionNodes ex)] ]
+          `shouldBe` replicate 4 (Just "Module")
+        rsUnresolved stats `shouldBe` 0
+
+    it "a specifier imported and required gets one Import node" $
+      resolveTree [ ("src/m.ts", "import './a';\nconst x = require('./a');\nconst y = require('./a');\nexport const z = x + y;\n")
+                  , ("src/a.ts", "export const a = 1;\n") ] $ \root ex _ -> do
+        [ toText (nodeLabel n) | n <- Map.elems (extractionNodes ex), fmap toText (nodeKind n) == Just "Import" ]
+          `shouldBe` ["./a"]
+        importsFrom root "src/m.ts" ex `shouldBe` ["src/a.ts"]
+
+    it "a require(\"…\") call of another language is no import" $ do
+      lang <- maybe (fail "no scala grammar") pure (getGrammarPtr "scala")
+      parsed <- maybe (fail "parse") pure =<< parseWithGrammar lang "object A { def f(x: Int) = { require(\"./x\"); x } }\n"
+      let ex = tsNodesToExtraction (mkSourceFile "src/A.scala" "") GranularityFunction defaultTruncationBudget parsed
+      [ () | n <- Map.elems (extractionNodes ex), fmap toText (nodeKind n) == Just "Import" ] `shouldBe` []
 
     it "a path above the start of the importing file's path stays above it" $ do
       fmap fst (resolveImport "src/a.ts" "../../shared/x") `shouldBe` Just "../shared/x"

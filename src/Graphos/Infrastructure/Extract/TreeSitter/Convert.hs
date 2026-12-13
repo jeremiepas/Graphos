@@ -572,7 +572,7 @@ tsNodesToExtractionWith bindings sf gran budget rawRoots
   -- labels (terraform-hcl-extraction)
   | isHclTree rawRoots = hclExtraction sf gran budget rawRoots
   | otherwise =
-  let nodes = map normalizeTree rawRoots
+  let nodes = withImportCalls sf (map normalizeTree rawRoots)
       (rawsAll, containsAll, imports) =
         foldr (\n (r, c, i) ->
           let (ns, ces, ies) = traverseNode sf gran budget Nothing False n
@@ -1923,8 +1923,6 @@ normalizeNode n =
   case elixirDefinition n of
     Just n' -> n' { tsnChildren = map normalizeNode (tsnChildren n') }
     Nothing
-      | Just spec <- importCallSpecifier n ->
-          n { tsnType = importCallType, tsnChildren = [spec] }
       | tsnType n == "export_statement", isJust (childByField "source" n)
       , isNothing (childByField "declaration" n) ->
           n { tsnType = exportFromType, tsnChildren = map normalizeNode (tsnChildren n) }
@@ -1935,7 +1933,8 @@ normalizeNode n =
 -- | Synthetic node type of a JavaScript / TypeScript @require("./x")@ or
 -- dynamic @import("./x")@ with a literal specifier (GH #393): an @Import@
 -- node whose only child is the specifier string, so it gets an @imports@
--- edge like an @import@ statement.
+-- edge like an @import@ statement. 'withImportCalls' adds one per
+-- specifier as a child of the file's root, wherever the calls stand.
 importCallType :: String
 importCallType = "import_call"
 
@@ -1945,6 +1944,36 @@ importCallType = "import_call"
 -- @imports@ edge, instead of a transparent wrapper with no edge (GH #393).
 exportFromType :: String
 exportFromType = "export_from_statement"
+
+-- | The require / dynamic-import calls of a JavaScript-family file
+-- (@.ts@, @.tsx@, @.js@, @.jsx@, @.mjs@, @.cjs@, @.mts@, @.cts@, and the
+-- script blocks of @.svelte@ / @.vue@ files), found anywhere in the tree —
+-- in function bodies and arrow functions too (@lazy(() => import('./Page'))@),
+-- which are opaque at function granularity — become 'importCallType' nodes
+-- under the file's root: one per specifier, none for a specifier an
+-- @import@ statement of the file already names, so the file's module is the
+-- source of every @imports@ edge, ESM or CommonJS, and no specifier gets two
+-- nodes. Other languages are returned unchanged (a Scala @require("…")@ is
+-- an assertion, not an import).
+withImportCalls :: SourceFile -> [TSNodeInfo] -> [TSNodeInfo]
+withImportCalls sf roots
+  | map toLower (takeExtension (sourceFilePathStr sf)) `notElem` jsFamilyExts = roots
+  | otherwise = map addCalls roots
+  where
+    jsFamilyExts = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".svelte", ".vue"]
+    addCalls root
+      | tsnType root `notElem` moduleTypes = root
+      | otherwise =
+          let calls = [ (n, str) | n <- descendants root, Just str <- [importCallSpecifier n] ]
+              specOf str = stripQuotes (T.strip (tsnText str))
+              esm = Set.fromList
+                [ sp | n <- descendants root, tsnType n == "import_statement"
+                     , Just sp <- [extractSpecifier sf n] ]
+              firstPerSpec = Map.elems (Map.fromListWith (\_ older -> older)
+                [ (specOf str, (n, str)) | (n, str) <- calls, not (Set.member (specOf str) esm) ])
+              synthetic (n, str) = n { tsnType = importCallType, tsnFieldName = Nothing, tsnChildren = [str] }
+          in root { tsnChildren = tsnChildren root ++ map synthetic firstPerSpec }
+    descendants n = n : concatMap descendants (tsnChildren n)
 
 -- | The specifier string of a @require("…")@ / @import("…")@ call whose one
 -- argument is a string literal.

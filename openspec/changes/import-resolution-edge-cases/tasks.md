@@ -1,6 +1,7 @@
 ## 1. Extraction
 
 - [x] 1.1 `require("…")` / `import("…")` as `Import` nodes and `export … from` as `Export` nodes with `imports` edges; verify "require(), import() and export … from are Import / Export nodes with imports edges" passes
+- [x] 1.1a Collect require / import() calls anywhere in a JS-family file (function bodies included) as module-level `Import` nodes, one per specifier, edges from the module; verify "require() and import() inside function bodies …", "a specifier imported and required gets one Import node" and "a require(\"…\") call of another language is no import" pass
 - [x] 1.2 Keep `..` above the start of a relative path in `resolveDots`; verify "a path above the start of the importing file's path stays above it" and the `Fidelity` import examples pass
 
 ## 2. Corpus pass

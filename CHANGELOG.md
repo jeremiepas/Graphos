@@ -5,9 +5,12 @@
 ### Fixed
 - **Import resolution edge cases (#393).** Follow-up of #385:
   `require("./x")`, `import("./x")` and `export … from "./x"` now give
-  `Import` / `Export` nodes and `imports` edges (re-exports marked as
-  such), so they resolve, and heal in watch mode, like `import`
-  statements. A path climbing above the start of the importing file's path
+  `Import` / `Export` nodes and `imports` edges from the file's module
+  (re-exports marked as such), so they resolve, and heal in watch mode,
+  like `import` statements. Calls inside function bodies count too
+  (`lazy(() => import('./Page'))`, `function run() { return require('./b').b() }`),
+  with one `Import` node per specifier, none when an `import` statement
+  already names it, and only in JS-family files. A path climbing above the start of the importing file's path
   keeps its `..` (`../shared/x`) instead of being clamped into the scanned
   tree. The full and watch builds pass the scan root and ignore rules to
   the corpus pass: an unresolved relative import is dropped only when it

@@ -26,11 +26,23 @@ A relative import from a TS/JS-family file whose path names no corpus file SHALL
 
 ### Requirement: CommonJS, dynamic imports and re-exports produce import edges
 
-In a JavaScript or TypeScript file (Svelte and Vue script blocks included), `require("…")` and `import("…")` with a single string-literal argument SHALL produce an `Import` node labelled with the specifier and an `imports` edge from the definition the call initialises (the module node at the top level); `export { … } from "…"` and `export * from "…"` SHALL produce an `Export` node labelled with the specifier and a re-export `imports` edge from the module node. All SHALL resolve through the same corpus pass as `import` statements.
+In a JavaScript or TypeScript file (Svelte and Vue script blocks included), `require("…")` and `import("…")` with a single string-literal argument, wherever they stand (top level, function bodies, arrow functions, object literals), SHALL produce an `imports` edge from the file's module node, at every granularity that emits imports, and an `Import` node labelled with the specifier, contained in the module node: one per specifier, and none when an `import` statement of the file already names it. `export { … } from "…"` and `export * from "…"` SHALL produce an `Export` node labelled with the specifier and a re-export `imports` edge from the module node. All SHALL resolve through the same corpus pass as `import` statements. A `require("…")` call in a file of another language SHALL NOT be read as an import.
 
 #### Scenario: The three forms
 - **WHEN** `src/m.ts` holds `export { c } from './ea'`, `export * from './sa'`, `const r = require('./ra')` and `const d = import('./da')`, and the four files exist
-- **THEN** there are `Export` nodes `./ea` and `./sa` with `imports` edges from the module of `m.ts`, and `Import` nodes `./ra` and `./da` with `imports` edges from the variables `r` and `d`
+- **THEN** there are `Export` nodes `./ea` and `./sa` and `Import` nodes `./ra` and `./da`, and the four `imports` edges leave the module of `m.ts`
+
+#### Scenario: Calls inside function bodies
+- **WHEN** `src/app.tsx` holds `lazy(() => import('./Page'))`, `[{ component: () => import('./View') }]`, `async function boot() { await import('./Boot') }` and `function run() { return require('./b').b() }`, and the four files exist
+- **THEN** the module of `app.tsx` has `imports` edges to `Page.tsx`, `View.ts`, `Boot.ts` and `b.ts` at function granularity
+
+#### Scenario: One node per specifier
+- **WHEN** `src/m.ts` holds `import './a'` and two `require('./a')`
+- **THEN** it has a single `Import` node `./a` and a single `imports` edge to `a.ts`
+
+#### Scenario: Other languages
+- **WHEN** a Scala file calls `require("./x")`
+- **THEN** no `Import` node is emitted for it
 
 ### Requirement: Watch mode re-extracts the importers of created files only
 
