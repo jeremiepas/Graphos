@@ -4,10 +4,11 @@
 
 ### Fixed
 - **COBOL parse cancellation and test guards (#395, cobol-grammar-followups).**
-  A COBOL parse that reaches its time limit is now stopped by the C side
-  through a cancellation flag a watchdog sets, and the call always returns,
-  so the node buffer is released; before, the Haskell `timeout` abandoned
-  the call and leaked what it returned. The scanner regression parses run in
+  A COBOL parse that reaches its time limit is stopped inside C by
+  tree-sitter's own limit; a watchdog sets a cancellation flag one second
+  later as a backstop that also covers the tree walk. The call always returns
+  and frees what it built, so the node buffer is released; before, a Haskell
+  `timeout` arriving as the call returned could lose the returned buffer. The scanner regression parses run in
   a child process killed after 10 s, so a scanner loop fails its test
   instead of hanging the suite. `scripts/check-ts-abi14-symbols.sh` checks
   the newest `cobol_grammar.o`. The COBOL documentation now says program
