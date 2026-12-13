@@ -1,3 +1,4 @@
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE OverloadedStrings #-}
 -- | The compiled COBOL grammar (cobol-tree-sitter-grammar): extraction spec
 -- "Compiled COBOL grammar", "COBOL definitions from the parse tree" and
@@ -14,7 +15,12 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Text.Short (toText)
 import Data.Maybe (isJust)
-import System.Timeout (timeout)
+import Control.Concurrent (threadDelay)
+import Control.Exception (SomeException, try)
+import Foreign.C.Types (CUInt(..))
+import System.Exit (ExitCode(..))
+import System.Posix.Process (ProcessStatus(..), exitImmediately, forkProcess, getProcessStatus)
+import System.Posix.Signals (signalProcess, sigKILL)
 
 import Graphos.Domain.Cobol (CobolFormat(..), LabelKind(..), ProcedureLabel(..), ProgramStart(..))
 import Graphos.Domain.Extraction (emptyImportContext)
@@ -23,8 +29,41 @@ import Graphos.Domain.Types
 import Graphos.Infrastructure.Extract.Cobol
   ( TreeDefinitions(..), cobolExtraction, cobolExtractionWith, cobolModuleId
   , cobolParseErrorLine, treeDefinitions )
-import Graphos.Infrastructure.Extract.TreeSitter.CobolGrammar (CobolParse(..), parseCobol)
+import Graphos.Infrastructure.Extract.TreeSitter.CobolGrammar (CobolParse(..), parseCobol, parseCobolWithin)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (TSNodeInfo(..))
+
+-- | Run an action in a forked child process with a wall-clock limit
+-- (microseconds), so a loop inside C fails the example instead of hanging
+-- the suite (cobol-grammar-followups D2). 'Right' the action's result, or
+-- 'Left' when the child crashed or was killed at the limit.
+inChild :: Int -> IO Bool -> IO (Either String Bool)
+inChild limit act = do
+  pid <- forkProcess $ do
+    r <- try act
+    exitImmediately $ case r of
+      Right True -> ExitSuccess
+      Right False -> ExitFailure 1
+      Left (_ :: SomeException) -> ExitFailure 2
+  let poll waited = do
+        st <- getProcessStatus False False pid
+        case st of
+          Just (Exited ExitSuccess) -> pure (Right True)
+          Just (Exited (ExitFailure 1)) -> pure (Right False)
+          Just other -> pure (Left ("child ended with " ++ show other))
+          Nothing
+            | waited >= limit -> do
+                signalProcess sigKILL pid
+                _ <- getProcessStatus True False pid
+                pure (Left ("no result after " ++ show (fromIntegral limit / 1000000 :: Double) ++ " s (child killed)"))
+            | otherwise -> threadDelay 10000 >> poll (waited + 10000)
+  poll 0
+
+-- | Wall-clock limit of a regression parse in its child.
+childLimit :: Int
+childLimit = 10000000
+
+-- | A C call that does not return for a while, standing in for a scanner loop.
+foreign import ccall safe "unistd.h sleep" c_sleep :: CUInt -> IO CUInt
 
 fixture :: FilePath -> FilePath
 fixture = ("test-corpus/cobol-sample/" ++)
@@ -94,13 +133,32 @@ spec = describe "COBOL grammar (cobol-tree-sitter-grammar)" $ do
       -- the sequence-area scan of the upstream scanner never ended when the
       -- file ended before column 7
       let inputs = ["a\n", "ab\ncd\n", "  x\n", "abc\n\n", "abc", "a", "000100", "000100 IDENTIFICATION DIVISION.\n0002"]
-      results <- mapM (\src -> timeout 10000000 (parseCobol CobolFixed (TE.encodeUtf8 src))) inputs
-      map (fmap isJust) results `shouldBe` map (const (Just True)) inputs
+      results <- mapM (\src -> inChild childLimit (isJust <$> parseCobol CobolFixed (TE.encodeUtf8 src))) inputs
+      [ (src, r) | (src, r) <- zip inputs results, r /= Right True ] `shouldBe` []
 
     it "parses random fixed- and free-format input to the end" $ do
       let inputs = [ T.pack (take n (cycle (show (i * 7919) ++ " \n.*>-\"'ABC"))) | (i, n) <- zip [1 .. 60 :: Int] (cycle [1, 3, 5, 6, 7, 40, 73, 200]) ]
-      results <- mapM (\(i, src) -> timeout 10000000 (parseCobol (if even i then CobolFixed else CobolFree) (TE.encodeUtf8 src))) (zip [0 :: Int ..] inputs)
-      length [ () | Just (Just _) <- results ] `shouldBe` length inputs
+      results <- mapM (\(i, src) -> inChild childLimit (isJust <$> parseCobol (if even i then CobolFixed else CobolFree) (TE.encodeUtf8 src))) (zip [0 :: Int ..] inputs)
+      [ (src, r) | (src, r) <- zip inputs results, r /= Right True ] `shouldBe` []
+
+    it "reports a parse that never returns as a failure instead of hanging (child-process guard)" $ do
+      r <- inChild 500000 (c_sleep 30 >> pure True)
+      r `shouldBe` Left "no result after 0.5 s (child killed)"
+
+    it "stops a parse at its time limit mid-parse, with no tree" $ do
+      let big = T.unlines (["IDENTIFICATION DIVISION.", "PROGRAM-ID. Big.", "PROCEDURE DIVISION."]
+                           ++ concat [ ["P" <> T.pack (show i) <> ".", "    ADD 1 TO X", "    DISPLAY \"P\"."] | i <- [1 .. 20000 :: Int] ])
+      full <- parseCobol CobolFree (TE.encodeUtf8 big)
+      cut <- parseCobolWithin 2000 CobolFree (TE.encodeUtf8 big)
+      (isJust full, isJust cut) `shouldBe` (True, False)
+
+    it "ends a cancelled parse with no tree, and the file keeps its lexical programs" $ do
+      let src = cleanProgram "Cancelled"
+      p <- parseCobolWithin 0 CobolFree (TE.encodeUtf8 src)
+      isJust p `shouldBe` False
+      let ex = cobolExtractionWith p emptyImportContext GranularityFine CobolFree "cancelled.cob" src
+      definitions ex `shouldMatchList` [("Program", "Cancelled"), ("Paragraph", "MAIN-PARA")]
+      moduleExtra "cancelled.cob" ex `shouldBe` Nothing
 
     it "needs the right variant: legacy.cbl read as free format has errors" $ do
       p <- parseFile CobolFree "legacy.cbl"

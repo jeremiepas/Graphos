@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Fixed
+- **COBOL parse cancellation and test guards (#395, cobol-grammar-followups).**
+  A COBOL parse that reaches its time limit is now stopped by the C side
+  through a cancellation flag a watchdog sets, and the call always returns,
+  so the node buffer is released; before, the Haskell `timeout` abandoned
+  the call and leaked what it returned. The scanner regression parses run in
+  a child process killed after 10 s, so a scanner loop fails its test
+  instead of hanging the suite. `scripts/check-ts-abi14-symbols.sh` checks
+  the newest `cobol_grammar.o`. The COBOL documentation now says program
+  names are the line reader's.
 - **A missing relative import leaves no phantom module (#385).** In a
   `.svelte` file, `import x from "./x"` with no `x.ts`, `x/index.ts`, …
   in the repository left a `Module` node for `./x` (no source file, no
@@ -301,8 +310,9 @@
 - **COBOL tree-sitter grammar (cobol-tree-sitter-grammar).** COBOL files are
   now parsed with the vendored `tree-sitter-cobol` grammar (upstream
   `550020d`), in a fixed- and a free-format variant sharing one parse table.
-  Program names and, at `--granularity fine`, sections and paragraphs come
-  from the parse tree; `COPY`, `CALL "…"`, `SET … TO ENTRY "…"`,
+  At `--granularity fine`, sections and paragraphs come from the parse tree;
+  program names are in effect the line reader's (the tree's are used only
+  when they agree with them), and `COPY`, `CALL "…"`, `SET … TO ENTRY "…"`,
   `END PROGRAM` and `FUNCTION-ID` stay lexical. A file whose tree names its
   programs differently from the line reader keeps the lexical programs, and a
   section or paragraph header on a line the tree did not parse (an error
