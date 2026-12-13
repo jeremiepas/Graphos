@@ -21,6 +21,7 @@ import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
 import Graphos.Domain.Graph (makeStubNode)
 import Graphos.Domain.Extraction (ImportContext)
+import Graphos.Domain.Cobol (normaliseCobolExtension)
 
 -- | Everything the extractor needs to select a tree-sitter grammar for one
 -- file: the grammar name (for the built-in binding table), an optional runtime
@@ -52,10 +53,11 @@ grammarSelectionForFile config fp =
 -- one detection recorded (@nvm-exec@ -> @.sh@). Every per-file dispatch
 -- decision (extractor mode, grammar, granularity, command group, cache key)
 -- goes through it, so an @extractors@ entry for @.sh@ applies to shebang
--- scripts too.
+-- scripts too. A COBOL extension is read in lower case, so @PAYROLL.CBL@
+-- goes through the @.cbl@ entry.
 effectiveExtension :: PipelineConfig -> FilePath -> String
 effectiveExtension config fp =
-  Map.findWithDefault (takeExtension fp) fp (cfgScriptExtensions config)
+  Map.findWithDefault (normaliseCobolExtension (takeExtension fp)) fp (cfgScriptExtensions config)
 
 -- | Get the tree-sitter grammar name for a file from config.
 grammarForFile :: PipelineConfig -> FilePath -> String

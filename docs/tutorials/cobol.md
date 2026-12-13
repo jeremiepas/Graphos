@@ -51,19 +51,20 @@ What the graph holds:
 The build log states how much was resolved:
 
 ```text
-  COBOL call sites: 2671 resolved to a program, 2 ambiguous, 31 external
+  COBOL call sites: 2618 resolved to a program, 2 ambiguous, 84 external
 ```
 
-- **resolved**: the literal names one program, found nearest first. A program
-  nested in the caller, its enclosing program or a sibling wins over one in
-  the same file, and that wins over one elsewhere in the corpus. A function of
-  another language in the corpus counts too: CobolCraft's `CALL "SocketRead"`
-  gets a `calls` edge to the C++ function `SocketRead` of
-  `cpp/cobolcraft_util.cpp` (50 sites).
+- **resolved**: the literal names one COBOL program, found nearest first. A
+  program nested in the caller, its enclosing program or a sibling wins over
+  one in the same file, and that wins over one elsewhere in the corpus. A
+  recursive program that calls its own name counts as resolved, with no edge.
+  Only `PROGRAM-ID`s are targets: a function of another language never is, so
+  CobolCraft's `CALL "SocketRead"` to the C++ function of
+  `cpp/cobolcraft_util.cpp` counts as external (50 sites).
 - **ambiguous**: the nearest scope that knows the name holds two programs of
   that name. No edge is guessed.
-- **external**: no definition of the corpus has the name: GnuCOBOL runtime
-  routines such as `CBL_OPEN_FILE`.
+- **external**: no COBOL program of the corpus has the name: GnuCOBOL runtime
+  routines such as `CBL_OPEN_FILE`, C and C++ functions.
 
 A `CALL` whose target is a data name (`CALL CALLBACK-PTR`) is dynamic and gets
 no edge. A `COPY` that names no corpus file, or names two files equally near,
