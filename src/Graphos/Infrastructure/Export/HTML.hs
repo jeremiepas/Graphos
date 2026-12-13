@@ -514,7 +514,8 @@ researchCss :: Text
 researchCss =
   T.unlines
     [ "* { box-sizing: border-box; }"
-    , "body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; margin: 0; color: #1a1a1a; display: flex; }"
+    , "html, body { height: 100%; }"
+    , "body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; margin: 0; color: #1a1a1a; display: flex; height: 100vh; overflow: hidden; }"
     , "#sidebar { width: 340px; min-width: 340px; padding: 20px; overflow-y: auto; background: #fafafa; border-right: 1px solid #e5e5e5; }"
     , "#researchTitle { font-size: 18px; margin: 0 0 4px; }"
     , ".meta { color: #666; font-size: 13px; margin: 0 0 20px; }"
@@ -528,9 +529,9 @@ researchCss =
     , ".row .k { color: #888; }"
     , ".row .v { color: #1a1a1a; word-break: break-word; text-align: right; }"
     , ".scores { margin-top: 8px; }"
-    , "#graph { flex: 1; position: relative; }"
+    , "#graph { flex: 1; position: relative; height: 100%; min-width: 0; }"
     , "#loading { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #999; }"
-    , "@media (max-width: 720px) { #sidebar { width: auto; min-width: 0; max-height: 40vh; }"
+    , "@media (max-width: 720px) { body { flex-direction: column; } #sidebar { width: auto; min-width: 0; max-height: 40vh; } #graph { height: auto; } }"
     ]
 
 researchJs :: Value -> Text
@@ -542,9 +543,9 @@ researchJs colorsJson =
     , "document.getElementById('stats').textContent = rv.nodes.length + ' nodes, ' + rv.edges.length + ' edges, ' + (rv.communities ? Object.keys(rv.communities).length : 0) + ' communities';"
     , "var legendEl = document.getElementById('legend');"
     , "rv.terms.forEach(function(t){ var row = document.createElement('div'); row.className='legend-item'; var dot = document.createElement('span'); dot.className='legend-dot'; dot.style.backgroundColor = termColors[t] || '#888888'; var label = document.createElement('span'); label.textContent = t; row.appendChild(dot); row.appendChild(label); legendEl.appendChild(row); });"
-    , "var nodeData = new vis.DataSet(rv.nodes.map(function(n){ var c = n.discovered_by && n.discovered_by.length ? (termColors[n.discovered_by[0]] || '#888888') : '#888888'; return { id: n.id, label: n.label, color: { background: c, border: '#333333' }, title: n.id }; }));"
+    , "var nodeData = new vis.DataSet(rv.nodes.map(function(n){ var c = n.discovered_by && n.discovered_by.length ? (termColors[n.discovered_by[0]] || '#888888') : '#888888'; return { id: n.id, label: n.label, color: { background: c, border: '#333333', highlight: { background: c, border: '#000000' }, hover: { background: c, border: '#000000' } }, borderWidthSelected: 3, title: n.id }; }));"
     , "var edgeData = new vis.DataSet(rv.edges.map(function(e){ var w = Math.max(1, Math.min(5, ((e.confidence || 0) * 3))); return { from: e.source, to: e.target, label: (e.type || e.relation || ''), width: w, color: { color: '#999999' }, title: (e.type || e.relation || '') + ' (' + (e.confidence || 0) + ')' }; }));"
-    , "var network = new vis.Network(document.getElementById('graph'), { nodes: nodeData, edges: edgeData }, { physics: { forceAtlas2BasedCentroid: true, stabilization: { enabled: true, iterations: 250 } }, interaction: { hover: true, tooltipOnHover: false } });"
+    , "var network = new vis.Network(document.getElementById('graph'), { nodes: nodeData, edges: edgeData }, { physics: { stabilization: { enabled: true, iterations: 250 } }, interaction: { hover: true } });"
     , "function findNode(id){ for (var i=0;i<rv.nodes.length;i++){ if (rv.nodes[i].id === id) return rv.nodes[i]; } return null; }"
     , "function esc(s){ return (s==null?'':String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }"
     , "function nodeIdsFromEvent(e){ if (!e) return []; if (e.nodes) return e.nodes; if (e.node) return [e.node]; return []; }"
@@ -552,7 +553,7 @@ researchJs colorsJson =
     , "network.on('select', function(e){ updateDetail(e); });"
     , "network.on('blur', function(){ updateDetail(); });"
     , "network.on('hoverNode', function(e){ updateDetail(e); });"
-    , "network.on('blurNode', function(){ updateDetail(); });"
+    , "network.on('blurNode', function(){ updateDetail({ nodes: network.getSelectedNodes() }); });"
     , "var commEl = document.getElementById('community-summary');"
     , "if (rv.communities){ Object.keys(rv.communities).forEach(function(cid){ var item = document.createElement('div'); item.className='legend-item'; item.style.marginBottom='4px'; item.textContent = (rv.communities[cid].label || ('Community ' + cid)) + ' \\u2014 ' + rv.communities[cid].member_count + ' members'; commEl.appendChild(item); }); }"
     , "window.addEventListener('resize', function(){ network.fit(); });"
