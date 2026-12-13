@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Fixed
+- **Kotlin: nested block comments and raw strings ending in a quote (#392).**
+  The Kotlin pre-pass in front of the Java grammar blanked a nested block
+  comment (`/* a /* b */ fun f() = 1 */`) only in its own view: Java closed
+  the comment at the first `*/`, so `f` became a phantom method, the next
+  function was lost and a false `calls` edge appeared. A raw string ending
+  in a quote (`"""x""""`, content `x"`) closed on its first `"""` with the
+  same effect. Inner comment delimiters are now blanked in the bytes the
+  grammar reads, and a raw string closes on the last three quotes of a run.
+  The extraction fingerprint's `kotlinFunctions` entry goes to `2`.
 - **A missing relative import leaves no phantom module (#385).** In a
   `.svelte` file, `import x from "./x"` with no `x.ts`, `x/index.ts`, …
   in the repository left a `Module` node for `./x` (no source file, no
