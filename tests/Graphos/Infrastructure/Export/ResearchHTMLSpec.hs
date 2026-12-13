@@ -141,3 +141,27 @@ spec = do
       let html = renderResearchHtml (mkRv ["phase"])
       length (T.breakOnAll "<html" html) `shouldBe` 1
       length (T.breakOnAll "</html>" html) `shouldBe` 1
+
+    -- Found by the 7.3 headless-browser check: vis-network rejected two
+    -- unknown options (console errors), the page grew past the viewport so
+    -- nodes below the fold could not be hovered, and the media query left
+    -- its block unclosed.
+    it "passes only options vis-network knows" $ do
+      let html = renderResearchHtml (mkRv ["phase"])
+      T.isInfixOf "forceAtlas2BasedCentroid" html `shouldBe` False
+      T.isInfixOf "tooltipOnHover" html `shouldBe` False
+
+    it "keeps the canvas inside the viewport and balances its CSS" $ do
+      let html = renderResearchHtml (mkRv ["phase"])
+          css = between "<style>" "</style>" html
+      T.isInfixOf "height: 100vh; overflow: hidden;" css `shouldBe` True
+      T.count "{" css `shouldBe` T.count "}" css
+
+    it "falls back to the selected node when the hover leaves" $ do
+      let html = renderResearchHtml (mkRv ["phase"])
+      T.isInfixOf "updateDetail({ nodes: network.getSelectedNodes() })" html `shouldBe` True
+
+    it "keeps the term colour on a hovered or selected node" $ do
+      let html = renderResearchHtml (mkRv ["phase"])
+      T.isInfixOf "highlight: { background: c" html `shouldBe` True
+      T.isInfixOf "hover: { background: c" html `shouldBe` True

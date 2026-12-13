@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Fixed
+- **The `graphos research` HTML keeps its graph in the window and inspectable.**
+  The page grew with its community list, so on a view with many communities
+  the canvas ran past the viewport and nodes below the fold could not be
+  hovered; the canvas now fills the window and the sidebar scrolls. vis-network
+  no longer logs errors for two unknown options, a hovered or selected node
+  keeps its term colour, and moving off a hovered node shows the selected
+  node's details instead of an empty panel (openspec change `research-view`).
 - **The `mcp:` configuration serialises with its graphos.yaml key names.**
   Its JSON encoding dropped one letter too many from each field
   (`axRequestNodes`, `equestTimeout`); it now writes `maxRequestNodes`,
