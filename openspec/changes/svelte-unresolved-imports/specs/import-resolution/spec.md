@@ -32,12 +32,20 @@ apply, in order:
 Only imports from files of the TS/JS family are considered. A suffix match
 (rules 2–3) SHALL resolve only when exactly one corpus file matches. A target
 with no match, or several suffix matches, SHALL stay unchanged, except a
-relative one: a relative import (`./x`, `../x`, from a `.ts`, `.js`,
-`.svelte`, `.vue` or other TS/JS-family file, including a component's
-`<script>` block) whose path rule 1 matches to no corpus file is unresolved.
-Its `imports` edge, the `calls` edges and pending call records bound to it are
-removed, no `Module` node SHALL stand for the missing file, and the build log
-SHALL count such imports. Scoped
+relative one. Rule 1 SHALL ignore a bundler query suffix (`./w?worker`,
+`./a.svg?raw`), SHALL also try `p.d.ts` and `p/index.d.ts`, and SHALL resolve
+a path naming a corpus file that has no module node (`.json`, `.yaml`, `.md`)
+to that file's document or file node. A relative import (`./x`, `../x`, from
+a `.ts`, `.js`, `.svelte`, `.vue` or other TS/JS-family file, including a
+component's `<script>` block) whose path then names no corpus file, in a
+directory that holds files of the corpus, is unresolved: its `imports` edge,
+the `calls` edges and pending call records bound to it are removed, no
+`Module` node SHALL stand for the missing file, and the full and watch build
+logs SHALL count such imports. A relative path leaving the scanned tree, or in
+a directory holding no file of the corpus (an ignored or generated
+directory), SHALL keep its placeholder. In watch mode, when a file is
+created, every TS/JS-family file with a relative import naming it SHALL be
+extracted again, so the import resolves as in a full build. Scoped
 package specifiers (`@scope/name`) that match no `paths` pattern, `node:`
 builtins and bare package names SHALL stay `external:`. Every edge into a
 resolved placeholder is rewritten (`calls` edges bound to an import too), and
@@ -81,3 +89,15 @@ SHALL execute nothing. (PRD §3.2, §3.3)
 #### Scenario: call through a missing relative import
 - **WHEN** `src/a.ts` imports `m` from `./missing`, calls `m(b)`, and no corpus file matches `src/missing`
 - **THEN** the extraction has no edge and no pending call record whose target is a node absent from it
+
+#### Scenario: declaration file, query suffix and data file
+- **WHEN** `src/a.ts` imports `./types` (with `src/types.d.ts`), `./w?worker` (with `src/w.ts`) and `./data.json` (with `src/data.json`)
+- **THEN** the three imports end on the module nodes of `types.d.ts` and `w.ts` and on the document node of `data.json`, and none is counted as unresolved
+
+#### Scenario: path outside the scanned tree or in a directory without corpus files
+- **WHEN** `src/app/a.ts` imports `../../../shared/x` and `./generated/api`, and no corpus file lies in those directories
+- **THEN** both imports keep their edge to a placeholder, and none is counted as unresolved
+
+#### Scenario: watch mode heals an import once its file appears
+- **WHEN** `src/a.ts` imports `m` from `./missing` and calls it, the graph was built while `src/missing.ts` did not exist, and the watcher then sees `src/missing.ts` created
+- **THEN** `src/a.ts` is extracted again with it, and the graph has the `imports` edge from `a.ts` to `missing.ts` and the `calls` edge from `run` to `m`, as a full build gives

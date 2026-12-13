@@ -12,9 +12,16 @@
   `.vue`, `.svelte`): a relative import whose path names no corpus file is
   unresolved; its `imports` edge, the calls bound to it and the
   placeholder node are removed, and the build log counts it ("N relative
-  import(s) naming no file of the corpus"). A relative import of a file no
-  extractor emits a module for (`./app.css`) is unresolved the same way.
-  Resolved imports, aliases, tsconfig `paths` and packages are unchanged.
+  import(s) naming no file of the corpus", in full and watch builds). Only
+  a path in a directory holding files of the corpus is dropped: a path
+  leaving the scanned tree (`../../shared/x`) or in a directory with no
+  corpus file (ignored, generated) keeps its placeholder. Relative imports
+  now also resolve `./types` to `types.d.ts`, ignore bundler queries
+  (`./w?worker`), and end on the file node of a `.json` / `.yaml` / `.md`
+  file. In watch mode, creating a file re-extracts the TS/JS files whose
+  relative import names it, so the import heals as in a full build. A
+  relative import of an asset no extractor emits a node for (`./app.css`)
+  is unresolved. Aliases, tsconfig `paths` and packages are unchanged.
 - **Removed the collision-prone FGL adapter (#375).** `FGL.nidToInt`
   keyed fgl nodes by a base-31 hash of the node id, so two distinct ids
   could share a key and `toFGL` merged them silently (one node lost, both

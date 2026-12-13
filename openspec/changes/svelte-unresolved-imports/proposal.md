@@ -5,7 +5,10 @@ In a `.svelte` file, `import x from "./x"` where `./x` does not exist leaves a `
 ## What Changes
 
 - The corpus-wide import pass removes a relative import from a TS/JS-family file (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`, `.vue`, `.svelte`) whose path matches no corpus file: its `imports` edge, the `calls` edges and pending call records bound to it, and the placeholder `Module` node.
-- The build log counts those imports ("relative import(s) naming no file of the corpus").
+- Only a path in a directory holding files of the corpus counts as missing: a path leaving the scanned tree (monorepo `../../shared/x`) or in a directory with no corpus file (ignored, generated) keeps its placeholder.
+- Rule 1 also tries `.d.ts`, ignores bundler query suffixes (`?worker`, `?raw`), and resolves a path naming a file without a module node (`.json`, `.yaml`, `.md`) to that file's node.
+- Watch mode re-extracts the importers of a newly created file, so an import dropped while its target was missing is resolved when the file appears.
+- The full and watch build logs count unresolved imports ("relative import(s) naming no file of the corpus").
 - Unchanged: relative imports that resolve (as written, by extension, by `index`), aliases, tsconfig `paths`, packages and builtins (`external:`), and non-TS/JS importers.
 
 ## Capabilities
@@ -20,6 +23,6 @@ None.
 
 ## Impact
 
-- `src/Graphos/Infrastructure/Extract/ImportResolution.hs` (`resolveCorpusImports`, `ResolutionStats` gains `rsUnresolved`), `src/Graphos/UseCase/Pipeline/Core.hs` (log line).
-- Graph output of TS/JS/Svelte/Vue corpora: line-less `Module` nodes of missing relative targets disappear with their edges. Relative imports of files no extractor emits a module for (a `.css` or `.svg` asset) are unresolved too, and lose their edge to the phantom node.
+- `src/Graphos/Infrastructure/Extract/ImportResolution.hs` (`resolveCorpusImports`, `ResolutionStats` gains `rsUnresolved`, `importersOfCreated`), `src/Graphos/UseCase/Pipeline/Core.hs` (log line), `src/Graphos/UseCase/Pipeline/Incremental.hs` (watch: importers of created files, log line).
+- Graph output of TS/JS/Svelte/Vue corpora: line-less `Module` nodes of missing relative targets disappear with their edges. Relative imports of files no extractor emits any node for (a `.css` or `.svg` asset next to code) are unresolved too, and lose their edge to the phantom node.
 - Per-file extraction output is unchanged (the pass runs on the merged corpus at every build), so no cache fingerprint changes.

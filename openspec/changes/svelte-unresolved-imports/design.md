@@ -19,13 +19,17 @@ See proposal.md - Why. Per-file conversion (`Infrastructure/Extract/TreeSitter/C
 | Layer | Infrastructure, in the corpus pass that already owns placeholder resolution and dropping | Per-file conversion — cannot know whether the target file exists; graph build — would drop the node but not the count, and runs after call resolution |
 | What "unresolved" means | `resolvePlaceholder` (rule 1 for a relative target: as written, `.<ext>`, `/index.<ext>`) finds no corpus file | Any placeholder not rewritten — would also drop a self-import whose rewrite is skipped on purpose |
 | Edges removed | Every edge from a TS/JS-family importer into the placeholder (`imports` and bound `calls`), plus pending call records targeting a dropped node | Retarget to an `External` node — the import names a repository path, not a package, and would create the same fabricated node under another kind |
+| Which missing paths are dropped | Only a path whose directory holds files of the corpus; a path leaving the scanned tree or in a directory without corpus files keeps its placeholder | Thread the scan root and ignore matcher into the pass — more plumbing through every caller of `resolveCorpus`, for the same answer on directories; an ignored *file* next to code is the one case the directory rule drops |
+| Files without a module node | Index the document / file node of `.json`, `.yaml`, `.md` files and resolve rule 1 to it | Leave them unresolved — would drop real dependencies on data files |
+| Watch mode | When the watcher sees a created file, re-extract the TS/JS files whose `Import` node's relative specifier names it (`importersOfCreated`), so the corpus pass resolves the import with its calls | Keep unresolved placeholders in the persisted graph for later rewiring — reintroduces the phantom node this change removes |
 | Count | `ResolutionStats.rsUnresolved` (number of removed `imports` edges), logged with the pass's line | No count — the existing scenario asks for one |
 | Cache | No fingerprint bump: per-file extraction output is unchanged and the pass runs at every build | Bump — would re-extract every file for nothing |
 
 ## Risks / Trade-offs
 
 - [An import of a non-code asset (`./app.css`) used to leave a phantom module; now it leaves nothing] → Consistent with the existing "not fabricated" scenario; the count in the log makes the drop visible.
-- [A file excluded from the corpus (ignored, minified, too large) is now an unresolved target] → Same as a missing file: the graph holds no node for it either way.
+- [A file excluded from the corpus next to code (an ignored or minified file in a scanned directory) is dropped like a missing one] → The graph holds no node for it either way; excluded directories keep their placeholder.
+- [Watch mode re-extracts more files when a file is created] → Only the TS/JS files whose relative import names the created file.
 
 ## Verification
 
