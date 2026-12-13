@@ -3,6 +3,23 @@
 ## Unreleased
 
 ### Fixed
+- **Watch mode writes `graph.json` on every tick (#370).** A `--watch` tick
+  rewrote `GRAPH_REPORT.md` but never `graph.json`, so MCP, `serve` and a
+  Neo4j push from file kept the initial build's graph, and each tick
+  restarted from that graph: a file added by one tick was gone by the next.
+  Each tick now writes `graph.json` through the full build's writer
+  (atomically: temp file then rename), with the same sections (JGF wrapper,
+  communities joined to nodes, cohesion, god nodes, compositions,
+  aggregates), and refreshes `graph.checkpoint.json`. Without clustering a
+  tick's `graph.json` is byte-identical to a full build of the same tree.
+  With clustering it differs by design in what reads the partition: a tick
+  keeps the bounded-delta update of the previous partition instead of
+  running Leiden afresh (communities, inferred edges, cohesion,
+  aggregates), carries no Bunch hierarchy, and does not relabel
+  communities through the LLM. With a relative `--input`, the absolute
+  paths the watcher reports now take the full build's relative spelling
+  for every language, not only COBOL (#369), so a changed file replaces
+  its nodes instead of being extracted a second time under other ids.
 - **Node ids no longer collide across directories (#362).** The directory
   prefix of every node id was a 16-bit hash, so two directories could share
   it (on langgraph, `libs/sdk-py/langgraph_sdk/stream/transport/` and

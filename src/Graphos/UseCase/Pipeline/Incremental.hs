@@ -15,6 +15,7 @@ module Graphos.UseCase.Pipeline.Incremental
   , boundedDeltaCommunities
   , clusterGraphBoundedDelta
   , incrementalCorpus
+  , tickClusterOutput
   ) where
 
 import Control.Exception (catch, evaluate)
@@ -45,7 +46,7 @@ import Graphos.UseCase.Port.ExportPort (ExportPort(..))
 import Graphos.UseCase.Extract (extractChangedFiles)
 import Graphos.UseCase.Extract.Core (watchExtractionSet)
 import Graphos.UseCase.Build (buildGraphFromExtractions)
-import Graphos.UseCase.Cluster (clusterGraphWithResolution, clusterSingle, ShapeSettings(..), shapeSettingsFromConfig, shapeParamsFor, shapeLargeGraph)
+import Graphos.UseCase.Cluster (clusterGraphWithResolution, clusterSingle, ShapeSettings(..), shapeSettingsFromConfig, shapeParamsFor, shapeLargeGraph, joinCommunitiesToNodes, computeCommunityAggregates, partitionQuality)
 import Graphos.UseCase.Analyze (analyzeGraph)
 import Graphos.UseCase.Infer (inferNonSemanticEdgesWith, inferSemanticEdgesForMode, semanticMode, SemanticMode(..))
 import Graphos.UseCase.Ingest (ingestFile, FileIngestResult(..))
@@ -55,6 +56,8 @@ import Graphos.UseCase.IngestIndex (loadIndex, saveIndex, mergeIndices)
 import Graphos.UseCase.CallResolution (CallResolutionStats(..))
 import Graphos.UseCase.Pipeline.Core
   ( PipelineResult(..)
+  , ClusterOutput(..)
+  , writeGraphJson
   , logSemanticInference
   , preFlightMemoryGuard
   , withHeapGuard
@@ -205,16 +208,26 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
           _ <- evaluate (Map.size (gNodes enriched) + Map.size boundedCommMap)
           pure (enriched, boundedCommMap)
 
-  -- Per-community composition (cluster-composition), persisted with graph.json.
-  let enrichedGraph = withCompositions enrichedGraph0 finalCommMap
-  createDirectoryIfMissing True (cfgOutputDir configWithStreaming)
-  -- Cohesion on the enriched graph, computed once and read by the report
-  -- (bounded-report-export; previously the report recomputed per community).
-  let analysis = analyzeGraph enrichedGraph finalCommMap (scoreAllCohesion enrichedGraph finalCommMap)
+  -- The sections a full build writes (GH #370): communities joined to the
+  -- nodes, cohesion, analysis, compositions, aggregates.
+  let clusterOut = tickClusterOutput enrichedGraph0 finalCommMap
+      enrichedGraph = coEnrichedGraph clusterOut
+      analysis = coAnalysis clusterOut
+      outDir = cfgOutputDir configWithStreaming
+      embeddingsPath = if cfgEmbed configWithStreaming then Just "embeddings.json" else Nothing
+  createDirectoryIfMissing True outDir
+  -- graph.json through the full build's writer, committed atomically (temp
+  -- file then rename): MCP, serve and the next tick's retained graph read
+  -- this tick's graph, not the initial build's (GH #370). The checkpoint
+  -- follows, so a later --cluster-only clusters the current graph.
+  withHeapGuard lp (cfgActiveBudgetBytes config) "export" $
+    writeGraphJson ep (outDir </> "graph.json") clusterOut embeddingsPath
+  epSaveCheckpoint ep graphWithEmbs (outDir </> "graph.checkpoint.json") (T.pack (cfgInputPath configWithStreaming))
+  lpLogInfo lp $ T.pack $ "  [watch] Wrote " ++ (outDir </> "graph.json")
   exports <- withHeapGuard lp (cfgActiveBudgetBytes config) "export" $
-    UEP.epExportAll ep enrichedGraph (cfgOutputDir configWithStreaming) analysis configWithStreaming
+    UEP.epExportAll ep enrichedGraph outDir analysis configWithStreaming
       (Detection (length changedFiles) 0 True Nothing Map.empty Map.empty emptyExclusionCounts Map.empty)
-      (extractionErrors extraction) Nothing []
+      (extractionErrors extraction) Nothing (coAggregates clusterOut)
 
   when (cfgNeo4j configWithStreaming && not (cfgNoCluster configWithStreaming)) $ do
     let n4cfg = gcNeo4j (cfgGraphosConfig configWithStreaming)
@@ -246,6 +259,39 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
   lpLogInfo lp "[watch] Incremental pipeline complete!"
   pure $ Right result
   ) (pipelineErrorHandler "Incremental pipeline error")
+
+-- | The 'ClusterOutput' of a watch tick: what 'clusterGraph' gives a full
+-- build, from the tick's partition (the bounded-delta update of the
+-- retained one) instead of a fresh Leiden run, so the tick writes the same
+-- @graph.json@ sections. An empty partition (@--no-cluster@) gives the
+-- unclustered output of a full build.
+--
+-- Differences from a full build, by design: the communities are the
+-- bounded-delta partition (and so are the inferred edges, cohesion,
+-- compositions and aggregates that read it), the partition quality is
+-- scored on it without a Bunch hierarchy, and a tick does not relabel
+-- communities through the LLM (@community_labels@ is empty).
+--
+-- Retained nodes carry the community of the graph they were read from; it
+-- is cleared first, as a full build's nodes carry none until the join.
+tickClusterOutput :: Graph -> CommunityMap -> ClusterOutput
+tickClusterOutput graph0 commMap
+  | Map.null commMap =
+      ClusterOutput
+        { coEnrichedGraph = graph, coGraphToWrite = graph, coCommunities = Map.empty
+        , coCohesion = Map.empty, coAnalysis = analyzeGraph graph Map.empty Map.empty
+        , coLabels = Nothing, coAggregates = [] }
+  | otherwise =
+      let withComps = withCompositions graph commMap
+          cohesion = scoreAllCohesion withComps commMap
+          analysis = (analyzeGraph withComps commMap cohesion)
+                       { analysisPartitionQuality = Just (partitionQuality "leiden" withComps commMap Nothing) }
+          joined = joinCommunitiesToNodes withComps commMap
+      in ClusterOutput
+           { coEnrichedGraph = withComps, coGraphToWrite = joined, coCommunities = commMap
+           , coCohesion = cohesion, coAnalysis = analysis, coLabels = Nothing
+           , coAggregates = computeCommunityAggregates joined commMap cohesion (analysisArticulation analysis) Nothing }
+  where graph = joinCommunitiesToNodes graph0 Map.empty
 
 -- | The corpus an incremental run resolves against: the retained graph
 -- without the nodes R of the changed files, merged with the new extraction

@@ -48,9 +48,13 @@ Continuously watches a directory for file changes and auto-runs the incremental 
 1. **Initial run**: A full pipeline executes first, producing `graph.json`, `graph.html`, and `GRAPH_REPORT.md`
 2. **File change detected**: The watcher identifies which files changed
 3. **Incremental re-extraction**: Only changed files are re-extracted via their respective extractors (LSP, tree-sitter, LLM, etc.)
-4. **Re-merge + Re-cluster**: The graph is rebuilt and Leiden clustering runs on the full graph (clustering is fast enough for this)
-5. **Incremental export**: Results are appended to `graph.json` and HTML is rebuilt
+4. **Re-merge + Re-cluster**: The changed files' nodes replace theirs in the previous `graph.json`, and the communities their changes touch are re-clustered (bounded-delta update); the others keep their community
+5. **Export**: `graph.json` is rewritten through the full build's writer, atomically (temp file then rename), so MCP, `serve` and the next change read the updated graph; `graph.checkpoint.json`, `GRAPH_REPORT.md` and HTML are rewritten too
 6. **Loop**: Returns to watching
+
+Without clustering (`--no-cluster`), the `graph.json` a change writes is byte-identical to a full build of the same tree. With clustering it differs by design in what reads the partition: the bounded-delta communities (and the inferred edges, cohesion and aggregates derived from them) instead of a fresh Leiden run, no Bunch hierarchy, and no LLM relabelling (`--label`). Run a full build to get those back.
+
+With a relative input path, the absolute paths the watcher reports are respelled the way the full build spells files (relative to the working directory), so a changed file replaces its own nodes.
 
 ---
 
