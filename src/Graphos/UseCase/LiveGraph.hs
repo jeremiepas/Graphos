@@ -49,7 +49,7 @@ import Graphos.Domain.Context (ConversationNode(..), chatCommunityId)
 import Graphos.Domain.Config.Temporal (HistoryBoostConfig)
 import Graphos.UseCase.SelectContext
   ( SelectionContext, DiscussedBoost(..), analysisBridges, prepareSelection, withSelectionCommunities )
-import Graphos.UseCase.Conversation (ConversationOverlay(..), emptyOverlay, addConversationToState, addConversationsToState, historyView, discussedTimes)
+import Graphos.UseCase.Conversation (ConversationOverlay(..), emptyOverlay, LegacyRemap(..), remapLegacyReferences, addConversationToState, addConversationsToState, historyView, discussedTimes)
 
 -- | One consistent snapshot of the server's graph state.
 data LiveGraph = LiveGraph
@@ -266,6 +266,8 @@ addConversationLive conv lg =
 data RestoreSummary = RestoreSummary
   { rsRestored     :: Int  -- ^ Conversations added to the overlay
   , rsDroppedEdges :: Int  -- ^ References to node ids absent from the graph (no edge in the history view)
+  , rsRemappedLinks :: Int  -- ^ Old-scheme references pointed at the current node id (#362)
+  , rsUnresolvedLegacyLinks :: Int  -- ^ Old-scheme references with no single current match, left as they are
   } deriving (Eq, Show)
 
 -- | The state with conversations from earlier sessions restored into the
@@ -277,8 +279,13 @@ data RestoreSummary = RestoreSummary
 -- derived from it are untouched, and so is the version: a restored state is
 -- the session's initial state.
 restoreConversations :: [ConversationNode] -> LiveGraph -> (LiveGraph, RestoreSummary)
-restoreConversations convs lg =
-  let convIds = Set.fromList (map convId convs)
+restoreConversations convs0 lg =
+  let -- References saved under the 16-bit id scheme are pointed at the
+      -- current node when exactly one matches (#362); in memory only.
+      (convs, legacy) = remapLegacyReferences
+                          (Map.keysSet (gNodes (lgGraph lg)) `Set.union` Set.fromList (map convId convs0))
+                          convs0
+      convIds = Set.fromList (map convId convs)
       known nid = Map.member nid (gNodes (lgGraph lg)) || Set.member nid convIds
       dangling = length [ () | c <- convs, nid <- convRelevantNodes c, not (known nid) ]
       (overlay', commMap') = addConversationsToState convs (lgOverlay lg) (lgCommunities lg)
@@ -300,4 +307,6 @@ restoreConversations convs lg =
               }
   in (lg', RestoreSummary { rsRestored = Map.size (coConversations overlay')
                                          - Map.size (coConversations (lgOverlay lg))
-                          , rsDroppedEdges = dangling })
+                          , rsDroppedEdges = dangling
+                          , rsRemappedLinks = lrRemapped legacy
+                          , rsUnresolvedLegacyLinks = lrUnresolved legacy })

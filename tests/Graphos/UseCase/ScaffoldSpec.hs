@@ -76,7 +76,7 @@ spec = do
                let body = sfContent f
                body `shouldSatisfy` T.isInfixOf "resolve"
                body `shouldSatisfy` T.isInfixOf "exact"
-               body `shouldSatisfy` T.isInfixOf "65227_db_Function:dbGetById"
+               body `shouldSatisfy` T.isInfixOf "79588d18feba99d2_db_Function:dbGetById"
                body `shouldSatisfy` T.isInfixOf "`graphos serve`")
             (planScaffold req ref)
 

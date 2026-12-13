@@ -35,6 +35,7 @@ import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
 import qualified Data.ByteString as BS
 import Data.Text (Text)
 import qualified Data.Text as T
+import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
 import Data.Char (toLower)
 import System.FilePath (takeBaseName, takeExtension, takeFileName)
 import qualified Data.Text.Encoding as TE
@@ -253,12 +254,10 @@ extractedSourceFile fp = (mkSourceFile fp "") { sourceIsScript = null (takeExten
 -- | Stable directory hash for a file path.
 -- Derives from the directory portion so ids are stable across repos that
 -- share a relative layout, while still disambiguating same-named files in
--- different directories. Mirrors the hash used by the LSP exporter.
+-- different directories. Shared with every other extractor through
+-- 'directoryHash' (64-bit FNV-1a in hex; issue #362).
 sourceDirHash :: SourceFile -> Text
-sourceDirHash (SourceFile p _ _) =
-  let dirPart = T.reverse (T.dropWhile (/= '/') (T.reverse p))
-      h = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) dirPart `mod` 65536)
-  in T.pack $ show h
+sourceDirHash (SourceFile p _ _) = directoryHashOfFile (T.unpack p)
 
 -- | File stem used as the id prefix: the file name without extension, or,
 -- for a C/C++ file, a shell script or a Terraform / HCL file, the whole file

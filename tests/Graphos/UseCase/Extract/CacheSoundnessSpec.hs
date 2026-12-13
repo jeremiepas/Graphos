@@ -123,14 +123,21 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
   it "carries the shell grammar and id scheme, so caches from before shell extraction miss" $ do
     fp <- fingerprintOf (pipeline defaultGraphosConfig)
     fp `shouldSatisfy` T.isInfixOf "shellGrammar=bash-a06c2e4"
-    fp `shouldSatisfy` T.isInfixOf "idScheme=6"
+    fp `shouldSatisfy` T.isInfixOf "idScheme=7"
 
   -- terraform-hcl-extraction: the hcl grammar and the .tf/.tfvars/.hcl id
   -- scheme change the output of unchanged files.
   it "carries the hcl grammar and id scheme, so caches from before Terraform extraction miss" $ do
     fp <- fingerprintOf (pipeline defaultGraphosConfig)
     fp `shouldSatisfy` T.isInfixOf "hclGrammar=hcl-64ad627"
-    fp `shouldSatisfy` T.isInfixOf "idScheme=6"
+    fp `shouldSatisfy` T.isInfixOf "idScheme=7"
+
+  -- #362: the directory prefix of every node id widened from a 16-bit
+  -- decimal hash to a 64-bit hex one, so every cached id is stale.
+  it "carries the widened directory-hash id scheme, so caches with 16-bit ids miss" $ do
+    fp <- fingerprintOf (pipeline defaultGraphosConfig)
+    fp `shouldSatisfy` T.isInfixOf "idScheme=7"
+    fp `shouldNotSatisfy` T.isInfixOf "idScheme=6"
 
   it "keys a .tf file on the module source resolution and the corpus; .tfvars and .hcl keep the plain key" $ do
     let eff f = if '.' `elem` f then dropWhile (/= '.') f else ""

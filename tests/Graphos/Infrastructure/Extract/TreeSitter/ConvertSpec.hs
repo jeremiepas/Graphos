@@ -152,7 +152,8 @@ spec = do
           n = case Map.elems (extractionNodes ex) of (x:_) -> x; [] -> error "empty extractionNodes"
           parts = T.splitOn "_" (nodeId n)
       length parts `shouldBe` 3
-      T.all (\c -> c >= '0' && c <= '9') (parts !! 0) `shouldBe` True   -- dirHash numeric prefix
+      T.length (parts !! 0) `shouldBe` 16   -- dirHash: 64-bit FNV-1a in hex (#362)
+      T.all (`elem` ("0123456789abcdef" :: String)) (parts !! 0) `shouldBe` True
       parts !! 1 `shouldBe` "service"          -- stem
       parts !! 2 `shouldBe` "Function:h"       -- kind:identifier
 

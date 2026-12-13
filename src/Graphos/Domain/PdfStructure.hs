@@ -44,6 +44,7 @@ import Data.Bits ((.|.))
 import Data.Char (isAlpha, isAlphaNum, isSpace, isUpper)
 import Data.Text (Text)
 import qualified Data.Text as T
+import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
@@ -356,9 +357,8 @@ pdfStructureToExtraction filePath struct =
 makePdfFileNode :: FilePath -> Text -> Node
 makePdfFileNode filePath title =
   let name = T.pack $ takeWhile (/= '.') $ reverse $ takeWhile (/= '/') $ reverse filePath
-      dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
-      nid = T.pack (show dirHash) <> "_paper_" <> name
+      dirHash = directoryHashOfFile filePath
+      nid = dirHash <> "_paper_" <> name
    in Node
         { nodeId           = nid
         , nodeLabel        = fromText (if T.null title then name else title)
@@ -407,8 +407,7 @@ convertSections filePath sections =
 -- | Create a section node
 makeSectionNode :: FilePath -> PdfSection -> Node
 makeSectionNode filePath section =
-  let dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
+  let dirHash = directoryHashOfFile filePath
       levelTag = case psLevel section of
                    PdfTitleLevel      -> "title"
                    PdfChapterLevel    -> "chap"
@@ -416,7 +415,7 @@ makeSectionNode filePath section =
                    PdfSubsectionLevel -> "subsect"
                    PdfItemLevel       -> "item"
       cleanTitle = T.filter (\c -> isAlphaNum c || c `elem` (" -'_/" :: String)) (psTitle section)
-      nid = T.pack (show dirHash) <> "_" <> T.pack levelTag <> "_" <> cleanTitle
+      nid = dirHash <> "_" <> T.pack levelTag <> "_" <> cleanTitle
    in Node
         { nodeId           = nid
         , nodeLabel        = fromText (psTitle section)
@@ -444,9 +443,8 @@ convertParagraphs filePath paragraphs fileNode =
 -- | Create a paragraph node
 makeParagraphNode :: FilePath -> PdfParagraph -> Node
 makeParagraphNode filePath para =
-  let dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
-      nid = T.pack (show dirHash) <> "_para_" <> T.pack (show (ppLineStart para))
+  let dirHash = directoryHashOfFile filePath
+      nid = dirHash <> "_para_" <> T.pack (show (ppLineStart para))
    in Node
         { nodeId           = nid
         , nodeLabel        = fromText (T.take 80 (T.strip (ppText para)))
