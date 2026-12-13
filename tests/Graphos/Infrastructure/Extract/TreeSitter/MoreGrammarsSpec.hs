@@ -33,6 +33,10 @@ import Graphos.Infrastructure.Logging (LogLevel(..), defaultLogEnv)
 import Graphos.Infrastructure.Observability.SDK (initObservability, ObservabilityEnv(..))
 import Graphos.Infrastructure.Wiring (getGrammarPtr, hasLinkedGrammar, productionExtractionPort, productionAppEnvWithConfig)
 import Graphos.UseCase.Extract.Core (extractAll)
+import Graphos.Infrastructure.Extract.TreeSitter.Reshape (isForeignDotM)
+import Graphos.Infrastructure.Extract.ImportResolution (resolveCorpusImports, resolveCorpusImportsIn, ImportScope(..))
+import Graphos.Domain.Graph (mergeExtractions)
+import Graphos.Domain.Types.Graph (extractionFromLists)
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
 import Graphos.UseCase.AppEnv (AppEnv(..))
@@ -474,8 +478,84 @@ spec = describe "remaining language grammars (#158)" $ do
       objc <- extract "objc" "m/Greeter.m" "#import \"Greeter.h\"\n@implementation Greeter\n- (void)greet:(NSString *)n { NSLog(@\"%@\", n); }\n@end\n"
       has objc "Method" "greet:"
 
-    it "absolute import paths are external; a Nix directory import reads default.nix" $ do
+    it "absolute import paths are external; a Nix directory import keeps its path until the corpus pass" $ do
       nix <- extract "nix" "hosts/a.nix" "{ imports = [ (import ./hardware) (import /etc/nixos/extra.nix) ]; }\n"
-      importTargets nix `shouldBe` ["external:/etc/nixos/extra.nix", "hosts/hardware/default.nix"]
+      -- whether ./hardware is a directory is decided by the corpus pass (#394)
+      importTargets nix `shouldBe` ["external:/etc/nixos/extra.nix", "hosts/hardware"]
       ps <- extract "powershell" "scripts/b.ps1" ". C:\\Scripts\\x.ps1\nImport-Module /opt/mods/M.psm1\n"
       importTargets ps `shouldBe` ["external:/opt/mods/M.psm1", "external:C:/Scripts/x.ps1"]
+
+  describe "grammar follow-ups (#394)" $ do
+    it ".m sniff: BOM, Octave comments, and markers only at line start" $ do
+      isForeignDotM "\xFEFF\&function y = f(x)\n  y = x;\nend\n" `shouldBe` True
+      isForeignDotM "# Octave script\nx = 1;\n" `shouldBe` True
+      isForeignDotM "## -*- texinfo -*-\nfunction f()\nend\n" `shouldBe` True
+      isForeignDotM "% uses #include <stdio.h> semantics\nfunction f()\nend\n" `shouldBe` True
+      isForeignDotM "% see @interface docs\nx = 1;\n" `shouldBe` True
+      -- Objective-C: a marker at the start of a line
+      isForeignDotM "#import \"A.h\"\n@implementation A\n@end\n" `shouldBe` False
+      isForeignDotM "// header\n#include <stdio.h>\nint main() { return 0; }\n" `shouldBe` False
+      isForeignDotM "\xFEFF#import \"A.h\"\n" `shouldBe` False
+      bom <- extract "objc" "m/f.m" "\xFEFF\&function y = f(x)\n  y = x;\nend\n"
+      kl bom `shouldBe` [("Module", "f.m")]
+
+    it "Nix: a written path keeps its spelling without redundant dot segments" $ do
+      ex <- extract "nix" "a.nix" "{ a = import ././lib.nix; b = import ./.; c = import lib/x.nix; }\n"
+      [ l | (k, l) <- kl ex, k == "Import" ] `shouldMatchList` ["./lib.nix", ".", "./lib/x.nix"]
+
+    it "Nix: default.nix is read only for a directory of the corpus" $ do
+      let files =
+            [ ("hosts/a.nix", "{ hw = import ./hardware; pw = import ../etc/passwd; here = import ./.; }\n")
+            , ("hosts/hardware/default.nix", "{ x = 1; }\n")
+            , ("hosts/default.nix", "{ y = 1; }\n")
+            , ("etc/other.nix", "{ }\n") ]
+      exs <- mapM (\(f, b) -> extract "nix" f b) files
+      let merged = foldr mergeExtractions (extractionFromLists [] []) exs
+          (resolved, _) = resolveCorpusImports [] merged
+          targets = sort
+            [ toText (nodeSourceFile t)
+            | e <- Map.elems (extractionEdges resolved), edgeRelation e == Imports
+            , Just s <- [Map.lookup (edgeSource e) (extractionNodes resolved)]
+            , toText (nodeSourceFile s) == "hosts/a.nix"
+            , Just t <- [Map.lookup (edgeTarget e) (extractionNodes resolved)] ]
+      targets `shouldSatisfy` elem "hosts/hardware/default.nix"
+      targets `shouldSatisfy` elem "hosts/default.nix"
+      targets `shouldSatisfy` notElem "etc/passwd/default.nix"
+
+    -- items 3-4: the unresolved-import rule of #389 / #397
+    describe "relative imports naming no corpus file, and above-root paths" $ do
+      let cases =
+            [ ("zig", "zig", "const b = @import(\"b.zig\");\nconst m = @import(\"missing.zig\");\nconst u = @import(\"../../up.zig\");\n", "pub fn f() void {}\n")
+            , ("dart", "dart", "import 'b.dart';\nimport 'missing.dart';\nimport '../../up.dart';\n", "void f() {}\n")
+            , ("powershell", "ps1", ". ./b.ps1\n. ./missing.ps1\n. ../../up.ps1\n", "function F { }\n")
+            , ("julia", "jl", "include(\"b.jl\")\ninclude(\"missing.jl\")\ninclude(\"../../up.jl\")\n", "f(x) = x\n")
+            , ("nix", "nix", "{ b = import ./b.nix; m = import ./missing.nix; u = import ../../up.nix; d = import ./missingdir; }\n", "{ }\n")
+            ]
+      mapM_ (\(grammar, ext, importer, other) ->
+        it (grammar ++ ": a missing in-tree target leaves no placeholder, an above-root one stays distinct") $ do
+          let a = "src/a." ++ ext
+              b = "src/b." ++ ext
+          exA <- extract grammar a importer
+          exB <- extract grammar b other
+          let merged = mergeExtractions exA exB
+              (resolved, _) = resolveCorpusImportsIn (Just (ImportScope "." (const False))) [] merged
+              targets = sort
+                [ toText (nodeSourceFile t)
+                | e <- Map.elems (extractionEdges resolved), edgeRelation e == Imports
+                , Just src <- [Map.lookup (edgeSource e) (extractionNodes resolved)]
+                , toText (nodeSourceFile src) == T.pack a
+                , Just t <- [Map.lookup (edgeTarget e) (extractionNodes resolved)] ]
+              files = map (toText . nodeSourceFile) (Map.elems (extractionNodes resolved))
+              missing = T.pack ("src/missing." ++ ext)
+          targets `shouldSatisfy` elem (T.pack b)
+          targets `shouldSatisfy` elem (T.pack ("../up." ++ ext))
+          targets `shouldSatisfy` notElem missing
+          files `shouldSatisfy` notElem missing
+          files `shouldSatisfy` notElem "src/missingdir") cases
+
+      it "zig: with an absolute input path, an above-root target stays outside the tree" $ do
+        exA <- extract "zig" "/abs/proj/src/a.zig" "const u = @import(\"../../up.zig\");\nconst m = @import(\"missing.zig\");\n"
+        let (resolved, _) = resolveCorpusImportsIn (Just (ImportScope "/abs/proj" (const False))) [] exA
+            files = map (toText . nodeSourceFile) (Map.elems (extractionNodes resolved))
+        files `shouldSatisfy` elem "/abs/up.zig"
+        files `shouldSatisfy` notElem "/abs/proj/src/missing.zig"

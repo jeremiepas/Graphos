@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Fixed
+- **`.m` detection and Nix directory imports (#394).** A MATLAB, Octave or
+  Mercury `.m` file is now recognised when it starts with a UTF-8 byte-order
+  mark or an Octave `#` comment, and an Objective-C marker counts only at
+  the start of a line, so a `% … #include …` comment no longer makes a
+  MATLAB file Objective-C. A Nix `import ./dir` reads `./dir/default.nix`
+  only when the build holds that file (`import ../../etc/passwd` no longer
+  targets `…/passwd/default.nix`), and the `Import` label keeps the written
+  path without redundant `.` segments. Relative path imports of Nix, Zig,
+  Dart, PowerShell, Julia and Lua files now follow the #389 / #393 rule: an
+  import naming no file of the scanned tree leaves no placeholder module
+  (it is counted as unresolved), while an ignored, asset or above-root
+  path keeps its own placeholder, with its `..` kept.
 - **COBOL parse cancellation and test guards (#395, cobol-grammar-followups).**
   A COBOL parse that reaches its time limit is stopped inside C by
   tree-sitter's own limit; a watchdog sets a cancellation flag one second
