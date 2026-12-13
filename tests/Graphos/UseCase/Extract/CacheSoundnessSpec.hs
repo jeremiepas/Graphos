@@ -193,7 +193,7 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     fp `shouldNotSatisfy` T.isInfixOf "callEdges=5"
     cDeclarationsVersion `shouldBe` "1"
     declarationShapesVersion `shouldBe` "2"
-    fp `shouldSatisfy` T.isInfixOf "idScheme=6"
+    fp `shouldSatisfy` T.isInfixOf "idScheme=7"
 
   it "identical configs fingerprint identically" $ do
     let cfg = pipeline (withCommandExtractor ["perl-extract", "{file}"])

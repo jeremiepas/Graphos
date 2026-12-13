@@ -29,6 +29,7 @@ import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extract
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Grammar (LanguageInfo(..), languageForExt)
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
+import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
 
 -- | Parse @src@ with @grammar@ and return the (kind, label) of every node.
 extract :: String -> Granularity -> FilePath -> ByteString -> IO [(Text, Text)]
@@ -108,15 +109,17 @@ extraValue key n = case nodeExtra n of
   Just (Object o) -> KM.lookup (Key.fromText key) o
   _ -> Nothing
 
--- | The node ids @main@ (868b4004) emitted for the @src/foo.h@ /
--- @src/foo.c@ pair of the c-declaration-prototypes id-stability case, before
--- that change (a function-granularity build of the two files).
+-- | The node ids @main@ emitted for the @src/foo.h@ / @src/foo.c@ pair of
+-- the c-declaration-prototypes id-stability case, before that change (a
+-- function-granularity build of the two files at 868b4004), with the
+-- directory prefix of the current id scheme (#362).
 baselineFooIds :: [Text]
 baselineFooIds =
-  [ "65227_foo.c_Constant:foo_name", "65227_foo.c_Function:foo_run"
-  , "65227_foo.c_Import:anonymous", "65227_foo.c_Module:foo.c"
-  , "65227_foo.h_Constant:foo_max", "65227_foo.h_Field:n"
-  , "65227_foo.h_Module:foo.h", "65227_foo.h_Struct:foo" ]
+  [ directoryHashOfFile "src/foo.c" <> rest
+  | rest <- [ "_foo.c_Constant:foo_name", "_foo.c_Function:foo_run"
+            , "_foo.c_Import:anonymous", "_foo.c_Module:foo.c"
+            , "_foo.h_Constant:foo_max", "_foo.h_Field:n"
+            , "_foo.h_Module:foo.h", "_foo.h_Struct:foo" ] ]
 
 -- | The node with this kind and exact label (a failure when absent).
 nodeNamed :: [Node] -> Text -> Text -> IO Node
