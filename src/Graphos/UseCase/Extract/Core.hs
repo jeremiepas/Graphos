@@ -1141,11 +1141,14 @@ pruneMissingIncludes index =
 -- | Version of the C/C++ @#include@ resolution, part of the cache key of
 -- every C/C++ file ('includeAwareFingerprint'). @1@: include @imports@ edges
 -- (tree-sitter-missing-grammars).
--- | Version of the COBOL extraction that depends on the corpus (source
--- format choice, @COPY@ resolution, call-site records): part of the cache
--- key of COBOL files (cobol-language-support).
+-- | Version of the COBOL extraction (source format choice, @COPY@
+-- resolution, call-site records, and since 3 the parse tree of the compiled
+-- grammar): part of the cache key of COBOL files (cobol-language-support,
+-- cobol-tree-sitter-grammar), so a cached extraction of an older version is
+-- rebuilt once.
 cobolResolutionVersion :: String
-cobolResolutionVersion = "2"  -- 2: continuation lines, debugging lines, PROGRAM-ID.NAME.
+cobolResolutionVersion = "3"  -- 2: continuation lines, debugging lines, PROGRAM-ID.NAME.
+                              -- 3: programs and labels from the compiled grammar, cobol_parse_errors (cobol-tree-sitter-grammar)
 
 -- | @base@ plus, for a COBOL file, 'cobolResolutionVersion' and the digest
 -- of the COBOL context: the whole COBOL file set and the format chosen for

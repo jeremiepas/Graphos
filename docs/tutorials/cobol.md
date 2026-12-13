@@ -95,16 +95,31 @@ extractors:
     source_format: fixed
 ```
 
-The extractor reads line by line, without a parse tree: `PROGRAM-ID`,
-`FUNCTION-ID`, `END PROGRAM`, `COPY`, `CALL "…"` and `ENTRY "…"`, skipping
-comments, string literals and `>>` directive lines. So `COPY … REPLACING ==…==`
-and GnuCOBOL clauses (`BINARY-LONG-LONG`, `PROGRAM-POINTER`) never hide a
-program. At `--granularity fine`, a section or paragraph is a line of the
-procedure division that starts a sentence and holds only `NAME SECTION.` or
-`NAME.`; statements such as `GOBACK.` and `END-IF.` are not paragraphs. (A
-tree-sitter grammar for COBOL is planned: the
-[tree-sitter-cobol](https://github.com/yutaro-sakamoto/tree-sitter-cobol)
-parser does not yet build for the tree-sitter version Graphos embeds.)
+The extractor parses each file with a tree-sitter grammar,
+[tree-sitter-cobol](https://github.com/yutaro-sakamoto/tree-sitter-cobol), in
+the fixed- or free-format variant chosen for the file. Program names and, at
+`--granularity fine`, the `NAME SECTION.` and `NAME.` headers of the procedure
+division come from the parse tree. The sites are still read line by line:
+`COPY`, `CALL "…"`, `ENTRY "…"` and `END PROGRAM` (which gives each program
+its extent and nesting), skipping comments, string literals and `>>` directive
+lines, as is `FUNCTION-ID`, which the grammar does not parse yet. So
+`COPY … REPLACING ==…==` pseudo-text and GnuCOBOL clauses
+(`BINARY-LONG-LONG`, `FLOAT-SHORT`), which the grammar cannot parse, never hide
+a `COPY` or a call.
+
+Where the grammar fails, the line reader takes over for that file: when the
+tree holds fewer programs than the lines show, or no procedure division outside
+an error region, the file keeps the programs or the sections and paragraphs
+read from its lines. The build log counts the files with parse errors:
+
+```text
+  COBOL parse errors: 237 of 268 COBOL files parsed with errors
+```
+
+and each file's `Module` node carries the number of error regions of its tree
+in `cobol_parse_errors`. On CobolCraft most files have one: copybook
+`REPLACING` pseudo-text, GnuCOBOL usages and copybooks that are not complete
+programs.
 
 ## 3. Bunch clustering
 

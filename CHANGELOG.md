@@ -196,6 +196,21 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **COBOL tree-sitter grammar (cobol-tree-sitter-grammar).** COBOL files are
+  now parsed with the vendored `tree-sitter-cobol` grammar (upstream
+  `550020d`), in a fixed- and a free-format variant sharing one parse table.
+  Program names and, at `--granularity fine`, sections and paragraphs come
+  from the parse tree; `COPY`, `CALL "…"`, `SET … TO ENTRY "…"`,
+  `END PROGRAM` and `FUNCTION-ID` stay lexical, and a file whose tree has
+  fewer programs, or no procedure division outside error regions, keeps its
+  lexical programs or labels. The grammar is ABI 14 and cannot be rewritten
+  to the ABI 11 the embedded runtime reads (558 production ids against 8 bits),
+  so it is read by a second tree-sitter runtime (v0.24.7) compiled with
+  every symbol prefixed `graphos_ts14_`. Each COBOL module node carries
+  `cobol_parse_errors`, and the extract stage logs
+  `COBOL parse errors: N of M COBOL files parsed with errors` when N > 0.
+  `cobol` is no longer a built-in extractor grammar, and the COBOL cache key
+  version is 3, so cached COBOL extractions are rebuilt once.
 - **COBOL.** `.cob`, `.cbl` and `.cpy` (in any case, `.CBL` too) are read by
   a built-in, line-based COBOL extractor, in fixed or free source format
   (detected per file, `source_format` pins it; fixed-format continuation
