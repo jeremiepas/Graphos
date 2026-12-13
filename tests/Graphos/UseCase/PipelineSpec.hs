@@ -234,10 +234,11 @@ spec = do
                | i <- [1 :: Int .. 12000] ]
           g = testGraph ns
           cfg = defaultEmbeddingConfig { embBatchSize = 64, embConcurrency = 1 }
-      embs <- generateGraphEmbeddings llm cfg g "/nonexistent-cache" "/tmp/opencode/bdd-memtest.json"
-      Map.size embs `shouldBe` 12000
-      -- Every vector has the configured dimension (compact representation).
-      Map.elems embs `shouldSatisfy` all (\v -> VU.length v == 256)
+      withSystemTempDirectory "graphos-bdd-memtest" $ \dir -> do
+        embs <- generateGraphEmbeddings llm cfg g "/nonexistent-cache" (dir </> "bdd-memtest.json")
+        Map.size embs `shouldBe` 12000
+        -- Every vector has the configured dimension (compact representation).
+        Map.elems embs `shouldSatisfy` all (\v -> VU.length v == 256)
 
   describe "writeEmbeddingsSidecar" $ do
     it "writes a JSON object that decodes back to the same map" $ do

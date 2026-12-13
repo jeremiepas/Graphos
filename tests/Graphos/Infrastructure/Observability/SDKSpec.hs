@@ -4,9 +4,9 @@ module Graphos.Infrastructure.Observability.SDKSpec where
 
 import Test.Hspec
 import Control.Monad (forM_)
-import Control.Exception (catch, SomeException)
-import System.Directory (doesDirectoryExist, doesFileExist, getTemporaryDirectory, listDirectory, removeDirectoryRecursive)
+import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
 import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
 import System.IO (readFile)
 import Data.Time (getCurrentTime)
 import qualified Data.List.NonEmpty as NE
@@ -17,53 +17,42 @@ import Graphos.Infrastructure.Observability.SDK
 import Data.IORef (readIORef)
 import Graphos.Domain.Logging (LogLevel(..), LogEnv(..))
 
--- | Remove a directory if it exists, ignoring errors if it doesn't.
-cleanDir :: FilePath -> IO ()
-cleanDir dir = catch (removeDirectoryRecursive dir) (\(_ :: SomeException) -> pure ())
-
 spec :: Spec
 spec = do
   describe "Debug trace directory creation" $ do
     it "does not create a directory when tracing is disabled" $ do
-      tmp <- mkTempPath "disabled"
-      cleanDir tmp
-      env <- newDebugTraceEnv False tmp
-      flushDebugTrace env
-      doesDirectoryExist tmp `shouldReturn` False
+      withTempPath "disabled" $ \tmp -> do
+        env <- newDebugTraceEnv False tmp
+        flushDebugTrace env
+        doesDirectoryExist tmp `shouldReturn` False
 
     it "does not create a directory when tracing is enabled but no events were emitted" $ do
-      tmp <- mkTempPath "empty"
-      cleanDir tmp
-      env <- newDebugTraceEnv True tmp
-      flushDebugTrace env
-      doesDirectoryExist tmp `shouldReturn` False
+      withTempPath "empty" $ \tmp -> do
+        env <- newDebugTraceEnv True tmp
+        flushDebugTrace env
+        doesDirectoryExist tmp `shouldReturn` False
 
     it "creates the directory and a JSONL file when events were emitted" $ do
-      tmp <- mkTempPath "events"
-      cleanDir tmp
-      env <- newDebugTraceEnv True tmp
-      debugTraceEvent env "test_event" Map.empty
-      flushDebugTrace env
-      doesDirectoryExist tmp `shouldReturn` True
-      files <- listDirectory tmp
-      length files `shouldBe` 1
-      let file = NE.head $ NE.fromList files
-      doesFileExist (tmp </> file) `shouldReturn` True
-      file `shouldSatisfy` (\f -> ".jsonl" `T.isSuffixOf` T.pack f)
-      -- Clean up after test
-      cleanDir tmp
+      withTempPath "events" $ \tmp -> do
+        env <- newDebugTraceEnv True tmp
+        debugTraceEvent env "test_event" Map.empty
+        flushDebugTrace env
+        doesDirectoryExist tmp `shouldReturn` True
+        files <- listDirectory tmp
+        length files `shouldBe` 1
+        let file = NE.head $ NE.fromList files
+        doesFileExist (tmp </> file) `shouldReturn` True
+        file `shouldSatisfy` (\f -> ".jsonl" `T.isSuffixOf` T.pack f)
 
   describe "initObservabilityWith: tracing gated apart from the console level (GH #317)" $ do
     let traceWritten allow level name = do
-          tmp <- mkTempPath name
-          cleanDir tmp
-          env <- initObservabilityWith allow level defaultOtelConfig Nothing tmp
-          debugTraceEvent (otelDebugTrace env) "test_event" Map.empty
-          flushDebugTrace (otelDebugTrace env)
-          written <- doesDirectoryExist tmp
-          cleanDir tmp
-          lvl <- readIORef (leLevel (otelLogEnv env))
-          pure (written, lvl)
+          withTempPath name $ \tmp -> do
+            env <- initObservabilityWith allow level defaultOtelConfig Nothing tmp
+            debugTraceEvent (otelDebugTrace env) "test_event" Map.empty
+            flushDebugTrace (otelDebugTrace env)
+            written <- doesDirectoryExist tmp
+            lvl <- readIORef (leLevel (otelLogEnv env))
+            pure (written, lvl)
 
     it "keeps the console level and writes no trace when tracing is not allowed" $
       traceWritten False LogDebug "no-obs" `shouldReturn` (False, LogDebug)
@@ -95,28 +84,24 @@ spec = do
 
   describe "Debug trace buffer (bounded)" $ do
     it "keeps in-memory buffer bounded below the cap while persisting all events" $ do
-      tmp <- mkTempPath "bound"
-      cleanDir tmp
-      env <- newDebugTraceEnvAt True tmp defaultDebugTraceCapacity
-      forM_ ([1..20000] :: [Int]) $ \i ->
-        debugTraceEvent env (T.pack ("evt_" ++ show i)) Map.empty
-      n <- debugBufferLen env
-      n `shouldSatisfy` (\x -> x <= defaultDebugTraceCapacity)
-      flushDebugTrace env
-      files <- listDirectory tmp
-      totalLines <- sum <$> mapM (\f -> countLines (tmp </> f)) files
-      totalLines `shouldSatisfy` (\t -> t >= 20000)
-      cleanDir tmp
+      withTempPath "bound" $ \tmp -> do
+        env <- newDebugTraceEnvAt True tmp defaultDebugTraceCapacity
+        forM_ ([1..20000] :: [Int]) $ \i ->
+          debugTraceEvent env (T.pack ("evt_" ++ show i)) Map.empty
+        n <- debugBufferLen env
+        n `shouldSatisfy` (\x -> x <= defaultDebugTraceCapacity)
+        flushDebugTrace env
+        files <- listDirectory tmp
+        totalLines <- sum <$> mapM (\f -> countLines (tmp </> f)) files
+        totalLines `shouldSatisfy` (\t -> t >= 20000)
 
     it "never lets the in-memory buffer exceed the configured capacity" $ do
-      tmp <- mkTempPath "cap"
-      cleanDir tmp
-      env <- newDebugTraceEnvAt True tmp 500
-      forM_ ([1..5000] :: [Int]) $ \i ->
-        debugTraceEvent env (T.pack ("e_" ++ show i)) Map.empty
-      n <- debugBufferLen env
-      n `shouldSatisfy` (\x -> x <= 500)
-      cleanDir tmp
+      withTempPath "cap" $ \tmp -> do
+        env <- newDebugTraceEnvAt True tmp 500
+        forM_ ([1..5000] :: [Int]) $ \i ->
+          debugTraceEvent env (T.pack ("e_" ++ show i)) Map.empty
+        n <- debugBufferLen env
+        n `shouldSatisfy` (\x -> x <= 500)
 
   describe "Histogram aggregation (O(1) per metric)" $ do
     it "renders a valid single-observation histogram" $ do
@@ -148,7 +133,10 @@ spec = do
 countLines :: FilePath -> IO Int
 countLines f = length . lines <$> readFile f
 
-mkTempPath :: String -> IO FilePath
-mkTempPath tag = do
-  base <- getTemporaryDirectory
-  pure $ base </> ("graphos-sdk-test-" ++ tag)
+-- | Run an action with a path inside a fresh, per-run temporary directory.
+-- The path itself does not exist yet (the trace env decides whether to create
+-- it); the enclosing directory is unique to this run and removed afterwards, so
+-- concurrent test suites never share trace files (GH #382).
+withTempPath :: String -> (FilePath -> IO a) -> IO a
+withTempPath tag act =
+  withSystemTempDirectory ("graphos-sdk-test-" ++ tag) $ \dir -> act (dir </> tag)
