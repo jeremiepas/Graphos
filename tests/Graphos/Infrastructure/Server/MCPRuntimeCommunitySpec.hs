@@ -143,6 +143,7 @@ spec = describe "Runtime communities of cypher_mutate (mcp-graph-mutation-tools)
   reachSpec
   reclusterSpec
   persistenceSpec
+  metadataCommunitySpec
 
 assignmentSpec :: Spec
 assignmentSpec = describe "Community assignment for nodes created at runtime" $ do
@@ -468,6 +469,22 @@ reclusterSpec = describe "Periodic re-clustering after structural mutations" $ d
       sc <- callTool srv "select_context"
               (args [("question", String "zanzibar"), ("include_history", Bool True), ("verbose", Bool True)]) >>= ok
       show (field "node_metadata" sc) `shouldContain` T.unpack convId'
+
+-- | A JGF graph whose nodes carry @metadata.community_id@ but whose
+-- @graph.metadata.graphos@ has no @communities@ section (#333).
+metadataCommunitySpec :: Spec
+metadataCommunitySpec = describe "get_community on a JGF graph with node-metadata communities only" $
+  it "finds the community rebuilt from the nodes' community_id" $
+    withSystemTempDirectory "mcp-meta-comm" $ \dir -> do
+      r <- openMcpServerFromFile defaultMcpLimits defaultTemporalConfig defaultHistoryBoostConfig
+             defaultSemanticSearchSetup (dir </> "memory") "tests/fixtures/jgf/community-metadata-only.json"
+      srv <- either (\e -> fail ("graph did not load: " ++ T.unpack e)) (pure . fst) r
+      c <- callTool srv "get_community" (args [("node_id", String "auth_login")]) >>= ok
+      field "community_id" c `shouldBe` Just (Number 0)
+      field "members" c `shouldBe` Just (Number 2)
+      field "member_ids" c `shouldBe` Just (toJSON ["auth_login", "auth_token" :: T.Text])
+      s <- callTool srv "get_community" (args [("node_id", String "store_save")]) >>= ok
+      field "community_id" s `shouldBe` Just (Number 3)
 
 persistenceSpec :: Spec
 persistenceSpec = describe "Persistence carries live communities" $ do

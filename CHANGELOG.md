@@ -3,6 +3,19 @@
 ## Unreleased
 
 ### Fixed
+- **`get_community` finds communities on JGF graphs that carry them only
+  on their nodes (#333).** A `graph.json` whose nodes have
+  `metadata.community_id` but whose `graph.metadata.graphos` has no
+  `communities` section loaded with an empty community map, so the MCP
+  `get_community` tool, the slice API and the CLI saw no community at all.
+  The loader now rebuilds the map from the nodes' `community_id` when the
+  section is absent or empty; a non-empty section still wins. When it
+  derives the map and the file has no `cohesion` section, it also scores
+  each community's cohesion, so `push`, `push-memgraph` and the MCP server
+  no longer report cohesion 0. A subgraph written by `graphos subgraph`
+  (whose nodes keep their parent graph's `community_id`) now reloads with
+  those parent communities, restricted to the nodes it contains, where it
+  used to reload unclustered.
 - **`graphos serve` answers CORS preflights for allowed origins only, and
   refuses the dev token from other origins (#372).** The `OPTIONS` answer
   carried only `Access-Control-Allow-Origin: *`, so a Studio served from
