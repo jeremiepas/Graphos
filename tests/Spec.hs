@@ -141,6 +141,7 @@ import qualified Graphos.Infrastructure.Server.SliceAPISpec
 import qualified Graphos.UseCase.Query.SliceSpec
 import qualified Graphos.UseCase.Query.GroupsSpec
 import qualified Graphos.Infrastructure.Server.StaticSpec
+import qualified Graphos.Infrastructure.Server.OriginPolicySpec
 import qualified Graphos.Infrastructure.FileSystem.OfficeConvertSpec
 import qualified Graphos.Infrastructure.Extract.OfficeSpec
 import qualified Graphos.UseCase.OfficeXmlExtractionSpec
@@ -329,6 +330,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.Query.SliceSpec.spec
   Graphos.UseCase.Query.GroupsSpec.spec
   Graphos.Infrastructure.Server.StaticSpec.spec
+  Graphos.Infrastructure.Server.OriginPolicySpec.spec
   Graphos.Infrastructure.FileSystem.OfficeConvertSpec.spec
   Graphos.Infrastructure.Extract.OfficeSpec.spec
   Graphos.UseCase.OfficeXmlExtractionSpec.spec

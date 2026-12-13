@@ -13,6 +13,7 @@ module Graphos.UseCase.Extract.Core
   , callEdgesVersion
   , declarationShapesVersion
   , cDeclarationsVersion
+  , kotlinFunctionsVersion
   , fileCacheFingerprint
   , importAwareFingerprint
   , importContextDigest
@@ -929,6 +930,15 @@ cDeclarationsVersion = "1"
 declarationShapesVersion :: String
 declarationShapesVersion = "2"
 
+-- | Version of the Kotlin function-declaration output, part of the
+-- extraction fingerprint. @1@: Kotlin functions the Java grammar misreads
+-- (expression bodies, top-level functions, Kotlin-only modifiers) are
+-- @Function@ / @Method@ nodes instead of @Variable@ / @Field@ nodes
+-- (kotlin-expression-body-functions, GH #384), so a cached extraction from
+-- before that change is never reused.
+kotlinFunctionsVersion :: String
+kotlinFunctionsVersion = "1"
+
 extractionConfigFingerprint :: PipelineConfig -> IO Text
 extractionConfigFingerprint config = do
   extractorEntries <- mapM extractorEntry (Map.toAscList (gcExtractors gcfg))
@@ -973,6 +983,9 @@ extractionConfigFingerprint config = do
           -- C/C++ prototypes, extern declarations and tentative definitions
           -- as symbols with declaration / linkage marks (c-declaration-prototypes)
         , "cDeclarations=" ++ cDeclarationsVersion
+          -- Kotlin functions rebuilt from the Java grammar's parse
+          -- (kotlin-expression-body-functions)
+        , "kotlinFunctions=" ++ kotlinFunctionsVersion
           -- command extractors change the output of an unchanged file when the
           -- gate or their invocation plan changes (custom-extractors 5.3)
         , "allowCommand=" ++ show (cfgAllowCommandExtractors config)

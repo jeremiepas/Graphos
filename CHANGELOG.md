@@ -3,6 +3,72 @@
 ## Unreleased
 
 ### Fixed
+- **A missing relative import leaves no phantom module (#385).** In a
+  `.svelte` file, `import x from "./x"` with no `x.ts`, `x/index.ts`, …
+  in the repository left a `Module` node for `./x` (no source file, no
+  line span) and an `imports` edge to it. A `.ts` file did exactly the
+  same, so the fix is in the corpus-wide import pass shared by the whole
+  TS/JS family (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`,
+  `.vue`, `.svelte`): a relative import whose path names no corpus file is
+  unresolved; its `imports` edge, the calls bound to it and the
+  placeholder node are removed, and the build log counts it ("N relative
+  import(s) naming no file of the corpus", in full and watch builds). Only
+  a path in a directory holding files of the corpus is dropped: a path
+  leaving the scanned tree (`../../shared/x`) or in a directory with no
+  corpus file (ignored, generated) keeps its placeholder. Relative imports
+  now also resolve `./types` to `types.d.ts`, ignore bundler queries
+  (`./w?worker`), and end on the file node of a `.json` / `.yaml` / `.md`
+  file. In watch mode, creating a file re-extracts the TS/JS files whose
+  relative import names it, so the import heals as in a full build. A
+  relative import of an asset no extractor emits a node for (`./app.css`)
+  is unresolved. Aliases, tsconfig `paths` and packages are unchanged.
+- **Kotlin functions with an expression body are functions (#384).**
+  Kotlin is parsed with the Java grammar, which cannot read
+  `fun run(): Int = 1`: a member came out as a `Field`/`Variable` named
+  after its return type (or not at all) and a top-level function, with
+  either body, as a `Variable`, so none had `calls` edges or a place in
+  function-granularity views. Such declarations are now rebuilt from the
+  Java parse: a member is a `Method` (like its block-bodied sibling), a
+  top-level function a `Function`, each with its parameters, a signature
+  that stops before the body, and the calls of its body. An expression body
+  followed by another declaration no longer swallows it (string literals,
+  raw strings and comments are skipped when looking for it), and a Kotlin file
+  the grammar reads only as an error keeps its module node (and so its
+  `imports` edges). On a 432-file Kotlin backend: functions and methods
+  102 → 437, `calls` edges 102 → 304, module nodes 253 → 432. Node ids of
+  these functions change (`Variable:run` → `Function:run`); the extraction
+  fingerprint gains `kotlinFunctions=1`, so cached Kotlin files are
+  re-extracted once. This applies to the built-in Java alias only; a
+  user-supplied kotlin grammar is used as is. Generic functions
+  (`fun <T> f`) and a declaration right after a one-line block body
+  (`{ return 1 }`) stay coarse.
+- **`graphos serve` no longer lets any website read the served graph
+  (#383).** Every read response (`/api/query`, `/api/symbols`,
+  `/api/neighbors`, `/api/research`, `/api/slice/*`, `/api/groups*`) and
+  every static file (`graph.json` included) answered
+  `Access-Control-Allow-Origin: *`, so a page on any site the user visited
+  could read symbol names, file paths, signatures and saved group queries.
+  Reads and static files now follow the allow-list #372 introduced for
+  writes: an allowed origin (loopback on any port, or listed in
+  `GRAPHOS_SERVE_ALLOWED_ORIGINS`) is echoed with `Vary: Origin`; any other
+  origin gets no `Access-Control-Allow-Origin`. Against DNS rebinding,
+  every request whose `Host` is not `localhost`, an IP address, the `--host`
+  bind name or the host of a listed origin is refused with 403. A `*` entry
+  in `GRAPHOS_SERVE_ALLOWED_ORIGINS` is an explicit, unsafe opt-in that
+  restores `*` on reads and turns the Host check off; it does not widen
+  preflights (`OPTIONS` on `/api/*` and static files) or writes. Listed
+  origins are compared case-insensitively with trailing `/` ignored; a
+  `null` entry or one without `scheme://` is ignored with a startup
+  warning (`null` would admit every sandboxed iframe). The Prometheus
+  metrics endpoint gets the same Host check.
+  **Upgrade note:** the graphos-studio dev stack (Studio on
+  `http://127.0.0.1:8090`, API on `127.0.0.1:8080`) and any other loopback
+  client need nothing. A client on another origin must be listed in
+  `GRAPHOS_SERVE_ALLOWED_ORIGINS`; a server reached by a hostname other than
+  `localhost` (LAN name, reverse proxy) must list the origin browsers use,
+  or every request gets 403; a `graph.html` opened from `file://` (Origin
+  `null`) can call the API only through `graphos serve` itself or under
+  the `*` opt-in.
 - **Test suites no longer share fixed temp paths (#382).** `SDKSpec`,
   `IgnoreSpec`, `DetectSpec`, `LabelCacheSpec`, `HTMLSpec` and
   `PipelineSpec` wrote under fixed names in the system temp directory
@@ -69,8 +135,8 @@
   token; it now refuses that token on a request whose `Origin` is not
   allowed, so a page on another site cannot write to the served graph. A
   configured secret token still works from any origin, and requests with
-  no `Origin` (curl, scripts) are unchanged. Read responses keep
-  `Access-Control-Allow-Origin: *`.
+  no `Origin` (curl, scripts) are unchanged. Read responses kept
+  `Access-Control-Allow-Origin: *` until #383 (above).
 - **Watch mode writes `graph.json` on every tick (#370).** A `--watch` tick
   rewrote `GRAPH_REPORT.md` but never `graph.json`, so each tick restarted
   from the initial build's graph (a file added by one tick was gone by the

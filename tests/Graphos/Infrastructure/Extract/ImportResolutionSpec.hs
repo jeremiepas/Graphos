@@ -17,10 +17,16 @@ import System.FilePath ((</>), takeDirectory)
 import System.IO.Temp (withSystemTempDirectory)
 
 import Graphos.Domain.Config (Granularity(..))
-import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Extraction(..))
+import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Extraction(..), PendingCall(..))
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.ImportResolution
+import Graphos.Domain.Graph (mergeExtractions, gNodes)
+import qualified Data.Set as Set
+import Graphos.UseCase.Build (buildGraphFromExtractions)
+import Graphos.UseCase.Pipeline.Core (resolveCorpus)
+import Graphos.UseCase.Pipeline.Incremental (incrementalCorpus)
+import Graphos.Domain.Types.Graph (extractionFromLists)
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
 
 writeTree :: FilePath -> [(FilePath, Text)] -> IO ()
@@ -29,14 +35,13 @@ writeTree root = mapM_ $ \(rel, body) -> do
   createDirectoryIfMissing True (takeDirectory p)
   BS.writeFile p (TE.encodeUtf8 body)
 
--- | Extract every TS/JS file of the tree and merge, as the pipeline does.
+-- | Extract every TS/JS file of the tree and merge, as the pipeline does
+-- ('mergeExtractions': a file's declared module node wins over the
+-- placeholder another file's import emits under the same id).
 extractTree :: FilePath -> [FilePath] -> IO Extraction
 extractTree root rels = do
   exs <- mapM one rels
-  pure Extraction
-    { extractionNodes = Map.unions (map extractionNodes exs)
-    , extractionEdges = Map.unions (map extractionEdges exs)
-    , extractionErrors = [], extractionPendingCalls = [] }
+  pure (foldr mergeExtractions (extractionFromLists [] []) exs)
   where
     one rel = do
       let path = root </> rel
@@ -152,11 +157,94 @@ spec = describe "Corpus-aware import resolution (bunch-real-projects D4)" $ do
       targets `shouldBe` ["./src/b.ts+line"]
       rsExtension stats `shouldBe` 1
 
+  it "a relative import naming no corpus file leaves no module node, edge or call for it (GH #385)" $
+    resolveTree [ ("src/a.ts", "import m from './missing';\nimport { b } from './b';\nexport const a = () => m(b);\n")
+                , ("src/b.ts", "export const b = 1;\n") ] $ \root ex stats -> do
+      importsFrom root "src/a.ts" ex `shouldBe` ["src/b.ts"]
+      [ toText (nodeSourceFile n) | n <- Map.elems (extractionNodes ex), nodeLineStart n == Nothing
+                                  , fmap toText (nodeKind n) == Just "Module" ] `shouldBe` []
+      [ () | e <- Map.elems (extractionEdges ex), Map.notMember (edgeTarget e) (extractionNodes ex) ]
+        `shouldBe` []
+      [ () | pc <- extractionPendingCalls ex, Map.notMember (pcImportTarget pc) (extractionNodes ex) ]
+        `shouldBe` []
+      rsUnresolved stats `shouldBe` 1
+      rsExtension stats `shouldBe` 1
+
+  it "a relative import of a declaration file resolves to it (./types → types.d.ts)" $
+    resolveTree [ ("src/a.ts", "import type { T } from './types';\nexport const a = 1;\n")
+                , ("src/types.d.ts", "export type T = number;\n") ] $ \root ex stats -> do
+      importsFrom root "src/a.ts" ex `shouldBe` ["src/types.d.ts"]
+      rsUnresolved stats `shouldBe` 0
+
+  it "a bundler query suffix is ignored (./w?worker → w.ts)" $
+    resolveTree [ ("src/a.ts", "import W from './w?worker';\nexport const a = W;\n")
+                , ("src/w.ts", "export const w = 1;\n") ] $ \root ex stats -> do
+      importsFrom root "src/a.ts" ex `shouldBe` ["src/w.ts"]
+      rsUnresolved stats `shouldBe` 0
+
+  it "a relative import of a file without a module node resolves to its file node" $
+    withSystemTempDirectory "graphos-d4" $ \root -> do
+      writeTree root [ ("src/a.ts", "import d from './data.json';\nexport const a = d;\n")
+                     , ("src/data.json", "{\"k\": 1}\n") ]
+      ts <- extractTree root ["src/a.ts"]
+      jsonSrc <- BS.readFile (root </> "src/data.json")
+      lang <- maybe (fail "no json grammar") pure (getGrammarPtr "json")
+      parsed <- maybe (fail "parse") pure =<< parseWithGrammar lang jsonSrc
+      let json = tsNodesToExtraction (mkSourceFile (root </> "src/data.json") "") GranularityFunction defaultTruncationBudget parsed
+          (ex, stats) = resolveCorpusImports [] (mergeExtractions ts json)
+      importsFrom root "src/a.ts" ex `shouldBe` ["src/data.json"]
+      [ fmap toText (nodeKind n) | e <- Map.elems (extractionEdges ex), edgeRelation e == Imports
+                                 , Just n <- [Map.lookup (edgeTarget e) (extractionNodes ex)] ]
+        `shouldBe` [Just "Document"]
+      rsUnresolved stats `shouldBe` 0
+
+  it "a relative import leaving the scanned tree, or into a directory with no file of the corpus, keeps its placeholder" $
+    resolveTree [ ("src/app/a.ts", "import s from '../../../shared/x';\nimport g from './generated/api';\nexport const a = s + g;\n")
+                , ("src/app/b.ts", "export const b = 1;\n") ] $ \root ex stats -> do
+      length (importsFrom root "src/app/a.ts" ex) `shouldBe` 2
+      rsUnresolved stats `shouldBe` 0
+
+  describe "watch mode heals an unresolved import once its file appears (GH #385)" $ do
+    it "names the importers of a created file" $ do
+      importersOfCreated ["./src/missing.ts"]
+        [ ("./src/a.ts", "./missing"), ("./src/b.ts", "./other"), ("./src/c.py", "./missing")
+        , ("./src/sub/d.ts", "../missing.js"), ("./src/e.ts", "react") ]
+        `shouldBe` ["./src/a.ts", "./src/sub/d.ts"]
+
+    it "re-extracting the importer with the created file gives the full build's edges" $
+      withSystemTempDirectory "graphos-d4" $ \root -> do
+        let a = ("src/a.ts", "import { m } from './missing';\nexport function run() { return m(); }\n")
+            created = ("src/missing.ts", "export function m() { return 1; }\n")
+        writeTree root [a]
+        initial <- extractTree root ["src/a.ts"]
+        let (resolvedBefore, _, _) = resolveCorpus [] initial
+            old = buildGraphFromExtractions True [resolvedBefore]
+        -- the unresolved import left nothing behind
+        importsFrom root "src/a.ts" resolvedBefore `shouldBe` []
+        writeTree root [created]
+        let importers = importersOfCreated [root </> "src/missing.ts"]
+              [ (T.unpack (toText (nodeSourceFile n)), toText (nodeLabel n))
+              | n <- Map.elems (gNodes old), fmap toText (nodeKind n) == Just "Import" ]
+        importers `shouldBe` [root </> "src/a.ts"]
+        new <- extractTree root ["src/a.ts", "src/missing.ts"]
+        let removed = Set.fromList [ nodeId n | n <- Map.elems (gNodes old)
+                                              , toText (nodeSourceFile n) == T.pack (root </> "src/a.ts") ]
+            (incremental, _, _) = resolveCorpus [] (incrementalCorpus removed (Just old) new)
+        full <- extractTree root ["src/a.ts", "src/missing.ts"]
+        let (fullResolved, _, _) = resolveCorpus [] full
+            relEdges x = sort [ (edgeRelation e, toText (nodeLabel s'), toText (nodeLabel t))
+                              | e <- Map.elems (extractionEdges x), edgeRelation e `elem` [Imports, Calls]
+                              , Just s' <- [Map.lookup (edgeSource e) (extractionNodes x)]
+                              , Just t <- [Map.lookup (edgeTarget e) (extractionNodes x)] ]
+        importsFrom root "src/a.ts" incremental `shouldBe` ["src/missing.ts"]
+        relEdges incremental `shouldBe` relEdges fullResolved
+        relEdges incremental `shouldSatisfy` elem (Calls, "run", "m")
+
   it "is the identity on a corpus without placeholders" $
     resolveTree [ ("src/a.ts", "import { b } from './b.ts';\nexport const a = b;\n")
                 , ("src/b.ts", "export const b = 1;\n") ] $ \root ex stats -> do
       importsFrom root "src/a.ts" ex `shouldBe` ["src/b.ts"]
-      stats `shouldBe` ResolutionStats 0 0 0 0
+      stats `shouldBe` ResolutionStats 0 0 0 0 0
 
   describe "parsePathsConfig" $ do
     it "reads baseUrl and paths, ignoring comments and trailing commas" $

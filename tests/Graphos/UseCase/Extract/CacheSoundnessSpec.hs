@@ -44,7 +44,7 @@ import Graphos.Infrastructure.Wiring (productionFileSystemPort)
 import Graphos.UseCase.Extract.Core
   ( extractionConfigFingerprint, fileCacheFingerprint, partitionByExtractor, callEdgesVersion
   , scriptAwareFingerprint, shellSourcesVersion, terraformModulesVersion, corpusDigest, watchCacheable
-  , declarationShapesVersion, cDeclarationsVersion )
+  , declarationShapesVersion, cDeclarationsVersion, kotlinFunctionsVersion )
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..))
 
 -- ───────────────────────────────────────────────
@@ -202,6 +202,14 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     cDeclarationsVersion `shouldBe` "1"
     declarationShapesVersion `shouldBe` "2"
     fp `shouldSatisfy` T.isInfixOf "idScheme=7"
+
+  it "carries the Kotlin function version, so Kotlin caches from before rebuilt functions miss (kotlin-expression-body-functions)" $ do
+    fp <- fingerprintOf (pipeline defaultGraphosConfig)
+    -- A fingerprint written before this change has no `kotlinFunctions=`
+    -- entry, so a cached `.kt` extraction holding `fun f() = 1` as a
+    -- Variable is re-extracted once.
+    fp `shouldSatisfy` T.isInfixOf (T.pack ("kotlinFunctions=" ++ kotlinFunctionsVersion))
+    kotlinFunctionsVersion `shouldBe` "1"
 
   it "identical configs fingerprint identically" $ do
     let cfg = pipeline (withCommandExtractor ["perl-extract", "{file}"])

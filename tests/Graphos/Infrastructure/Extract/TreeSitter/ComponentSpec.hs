@@ -125,6 +125,39 @@ spec = describe "single-file components (.svelte, .vue)" $ do
       any (\e -> edgeRelation e == Imports && edgeSource e == nodeId vueMod && edgeTarget e == nodeId storeMod)
           (Map.elems (extractionEdges resolved)) `shouldBe` True
 
+    it "Svelte: an import of a missing ./x leaves no module node for it, as in a .ts file (GH #385)" $ do
+      let svelte = T.unlines
+            [ "<script lang=\"ts\">"
+            , "  import x from \"./x\";"
+            , "  import y from \"./y\";"
+            , "  let count = x + y;"
+            , "</script>"
+            , ""
+            , "<p>{count}</p>"
+            ]
+          tsFile path src = do
+            Just lang <- pure (getGrammarPtr "typescript")
+            Just ts <- parseWithGrammar lang src
+            pure (tsNodesToExtraction (mkSourceFile path "") GranularityFunction defaultTruncationBudget ts)
+      app <- component "src/App.svelte" svelte
+      y <- tsFile "src/y.ts" "export default 1;\n"
+      main' <- tsFile "src/main.ts" "import z from \"./z\";\nimport y from \"./y\";\nexport const w = z + y;\n"
+      let exs = [app, y, main']
+          merged = extractionFromLists (concatMap nodesOf exs) (concatMap (Map.elems . extractionEdges) exs)
+          (resolved, _) = resolveCorpusImports [] merged
+          importTargets from =
+            [ toText (nodeSourceFile t)
+            | e <- Map.elems (extractionEdges resolved), edgeRelation e == Imports
+            , Just s <- [Map.lookup (edgeSource e) (extractionNodes resolved)]
+            , nodeSourceFile s == from
+            , Just t <- [Map.lookup (edgeTarget e) (extractionNodes resolved)] ]
+      -- the existing ./y resolves from both files; the missing ./x and ./z
+      -- leave neither an edge nor a module node
+      importTargets "src/App.svelte" `shouldBe` ["src/y.ts"]
+      importTargets "src/main.ts" `shouldBe` ["src/y.ts"]
+      [ toText (nodeSourceFile n) | n <- nodesOf resolved, kindOf n == Just "Module" ]
+        `shouldMatchList` ["src/App.svelte", "src/y.ts", "src/main.ts"]
+
     it "Svelte: the module and the instance script share the component's module node" $ do
       ex <- component "routes/Form.svelte" $ T.unlines
         [ "<script context=\"module\">"
