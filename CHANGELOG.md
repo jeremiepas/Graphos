@@ -3,14 +3,25 @@
 ## Unreleased
 
 ### Fixed
-- **`graphos serve` answers CORS preflights with the allowed methods and
-  headers (#372).** The `OPTIONS` answer carried only
-  `Access-Control-Allow-Origin`, so a Studio served from another origin
-  could not `POST /api/groups/resolve` (JSON body) or `PUT /api/groups`
-  (`X-API-Key` header). The preflight now also sends
+- **`graphos serve` answers CORS preflights for allowed origins only, and
+  refuses the dev token from other origins (#372).** The `OPTIONS` answer
+  carried only `Access-Control-Allow-Origin: *`, so a Studio served from
+  another origin could not `POST /api/groups/resolve` (JSON body) or
+  `PUT /api/groups` (token header). The preflight now answers an allowed
+  origin with that origin echoed (never `*`), `Vary: Origin`,
   `Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS` and
-  `Access-Control-Allow-Headers: Content-Type, X-API-Key`. The origin policy
-  is unchanged.
+  `Access-Control-Allow-Headers: Content-Type, X-API-Key, X-Api-Token,
+  Authorization`. Allowed origins are loopback (`http(s)://localhost`,
+  `127.0.0.1`, `[::1]`, any port) plus the comma-separated list in the new
+  `GRAPHOS_SERVE_ALLOWED_ORIGINS` environment variable; any other origin
+  gets a 403 preflight. Write responses (`POST /api/cypher/mutate`,
+  `PUT /api/groups`) echo an allowed origin instead of `*`. **Security:**
+  without `GRAPHOS_API_KEY` the server accepts the public `graphos-dev`
+  token; it now refuses that token on a request whose `Origin` is not
+  allowed, so a page on another site cannot write to the served graph. A
+  configured secret token still works from any origin, and requests with
+  no `Origin` (curl, scripts) are unchanged. Read responses keep
+  `Access-Control-Allow-Origin: *`.
 - **Node ids no longer collide across directories (#362).** The directory
   prefix of every node id was a 16-bit hash, so two directories could share
   it (on langgraph, `libs/sdk-py/langgraph_sdk/stream/transport/` and

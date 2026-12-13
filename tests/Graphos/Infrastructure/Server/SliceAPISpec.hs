@@ -28,6 +28,9 @@ import Network.Wai.Internal (ResponseReceived(..))
 import System.Directory (doesFileExist)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
+import System.Environment (lookupEnv, setEnv, unsetEnv)
+import Control.Exception (bracket)
+import Control.Monad (forM_)
 
 import Graphos.Infrastructure.Server.QueryAPI (apiApp, apiAppRef, SharedLoad(..))
 import Graphos.Infrastructure.Server.SliceAPI (groupsFileFor)
@@ -89,6 +92,10 @@ fromStr :: Value -> Text
 fromStr (String t) = t
 fromStr v = error ("not a string: " ++ show v)
 
+-- | Run an action with one environment variable set, restoring it after.
+withEnv :: String -> String -> IO a -> IO a
+withEnv k v act = bracket (lookupEnv k <* setEnv k v) (maybe (unsetEnv k) (setEnv k)) (const act)
+
 withShared :: LoadResult -> FilePath -> (Application -> IORef LoadResult -> IO a) -> IO a
 withShared lr graphPath k = do
   ref <- newIORef lr
@@ -99,22 +106,25 @@ spec = describe "slice + group HTTP API (graph-slice-api, query-groups)" $ do
   let app = apiApp pagingFixture
 
   describe "CORS preflight (#372)" $ do
-    let preflight p reqMethod reqHeaders =
+    let preflightFrom origin p reqMethod reqHeaders =
           runReq app methodOptions p
-            [ ("Origin", "http://localhost:5173")
+            [ ("Origin", origin)
             , ("Access-Control-Request-Method", reqMethod)
             , ("Access-Control-Request-Headers", reqHeaders) ] ""
+        preflight = preflightFrom "http://localhost:5173"
         allowed hs = ( lookup "Access-Control-Allow-Origin" hs
                      , lookup "Access-Control-Allow-Methods" hs
                      , lookup "Access-Control-Allow-Headers" hs )
-        expected = ( Just "*"
-                   , Just "GET, POST, PUT, OPTIONS"
-                   , Just "Content-Type, X-API-Key" )
-    it "allows a cross-origin JSON POST to /api/groups/resolve" $ do
+        expectedFor o = ( Just o
+                        , Just "GET, POST, PUT, OPTIONS"
+                        , Just "Content-Type, X-API-Key, X-Api-Token, Authorization" )
+        expected = expectedFor "http://localhost:5173"
+    it "allows a loopback-origin JSON POST to /api/groups/resolve, echoing the origin" $ do
       (st, hs, _) <- preflight "/api/groups/resolve" "POST" "content-type"
       st `shouldBe` status200
       allowed hs `shouldBe` expected
-    it "allows a cross-origin PUT to /api/groups with an X-API-Key header" $ do
+      lookup "Vary" hs `shouldBe` Just "Origin"
+    it "allows a loopback-origin PUT to /api/groups with an X-API-Key header" $ do
       (st, hs, _) <- preflight "/api/groups" "PUT" "content-type, x-api-key"
       st `shouldBe` status200
       allowed hs `shouldBe` expected
@@ -122,6 +132,73 @@ spec = describe "slice + group HTTP API (graph-slice-api, query-groups)" $ do
       (st, hs, _) <- preflight "/api/cypher/mutate" "POST" "content-type, x-api-key"
       st `shouldBe` status200
       allowed hs `shouldBe` expected
+    it "accepts every loopback origin form, on any port" $
+      forM_ ["http://127.0.0.1:8080", "https://localhost", "http://[::1]:3000", "http://LOCALHOST:5173"] $ \o -> do
+        (st, hs, _) <- preflightFrom o "/api/groups" "PUT" "x-api-key"
+        st `shouldBe` status200
+        allowed hs `shouldBe` expectedFor o
+    it "refuses any other origin, never answering *" $
+      forM_ [ "https://evil.example", "http://localhost.evil.example", "http://127.0.0.1.evil.example"
+            , "http://localhost:abc", "null", "file://" ] $ \o -> do
+        (st, hs, _) <- preflightFrom o "/api/cypher/mutate" "POST" "content-type, x-api-key"
+        st `shouldBe` status403
+        lookup "Access-Control-Allow-Origin" hs `shouldBe` Nothing
+        lookup "Access-Control-Allow-Methods" hs `shouldBe` Nothing
+    it "allows an origin listed in GRAPHOS_SERVE_ALLOWED_ORIGINS" $
+      withEnv "GRAPHOS_SERVE_ALLOWED_ORIGINS" "https://studio.example, https://other.example" $ do
+        (st, hs, _) <- preflightFrom "https://studio.example" "/api/groups" "PUT" "x-api-key"
+        st `shouldBe` status200
+        allowed hs `shouldBe` expectedFor "https://studio.example"
+
+  describe "cross-origin writes (#372)" $ do
+    let mutateFrom hdrs sapp = runReq sapp methodPost "/api/cypher/mutate"
+          (("Content-Type", "application/json") : hdrs)
+          "{\"query\":\"MERGE (m:Module {id: 'crossOrigin'})\"}"
+        putGroupsFrom hdrs sapp = runReq sapp methodPut "/api/groups"
+          (("Content-Type", "application/json") : hdrs)
+          "{\"version\":1,\"groups\":[{\"name\":\"g\",\"query\":\"auth\",\"color\":\"#ff0000\"}]}"
+        nodesOf sapp = do
+          (_, _, b) <- get sapp "/api/slice/overview"
+          pure (at ["totals", "nodes"] (decodeObj b))
+    it "refuses the graphos-dev token from a non-allowed origin, for mutate and group saves" $
+      withSystemTempDirectory "graphos-cors-refuse" $ \dir ->
+        withShared pagingFixture (dir </> "graph.json") $ \sapp _ -> do
+          let evil = [("Origin", "https://evil.example"), ("X-API-Key", "graphos-dev")]
+          (sm, hm, _) <- mutateFrom evil sapp
+          sm `shouldBe` status403
+          lookup "Access-Control-Allow-Origin" hm `shouldBe` Nothing
+          nodesOf sapp `shouldReturn` Number 1220
+          (sp, hp, _) <- putGroupsFrom evil sapp
+          sp `shouldBe` status403
+          lookup "Access-Control-Allow-Origin" hp `shouldBe` Nothing
+          doesFileExist (groupsFileFor (dir </> "graph.json")) `shouldReturn` False
+    it "accepts the graphos-dev token from a loopback origin and echoes it" $
+      withSystemTempDirectory "graphos-cors-loopback" $ \dir ->
+        withShared pagingFixture (dir </> "graph.json") $ \sapp _ -> do
+          let local = [("Origin", "http://127.0.0.1:5173"), ("X-API-Key", "graphos-dev")]
+          (sm, hm, _) <- mutateFrom local sapp
+          sm `shouldBe` status200
+          lookup "Access-Control-Allow-Origin" hm `shouldBe` Just "http://127.0.0.1:5173"
+          nodesOf sapp `shouldReturn` Number 1221
+          (sp, hp, _) <- putGroupsFrom local sapp
+          sp `shouldBe` status200
+          lookup "Access-Control-Allow-Origin" hp `shouldBe` Just "http://127.0.0.1:5173"
+    it "accepts the graphos-dev token with no Origin header (curl, scripts)" $
+      withSystemTempDirectory "graphos-cors-none" $ \dir ->
+        withShared pagingFixture (dir </> "graph.json") $ \sapp _ -> do
+          (sm, hm, _) <- mutateFrom [("X-API-Key", "graphos-dev")] sapp
+          sm `shouldBe` status200
+          lookup "Access-Control-Allow-Origin" hm `shouldBe` Nothing
+    it "accepts a configured secret token from any origin, but not graphos-dev" $
+      withEnv "GRAPHOS_SERVE_API_KEY" "s3cret-token" $
+        withSystemTempDirectory "graphos-cors-secret" $ \dir ->
+          withShared pagingFixture (dir </> "graph.json") $ \sapp _ -> do
+            (sd, _, _) <- mutateFrom [("Origin", "https://evil.example"), ("X-API-Key", "graphos-dev")] sapp
+            sd `shouldBe` status401
+            (sm, hm, _) <- mutateFrom [("Origin", "https://studio.example"), ("Authorization", "Bearer s3cret-token")] sapp
+            sm `shouldBe` status200
+            lookup "Access-Control-Allow-Origin" hm `shouldBe` Nothing
+            nodesOf sapp `shouldReturn` Number 1221
 
   describe "GET /api/slice/overview" $ do
     it "returns aggregates, totals and hash only, with CORS" $ do
