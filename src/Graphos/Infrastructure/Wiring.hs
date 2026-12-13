@@ -14,6 +14,7 @@ module Graphos.Infrastructure.Wiring
   , productionSourceReaderPort
     -- * Tree-sitter grammar bindings
   , getGrammarPtr
+  , hasLinkedGrammar
   ) where
 
 import Control.Exception (SomeException, finally, try)
@@ -104,6 +105,7 @@ import qualified TreeSitter.Java as TSJava
 import qualified TreeSitter.PHP as TSPhp
 import qualified TreeSitter.Language as TS_LANG
 import qualified Graphos.Infrastructure.Extract.Cobol as Cobol
+import qualified Graphos.Infrastructure.Extract.TreeSitter.CobolGrammar as CobolGrammar
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Vendored as TSVendored
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Component as Component
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Shell as Shell
@@ -257,7 +259,7 @@ productionExtractionPort logEnv graphosCfg = ExtractionPort
               (neo4jsUri n4cfg) (neo4jsUser n4cfg) (neo4jsPassword n4cfg)
             pure ()
   , epLanguageServerCommands = Cfg.effectiveLSPServerCommands graphosCfg
-  , epHasTreeSitterGrammar = isJust . getGrammarPtr
+  , epHasTreeSitterGrammar = hasLinkedGrammar
   , epExtractCommandFiles = \gate ec files ->
       Cmd.runCommandExtraction
         (Cmd.commandSpecFromConfig ec)
@@ -445,15 +447,17 @@ parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath conte
       -- TypeScript / TSX grammars (tree-sitter-missing-grammars D4)
       | grammar `elem` ["svelte", "vue"] ->
           Just <$> Component.extractComponent gran filePath content
-      -- COBOL: the built-in lexical extraction of cobol-language-support, in
-      -- the source format the import context chose for the file.
+      -- COBOL: the compiled grammar of cobol-tree-sitter-grammar (its own
+      -- ABI-14 runtime, see CobolGrammar), in the variant of the source
+      -- format the import context chose for the file; sites stay lexical.
       | grammar == "cobol" -> do
           let text = TE.decodeUtf8With TEE.lenientDecode content
               fmt = case Map.lookup filePath (icCobolFormats ctx) of
                 Just "free"  -> CobolFree
                 Just "fixed" -> CobolFixed
                 _            -> chooseFormat FormatAuto Nothing text
-          pure (Just (Cobol.cobolExtraction ctx gran fmt filePath text))
+          parsed <- CobolGrammar.parseCobol fmt content
+          pure (Just (Cobol.cobolExtractionWith parsed ctx gran fmt filePath text))
       | otherwise -> case getGrammarPtr grammar of
           Nothing -> pure Nothing
           Just lang -> parseWithLang lang mQueries
@@ -517,6 +521,14 @@ parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath conte
           extraction <- addImportEdges
             (tsNodesToExtractionWith bindings (extractedSourceFile filePath) gran defaultTruncationBudget nodes)
           pure (Just extraction)
+
+-- | Whether a grammar name has a compiled-in grammar: a language of the
+-- embedded ABI 9–11 runtime ('getGrammarPtr'), or @cobol@, whose ABI-14
+-- grammar is read by its own runtime ("Graphos.Infrastructure.Extract.TreeSitter.CobolGrammar")
+-- and so has no 'getGrammarPtr' language.
+hasLinkedGrammar :: String -> Bool
+hasLinkedGrammar "cobol" = True
+hasLinkedGrammar g       = isJust (getGrammarPtr g)
 
 -- | Get the tree-sitter language pointer for a grammar name.
 getGrammarPtr :: String -> Maybe (Ptr TS_LANG.Language)

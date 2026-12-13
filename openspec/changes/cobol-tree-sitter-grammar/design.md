@@ -42,6 +42,20 @@ A file whose tree has no `procedure_division` outside error regions but whose le
 labels keeps the lexical labels, so `fine` never gets worse than today. Alternative: tree only
 (rejected: a regression on the files gate 1.3 found with errors).
 
+**Amended in task 2.2 (measured).** Per file is not enough: on CobolCraft the procedure division
+of 266 of 268 files parses, but `COPY … REPLACING ==…==` turns the rest of it into an error region,
+so the trees hold 91 of the 463 labels the lexical reader finds. The fallback is applied per line
+instead: a lexical label is kept on every line the tree did not parse as part of a procedure
+division (inside an error region, or outside every `procedure_division` read outside error
+regions), next to the tree's labels. The per-file case is the special case with no such division.
+Result on CobolCraft: 463 labels, none of the lexical ones lost. Programs fall back per file: the
+lexical programs when the tree's program names (in order) differ from the lexical reader's, so
+program node ids stay those of the lexical extractor (review of #390).
+
+One behaviour change at `fine`: in fixed format the lexical reader takes a header only in area A
+(columns 8–11); the grammar accepts a `section_header` / `paragraph_header` wherever it parses one,
+so a header written in area B that the grammar reads is now a node.
+
 ## Risks / Trade-offs
 
 - **The rewritten table may be subtly wrong.** → The tree-equality gate over 273 files, and the

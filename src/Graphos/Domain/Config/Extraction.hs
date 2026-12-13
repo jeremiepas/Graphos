@@ -227,12 +227,12 @@ lowerFirst []     = []
 lowerFirst (c:cs) = toLower c : cs
 
 -- | Grammar names of tree-sitter-mode entries served by a built-in extractor
--- rather than a compiled-in grammar binding: markdown documents, the
+-- rather than a compiled-in grammar binding: markdown documents and the
 -- script blocks of single-file components (@.svelte@, @.vue@), which are
--- parsed with the TypeScript / TSX grammars, and COBOL, read lexically
--- (cobol-language-support).
+-- parsed with the TypeScript / TSX grammars. COBOL left the list with its
+-- compiled grammar (cobol-tree-sitter-grammar).
 builtInExtractorGrammars :: [String]
-builtInExtractorGrammars = ["markdown", "svelte", "vue", "cobol"]
+builtInExtractorGrammars = ["markdown", "svelte", "vue"]
 
 -- | Default extractor assignments per extension.
 -- Languages where LSP is unreliable (TypeScript) prefer tree-sitter.
@@ -321,8 +321,9 @@ defaultExtractors = Map.fromList
   , ts ".tf"     "hcl"      "terraform"
   , ts ".tfvars" "hcl"      "terraform"
   , ts ".hcl"    "hcl"      "hcl"
-    -- COBOL: built-in lexical extraction of programs, paragraphs, COPY,
-    -- CALL and ENTRY (cobol-language-support; no ABI-11 grammar yet).
+    -- COBOL: programs, sections and paragraphs from the compiled `cobol`
+    -- grammar, COPY, CALL and ENTRY sites lexical (cobol-language-support,
+    -- cobol-tree-sitter-grammar).
     -- `source_format: auto | fixed | free` selects the source format.
   , ts ".cob"    "cobol"    "cobol"
   , ts ".cbl"    "cobol"    "cobol"

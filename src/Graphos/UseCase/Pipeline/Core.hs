@@ -89,6 +89,7 @@ import Graphos.UseCase.Port.ExportPort (ExportPort(..))
 import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiSources, extensionsByCategory, pathIgnoredUnder)
 import Graphos.UseCase.Extract (extractAll, collapseDetectedFiles)
 import Graphos.UseCase.Build (buildGraphFromExtractions, buildGraphFromExtractionsWithStats)
+import Graphos.Infrastructure.Extract.Cobol (cobolParseErrorLine)
 import Graphos.Infrastructure.Extract.ImportResolution (PathsConfig, loadPathsConfigs, ImportScope(..), resolveCorpusImportsIn, ResolutionStats(..))
 import Graphos.UseCase.CallResolution
   ( resolvePendingCalls, CallResolutionStats(..), linkDeclarations, DeclarationLinkStats(..) )
@@ -711,6 +712,8 @@ runPipelineStages appEnv config = do
           ++ show (crsScopedResolved callResolution) ++ " resolved to a program, "
           ++ show (crsScopedAmbiguous callResolution) ++ " ambiguous, "
           ++ show (crsScopedExternal callResolution) ++ " external"
+      -- cobol-tree-sitter-grammar: one line when a COBOL tree has an error.
+      mapM_ (lpLogInfo lp . ("  " <>)) (cobolParseErrorLine extraction)
       let tfRefs = terraformReferenceCount extraction
       when (tfRefs > 0) $
         lpLogInfo lp $ T.pack $ "  Terraform references: " ++ show tfRefs ++ " edge(s) within module directories"

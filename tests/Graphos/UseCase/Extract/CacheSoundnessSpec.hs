@@ -209,7 +209,7 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     -- entry, so a cached `.kt` extraction holding `fun f() = 1` as a
     -- Variable is re-extracted once.
     fp `shouldSatisfy` T.isInfixOf (T.pack ("kotlinFunctions=" ++ kotlinFunctionsVersion))
-    kotlinFunctionsVersion `shouldBe` "1"
+    kotlinFunctionsVersion `shouldBe` "2"
 
   it "identical configs fingerprint identically" $ do
     let cfg = pipeline (withCommandExtractor ["perl-extract", "{file}"])
