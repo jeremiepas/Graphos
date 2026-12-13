@@ -234,6 +234,7 @@ library
                            Graphos.Infrastructure.ClusterEval.TruthFile
                            Graphos.Infrastructure.Extract.TreeSitter.Vendored
                            Graphos.Infrastructure.Extract.TreeSitter.Component
+                           Graphos.Infrastructure.Extract.TreeSitter.Kotlin
                            Graphos.Infrastructure.Extract.TreeSitter.Shell
                            Graphos.Infrastructure.Extract.TreeSitter.Terraform
                       -- Infrastructure - PDF

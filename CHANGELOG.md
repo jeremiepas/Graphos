@@ -3,6 +3,26 @@
 ## Unreleased
 
 ### Fixed
+- **Kotlin functions with an expression body are functions (#384).**
+  Kotlin is parsed with the Java grammar, which cannot read
+  `fun run(): Int = 1`: a member came out as a `Field`/`Variable` named
+  after its return type (or not at all) and a top-level function, with
+  either body, as a `Variable`, so none had `calls` edges or a place in
+  function-granularity views. Such declarations are now rebuilt from the
+  Java parse: a member is a `Method` (like its block-bodied sibling), a
+  top-level function a `Function`, each with its parameters, a signature
+  that stops before the body, and the calls of its body. An expression body
+  followed by another declaration no longer swallows it (string literals,
+  raw strings and comments are skipped when looking for it), and a Kotlin file
+  the grammar reads only as an error keeps its module node (and so its
+  `imports` edges). On a 432-file Kotlin backend: functions and methods
+  102 → 437, `calls` edges 102 → 304, module nodes 253 → 432. Node ids of
+  these functions change (`Variable:run` → `Function:run`); the extraction
+  fingerprint gains `kotlinFunctions=1`, so cached Kotlin files are
+  re-extracted once. This applies to the built-in Java alias only; a
+  user-supplied kotlin grammar is used as is. Generic functions
+  (`fun <T> f`) and a declaration right after a one-line block body
+  (`{ return 1 }`) stay coarse.
 - **`graphos serve` no longer lets any website read the served graph
   (#383).** Every read response (`/api/query`, `/api/symbols`,
   `/api/neighbors`, `/api/research`, `/api/slice/*`, `/api/groups*`) and
