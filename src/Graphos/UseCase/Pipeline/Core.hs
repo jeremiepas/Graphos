@@ -26,7 +26,7 @@ import Control.Concurrent.STM
   )
 import Control.Concurrent.Async (mapConcurrently)
 import Control.DeepSeq (deepseq)
-import Control.Exception (catch, SomeException, evaluate, bracket, AsyncException(..), fromException, throwIO, onException)
+import Control.Exception (catch, SomeException, evaluate, bracket, AsyncException(..), fromException, throwIO, bracketOnError)
 import Control.Monad (forM_, when)
 import System.Exit (exitWith, ExitCode(..))
 import Data.Maybe (isJust, fromJust)
@@ -1058,13 +1058,15 @@ writeClusterOutput ep iw clusterOut embeddingsPath = do
 
 -- | Write a clustered graph to @path@ (a @graph.json@) through the
 -- incremental writer: the sections of 'writeClusterOutput', committed by
--- renaming a temp file over the target, which an exception leaves untouched.
--- Shared by @--cluster-only@ and the watch ticks (GH #370), so every writer
--- of @graph.json@ emits one format.
+-- renaming a temp file over the target. On an exception, while writing or
+-- committing, the temp file is removed and the target left untouched
+-- ('bracketOnError': no exception can arrive between the open and the
+-- installation of the cleanup). Shared by @--cluster-only@ and the watch
+-- ticks (GH #370), so every writer of @graph.json@ emits one format.
 writeGraphJson :: ExportPort -> FilePath -> ClusterOutput -> Maybe FilePath -> IO ()
-writeGraphJson ep path clusterOut embeddingsPath = do
-  iw <- epOpenIncrementalWriter ep path
-  writeClusterOutput ep iw clusterOut embeddingsPath `onException` epAbortWriter ep iw
+writeGraphJson ep path clusterOut embeddingsPath =
+  bracketOnError (epOpenIncrementalWriter ep path) (epAbortWriter ep)
+    (\iw -> writeClusterOutput ep iw clusterOut embeddingsPath)
 
 -- | Step 7b: write @community_graph.json@ when @--community-graph@ is set and
 -- clustering ran.

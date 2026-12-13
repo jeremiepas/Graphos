@@ -16,18 +16,21 @@ module Graphos.UseCase.Pipeline.Incremental
   , clusterGraphBoundedDelta
   , incrementalCorpus
   , tickClusterOutput
+  , carriedLabels
+  , dropOutputPaths
   ) where
 
-import Control.Exception (catch, evaluate)
-import Control.Monad (when, void)
+import Control.Exception (SomeException, catch, evaluate, try)
+import Data.List (isPrefixOf)
+import Control.Monad (filterM, when, void)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (Text)
 import Data.Text.Short (toText)
 import qualified Data.Text as T
 import qualified Data.Vector.Unboxed as VU
-import System.Directory (createDirectoryIfMissing, doesFileExist)
-import System.FilePath ((</>))
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesFileExist, makeAbsolute)
+import System.FilePath ((</>), addTrailingPathSeparator, dropTrailingPathSeparator, normalise)
 
 import Graphos.Domain.Types hiding (PushMode(..))
 import Graphos.Domain.Types.Pipeline (Neo4jStreamingConfig(..), Neo4jPushMode(..))
@@ -44,9 +47,9 @@ import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..))
 import qualified Graphos.UseCase.Port.ExportPort as UEP
 import Graphos.UseCase.Port.ExportPort (ExportPort(..))
 import Graphos.UseCase.Extract (extractChangedFiles)
-import Graphos.UseCase.Extract.Core (watchExtractionSet)
+import Graphos.UseCase.Extract.Core (applyTaggingSources, watchExtractionSets, watchProvenance)
 import Graphos.UseCase.Build (buildGraphFromExtractions)
-import Graphos.UseCase.Cluster (clusterGraphWithResolution, clusterSingle, ShapeSettings(..), shapeSettingsFromConfig, shapeParamsFor, shapeLargeGraph, joinCommunitiesToNodes, computeCommunityAggregates, partitionQuality)
+import Graphos.UseCase.Cluster (clusterGraphWithResolution, clusterSingle, ShapeSettings(..), shapeSettingsFromConfig, shapeParamsFor, shapeLargeGraph, joinCommunitiesToNodes, computeCommunityAggregates, scorePartitionAs, clusterAlgorithmFromConfig, ClusterAlgorithm)
 import Graphos.UseCase.Analyze (analyzeGraph)
 import Graphos.UseCase.Infer (inferNonSemanticEdgesWith, inferSemanticEdgesForMode, semanticMode, SemanticMode(..))
 import Graphos.UseCase.Ingest (ingestFile, FileIngestResult(..))
@@ -93,22 +96,33 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
 
   -- A COBOL change re-extracts every COBOL file, so the COPY and CALL
   -- edges of unchanged COBOL files are resolved again as a full build
-  -- resolves them (cobol-language-support).
-  changedFiles <- watchExtractionSet config changedFiles0
-  when (length changedFiles > length changedFiles0) $
+  -- resolves them (cobol-language-support). The tick's own outputs are
+  -- never inputs (GH #370).
+  (changedOwn, cobolExtra) <- dropOutputPaths config changedFiles0 >>= watchExtractionSets config
+  let changedFiles = changedOwn ++ cobolExtra
+  when (not (null cobolExtra)) $
     lpLogInfo lp $ T.pack $ "[watch] A COBOL file changed: re-extracting the "
-      ++ show (length changedFiles - length changedFiles0) ++ " other COBOL file(s) of the corpus"
+      ++ show (length cobolExtra) ++ " other COBOL file(s) of the corpus"
   lpLogInfo lp $ T.pack $ "[watch] Re-extracting " ++ show (length changedFiles) ++ " changed files..."
 
-  extraction <- withHeapGuard lp (cfgActiveBudgetBytes config) "extract" $
-    extractChangedFiles appEnv configWithStreaming changedFiles
+  -- A deleted file is only removed from the graph; extracting it would
+  -- leave a placeholder node behind. A sources: build tags the changed
+  -- files' nodes with their source, as the full build does, and its graph
+  -- spells them by the qualified path.
+  present <- filterM doesFileExist changedFiles
+  provenance <- watchProvenance configWithStreaming changedFiles
+  extraction <- applyTaggingSources provenance <$> withHeapGuard lp (cfgActiveBudgetBytes config) "extract"
+    (extractChangedFiles appEnv configWithStreaming present)
+  let graphSpelling f = maybe (T.pack f) snd (provenance >>= Map.lookup (T.pack f))
 
   let directed = cfgDirected configWithStreaming
-  retained <- loadCleanRetainedGraph (cfgOutputDir configWithStreaming)
+  retainedLoad <- loadCleanRetainedGraph (cfgOutputDir configWithStreaming)
+  let retained = fmap fst retainedLoad
+      retainedLabels = maybe Map.empty snd retainedLoad
   -- Derive the removed/replaced node set R from the retained graph and the
   -- churned file set (node source file ownership); 'incrementalCorpus'
   -- replaces it with the new extraction of those files.
-  let changedSet = Set.fromList (map (pathNormalize . T.pack) changedFiles)
+  let changedSet = Set.fromList (map (pathNormalize . graphSpelling) changedFiles)
       retainedOldP = maybe Map.empty communityMapFromGraph retained
       removedR = case retained of
         Just old -> [ nid | (nid, n) <- Map.toList (gNodes old)
@@ -210,24 +224,34 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
 
   -- The sections a full build writes (GH #370): communities joined to the
   -- nodes, cohesion, analysis, compositions, aggregates.
-  let clusterOut = tickClusterOutput enrichedGraph0 finalCommMap
+  let algo = clusterAlgorithmFromConfig (gcClustering (cfgGraphosConfig configWithStreaming))
+      labels = carriedLabels retainedOldP retainedLabels finalCommMap
+      clusterOut = tickClusterOutput algo labels enrichedGraph0 finalCommMap
       enrichedGraph = coEnrichedGraph clusterOut
       analysis = coAnalysis clusterOut
       outDir = cfgOutputDir configWithStreaming
       embeddingsPath = if cfgEmbed configWithStreaming then Just "embeddings.json" else Nothing
   createDirectoryIfMissing True outDir
   -- graph.json through the full build's writer, committed atomically (temp
-  -- file then rename): MCP, serve and the next tick's retained graph read
-  -- this tick's graph, not the initial build's (GH #370). The checkpoint
-  -- follows, so a later --cluster-only clusters the current graph.
+  -- file then rename): the next tick's retained graph and any reader that
+  -- loads the file read this tick's graph, not the initial build's
+  -- (GH #370). Each tick re-encodes and fsyncs the whole graph.
   withHeapGuard lp (cfgActiveBudgetBytes config) "export" $
     writeGraphJson ep (outDir </> "graph.json") clusterOut embeddingsPath
-  epSaveCheckpoint ep graphWithEmbs (outDir </> "graph.checkpoint.json") (T.pack (cfgInputPath configWithStreaming))
   lpLogInfo lp $ T.pack $ "  [watch] Wrote " ++ (outDir </> "graph.json")
+  -- The checkpoint only serves --cluster-only: it is refreshed when the
+  -- output has one, so a later --cluster-only clusters the current graph,
+  -- and a tick otherwise pays for graph.json alone. Like a full build's, it
+  -- holds the graph before clustering, without communities.
+  let checkpointPath = outDir </> "graph.checkpoint.json"
+  hasCheckpoint <- doesFileExist checkpointPath
+  when hasCheckpoint $
+    epSaveCheckpoint ep (joinCommunitiesToNodes graphWithEmbs Map.empty) checkpointPath
+      (T.pack (cfgInputPath configWithStreaming))
   exports <- withHeapGuard lp (cfgActiveBudgetBytes config) "export" $
     UEP.epExportAll ep enrichedGraph outDir analysis configWithStreaming
       (Detection (length changedFiles) 0 True Nothing Map.empty Map.empty emptyExclusionCounts Map.empty)
-      (extractionErrors extraction) Nothing (coAggregates clusterOut)
+      (extractionErrors extraction) (coLabels clusterOut) (coAggregates clusterOut)
 
   when (cfgNeo4j configWithStreaming && not (cfgNoCluster configWithStreaming)) $ do
     let n4cfg = gcNeo4j (cfgGraphosConfig configWithStreaming)
@@ -236,7 +260,7 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
                 Nothing -> T.pack (neo4jUri n4cfg)
         user = T.pack (neo4jUser n4cfg)
         pass = T.pack (neo4jPassword n4cfg)
-        cohesion = Map.empty
+        cohesion = coCohesion clusterOut
     case cfgNeo4jPushMode configWithStreaming of
       FullPush -> do
         lpLogInfo lp "[neo4j] Push mode: full (incremental)"
@@ -262,20 +286,21 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
 
 -- | The 'ClusterOutput' of a watch tick: what 'clusterGraph' gives a full
 -- build, from the tick's partition (the bounded-delta update of the
--- retained one) instead of a fresh Leiden run, so the tick writes the same
--- @graph.json@ sections. An empty partition (@--no-cluster@) gives the
+-- retained one) instead of a fresh clustering run, so the tick writes the
+-- same @graph.json@ sections. An empty partition (@--no-cluster@) gives the
 -- unclustered output of a full build.
 --
 -- Differences from a full build, by design: the communities are the
 -- bounded-delta partition (and so are the inferred edges, cohesion,
--- compositions and aggregates that read it), the partition quality is
--- scored on it without a Bunch hierarchy, and a tick does not relabel
--- communities through the LLM (@community_labels@ is empty).
+-- compositions and aggregates that read it); the partition is scored as the
+-- configured algorithm scores its own ('scorePartitionAs') but carries no
+-- Bunch hierarchy; and a tick does not call the LLM: the labels are those of
+-- the communities it carries over ('carriedLabels').
 --
 -- Retained nodes carry the community of the graph they were read from; it
 -- is cleared first, as a full build's nodes carry none until the join.
-tickClusterOutput :: Graph -> CommunityMap -> ClusterOutput
-tickClusterOutput graph0 commMap
+tickClusterOutput :: ClusterAlgorithm -> Maybe (Map.Map CommunityId Text) -> Graph -> CommunityMap -> ClusterOutput
+tickClusterOutput algo labels graph0 commMap
   | Map.null commMap =
       ClusterOutput
         { coEnrichedGraph = graph, coGraphToWrite = graph, coCommunities = Map.empty
@@ -285,13 +310,43 @@ tickClusterOutput graph0 commMap
       let withComps = withCompositions graph commMap
           cohesion = scoreAllCohesion withComps commMap
           analysis = (analyzeGraph withComps commMap cohesion)
-                       { analysisPartitionQuality = Just (partitionQuality "leiden" withComps commMap Nothing) }
+                       { analysisPartitionQuality = Just (scorePartitionAs algo withComps commMap) }
           joined = joinCommunitiesToNodes withComps commMap
       in ClusterOutput
            { coEnrichedGraph = withComps, coGraphToWrite = joined, coCommunities = commMap
-           , coCohesion = cohesion, coAnalysis = analysis, coLabels = Nothing
-           , coAggregates = computeCommunityAggregates joined commMap cohesion (analysisArticulation analysis) Nothing }
+           , coCohesion = cohesion, coAnalysis = analysis, coLabels = labels
+           , coAggregates = computeCommunityAggregates joined commMap cohesion (analysisArticulation analysis) labels }
   where graph = joinCommunitiesToNodes graph0 Map.empty
+
+-- | The labels of the previous graph that still name a community of the
+-- tick's partition: a community whose id the previous partition had and
+-- whose members all belonged to it, as a bounded-delta update carries an
+-- unaffected community over (less its deleted members). A re-clustered
+-- community gets no label, even when its new id was once another
+-- community's; a later labelled full build names it. 'Nothing' when no
+-- label carries over, as for an unlabelled build.
+carriedLabels :: CommunityMap -> Map.Map CommunityId Text -> CommunityMap -> Maybe (Map.Map CommunityId Text)
+carriedLabels oldP oldLabels newP =
+  let kept = Map.filterWithKey keep oldLabels
+      keep cid _ = case (Map.lookup cid oldP, Map.lookup cid newP) of
+        (Just old, Just new) -> not (null new) && Set.fromList new `Set.isSubsetOf` Set.fromList old
+        _ -> False
+  in if Map.null kept then Nothing else Just kept
+
+-- | The changed paths a tick re-extracts: those outside the output
+-- directory. The output directory may sit inside the watched tree; the
+-- tick's own writes there (@graph.json@, its temp file, the checkpoint, the
+-- report) would otherwise come back as changes and start another tick
+-- (GH #370). Paths are compared normalised against the output directory as
+-- configured, absolute and canonical.
+dropOutputPaths :: PipelineConfig -> [FilePath] -> IO [FilePath]
+dropOutputPaths config paths = do
+  let out = cfgOutputDir config
+  absOut <- makeAbsolute out
+  canonOut <- either (const absOut) id <$> (try (canonicalizePath out) :: IO (Either SomeException FilePath))
+  let outs = [ addTrailingPathSeparator (dropTrailingPathSeparator (normalise o)) | o <- [out, absOut, canonOut] ]
+      inside p = any (`isPrefixOf` (addTrailingPathSeparator (normalise p))) outs
+  pure (filter (not . inside) paths)
 
 -- | The corpus an incremental run resolves against: the retained graph
 -- without the nodes R of the changed files, merged with the new extraction
@@ -330,10 +385,10 @@ clusterAndInfer res seCfg force density directed graph =
              { gEmbeddings = Nothing }
   in (enriched, commMap, mode, semanticEdges)
 
--- | Load the persisted graph from the output directory (if present), stripping any
--- edges previously marked Inferred. Re-inferring on top of a retained graph would
+-- | Load the persisted graph from the output directory (if present), with its
+-- community labels, stripping any edges previously marked Inferred. Re-inferring on top of a retained graph would
 -- otherwise compound prior inference and diverge from a full build (AVI-533 / G2).
-loadCleanRetainedGraph :: FilePath -> IO (Maybe Graph)
+loadCleanRetainedGraph :: FilePath -> IO (Maybe (Graph, Map.Map CommunityId Text))
 loadCleanRetainedGraph outputDir = do
   let graphPath = outputDir </> "graph.json"
   exists <- doesFileExist graphPath
@@ -341,7 +396,7 @@ loadCleanRetainedGraph outputDir = do
     then pure Nothing
     else loadGraphFromFile graphPath >>= \case
       Left _ -> pure Nothing
-      Right lr -> pure (Just (cleanInferred (lrGraph lr)))
+      Right lr -> pure (Just (cleanInferred (lrGraph lr), lrCommunityLabels lr))
 
 -- | Drop edges whose Relation is Inferred, rebuilding a plain source graph.
 cleanInferred :: Graph -> Graph
