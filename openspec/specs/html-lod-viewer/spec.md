@@ -2,7 +2,9 @@
 
 ## Purpose
 Define the behavior of the interactive HTML graph viewer (`graph.html`) so that large graphs (78K+ nodes) render fluidly and are explorable, replacing the flat single-render vis-network model with a two-phase community-based level-of-detail (LOD) viewer. Served over HTTP via `graphos serve` (PRD §13.1) as the primary delivery path.
+
 ## Requirements
+
 ### Requirement: Two-phase level-of-detail rendering
 
 The HTML viewer SHALL render the graph at a user-selected depth level — `Overview` (one dot per
@@ -119,32 +121,77 @@ The drill-down phase SHALL render member nodes using their community color (from
 
 ### Requirement: Self-contained HTML with inline data
 
-The `graph.html` SHALL be self-contained: all graph data (nodes, edges, community aggregates)
-SHALL be embedded inline as JSON, **and the rendering library, viewer JavaScript and stylesheet
-SHALL be embedded in the document as well**, so the file works from `file://` with no network
-access whatsoever. The document SHALL reference no external origin. The streaming-to-handle write
-approach SHALL be preserved to avoid building the full HTML in memory.
+The emitted `graph.html` SHALL by default embed all graph data (nodes, edges, community
+aggregates) inline as JSON, whatever the graph size (`--html-mode embedded`). With
+`--html-mode auto` it SHALL embed the data when the estimated payload is at most a
+configurable threshold (`--html-embed-threshold`) and embed no graph payload above it; with
+`--html-mode remote` it SHALL never embed it. The payload estimate SHALL be computed from the
+node and edge counts before anything is written, so an above-threshold export never builds
+the payload. A remote-mode document SHALL mark itself
+(`graphos-data-mode` = `remote`, `graphos-slice-api` = `api/slice/overview`), SHALL carry an
+explicit in-page message naming `graphos serve` as its requirement, and SHALL load data
+exclusively from the slice endpoints. In both modes the document SHALL reference the viewer
+JavaScript, stylesheet and vendored renderer by relative URL only (served by
+`graphos serve --frontend-dir` from the `graphos-studio` bundle) and SHALL reference no
+external origin, and the streaming-to-handle write approach SHALL be preserved to avoid
+building the full HTML in memory.
+
+#### Scenario: Default export embeds the payload
+
+- **WHEN** the pipeline exports a graph of any size without `--html-mode`
+- **THEN** the emitted `graph.html` embeds the payload inline, as before this change
+
+#### Scenario: Below-threshold document embeds the payload
+
+- **WHEN** the pipeline exports with `--html-mode auto` a graph whose estimated payload is at
+  most the threshold
+- **THEN** the emitted `graph.html` is identical to the document emitted before this change:
+  the interned payload is inline and no graph data needs to be fetched
 
 #### Scenario: HTML works without a server
 
-- **WHEN** `graph.html` is opened directly via `file://` protocol
-- **THEN** the viewer loads and renders the overview phase without any network fetch for graph data
+- **WHEN** a below-threshold `graph.html` is opened directly via `file://` protocol with the
+  `graphos-studio` viewer bundle placed beside it
+- **THEN** the viewer loads and renders the overview phase without any network fetch for
+  graph data
 
 #### Scenario: Works from file:// without a server
 
-- **WHEN** `graph.html` is opened directly from the filesystem with networking disabled
+- **WHEN** a below-threshold `graph.html` is opened from the filesystem with networking
+  disabled and the viewer bundle beside it
 - **THEN** the graph renders, all data is available, and zero network requests are issued
 
 #### Scenario: No external origins referenced
 
-- **WHEN** the emitted document is searched for external URLs in `src` or `href` attributes
+- **WHEN** the emitted document (either mode) is searched for external URLs in `src` or
+  `href` attributes
 - **THEN** none are found
+
+#### Scenario: Above-threshold export omits the payload
+
+- **WHEN** the pipeline exports with `--html-mode auto` a graph whose estimated payload exceeds
+  the threshold
+- **THEN** the emitted document contains no embedded graph data (`_payloadData` is `null`),
+  keeps its relative viewer asset references, and names `api/slice/overview` as its data
+  entry point
+
+#### Scenario: Remote document names its requirement
+
+- **WHEN** an above-threshold document is opened from `file://` with no server reachable
+- **THEN** the page shows an explicit message that this graph requires `graphos serve`,
+  rather than an empty canvas or a script error
+
+#### Scenario: CLI forces a mode
+
+- **WHEN** the export runs with `--html-mode embedded` or `--html-mode remote`
+- **THEN** that mode is emitted regardless of the payload estimate, and the run output states
+  the emitted mode, the estimate and the threshold
 
 #### Scenario: Streaming write preserves low memory
 
 - **WHEN** the export runs on a 100K-node graph
-- **THEN** the export writes header, embedded assets, inline payload and footer in separate handle
-  writes, so peak memory does not hold the full HTML in memory
+- **THEN** the export writes header, inline payload and footer in separate handle writes, so
+  peak memory does not hold the full HTML in memory
 
 ### Requirement: Served via graphos serve
 
@@ -222,4 +269,3 @@ automated test.
 
 - **WHEN** the export stage completes
 - **THEN** the run output states the emitted payload size and the per-node and per-edge averages
-

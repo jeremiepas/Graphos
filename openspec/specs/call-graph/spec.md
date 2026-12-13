@@ -1,7 +1,7 @@
 # call-graph Specification
 
 ## Purpose
-TBD - created by archiving change function-call-graph. Update Purpose after archive.
+Record who calls whom: `calls` edges between functions (and module-level or bound-anonymous callers) across the supported languages, resolved within a file, through imports or includes, and counted rather than guessed when ambiguous, so `graphos callers`/`callees` and the MCP tools can answer call questions.
 
 ## Requirements
 
@@ -193,3 +193,146 @@ written to `graph.json` and read back when the graph is loaded.
 
 - **WHEN** a module node contains a function that no module-level code calls
 - **THEN** the `contains` edge between them SHALL carry no `also_relations` key
+
+### Requirement: Built graph resolves a C or C++ call through included headers
+
+The built graph SHALL end an unqualified call made in a C or C++ file to a name that the file does
+not itself emit a node for on a symbol reachable through the file's includes. The reachable files
+are the transitive closure of the `imports` edges that start at the file's module node and end on a
+module node of a C or C++ file of the corpus; include placeholders outside the corpus
+(`external:<path>`) and their targets are not followed. Among the nodes of those files whose kind is
+`Function`, `Variable` or `Constant` (a `struct stat` tag is no candidate for a call to `stat`) and
+whose label is the callee's name, each node marked `extra.declaration = true`
+that has a linked definition (an `implements` edge from a definition) SHALL be replaced by that
+definition, and duplicates SHALL be removed. When exactly one node remains the graph SHALL contain a
+`calls` edge from the caller to it, with confidence 0.8; when none or more than one remains, no
+`calls` edge SHALL be emitted for that call and the call SHALL be counted in the build log as
+unresolved or ambiguous. A qualified call (`ns::f()`, `obj.f()`, `p->f()`) SHALL NOT be resolved
+through includes. Resolution SHALL be name-based and SHALL NOT use parameter types.
+
+A `calls` edge ended this way SHALL carry `extra.resolution = "includes"` and `extra.callee` (the
+callee's name), and one moved from a linked declaration to its definition (next requirement)
+`extra.resolution = "declaration"` and `extra.declaration` (the declaration's id). When the corpus a
+build resolves already holds such edges (the retained graph of an incremental build), the build
+SHALL resolve them again from that record, so a definition that disappeared or became ambiguous
+does not keep the calls of unchanged callers. A call of an unchanged caller that had no edge
+(unresolved or ambiguous) is not resolved again in an incremental build; a full build resolves it.
+
+#### Scenario: Struct tag of the callee's name
+- **WHEN** `compat.h` declares `struct stat { int a; };` and `int stat(const char *, struct stat *);`, `compat.c` defines `stat`, and a function of `use.c`, which includes `compat.h`, calls `stat`
+- **THEN** the graph contains a `calls` edge from that function to the `stat` node of `compat.c`
+
+#### Scenario: Definition removed in an incremental build
+- **WHEN** after a build of the tmux-shaped corpus `window.c` changes so that it no longer defines `window_find_by_id`, and the graph is updated incrementally
+- **THEN** the `calls` edge from `cmd_find_get_window` ends on the declaration in `tmux.h`, as in a full build of the changed corpus
+
+#### Scenario: Call into a function declared in a header and defined elsewhere
+- **WHEN** `cmd-find.c` contains `#include "tmux.h"` and `static int cmd_find_get_window(…) { return window_find_by_id(id) != NULL; }`, `tmux.h` declares `struct window *window_find_by_id(u_int);` and `window.c` defines it, all built into one graph
+- **THEN** the graph contains a `calls` edge from `cmd_find_get_window` to the `window_find_by_id` node of `window.c`, and no `calls` edge from `cmd_find_get_window` to the declaration in `tmux.h`
+
+#### Scenario: Header reached through another header
+- **WHEN** `a.c` includes `tmux.h`, `tmux.h` includes `xmalloc.h`, `xmalloc.h` declares `char *xstrdup(const char *);`, `xmalloc.c` defines it and a function of `a.c` calls `xstrdup(s)`
+- **THEN** the graph contains a `calls` edge from that function to the `xstrdup` node of `xmalloc.c`
+
+#### Scenario: Library function declared in a repository header
+- **WHEN** `compat.h` declares `size_t strlcpy(char *, const char *, size_t);`, no corpus file defines `strlcpy`, and a function of `a.c`, which includes `compat.h`, calls `strlcpy`
+- **THEN** the graph contains a `calls` edge from that function to the `strlcpy` declaration node of `compat.h`
+
+#### Scenario: System header call is not resolved
+- **WHEN** a function of `a.c` calls `printf` and `a.c` includes only `<stdio.h>`, which is not in the corpus
+- **THEN** no `calls` edge is emitted for that call
+
+#### Scenario: Same name declared in two included headers with different definitions
+- **WHEN** `a.c` includes `x.h` and `y.h`, each declares `void init(void);`, and `x.c` and `y.c` each define a non-static `init`
+- **THEN** no `calls` edge is emitted for the call to `init`
+
+#### Scenario: Function defined in an included header
+- **WHEN** `a.c` includes `util.h`, which defines `static inline int clamp(int v) { … }`, and a function of `a.c` calls `clamp`
+- **THEN** the graph contains a `calls` edge from that function to the `clamp` node of `util.h`
+
+### Requirement: A call ending on a linked declaration ends on the definition
+
+When the extractor ends a `calls` edge on a node marked `extra.declaration = true` (a prototype
+declared in the caller's own file of a function defined in another file), and the built graph links
+that declaration to a definition, the built graph SHALL replace that edge with a `calls` edge from
+the same caller to the definition, keeping its confidence and weight. When the declaration has no
+linked definition, the edge SHALL keep its target.
+
+#### Scenario: Prototype in the calling source file
+- **WHEN** `a.c` contains `int parse(const char *);` and `int run(void) { return parse("x"); }`, and `b.c` defines `int parse(const char *s) { … }`
+- **THEN** the graph contains a `calls` edge from `run` to the `parse` node of `b.c` and none from `run` to the `parse` node of `a.c`
+
+#### Scenario: Unlinked prototype keeps the call
+- **WHEN** `a.c` contains `int ext_hook(void);` and calls it from `run`, and no corpus file defines `ext_hook`
+- **THEN** the graph contains a `calls` edge from `run` to the `ext_hook` declaration node of `a.c`
+
+### Requirement: COBOL static calls resolve to programs by name
+
+For a COBOL file, a `CALL` statement whose target is a literal (`CALL "Name" …`) SHALL produce a
+`calls` edge from the node of the program that holds the statement to the `Program` node of a
+COBOL file named by the literal. Only `Program` nodes of COBOL files (`.cob`, `.cbl`, `.cpy`,
+compared without case) SHALL be candidates: a function, method or class of another language, and a
+COBOL `FUNCTION-ID`, SHALL never be a target and SHALL never make a name ambiguous. A `SET … TO ENTRY "Name"` statement SHALL produce a `references` edge
+in the same way. A `CALL` whose target is a data name (`CALL WS-PROGRAM-NAME`) SHALL produce no
+edge.
+
+The target SHALL be looked up by name over the built corpus, nearest scope first:
+
+1. a program nested in the calling program, or the program that encloses it, or a program nested in that same enclosing program;
+2. a program declared in the same file;
+3. the one program of the corpus with that name.
+
+At each step the comparison SHALL be exact first and without case second, and a step that finds
+more than one program SHALL end the lookup with no edge: the call is counted as ambiguous. A
+literal that names no program of the corpus (a runtime routine such as `CBL_OPEN_FILE`, a C
+function, a generated program) SHALL produce no edge and SHALL be counted as external. A program whose
+own name the literal names, compared without case (a recursive program calling itself), SHALL
+resolve to itself before any scope is searched: no edge is emitted, the call is counted as
+resolved, and a program of the same name in another file SHALL NOT be its target. A call from
+a statement outside any program (a template fragment) SHALL have the file's module node as its
+source. Repeated calls from one program to one target SHALL produce one edge. Resolution SHALL
+happen when the graph is built, so it sees programs of files extracted from cache. The build log
+SHALL state the number of resolved, ambiguous and external COBOL call sites.
+
+`graphos callers` and `graphos callees` SHALL answer on a `Program` node as they do on any other
+definition node.
+
+#### Scenario: Call into another file
+- **WHEN** `src/server.cob` declares `PROGRAM-ID. Server.` holding `CALL "Region-Init"`, and `src/region.cob` declares `PROGRAM-ID. Region-Init.`, and no other program is named `Region-Init`
+- **THEN** the graph holds a `calls` edge from the node of `Server` to the node of `Region-Init`
+
+#### Scenario: Nested program shadows a same-named program elsewhere
+- **WHEN** `torch.cob` and `door.cob` each declare a nested `PROGRAM-ID. Callback-Destroy.`, and the outer program of `torch.cob` holds `SET DESTROY-PTR TO ENTRY "Callback-Destroy"`
+- **THEN** the graph holds a `references` edge from the outer program of `torch.cob` to the `Callback-Destroy` node of `torch.cob`, and none to the one of `door.cob`
+
+#### Scenario: Duplicate name with no nearer scope is not guessed
+- **WHEN** `a.cob` and `b.cob` each declare a program `Helper` and a program of `c.cob` holds `CALL "Helper"`
+- **THEN** no `calls` edge is emitted for the statement and the build log counts 1 ambiguous call site
+
+#### Scenario: Runtime routine is external
+- **WHEN** a program holds `CALL "CBL_OPEN_FILE" USING …` and no program of the corpus has that name
+- **THEN** no `calls` edge is emitted and the build log counts 1 external call site
+
+#### Scenario: A function of another language is not a candidate
+- **WHEN** a COBOL program holds `CALL "init"` and `CALL "Helper"`, the corpus holds a Python function `init` and a Python function `Helper` in `util.py`, and `helper.cob` declares `PROGRAM-ID. Helper.`
+- **THEN** the graph holds a `calls` edge to the COBOL `Helper` only, `CALL "init"` is counted as external, and no call site is counted as ambiguous
+
+#### Scenario: Recursive self-call
+- **WHEN** `fact.cob` declares `PROGRAM-ID. FACT IS RECURSIVE.` holding `CALL "FACT"`, and `other.cob` also declares `PROGRAM-ID. FACT.`
+- **THEN** no `calls` edge is emitted for the statement, none goes to the `FACT` node of `other.cob`, and the build log counts it as resolved
+
+#### Scenario: Dynamic call is ignored
+- **WHEN** a program holds `CALL CALLBACK-PTR USING …`
+- **THEN** no edge is emitted and the statement is counted in none of the three totals
+
+#### Scenario: Repeated calls are one edge
+- **WHEN** a program holds `CALL "Registries-Create"` twelve times
+- **THEN** exactly one `calls` edge goes from that program to `Registries-Create`
+
+#### Scenario: Callee extracted from cache
+- **WHEN** `region.cob` is unchanged and read from the extraction cache, and `server.cob` is changed to add `CALL "Region-Init"`
+- **THEN** the built graph holds the `calls` edge from `Server` to `Region-Init`
+
+#### Scenario: Callers of a program
+- **WHEN** `graphos callers Region-Init` is run on a graph where two programs call `Region-Init`
+- **THEN** the result lists those two programs

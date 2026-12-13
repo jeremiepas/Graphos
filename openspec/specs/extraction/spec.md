@@ -447,45 +447,6 @@ linked.
 - **WHEN** the pipeline runs on a tree of 25 `.c` and 47 `.h` files with default configuration
 - **THEN** no `No grammar for` warning is logged and every file produces at least one non-stub node
 
-### Requirement: Top-level C and C++ declarations with initialisers are symbols
-
-At function and fine granularity, tree-sitter extraction of a C or C++ file SHALL emit one node per
-declarator of every declaration that stands at file scope or directly in a namespace and has an
-initialiser. The node SHALL be labelled with the declarator's identifier, found through the
-declarator chain only (pointer, reference, parenthesised, array and function declarators) and never
-in the initialiser, contained in the file's module node (or its namespace node), and have kind
-`Constant` when the declaration's specifiers carry a `const` or `constexpr` qualifier or the pointer
-nearest the name is `*const`, and `Variable` otherwise. A declaration with no initialiser (function
-prototypes, `extern` declarations, tentative definitions) SHALL NOT produce a node. A declaration
-with a parse error in its specifiers or declarators, or whose declarator is named by a C/C++
-keyword, SHALL NOT produce a node. Declarations
-inside function bodies SHALL NOT produce nodes at function granularity. At file granularity none of
-these nodes SHALL be emitted.
-
-#### Scenario: tmux command table entry
-- **WHEN** `cmd-attach-session.c` contains `const struct cmd_entry cmd_attach_session_entry = { .name = "attach-session", .exec = cmd_attach_session_exec };`
-- **THEN** the extraction holds a `Constant` node labelled `cmd_attach_session_entry` contained in the module node of `cmd-attach-session.c`
-
-#### Scenario: Reference and function-pointer declarators
-- **WHEN** a `.cpp` file contains `int x = 3; int &ref = x;` and a `.c` file contains `void (*cb)(int) = 0; int (*other)(void) = 0;`
-- **THEN** the nodes are labelled `x`, `ref`, `cb` and `other`, each with its own id
-
-#### Scenario: Misread macro declaration
-- **WHEN** a `.cc` file contains `FMT_END_NAMESPACE` followed by `static_assert(!std::is_copy_constructible<bigint>::value, "");`
-- **THEN** no node `static_assert` is emitted
-
-#### Scenario: Several declarators
-- **WHEN** a `.c` file contains `static int a = 1, b;`
-- **THEN** a `Variable` node `a` is emitted and no node `b` is emitted
-
-#### Scenario: Prototype is not a symbol
-- **WHEN** a `.h` file contains `int cmd_find_target(struct cmd_find_state *, int);` and `extern const struct cmd_entry cmd_attach_session_entry;`
-- **THEN** neither declaration produces a node
-
-#### Scenario: Local variable excluded
-- **WHEN** a function body declares `int n = 0;` and extraction runs at function granularity
-- **THEN** no node `n` is emitted
-
 ### Requirement: Module-level constants and variables carry their shape
 
 Every node of kind `Constant` or `Variable` emitted at module or namespace level for C, C++,
@@ -650,3 +611,310 @@ yields the edges of a full build.
 #### Scenario: Meta-arguments are ignored
 - **WHEN** a block uses `count.index` and `each.key`
 - **THEN** no edge is emitted for them
+
+### Requirement: Top-level C and C++ declarations are symbols
+
+At function and fine granularity, tree-sitter extraction of a C or C++ file SHALL emit one node per
+declarator of every declaration that stands at file scope or directly in a namespace, whether or not
+it has an initialiser. The node SHALL be labelled with the declarator's identifier, found through the
+declarator chain only (pointer, reference, parenthesised, array and function declarators) and never
+in the initialiser, and contained in the file's module node (or its namespace node). Its kind and
+marks SHALL be:
+
+- a declarator whose chain reaches the name through a function declarator not enclosed in a
+  parenthesised declarator (a function prototype: `int f(void);`, `char *xstrdup(const char *);`)
+  SHALL produce a `Function` node with `extra.declaration = true`;
+- any other declarator (an object) SHALL produce a node of kind `Constant` when the declaration's
+  specifiers carry a `const` or `constexpr` qualifier or the pointer nearest the name is `*const`,
+  and `Variable` otherwise (a function pointer `void (*cb)(int);` is an object);
+- an object declarator of a declaration whose storage class is `extern` and that has no initialiser
+  SHALL carry `extra.declaration = true`; an object declarator with an initialiser, or without
+  initialiser and without `extern` (a C tentative definition, a C++ definition), is a definition and
+  SHALL NOT carry the mark;
+- a node of a declaration whose storage class is `static`, the node of a file-scope function
+  definition whose storage class is `static`, and every such node inside an anonymous namespace
+  SHALL carry `extra.linkage = "internal"`; no other node SHALL carry the `linkage` key;
+- such a node (a declarator or a file-scope function definition) inside a namespace, or named by a
+  qualified name (`void A::f() {}`, `int Query::mode_ = 0;`), SHALL carry `extra.scope`: the
+  enclosing namespace names, then the qualifier, joined by `::` (`a::b`, `A`; `(anonymous)` for an
+  anonymous namespace).
+
+Within one file, one kind family (`Function`; `Variable` / `Constant`) and one scope, a declarator
+without initialiser SHALL NOT produce a node when the same file emits a node of the same label from a
+function definition or an initialised declarator with a compatible parameter list (a forward
+declaration of a function the file defines; a tentative definition `static const T tbl[];` ahead of
+`static const T tbl[] = { … };`), also when both stand on one line. Two parameter lists are
+compatible when they are equal without parameter names and whitespace, or when either is empty
+(`()`, `(void)`); objects have none. Of several declarators without initialiser of one label,
+family, scope and parameter list, a tentative definition SHALL win over the declarations, and the
+earliest SHALL be the one emitted (a repeated prototype; `extern int x;` followed by `int x;` emits
+`int x;`); C++ overloads (`int f(int); int f(double);`) are each emitted. When two emitted nodes
+share a base id, a node of a declarator with initialiser or a function definition SHALL keep the
+plain id and the declarator without initialiser SHALL take the `#L<line>` suffix, followed by
+`C<column>` when another node of that base id already took that line's suffix (two overload
+prototypes on one line). Outside `.c` files, a prototype or function definition with a non-empty
+parameter list SHALL carry it in `extra.parameters`, without parameter names and whitespace
+(`const char *s` gives `constchar*`). So every node id
+emitted before this requirement stays emitted, for the same declaration. A declaration with a parse error in its specifiers or
+declarators, or whose declarator is named by a C/C++ keyword, SHALL NOT produce a node; nor SHALL a
+declarator without initialiser of a declaration holding a token the parser inserted as missing, nor
+a prototype whose name is qualified (`T A::f(…);`, which declares no namespace-scope function). Declarations inside function bodies and
+member declarations inside class, struct or union bodies SHALL NOT produce nodes at function
+granularity. At file granularity none of these nodes SHALL be emitted. Preprocessor macros
+(`#define`) SHALL NOT produce nodes.
+
+#### Scenario: tmux command table entry
+- **WHEN** `cmd-attach-session.c` contains `const struct cmd_entry cmd_attach_session_entry = { .name = "attach-session", .exec = cmd_attach_session_exec };`
+- **THEN** the extraction holds a `Constant` node labelled `cmd_attach_session_entry` contained in the module node of `cmd-attach-session.c`, without `extra.declaration`
+
+#### Scenario: Reference and function-pointer declarators
+- **WHEN** a `.cpp` file contains `int x = 3; int &ref = x;` and a `.c` file contains `void (*cb)(int) = 0; int (*other)(void) = 0;`
+- **THEN** the nodes are labelled `x`, `ref`, `cb` and `other`, each with its own id, and none is a `Function` node
+
+#### Scenario: Misread macro declaration
+- **WHEN** a `.cc` file contains `FMT_END_NAMESPACE` followed by `static_assert(!std::is_copy_constructible<bigint>::value, "");`
+- **THEN** no node `static_assert` is emitted
+
+#### Scenario: Several declarators
+- **WHEN** a `.c` file contains `static int a = 1, b;`
+- **THEN** `Variable` nodes `a` and `b` are emitted, both with `extra.linkage = "internal"` and neither with `extra.declaration`
+
+#### Scenario: Prototype and extern declaration in a header
+- **WHEN** a `.h` file contains `int cmd_find_target(struct cmd_find_state *, int);` and `extern const struct cmd_entry cmd_attach_session_entry;`
+- **THEN** the extraction holds a `Function` node `cmd_find_target` and a `Constant` node `cmd_attach_session_entry`, both with `extra.declaration = true` and contained in the header's module node
+
+#### Scenario: Pointer-returning prototype
+- **WHEN** a `.h` file contains `char *xstrdup(const char *);`
+- **THEN** the extraction holds a `Function` node `xstrdup` with `extra.declaration = true`
+
+#### Scenario: Tentative definition
+- **WHEN** `tmux.c` contains `struct options *global_options;` at file scope
+- **THEN** the extraction holds a `Variable` node `global_options` without `extra.declaration`, with `extra.declared_type = "struct options"` and no `extra.initializer_kind`
+
+#### Scenario: Forward declaration of a same-file function
+- **WHEN** a `.c` file contains `static void helper(void);` and later `static void helper(void) { }`
+- **THEN** exactly one node `helper` is emitted, the definition, without `extra.declaration`
+
+#### Scenario: Tentative definition ahead of its initialised definition
+- **WHEN** `input.c` contains `static const struct input_transition input_state_ground_table[];` and later `static const struct input_transition input_state_ground_table[] = { … };`
+- **THEN** exactly one node `input_state_ground_table` is emitted, the initialised one, with the id it had before declarations were symbols
+
+#### Scenario: Declaration closed by a missing token
+- **WHEN** a `.cc` file contains `std::string OsStackTraceGetter::CurrentStackTrace(int max_depth, int skip_count)` followed by `GTEST_LOCK_EXCLUDED_(mutex_) { … }`, which the parser reads as a declaration closed by a missing `;`
+- **THEN** no node `CurrentStackTrace` is emitted
+
+#### Scenario: Prototype misread because of an attribute macro
+- **WHEN** a `.h` file contains `void printflike(1, 2) cfg_add_cause(const char *, ...);` and the parser reports an error in that declaration
+- **THEN** no node is emitted for that declaration
+
+#### Scenario: Local variable and member declarations excluded
+- **WHEN** a function body declares `int n = 0;`, a struct body declares `int (*fn)(void);` and extraction runs at function granularity
+- **THEN** no node `n` and no node `fn` is emitted
+
+#### Scenario: Declaration and definition on one line
+- **WHEN** a `.c` file contains `int g(int); int g(int a) { return a; }`, `extern int x; int x = 1;` and `int y = 2; extern int y;`, each on one line, and `void h(void) { g(x); }`
+- **THEN** the nodes `g`, `x` and `y` are the definitions, without `extra.declaration`, and the graph contains a `calls` edge from `h` to `g`
+
+#### Scenario: Namespaces, overloads and member definitions
+- **WHEN** a `.cpp` file contains `int f(int); int f(double);`, `namespace a { int k(); }`, `namespace b { int k() { return 1; } }`, `int S::m() { return 0; }` and `int m();`
+- **THEN** both prototypes `f` are nodes, `a::k` is a declaration node with `extra.scope = "a"` beside the definition `k` with `extra.scope = "b"`, which keeps the plain id, and the free prototype `m` is a node beside the definition `m` with `extra.scope = "S"`
+
+#### Scenario: Macro-only header
+- **WHEN** a `.h` file contains only `#define TAILQ_FIRST(head) ((head)->tqh_first)` inside an include guard
+- **THEN** the file produces its module node and no other node
+
+### Requirement: C and C++ declarations link to their definition
+
+The built graph SHALL link every C/C++ node carrying `extra.declaration = true` and no
+`extra.linkage = "internal"` to its definition when the corpus holds exactly one; a `static`
+declaration names a definition of its own file, which that file does not emit beside it, and SHALL
+NOT be linked. The candidates are the nodes of C or C++ files (`.c`, `.h`, `.cpp`, `.hpp`, `.cc`,
+`.cxx`, `.hh`, `.hxx`, `.inl`, `.ipp`, `.tpp`) that have the same label and the same
+`extra.scope` (both absent, or equal: a free prototype `f` is not implemented by `void A::f() {}`,
+and `namespace ns { void f(); }` is implemented by `void ns::f() {}`), are not marked as
+declarations, do not carry `extra.linkage = "internal"`, and are in the same kind family as the
+declaration (`Function` for a `Function` declaration; `Variable` or `Constant` for a `Variable` or
+`Constant` declaration). When there is exactly one candidate the graph SHALL contain an `implements`
+edge from the candidate to the declaration. When there is none (a library API, a definition outside
+the corpus) or more than one (overloads, two programs of one repository defining the same name), the
+declaration SHALL have no such edge and SHALL be counted in the build log as unlinked or ambiguous.
+Linking SHALL be name-based and SHALL NOT otherwise use parameter types: a candidate whose
+`extra.parameters` differs from the declaration's, both present, SHALL NOT count (a C++ overload
+`int f(char);` is not implemented by `int f(double d) { … }`). Two declarations of one name (the same
+prototype in two headers) SHALL each be linked to the same definition.
+
+#### Scenario: Header prototype and source definition
+- **WHEN** `tmux.h` declares `struct window *window_find_by_id(u_int);` and `window.c` defines `struct window *window_find_by_id(u_int id) { … }`
+- **THEN** the graph contains an `implements` edge from the `window_find_by_id` node of `window.c` to the `window_find_by_id` node of `tmux.h`
+
+#### Scenario: extern variable and its tentative definition
+- **WHEN** `tmux.h` contains `extern struct options *global_options;` and `tmux.c` contains `struct options *global_options;`
+- **THEN** the graph contains an `implements` edge from the `global_options` node of `tmux.c` to the one of `tmux.h`
+
+#### Scenario: Library API without definition
+- **WHEN** a header declares `int pcre2_match(...)` and no corpus file defines `pcre2_match`
+- **THEN** the declaration node exists and has no `implements` edge
+
+#### Scenario: static definitions do not satisfy a declaration
+- **WHEN** `util.h` declares `void log_line(const char *);`, `a.c` defines `static void log_line(const char *s) { }` and `b.c` defines `void log_line(const char *s) { }`
+- **THEN** the declaration is linked to the definition in `b.c` only
+
+#### Scenario: static declaration and member definitions are not linked
+- **WHEN** `api.h` declares `static void sp(void);` and `void f(void);`, and `m.cpp` defines `struct A { void f(); }; void A::f() {}` and `void sp(void) {}`
+- **THEN** neither declaration has an `implements` edge
+
+#### Scenario: Definition in an .ipp file
+- **WHEN** `api.hpp` includes `impl.ipp` and declares `int work(int);`, and `impl.ipp` defines `int work(int x) { … }`
+- **THEN** the graph contains an `implements` edge from the `work` node of `impl.ipp` to the one of `api.hpp`
+
+#### Scenario: Ambiguous definitions are not guessed
+- **WHEN** a header declares `int main_loop(void);` and two source files each define a non-static `main_loop`
+- **THEN** the declaration has no `implements` edge
+
+### Requirement: Built-in COBOL extractor
+
+The system SHALL read COBOL files with a built-in extractor in tree-sitter mode: an extractor entry
+whose grammar is `cobol` SHALL be served by the built-in COBOL extractor, not by a compiled
+grammar binding, and SHALL NOT produce a missing-grammar warning. (The vendored tree-sitter
+runtime reads grammars of ABI 9–11 only, and `tree-sitter-cobol` does not regenerate at that ABI
+within two hours; a parse-tree reader is the follow-up change `cobol-tree-sitter-grammar`.) The
+file extension configuration SHALL list `.cob`, `.cbl` and `.cpy` as code, and the default
+extractors SHALL route the three extensions to grammar `cobol` with language id `cobol`. The three
+extensions SHALL be matched without case in detection, extractor and language-server dispatch and
+the `source_format` setting (`PAYROLL.CBL` goes through the `.cbl` entry); node ids keep the file
+name as written, so `a.cbl` and `A.CBL` in one directory share no id. The
+`graphos init` template SHALL list the three extensions with tree-sitter as the active mode and
+LSP as the commented alternative. Every other tree-sitter entry of the default extractors SHALL
+still resolve to a linked grammar.
+
+#### Scenario: COBOL file gets a module node
+- **WHEN** the pipeline runs on a tree holding `src/server.cob` and no `extractors` section is configured
+- **THEN** `graph.json` holds a module node whose `source_file` is `src/server.cob`, and no missing-grammar warning is logged
+
+#### Scenario: Copybook is a code file
+- **WHEN** the pipeline runs on a tree holding `src/_copybooks/DD-CLIENTS.cpy`
+- **THEN** `graph.json` holds a module node for that file with file type `code`
+
+#### Scenario: Upper-case extension
+- **WHEN** the pipeline runs on a tree holding `copy/NEWBOOK.CPY` and `src/a.cob` holding `COPY NEWBOOK.`
+- **THEN** `graph.json` holds a module node for `copy/NEWBOOK.CPY` and an `imports` edge from `src/a.cob` to it
+
+#### Scenario: Init template lists COBOL
+- **WHEN** `graphos init` is run
+- **THEN** the generated YAML holds an entry for `.cob` with `mode: tree-sitter`, `grammar: cobol`, `language_id: cobol` and a commented `# mode: lsp` line
+
+### Requirement: COBOL source format
+
+A COBOL file SHALL be parsed in one of two source formats. In `fixed` format, columns 1–6 are the
+sequence area, column 7 is the indicator area (`*` or `/` makes the line a comment, `D` or `d` a
+debugging line, read as a comment, and `-` a continuation line) and text from column 73 is
+ignored. A continuation line SHALL be joined to the last code line before it: a continued literal
+goes on after the opening quote of the continuation line, any other word at its first non-blank
+character. A literal still open at the end of a line that no continuation closes SHALL NOT be read
+as a name: it produces no `COPY`, `CALL` or `ENTRY` site. In `free` format, statements start in any column, there is no column limit,
+and `*>` starts a comment that runs to the end of the line. `*>` SHALL start a comment in fixed
+format too.
+
+The format of a file SHALL be chosen in this order:
+
+1. the `source_format` key of the extractor entry for the file's extension, when it is `fixed` or `free`;
+2. a `>>SOURCE FORMAT [IS] FREE` or `>>SOURCE FORMAT [IS] FIXED` directive among the first 50 non-blank lines of the file;
+3. `free`, when one of the first 50 non-blank lines of the file has, in columns 1–6, a character that is neither a digit nor a space; `fixed`, when every one of those lines has only digits and spaces in columns 1–6 and at least one of them has a digit there (sequence numbers);
+4. the format chosen by rules 2–3 for the majority of the corpus's COBOL files that those rules decide;
+5. `fixed`.
+
+`source_format` SHALL accept `auto` (the default), `fixed` and `free`; any other value SHALL be a
+configuration validation error that names the extension and the key. The key SHALL be rejected on
+an extractor entry whose grammar is not `cobol`.
+
+#### Scenario: Free-format file is detected
+- **WHEN** `server.cob` starts with `*> --- Server ---` in column 1 followed by `IDENTIFICATION DIVISION.` and `PROGRAM-ID. Server.` in column 1, and no `source_format` is configured
+- **THEN** the file is parsed as free format and holds a `Program` node labelled `Server`
+
+#### Scenario: A long free-format line is not cut at column 72
+- **WHEN** a free-format file holds `CALL "Registries-LookupRegistry" USING "minecraft:block" BLOCK-REGISTRY` on a line where the program name starts in column 80
+- **THEN** the call is extracted with callee `Registries-LookupRegistry`
+
+#### Scenario: Fixed-format file is detected
+- **WHEN** every non-blank line of `legacy.cbl` has digits or spaces in columns 1–6, `000100 IDENTIFICATION DIVISION.` and `000200 PROGRAM-ID. LEGACY.` among them, and one line has `*` in column 7
+- **THEN** the file is parsed as fixed format, holds a `Program` node labelled `LEGACY`, and the line with `*` in column 7 produces no node and no edge
+
+#### Scenario: Continued literal
+- **WHEN** a fixed-format program holds `000400     CALL "LONG-PRO` followed by `000500-    "GRAM".`
+- **THEN** the call is extracted with callee `LONG-PROGRAM`, and no call site names `LONG-PRO`
+
+#### Scenario: Sequence numbers decide fixed format in a free-format corpus
+- **WHEN** `legacy.cbl` has sequence numbers in columns 1–6 of every line and sits in a corpus where rule 3 decides `free` for 12 files
+- **THEN** `legacy.cbl` is parsed as fixed format, and its line with `*` in column 7 produces no edge
+
+#### Scenario: An undecided file takes the corpus majority
+- **WHEN** a copybook whose lines are all indented by eight spaces sits in a corpus where rules 2–3 decide `free` for 12 files and `fixed` for none
+- **THEN** the copybook is parsed as free format
+
+#### Scenario: Configuration overrides detection
+- **WHEN** `graphos.yaml` sets `extractors: { ".cbl": { mode: tree-sitter, grammar: cobol, language_id: cobol, source_format: fixed } }` and a `.cbl` file has letters in columns 1–6
+- **THEN** the file is parsed as fixed format
+
+#### Scenario: Invalid source format is rejected
+- **WHEN** `graphos.yaml` sets `source_format: variable` on the `.cob` extractor entry
+- **THEN** configuration validation fails with a message that names `.cob` and `source_format`
+
+### Requirement: COBOL programs become symbol nodes
+
+Extraction of a COBOL file SHALL emit, at `function` granularity, one node per program
+and per user-defined function, labelled with the name written after `PROGRAM-ID.` or
+`FUNCTION-ID.` in the case the source uses:
+
+| Source | Kind | Contained in |
+|---|---|---|
+| `PROGRAM-ID. Name.` at the outer level of the file | `Program` | the file's module node |
+| `PROGRAM-ID. Name.` nested inside another program | `Program` | the node of the enclosing program |
+| `FUNCTION-ID. Name.` | `Function` | the file's module node |
+
+Clauses after the name (`IS RECURSIVE`, `IS COMMON`, `IS INITIAL`, `AS "…"`) SHALL NOT be part of
+the label. A `PROGRAM-ID` or `FUNCTION-ID` SHALL be followed by a period and a name or literal, with or
+without a space between them (`PROGRAM-ID.HELLO.` declares `HELLO`); a
+template placeholder such as `$progid$` is not a program. Each node SHALL carry the line span from
+its `PROGRAM-ID` / `FUNCTION-ID` paragraph to its `END PROGRAM` / `END FUNCTION`, or to the line
+before the next program at the same level when no end marker is written. A file with no
+program — a copybook, or a template fragment — SHALL emit its module node only. Data items SHALL
+NOT become nodes.
+
+At `fine` granularity the extraction SHALL additionally emit one `Section` node per procedure
+division section and one `Paragraph` node per procedure division paragraph, contained in their
+program. A header is a line that starts a sentence (the previous sentence ended with a period)
+inside a procedure division and holds only `name SECTION [n].` or `name.`; a name that is a
+statement (`GOBACK`, `EXIT`, `CONTINUE`, `ELSE`, `END-…`) is not a paragraph, and in fixed format
+a header starts in area A (columns 8–11). Node ids of COBOL files SHALL be keyed on the full file name, so `blocks.cob` and
+`blocks.cpy` extracted together share no id.
+
+#### Scenario: Several programs in one file
+- **WHEN** `torch.cob` declares `PROGRAM-ID. RegisterBlock-Torch.` and, after its procedure division, a nested `PROGRAM-ID. Callback-Destroy.` closed by `END PROGRAM Callback-Destroy.`
+- **THEN** the extraction holds a `Program` node `RegisterBlock-Torch` contained in the module node of `torch.cob` and a `Program` node `Callback-Destroy` contained in `RegisterBlock-Torch`
+
+#### Scenario: Program attributes are not part of the name
+- **WHEN** a file declares `PROGRAM-ID. CG-BlocksLootTable-Condition IS RECURSIVE.`
+- **THEN** the `Program` node is labelled `CG-BlocksLootTable-Condition`
+
+#### Scenario: Copybook has no program
+- **WHEN** `DD-CLIENTS.cpy` holds only data description entries
+- **THEN** the extraction holds the module node of `DD-CLIENTS.cpy` and no `Program` node
+
+#### Scenario: Paragraphs only at fine granularity
+- **WHEN** a program's procedure division holds the paragraph `MAIN-LOOP.` and the file is extracted at `function` and at `fine` granularity
+- **THEN** the `fine` extraction holds a `Paragraph` node `MAIN-LOOP` contained in the program, and the `function` extraction holds no node for it
+
+#### Scenario: Same stem, different extension
+- **WHEN** `src/blocks.cob` and `src/blocks.cpy` are extracted into one graph
+- **THEN** their module nodes have different ids
+
+### Requirement: A construct the extractor does not read does not hide the rest of the file
+
+COBOL extraction SHALL read a file line by line, so a construct outside what it reads — a
+`REPLACING ==…==` pseudo-text, a GnuCOBOL usage such as `BINARY-LONG-LONG`, a compiler directive —
+SHALL NOT hide any program, `COPY` statement, static `CALL` or `ENTRY` of the file. Compiler-
+directive lines (`>>…`) SHALL be skipped. A COBOL file SHALL never be counted as stubbed.
+
+#### Scenario: Pseudo-text and GnuCOBOL usages keep the programs
+- **WHEN** a file holds three programs, the second of which uses `COPY ASSERT REPLACING COND BY ==X > 0==.` and a `BINARY-LONG-LONG` data item
+- **THEN** the extraction holds `Program` nodes for all three programs and the `imports` edge to `ASSERT`, and the file is not counted as stubbed

@@ -39,4 +39,4 @@
 
 ## 7. Delivery
 
-- [ ] 7.1 Open the implementation PR against `main` from `feature/<issue>-c-declaration-prototypes` with the corpus table of 6.1–6.4; archive this change only after `declaration-symbol-shapes` is archived (its MODIFIED requirement lives in that change until then), and verify `openspec archive c-declaration-prototypes` succeeds without "not found"
+- [x] 7.1 Open the implementation PR against `main` from `feature/<issue>-c-declaration-prototypes` with the corpus table of 6.1–6.4; archive this change only after `declaration-symbol-shapes` is archived (its MODIFIED requirement lives in that change until then), and verify `openspec archive c-declaration-prototypes` succeeds without "not found" — implementation PR #373 merged; archived in this PR after `declaration-symbol-shapes` (archived in #364)
