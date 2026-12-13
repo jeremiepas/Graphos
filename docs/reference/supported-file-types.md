@@ -23,8 +23,7 @@ and the LSP notes in the [README](../../README.md)).
 | Terraform / HCL: blocks + local `module` sources + in-module `references` | `.tf` `.tfvars` `.hcl` | Parsed with the `hcl` grammar. A `.tf` file gives one node per top-level block, named by its Terraform address (`aws_vpc.this`, `data.aws_region.current`, `var.cidr`, `output.vpc_id`, `local.len`, `module.vpc`, `provider.aws`); a local `module` source becomes `imports` edges to the `.tf` files of that directory, and a reference between blocks of one directory a `references` edge. `.tfvars` gives `VariableValue` nodes, `.hcl` (Terragrunt, Packer, Nomad) generic `Block` nodes. See [Terraform and HCL](#terraform-and-hcl) |
 | COBOL: programs + resolved `COPY` + `calls` | `.cob` `.cbl` `.cpy` | Read by the built-in COBOL extractor (grammar `cobol`, no parse tree yet), fixed or free source format chosen per file (`source_format` pins it). A `Program` node per `PROGRAM-ID` (nested programs contained in their parent), a `Function` node per `FUNCTION-ID`; `Section` / `Paragraph` nodes at `fine`. `COPY` becomes an `imports` edge to the copybook of that name in the corpus, `CALL "Name"` a `calls` edge and `SET … TO ENTRY "Name"` a `references` edge to the program of that name, nearest scope first, or to a function of another language of the corpus (a C function called from COBOL). Everything is read line by line, so `REPLACING ==…==` pseudo-text or a GnuCOBOL clause never hides a program. See [COBOL](../tutorials/cobol.md). `mode: lsp` uses SuperBOL (`superbol-free lsp`) |
 | Script blocks | `.vue` `.svelte` | Each `<script>` block is parsed with the TypeScript grammar (`lang="ts"`) or the TSX grammar (JavaScript), its line numbers counted in the component file. The component is the module node holding every script symbol; its imports resolve like TypeScript ones. `<template>` and `<style>` are not read; a component without a script block is one module node |
-| Grammar missing → stub only | `.nix` | One empty node per file, and a startup warning naming the missing grammar ([#158](https://github.com/jeremiepas/Graphos/issues/158)) |
-| No default extractor → stub unless you configure LSP | `.mjs` `.cjs` `.swift` `.lua` `.zig` `.m` `.mm` `.jl` `.dart` `.ps1` | Empty stub node unless you set `mode: lsp` for the extension in `graphos.yaml` and install the matching server |
+| Symbols + literal `imports` | `.nix` `.lua` `.zig` `.jl` `.swift` `.dart` `.m` `.mm` `.ps1` `.psm1` | Functions, types and top-level bindings of each language (see [Nix, Lua, Zig, Julia, Swift, Dart, Objective-C and PowerShell](#nix-lua-zig-julia-swift-dart-objective-c-and-powershell)); an import written as a relative path resolves to that file, anything else to `external:<name>`; `.m` / `.mm` resolve `#import` / `#include` like C. No default code extension is left as a stub: an extension without a grammar is either a built-in extractor or a declared file-level extension (`.xml`) |
 
 `calls` edges are syntactic, name-based matching against a fixed pair of AST node
 names — not a semantic call graph, and currently only triggers for the four
@@ -262,6 +261,57 @@ the build warns:
 
 On terraform-aws-modules/terraform-aws-vpc and on the 1,738 `.tf` files of the
 grammar's own example corpus no file has a parse error.
+
+## Nix, Lua, Zig, Julia, Swift, Dart, Objective-C and PowerShell
+
+Each language has a compiled-in grammar (vendored at ABI 11, see
+`vendor/README.md`). What becomes a node at the default `function`
+granularity:
+
+| Language | Extensions | Nodes | Imports |
+|----------|-----------|-------|---------|
+| Nix | `.nix` | `Variable` per binding of the top-level attribute set or `let` block (through the file's function header, `let … in`, `with`), `Function` when the value is a function, labelled with the attribute path (`inputs.nixpkgs.url`); nested attribute sets are values | `import ./x.nix` and `callPackage ./x.nix` resolve to the file, `import <nixpkgs>` to `external:nixpkgs` |
+| Lua | `.lua` | `Function` per `function f`, `local function f`, `function M.f` / `M:f`, `M.f = function() end` and `{ f = function() end }` | `require "m"` / `require("m")` → `external:m` (no `package.path` lookup) |
+| Zig | `.zig` | `Function` per `fn` and `test "name"` block; `Struct` / `Enum` / `Union` / `Type` (opaque, error set) for a container declaration, holding its functions; `Constant` / `Variable` for other `const` / `var` declarations | `@import("x.zig")` resolves to the file, `@import("std")` → `external:std` |
+| Julia | `.jl` | `Module` per `module`; `Function` per `function f(…)` and `f(…) = …` (named by the callee: `Base.show`), `Macro`, `Struct`, `Type` (abstract / primitive), `Constant` | each module of `using` / `import` → `external:<module>`; `include("x.jl")` resolves to the file |
+| Swift | `.swift` | `Class` (`class`, `actor`), `Struct`, `Enum`, `Impl` (`extension T`), `Interface` (`protocol`), `Type` (`typealias`), `Function` (`func`), `Constructor` (`init`), `Property` | `import M` → `external:M` |
+| Dart | `.dart` | `Class`, `Mixin`, `Enum`, `Impl` (`extension`), `Type` (`typedef`), `Function` per function, method, getter and setter (its body included), `Constructor` (`A`, `A.named`, `factory A.f`), top-level `Constant` / `Variable` | `import` / `export` / `part` of a relative URI resolve to the file, `package:` / `dart:` URIs → `external:<uri>` |
+| Objective-C | `.m` `.mm` | everything a C file gives, plus `Class` (`@interface`; a category is `Class(Category)`), `Impl` (`@implementation`), `Interface` (`@protocol`), `Method` named by its full selector (`greet:with:`), `Property` (`@property`) | `#import` / `#include` like [C/C++ include roots](#cc-include-roots); `@import M;` → `external:M` |
+| PowerShell | `.ps1` `.psm1` | `Function` (`function`, `filter`), `Class` holding `Method` and `Property` nodes, `Enum` | `Import-Module` / `using module` of a path and dot-sourcing (`. "$PSScriptRoot\lib.ps1"`) resolve to the file, a module name → `external:<name>` |
+
+Limits: the Julia, Swift and Objective-C grammars read identifiers in Latin
+(and, for Julia, Greek) letters only, so an identifier in another script
+parses as an `ERROR` subtree and the definition around it may be lost; Swift
+emoji identifiers likewise. `.mm` (Objective-C++) is read with the
+Objective-C grammar: its C++ constructs parse as `ERROR` subtrees without
+hiding the rest of the file. Node ids are keyed on the file stem except for
+`.m` / `.mm`, which keep the extension like C, so `Greeter.h` and
+`Greeter.m` never share an id.
+
+Imports of an absolute path (`import /etc/nixos/x.nix`, `. C:\Scripts\x.ps1`)
+are never repository files: they point to `external:<path>`. A Nix
+`import ./dir` reads `./dir/default.nix`. Lua function expressions are not
+nodes: `M.f = function() end` is the `Function` `M.f`, and a callback such as
+`pcall(function() end)` gives no node.
+
+### `.m`: Objective-C, MATLAB or Mercury
+
+`.m` is also the extension of MATLAB and Mercury source. A `.m` file with
+none of `@interface`, `@implementation`, `@protocol`, `#import` or
+`#include`, whose first significant line starts with `function`, `classdef`,
+a `%` comment or `:- module`, is not read as Objective-C: it gets its module
+node only, with no symbol. A MATLAB script that starts with a statement
+rather than a comment is still read as Objective-C, and its assignments can
+show up as `Variable` nodes. In a MATLAB or Mercury repository, route `.m`
+elsewhere in `graphos.yaml`, for example to a runtime grammar or a command
+extractor:
+
+```yaml
+extractors:
+  ".m":
+    mode: command
+    command: ["my-matlab-extractor", "{file}"]
+```
 
 ## C/C++ include roots
 

@@ -133,6 +133,14 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     fp `shouldSatisfy` T.isInfixOf "hclGrammar=hcl-64ad627"
     fp `shouldSatisfy` T.isInfixOf "idScheme=7"
 
+  -- remaining-language-grammars: eight vendored grammars and their reshaping
+  -- pass turn stubs into symbols, so caches from before them miss.
+  it "carries the remaining grammars and the reshape version, so cached stubs of those files miss" $ do
+    fp <- fingerprintOf (pipeline defaultGraphosConfig)
+    mapM_ (\g -> fp `shouldSatisfy` T.isInfixOf g)
+      [ "nix-fa13efe", "lua-10fe005", "zig-a80a6e9", "julia-e0f9dcd", "swift-722a65a"
+      , "dart-0038280", "objc-181a81b", "powershell-65ea691", "reshape=2" ]
+
   -- #362: the directory prefix of every node id widened from a 16-bit
   -- decimal hash to a 64-bit hex one, so every cached id is stale.
   it "carries the widened directory-hash id scheme, so caches with 16-bit ids miss" $ do

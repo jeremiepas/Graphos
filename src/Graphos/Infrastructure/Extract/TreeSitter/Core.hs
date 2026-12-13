@@ -298,13 +298,14 @@ hclExtensions = [".tf", ".tfvars", ".hcl"]
 cobolExtensions :: [String]
 cobolExtensions = [".cob", ".cbl", ".cpy"]
 
--- | Extensions of the C/C++ family: parsed with the @c@ / @cpp@ grammars,
+-- | Extensions of the C/C++ family: parsed with the @c@ / @cpp@ / @objc@ grammars,
 -- their @#include@ directives resolved by the include resolver, and their
 -- node ids keyed on the full file name ('sourceStem').
 cFamilyExtensions :: [String]
 cFamilyExtensions =
   [ ".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh", ".hxx"
-  , ".inl", ".ipp", ".tpp" ]
+  , ".inl", ".ipp", ".tpp"
+  , ".m", ".mm" ]  -- Objective-C / Objective-C++ (remaining-language-grammars)
 
 -- | Node-id layout: `<dirHash>_<stem>_<kind>:<identifier>` (re-exported by
 -- "Graphos.Infrastructure.Extract.TreeSitter.Convert").
