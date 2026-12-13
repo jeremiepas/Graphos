@@ -247,11 +247,13 @@ spec = do
           commMap = detectCommunities g
           cohesion = scoreAllCohesion g commMap
           analysis = analyze g commMap cohesion
-      exportHTML g analysis Nothing [] "/tmp/graphos-test.html"
-      raw <- TIO.readFile "/tmp/graphos-test.html"
-      T.isInfixOf "<!DOCTYPE html>" raw `shouldBe` True
-      T.isInfixOf "</html>" raw `shouldBe` True
-      T.isInfixOf "const _payloadData = " raw `shouldBe` True
+      withSystemTempDirectory "graphos-html-test" $ \dir -> do
+        let out = dir ++ "/graphos-test.html"
+        exportHTML g analysis Nothing [] out
+        raw <- TIO.readFile out
+        T.isInfixOf "<!DOCTYPE html>" raw `shouldBe` True
+        T.isInfixOf "</html>" raw `shouldBe` True
+        T.isInfixOf "const _payloadData = " raw `shouldBe` True
 
   describe "exported document conformance (viewer assets)" $ do
     let g = buildGraph False (extractionFromLists
@@ -439,9 +441,11 @@ spec = do
 
 -- | Export the small conformance fixture and return its text.
 exportFixture :: Graph -> Analysis -> IO Text
-exportFixture g analysis = do
-  exportHTML g analysis Nothing [] "/tmp/graphos-conformance.html"
-  TIO.readFile "/tmp/graphos-conformance.html"
+exportFixture g analysis =
+  withSystemTempDirectory "graphos-conformance" $ \dir -> do
+    let out = dir ++ "/graphos-conformance.html"
+    exportHTML g analysis Nothing [] out
+    TIO.readFile out
 
 -- | Extract the inline payload JSON from an emitted document.
 extractPayload :: Text -> Maybe Text
