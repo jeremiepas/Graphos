@@ -3,6 +3,25 @@
 ## Unreleased
 
 ### Fixed
+- **A missing relative import leaves no phantom module (#385).** In a
+  `.svelte` file, `import x from "./x"` with no `x.ts`, `x/index.ts`, …
+  in the repository left a `Module` node for `./x` (no source file, no
+  line span) and an `imports` edge to it. A `.ts` file did exactly the
+  same, so the fix is in the corpus-wide import pass shared by the whole
+  TS/JS family (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`,
+  `.vue`, `.svelte`): a relative import whose path names no corpus file is
+  unresolved; its `imports` edge, the calls bound to it and the
+  placeholder node are removed, and the build log counts it ("N relative
+  import(s) naming no file of the corpus", in full and watch builds). Only
+  a path in a directory holding files of the corpus is dropped: a path
+  leaving the scanned tree (`../../shared/x`) or in a directory with no
+  corpus file (ignored, generated) keeps its placeholder. Relative imports
+  now also resolve `./types` to `types.d.ts`, ignore bundler queries
+  (`./w?worker`), and end on the file node of a `.json` / `.yaml` / `.md`
+  file. In watch mode, creating a file re-extracts the TS/JS files whose
+  relative import names it, so the import heals as in a full build. A
+  relative import of an asset no extractor emits a node for (`./app.css`)
+  is unresolved. Aliases, tsconfig `paths` and packages are unchanged.
 - **Kotlin functions with an expression body are functions (#384).**
   Kotlin is parsed with the Java grammar, which cannot read
   `fun run(): Int = 1`: a member came out as a `Field`/`Variable` named
