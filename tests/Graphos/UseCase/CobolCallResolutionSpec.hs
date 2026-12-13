@@ -28,7 +28,7 @@ contains p c = Edge (EdgeId (nodeId p <> "->" <> nodeId c <> ":contains")) (node
 
 -- | A COBOL call record from @caller@ naming @lit@.
 site :: Relation -> Node -> Text -> PendingCall
-site rel caller lit = PendingCall (nodeId caller) "" lit [] (Just rel)
+site rel caller lit = PendingCall (nodeId caller) "" lit [] (Just rel) ScopeImport
 
 -- | Resolve the records over the programs, return the new edges as
 -- (source label, target node id, relation) and the stats.

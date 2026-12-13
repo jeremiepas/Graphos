@@ -15,6 +15,8 @@ module Graphos.UseCase.Pipeline.Core
   , withHeapGuard
   , pipelineErrorHandler
   , resolveCorpus
+  , resolveCorpusWithLinks
+  , callResolutionLogLine
   ) where
 
 import Control.Concurrent.STM
@@ -85,7 +87,8 @@ import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiS
 import Graphos.UseCase.Extract (extractAll, collapseDetectedFiles)
 import Graphos.UseCase.Build (buildGraphFromExtractions, buildGraphFromExtractionsWithStats)
 import Graphos.Infrastructure.Extract.ImportResolution (PathsConfig, loadPathsConfigs, resolveCorpusImports, ResolutionStats(..))
-import Graphos.UseCase.CallResolution (resolvePendingCalls, CallResolutionStats(..))
+import Graphos.UseCase.CallResolution
+  ( resolvePendingCalls, CallResolutionStats(..), linkDeclarations, DeclarationLinkStats(..) )
 import Graphos.UseCase.TerraformReferences (resolveTerraformReferences, terraformReferenceCount)
 import Graphos.UseCase.Cluster
   ( joinCommunitiesToNodes, computeCommunityAggregates, runClustering, partitionQuality
@@ -162,16 +165,42 @@ withHeapGuard lp mBudget stage action = action `catch` handler
 --   * function-call-graph D2: a call to an imported name ends on the
 --     definition of that name in the imported file, when the corpus holds
 --     exactly one; runs after import targets reach their module nodes;
+--   * c-declaration-prototypes D4: a C/C++ declaration links to its single
+--     external definition (@implements@); runs after import resolution and
+--     before call resolution, which reads the links (D5);
 --   * terraform-hcl-extraction D4: a Terraform block's references end on
 --     the blocks declared in the same module directory.
 --
 -- The passes need the whole corpus, not only the files just extracted.
 resolveCorpus :: [PathsConfig] -> Extraction -> (Extraction, ResolutionStats, CallResolutionStats)
 resolveCorpus pathsConfigs ext =
-  let (importResolved, resolution) = resolveCorpusImports pathsConfigs ext
-      (callsResolved, callResolution) = resolvePendingCalls importResolved
-      (resolved, _) = resolveTerraformReferences callsResolved
+  let (resolved, resolution, _, callResolution) = resolveCorpusWithLinks pathsConfigs ext
   in (resolved, resolution, callResolution)
+
+-- | 'resolveCorpus' with the declaration-linking counts, for the build log.
+resolveCorpusWithLinks :: [PathsConfig] -> Extraction
+                       -> (Extraction, ResolutionStats, DeclarationLinkStats, CallResolutionStats)
+resolveCorpusWithLinks pathsConfigs ext =
+  let (importResolved, resolution) = resolveCorpusImports pathsConfigs ext
+      (linked, links) = linkDeclarations importResolved
+      (callsResolved, callResolution) = resolvePendingCalls linked
+      (resolved, _) = resolveTerraformReferences callsResolved
+  in (resolved, resolution, links, callResolution)
+
+-- | The build-log line of the corpus-wide call passes.
+callResolutionLogLine :: DeclarationLinkStats -> CallResolutionStats -> String
+callResolutionLogLine links calls =
+  "cross-file call resolution: "
+    ++ show (crsResolved calls) ++ " call(s) retargeted to their definition, "
+    ++ show (crsKept calls) ++ " kept on the imported module; "
+    ++ show (crsInferred calls) ++ " name-matched call edge(s) added, "
+    ++ show (crsDropped calls) ++ " name-matched record(s) without a single definition; "
+    ++ "C/C++ declarations: " ++ show (dlsLinked links) ++ " linked, "
+    ++ show (dlsUnlinked links) ++ " unlinked, " ++ show (dlsAmbiguous links) ++ " ambiguous; "
+    ++ "include-scoped calls: " ++ show (crsIncludeResolved calls) ++ " resolved, "
+    ++ show (crsIncludeUnresolved calls) ++ " unresolved, "
+    ++ show (crsIncludeAmbiguous calls) ++ " ambiguous; "
+    ++ show (crsRetargeted calls) ++ " call(s) moved from a declaration to its definition"
 
 -- | Top-level pipeline exception handler: convert any stage exception to a
 -- Left error, but let ExitCode pass through so the heap-guard's controlled
@@ -643,18 +672,14 @@ runPipelineStages appEnv config = do
       -- bunch-real-projects D4: resolve extension-less, alias and tsconfig
       -- `paths` import targets against the extracted corpus.
       pathsConfigs <- loadPathsConfigs rawExtraction
-      let (extraction, resolution, callResolution) = resolveCorpus pathsConfigs rawExtraction
+      let (extraction, resolution, declLinks, callResolution) = resolveCorpusWithLinks pathsConfigs rawExtraction
       lpLogInfo lp $ T.pack $ "  Corpus import resolution: "
         ++ show (rsExtension resolution) ++ " by extension/index, "
         ++ show (rsAlias resolution) ++ " by root alias, "
         ++ show (rsPaths resolution) ++ " by tsconfig paths/suffix ("
         ++ show (length pathsConfigs) ++ " config(s)); "
         ++ show (rsDropped resolution) ++ " placeholder node(s) dropped"
-      lpLogInfo lp $ T.pack $ "  Cross-file call resolution: "
-        ++ show (crsResolved callResolution) ++ " call(s) retargeted to their definition, "
-        ++ show (crsKept callResolution) ++ " kept on the imported module; "
-        ++ show (crsInferred callResolution) ++ " name-matched call edge(s) added, "
-        ++ show (crsDropped callResolution) ++ " name-matched record(s) without a single definition"
+      lpLogInfo lp $ T.pack $ "  C" ++ drop 1 (callResolutionLogLine declLinks callResolution)
       let cobolSites = crsScopedResolved callResolution + crsScopedAmbiguous callResolution
                          + crsScopedExternal callResolution
       when (cobolSites > 0) $

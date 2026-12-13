@@ -7,13 +7,30 @@ not itself emit a node for on a symbol reachable through the file's includes. Th
 are the transitive closure of the `imports` edges that start at the file's module node and end on a
 module node of a C or C++ file of the corpus; include placeholders outside the corpus
 (`external:<path>`) and their targets are not followed. Among the nodes of those files whose kind is
-a definition kind and whose label is the callee's name, each node marked `extra.declaration = true`
+`Function`, `Variable` or `Constant` (a `struct stat` tag is no candidate for a call to `stat`) and
+whose label is the callee's name, each node marked `extra.declaration = true`
 that has a linked definition (an `implements` edge from a definition) SHALL be replaced by that
 definition, and duplicates SHALL be removed. When exactly one node remains the graph SHALL contain a
 `calls` edge from the caller to it, with confidence 0.8; when none or more than one remains, no
 `calls` edge SHALL be emitted for that call and the call SHALL be counted in the build log as
 unresolved or ambiguous. A qualified call (`ns::f()`, `obj.f()`, `p->f()`) SHALL NOT be resolved
 through includes. Resolution SHALL be name-based and SHALL NOT use parameter types.
+
+A `calls` edge ended this way SHALL carry `extra.resolution = "includes"` and `extra.callee` (the
+callee's name), and one moved from a linked declaration to its definition (next requirement)
+`extra.resolution = "declaration"` and `extra.declaration` (the declaration's id). When the corpus a
+build resolves already holds such edges (the retained graph of an incremental build), the build
+SHALL resolve them again from that record, so a definition that disappeared or became ambiguous
+does not keep the calls of unchanged callers. A call of an unchanged caller that had no edge
+(unresolved or ambiguous) is not resolved again in an incremental build; a full build resolves it.
+
+#### Scenario: Struct tag of the callee's name
+- **WHEN** `compat.h` declares `struct stat { int a; };` and `int stat(const char *, struct stat *);`, `compat.c` defines `stat`, and a function of `use.c`, which includes `compat.h`, calls `stat`
+- **THEN** the graph contains a `calls` edge from that function to the `stat` node of `compat.c`
+
+#### Scenario: Definition removed in an incremental build
+- **WHEN** after a build of the tmux-shaped corpus `window.c` changes so that it no longer defines `window_find_by_id`, and the graph is updated incrementally
+- **THEN** the `calls` edge from `cmd_find_get_window` ends on the declaration in `tmux.h`, as in a full build of the changed corpus
 
 #### Scenario: Call into a function declared in a header and defined elsewhere
 - **WHEN** `cmd-find.c` contains `#include "tmux.h"` and `static int cmd_find_get_window(…) { return window_find_by_id(id) != NULL; }`, `tmux.h` declares `struct window *window_find_by_id(u_int);` and `window.c` defines it, all built into one graph

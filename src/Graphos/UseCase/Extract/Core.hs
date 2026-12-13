@@ -12,6 +12,7 @@ module Graphos.UseCase.Extract.Core
   , extractionConfigFingerprint
   , callEdgesVersion
   , declarationShapesVersion
+  , cDeclarationsVersion
   , fileCacheFingerprint
   , importAwareFingerprint
   , importContextDigest
@@ -897,9 +898,19 @@ stubCoverageWarning sc
 -- @4@: a qualified callee no longer resolves through an import binding, and a
 -- default plus namespace import binds both names. @5@: a Python call to a
 -- name or through a module bound by an import of a repository file resolves
--- to that file (issue #361).
+-- to that file (issue #361). @6@: a C/C++ call to a name the file neither defines
+-- nor binds is an include-scoped pending call record, a new 'PendingCall'
+-- scope in cached extractions (c-declaration-prototypes).
 callEdgesVersion :: String
-callEdgesVersion = "5"
+callEdgesVersion = "6"
+
+-- | Version of the C/C++ declaration output, part of the extraction
+-- fingerprint. @1@: file- and namespace-level prototypes, @extern@
+-- declarations and tentative definitions are symbol nodes, marked
+-- @extra.declaration@ / @extra.linkage@ (c-declaration-prototypes), so a
+-- cached extraction from before that change is never reused.
+cDeclarationsVersion :: String
+cDeclarationsVersion = "1"
 
 -- | Version of the tree-sitter declaration-shape output, part of the
 -- extraction fingerprint. @1@: top-level C/C++ declarations with an
@@ -949,6 +960,9 @@ extractionConfigFingerprint config = do
           -- C/C++ top-level declarations as symbols and the shape keys of
           -- module-level constants (declaration-symbol-shapes)
         , "declShapes=" ++ declarationShapesVersion
+          -- C/C++ prototypes, extern declarations and tentative definitions
+          -- as symbols with declaration / linkage marks (c-declaration-prototypes)
+        , "cDeclarations=" ++ cDeclarationsVersion
           -- command extractors change the output of an unchanged file when the
           -- gate or their invocation plan changes (custom-extractors 5.3)
         , "allowCommand=" ++ show (cfgAllowCommandExtractors config)

@@ -56,7 +56,8 @@ import System.Directory (createDirectoryIfMissing)
 import Data.List (sortOn, nubBy)
 import GHC.Generics (Generic)
 import Control.DeepSeq (NFData(..))
-import Data.Aeson (ToJSON(..), object, (.=))
+import Data.Aeson (ToJSON(..), Value(..), object, (.=))
+import qualified Data.Aeson.KeyMap as KM
 import Data.Graph.Inductive.Query.BFS ()
 
 import Graphos.Domain.Types
@@ -463,6 +464,12 @@ instance NFData NodeResolution
 -- (the caller lists candidates and re-runs with an id — no BFS, no fuzzy path);
 -- no match yields 'NotFound'. Pure: the CLI dispatcher wires the resolved id
 -- into 'neighborhoodExpansion'.
+--
+-- A C/C++ definition and the declarations linked to it (an @implements@ edge
+-- from the definition to each node marked @extra.declaration = true@,
+-- c-declaration-prototypes) name one function: when every candidate but one
+-- is such a declaration of the remaining one, the label resolves to that
+-- definition, as it did before declarations were nodes.
 resolveNodeArg :: Text -> Graph -> GraphIndex -> NodeResolution
 resolveNodeArg arg g idx =
   case Map.lookup arg (gNodes g) of
@@ -474,7 +481,22 @@ resolveNodeArg arg g idx =
       case nubBy (\a b -> snNodeId a == snNodeId b) (srFound (symbolLookup arg g idx)) of
         []      -> NotFound
         [sn]    -> ResolvedSingle (snNodeId sn)
-        cands   -> Ambiguous cands
+        cands   -> case linkedDefinition g (map snNodeId cands) of
+          Just d  -> ResolvedSingle d
+          Nothing -> Ambiguous cands
+
+-- | The one candidate every other candidate is a linked C/C++ declaration of
+-- (see 'resolveNodeArg').
+linkedDefinition :: Graph -> [NodeId] -> Maybe NodeId
+linkedDefinition g ids =
+  case filter (not . isDecl) ids of
+    [d] | all (\c -> c == d || linked d c) ids -> Just d
+    _ -> Nothing
+  where
+    isDecl i = case Map.lookup i (gNodes g) >>= nodeExtra of
+      Just (Object o) -> KM.lookup "declaration" o == Just (Bool True)
+      _               -> False
+    linked d c = isDecl c && maybe False (edgeCarries Implements) (Map.lookup (d, c) (gEdges g))
 
 -- | Compute proximity score: 1/(1+hops) where hops is the BFS distance.
 proximityScore :: NodeId -> NodeId -> GraphIndex -> Double

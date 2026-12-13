@@ -151,6 +151,7 @@ import qualified Graphos.UseCase.ScaffoldSpec
 import qualified Graphos.CLI.ParserSpec
 import qualified Graphos.UseCase.OpenSpecViewSpec
 import qualified Graphos.UseCase.CallGraphSpec
+import qualified Graphos.UseCase.CDeclarationsSpec
 import qualified Graphos.Regression.ContextNoiseRegressionSpec
 import qualified Graphos.Infrastructure.Export.HTMLSpec
 import qualified Graphos.Infrastructure.Export.JGFSpec
@@ -336,6 +337,7 @@ main = Test.Hspec.hspec $ do
   Graphos.CLI.ParserSpec.spec
   Graphos.UseCase.OpenSpecViewSpec.spec
   Graphos.UseCase.CallGraphSpec.spec
+  Graphos.UseCase.CDeclarationsSpec.spec
   Graphos.Regression.ContextNoiseRegressionSpec.spec
   Graphos.Infrastructure.Export.HTMLSpec.spec
   Graphos.Infrastructure.Export.JGFSpec.spec

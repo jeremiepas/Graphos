@@ -106,7 +106,7 @@ cobolExtraction ctx gran fmt file content =
 
     -- CALL / ENTRY: one pending record per site, from its innermost program.
     pending =
-      [ PendingCall caller modId (csName s) [] (Just rel)
+      [ PendingCall caller modId (csName s) [] (Just rel) ScopeImport
       | s <- sites
       , Just rel <- [relationOf (csKind s)]
       , let caller = ownerOf (innermostSpan spans (csLine s)) ]

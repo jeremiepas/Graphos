@@ -583,6 +583,7 @@ test-suite graphos-test
     Graphos.Domain.Query.Cypher.EvalSpec
     Graphos.Infrastructure.Extract.TreeSitter.ConvertSpec
     Graphos.UseCase.CallGraphSpec
+    Graphos.UseCase.CDeclarationsSpec
     Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec
     Graphos.Infrastructure.Extract.TreeSitter.ShapeSpec
     Graphos.Infrastructure.Extract.TreeSitter.ImportsSpec

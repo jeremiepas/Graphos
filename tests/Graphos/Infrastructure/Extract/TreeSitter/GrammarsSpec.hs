@@ -9,6 +9,7 @@ module Graphos.Infrastructure.Extract.TreeSitter.GrammarsSpec (spec) where
 import Test.Hspec
 import Control.Exception (catch, IOException)
 import Data.ByteString (ByteString)
+import Data.List (sort)
 import Data.Maybe (isJust)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
@@ -28,6 +29,7 @@ import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extract
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Grammar (LanguageInfo(..), languageForExt)
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
+import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
 
 -- | Parse @src@ with @grammar@ and return the (kind, label) of every node.
 extract :: String -> Granularity -> FilePath -> ByteString -> IO [(Text, Text)]
@@ -100,6 +102,24 @@ extraText :: Text -> Node -> Maybe Text
 extraText key n = case nodeExtra n of
   Just (Object o) | Just (String v) <- KM.lookup (Key.fromText key) o -> Just v
   _ -> Nothing
+
+-- | A value of the node's @extra@ object.
+extraValue :: Text -> Node -> Maybe Value
+extraValue key n = case nodeExtra n of
+  Just (Object o) -> KM.lookup (Key.fromText key) o
+  _ -> Nothing
+
+-- | The node ids @main@ emitted for the @src/foo.h@ / @src/foo.c@ pair of
+-- the c-declaration-prototypes id-stability case, before that change (a
+-- function-granularity build of the two files at 868b4004), with the
+-- directory prefix of the current id scheme (#362).
+baselineFooIds :: [Text]
+baselineFooIds =
+  [ directoryHashOfFile "src/foo.c" <> rest
+  | rest <- [ "_foo.c_Constant:foo_name", "_foo.c_Function:foo_run"
+            , "_foo.c_Import:anonymous", "_foo.c_Module:foo.c"
+            , "_foo.h_Constant:foo_max", "_foo.h_Field:n"
+            , "_foo.h_Module:foo.h", "_foo.h_Struct:foo" ] ]
 
 -- | The node with this kind and exact label (a failure when absent).
 nodeNamed :: [Node] -> Text -> Text -> IO Node
@@ -658,10 +678,12 @@ spec = describe "tree-sitter grammars" $ do
       ns <- extract "c" GranularityFile "cmd-attach-session.c" tmuxEntry
       kinds ns `shouldBe` ["Module"]
 
-    it "C: of several declarators only the initialised ones are symbols" $ do
+    -- c-declaration-prototypes modifies this case: `b` is a tentative
+    -- definition and a symbol too ("Several declarators").
+    it "C: every declarator of several is a symbol, initialised or not" $ do
       ns <- extract "c" GranularityFunction "a.c" "static int a = 1, b;\n"
       hasNode ns "Variable" "a"
-      noNodeWithLabel ns "b"
+      hasNode ns "Variable" "b"
 
     it "C: pointer and array declarators are unwrapped to their identifier" $ do
       ns <- extract "c" GranularityFunction "opts.c" $
@@ -669,12 +691,14 @@ spec = describe "tree-sitter grammars" $ do
       hasNode ns "Constant" "usage"
       hasNode ns "Variable" "long_opts"
 
-    it ".h through cpp: prototypes and extern declarations are no symbols" $ do
+    -- c-declaration-prototypes modifies this case: prototypes, extern
+    -- declarations and tentative definitions are symbols now.
+    it ".h through cpp: prototypes, extern declarations and tentative definitions are symbols" $ do
       ns <- extract "cpp" GranularityFunction "tmux.h" $
         "#ifndef TMUX_H\n#define TMUX_H\nint cmd_find_target(struct cmd_find_state *, int);\nextern const struct cmd_entry cmd_attach_session_entry;\nint tentative;\n#endif\n"
-      [ l | (k, l) <- ns, k `elem` ["Constant", "Variable"] ] `shouldBe` []
-      noNodeWithLabel ns "cmd_find_target"
-      noNodeWithLabel ns "cmd_attach_session_entry"
+      [ (k, l) | (k, l) <- ns, k `elem` ["Constant", "Variable", "Function"] ]
+        `shouldMatchList` [ ("Function", "cmd_find_target"), ("Constant", "cmd_attach_session_entry")
+                          , ("Variable", "tentative") ]
 
     it ".h through cpp: an initialised constant under an include guard or in a namespace is a symbol" $ do
       ns <- extract "cpp" GranularityFunction "limits.h" $
@@ -716,7 +740,7 @@ spec = describe "tree-sitter grammars" $ do
             , "};\nFMT_END_NAMESPACE\n\nstatic_assert(!std::is_copy_constructible<bigint>::value, \"\");\n" ]
       mapM_ (\src -> do
                ns <- extract "cpp" GranularityFunction "m.h" src
-               [ l | (k, l) <- ns, k `elem` ["Constant", "Variable"] ] `shouldBe` [])
+               [ l | (k, l) <- ns, k `elem` ["Constant", "Variable", "Function"] ] `shouldBe` [])
             cases
 
     it "C: a specifier with a body gives its header as declared_type" $ do
@@ -820,6 +844,239 @@ spec = describe "tree-sitter grammars" $ do
                    , let l = toText (nodeLabel n)
                    , "cmd_" `T.isPrefixOf` l, "_entry" `T.isSuffixOf` l ]
       family `shouldBe` [("cmd-a.c", "cmd_a_entry"), ("cmd-b.c", "cmd_b_entry")]
+
+  -- ── c-declaration-prototypes: prototypes, extern declarations and
+  -- tentative definitions are symbols, marked as declarations ──
+  describe "c-declaration-prototypes" $ do
+    let isDecl n = extraValue "declaration" n == Just (Bool True)
+        linkage = extraText "linkage"
+        symbols ns = [ (maybe "" toText (nodeKind n), toText (nodeLabel n))
+                     | n <- ns, fmap toText (nodeKind n) `elem` map Just ["Function", "Variable", "Constant"] ]
+
+    it "Prototype and extern declaration in a header" $ do
+      ex <- extractAll "cpp" GranularityFunction "tmux.h"
+        "#ifndef TMUX_H\n#define TMUX_H\nint cmd_find_target(struct cmd_find_state *, int);\nextern const struct cmd_entry cmd_attach_session_entry;\n#endif\n"
+      let ns = Map.elems (extractionNodes ex)
+      f <- nodeNamed ns "Function" "cmd_find_target"
+      c <- nodeNamed ns "Constant" "cmd_attach_session_entry"
+      map isDecl [f, c] `shouldBe` [True, True]
+      map linkage [f, c] `shouldBe` [Nothing, Nothing]
+      let moduleIds = [ nodeId m | m <- ns, fmap toText (nodeKind m) == Just "Module" ]
+          containers t = [ edgeSource e | e <- Map.elems (extractionEdges ex)
+                                        , edgeRelation e == Contains, edgeTarget e == t ]
+      map (containers . nodeId) [f, c] `shouldBe` [moduleIds, moduleIds]
+
+    it "the same header through the C grammar" $ do
+      ns <- extractNodes "c" GranularityFunction "tmux.h"
+        "int cmd_find_target(struct cmd_find_state *, int);\nextern const struct cmd_entry cmd_attach_session_entry;\n"
+      f <- nodeNamed ns "Function" "cmd_find_target"
+      c <- nodeNamed ns "Constant" "cmd_attach_session_entry"
+      map isDecl [f, c] `shouldBe` [True, True]
+
+    it "Pointer-returning prototype, with its signature" $ do
+      ns <- extractNodes "c" GranularityFunction "xmalloc.h" "char *xstrdup(const char *);\n"
+      x <- nodeNamed ns "Function" "xstrdup"
+      isDecl x `shouldBe` True
+      fmap toText (nodeSignature x) `shouldBe` Just "char *xstrdup(const char *)"
+
+    it "a function returning a function pointer is a prototype; function pointers are objects" $ do
+      ns <- extractNodes "c" GranularityFunction "sig.h"
+        "int (*handler_for(int))(void);\nvoid (*cb)(int);\nextern int (*hook)(void);\nint (*table[4])(void);\n"
+      symbols ns `shouldMatchList`
+        [ ("Function", "handler_for"), ("Variable", "cb"), ("Variable", "hook"), ("Variable", "table") ]
+      h <- nodeNamed ns "Variable" "hook"
+      cb <- nodeNamed ns "Variable" "cb"
+      (isDecl h, isDecl cb) `shouldBe` (True, False)
+
+    it "Reference and function-pointer declarators without initialiser" $ do
+      ns <- extractNodes "cpp" GranularityFunction "ref.cpp" "extern int &ref;\nextern void (*cb)(int);\nint (*other)(void);\n"
+      symbols ns `shouldMatchList` [("Variable", "ref"), ("Variable", "cb"), ("Variable", "other")]
+      length (Map.keys (Map.fromList [ (nodeId n, ()) | n <- ns, toText (nodeLabel n) `elem` ["ref", "cb", "other"] ])) `shouldBe` 3
+
+    it "Tentative definition" $ do
+      ns <- extractNodes "c" GranularityFunction "tmux.c" "struct options *global_options;\n"
+      g <- nodeNamed ns "Variable" "global_options"
+      isDecl g `shouldBe` False
+      shapeOf g `shouldBe` (Just "struct options", Nothing)
+      linkage g `shouldBe` Nothing
+
+    it "Several declarators" $ do
+      ns <- extractNodes "c" GranularityFunction "a.c" "static int a = 1, b;\n"
+      a <- nodeNamed ns "Variable" "a"
+      b <- nodeNamed ns "Variable" "b"
+      map linkage [a, b] `shouldBe` [Just "internal", Just "internal"]
+      map isDecl [a, b] `shouldBe` [False, False]
+
+    it "a static prototype and a static function definition carry internal linkage" $ do
+      ns <- extractNodes "c" GranularityFunction "u.c"
+        "static int peek(void);\nstatic int run(void) { return 0; }\nint go(void) { return 1; }\n"
+      p <- nodeNamed ns "Function" "peek"
+      r <- nodeNamed ns "Function" "run"
+      g <- nodeNamed ns "Function" "go"
+      map linkage [p, r, g] `shouldBe` [Just "internal", Just "internal", Nothing]
+      map isDecl [p, r, g] `shouldBe` [True, False, False]
+
+    it "Forward declaration of a same-file function" $ do
+      ex <- extractAll "c" GranularityFunction "h.c"
+        "static void helper(void);\nint run(void) { helper(); return 0; }\nstatic void helper(void) { }\n"
+      let ns = Map.elems (extractionNodes ex)
+          helpers = [ n | n <- ns, toText (nodeLabel n) == "helper" ]
+      length helpers `shouldBe` 1
+      map isDecl helpers `shouldBe` [False]
+      map nodeLineStart helpers `shouldBe` [Just 3]
+      -- no in-file `#L` suffix: the definition keeps its plain id
+      map (T.isInfixOf "#L" . nodeId) helpers `shouldBe` [False]
+      [ edgeTarget e | e <- Map.elems (extractionEdges ex), edgeRelation e == Calls ]
+        `shouldBe` map nodeId helpers
+
+    it "a prototype followed by its definition gives no duplicate node id" $ do
+      ex <- extractAll "c" GranularityFunction "p.c"
+        "int parse(const char *);\nextern int depth;\nint depth = 3;\nint parse(const char *s) { return depth; }\n"
+      let ns = Map.elems (extractionNodes ex)
+      symbols ns `shouldMatchList` [("Function", "parse"), ("Variable", "depth")]
+      [ n | n <- ns, isDecl n ] `shouldBe` []
+      [ e | e <- Map.elems (extractionEdges ex), edgeRelation e == Contains ]
+        `shouldSatisfy` ((== 2) . length)
+
+    it "a tentative definition ahead of its initialised definition keeps the definition's id" $ do
+      ns <- extractNodes "c" GranularityFunction "input.c"
+        "static const struct input_transition input_state_ground_table[];\nextern int depth;\nint depth;\nstatic const struct input_transition input_state_ground_table[] = {\n\t{ 0x00, 0x17, NULL }\n};\n"
+      t <- nodeNamed ns "Constant" "input_state_ground_table"
+      shapeOf t `shouldBe` (Just "struct input_transition", Just "aggregate")
+      nodeLineStart t `shouldBe` Just 4
+      [ nodeId n | n <- ns, "#L" `T.isInfixOf` nodeId n ] `shouldBe` []
+      d <- nodeNamed ns "Variable" "depth"
+      (isDecl d, nodeLineStart d) `shouldBe` (False, Just 3)
+
+    it "a declaration the parser closed with a missing token is no symbol (gtest lock macro)" $ do
+      ns <- extract "cpp" GranularityFunction "gmock-gtest-all.cc"
+        "std::string OsStackTraceGetter::CurrentStackTrace(int max_depth, int skip_count)\n    GTEST_LOCK_EXCLUDED_(mutex_) {\n  return x;\n}\nGTEST_API_ Cardinality AtMost(int n);\n"
+      mapM_ (noNodeWithLabel ns) ["CurrentStackTrace", "Cardinality", "AtMost"]
+
+    it "a qualified prototype at namespace scope is no symbol" $ do
+      ns <- extract "cpp" GranularityFunction "q.cc" "bool Mock::VerifyAndClearExpectationsLocked(void* mock_obj);\n"
+      noNodeWithLabel ns "VerifyAndClearExpectationsLocked"
+
+    it "f2: overloads, namespaces and member definitions keep their own nodes; definitions keep the plain id" $ do
+      ns <- extractNodes "cpp" GranularityFunction "o.cpp"
+        "int f(int);\nint f(double);\nnamespace a { int k(); }\nnamespace b { int k() { return 1; } }\nstruct S { int m(); };\nint S::m() { return 0; }\nint m();\nint callm() { return m(); }\n"
+      let fns = sort [ (snd (T.breakOnEnd "_Function:" (nodeId n)), extraText "scope" n, isDecl n)
+                     | n <- ns, fmap toText (nodeKind n) == Just "Function" ]
+      fns `shouldBe` sort
+        [ ("f", Nothing, True), ("f#L1", Nothing, True)
+        , ("k", Just "b", False), ("k#L2", Just "a", True)
+        , ("m", Just "S", False), ("m#L6", Nothing, True)
+        , ("callm", Nothing, False) ]
+
+    it "f2: repeated declarations in C keep one node each, a definition or tentative definition winning" $ do
+      ns <- extractNodes "c" GranularityFunction "s.c"
+        "int g(int);\nextern int x;\nint y;\nstatic const int tbl[];\nint y;\nint g(int);\nstatic const int tbl[] = {1};\nint x = 2;\nvoid h(void) { g(1); }\nint g(int a) { return a; }\nint z;\nextern int z;\n"
+      sort [ (toText (nodeLabel n), nodeLineStart n, isDecl n) | n <- ns
+           , fmap toText (nodeKind n) `elem` map Just ["Function", "Variable", "Constant"] ]
+        `shouldBe` [ ("g", Just 10, False), ("h", Just 9, False), ("tbl", Just 7, False)
+                   , ("x", Just 8, False), ("y", Just 3, False), ("z", Just 11, False) ]
+      [ nodeId n | n <- ns, "#L" `T.isInfixOf` nodeId n ] `shouldBe` []
+
+    it "a forward declaration whose definition's parameters carry attribute macros (tmux status.c)" $ do
+      let src = "static void cb(int, short, void *);\nstatic void start(void) { cb(0, 0, 0); }\nstatic void\ncb(__unused int fd, __unused short events, void *arg) { }\n"
+      exC <- extractAll "c" GranularityFunction "status.c" src
+      let cbs = [ n | n <- Map.elems (extractionNodes exC), toText (nodeLabel n) == "cb" ]
+      map isDecl cbs `shouldBe` [False]
+      [ edgeTarget e | e <- Map.elems (extractionEdges exC), edgeRelation e == Calls ] `shouldBe` map nodeId cbs
+      -- through the C++ grammar (a .h) the lists differ and both nodes stay,
+      -- but the call and the plain id go to the definition
+      exH <- extractAll "cpp" GranularityFunction "status.h" src
+      let defH = [ n | n <- Map.elems (extractionNodes exH), toText (nodeLabel n) == "cb", not (isDecl n) ]
+      map (T.isInfixOf "#L" . nodeId) defH `shouldBe` [False]
+      [ edgeTarget e | e <- Map.elems (extractionEdges exH), edgeRelation e == Calls ] `shouldBe` map nodeId defH
+
+    it "f7: two overload prototypes on one line keep a node each" $ do
+      ns <- extractNodes "cpp" GranularityFunction "o.cpp" "int f(char); int f(long);\nint f(double d) { return 0; }\n"
+      sort [ (snd (T.breakOnEnd "_Function:" (nodeId n)), isDecl n, extraText "parameters" n)
+           | n <- ns, fmap toText (nodeKind n) == Just "Function" ]
+        `shouldBe` [ ("f", False, Just "double"), ("f#L0", True, Just "char"), ("f#L0C17", True, Just "long") ]
+
+    it "a parameter's name is removed by position, not by its last occurrence" $ do
+      ns <- extractNodes "cpp" GranularityFunction "a.cpp" "void h(int a[sizea]);\nvoid h(int b[sizea]) { }\n"
+      [ isDecl n | n <- ns, toText (nodeLabel n) == "h" ] `shouldBe` [False]
+
+    it "parameter lists ignore comments and namespace qualifiers (ugrep latin1, fmt read)" $ do
+      ns <- extractNodes "cpp" GranularityFunction "u.h"
+        "int latin1(int, ///< lower bound\n  bool);\nnamespace fmt { class file; }\nint read(fmt::file &f, std::size_t n);\n"
+      l <- nodeNamed ns "Function" "latin1"
+      r <- nodeNamed ns "Function" "read"
+      map (extraText "parameters") [l, r] `shouldBe` [Just "int,bool", Just "file&,size_t"]
+
+    it "anonymous namespaces give internal linkage and their scope" $ do
+      ns <- extractNodes "cpp" GranularityFunction "t.cpp" "namespace { int anon_f(int x) { return x; } int hidden; }\n"
+      f <- nodeNamed ns "Function" "anon_f"
+      v <- nodeNamed ns "Variable" "hidden"
+      map linkage [f, v] `shouldBe` [Just "internal", Just "internal"]
+      map (extraText "scope") [f, v] `shouldBe` [Just "(anonymous)", Just "(anonymous)"]
+
+    it "a repeated prototype gives one node, the first" $ do
+      ns <- extractNodes "c" GranularityFunction "r.h" "int twice(void);\nint other(void);\nint twice(void);\n"
+      [ nodeLineStart n | n <- ns, toText (nodeLabel n) == "twice" ] `shouldBe` [Just 1]
+
+    it "a struct and a prototype of the same name are both kept" $ do
+      ns <- extractNodes "c" GranularityFunction "st.h" "struct stat { int n; };\nint stat(const char *, struct stat *);\n"
+      _ <- nodeNamed ns "Struct" "stat"
+      s' <- nodeNamed ns "Function" "stat"
+      isDecl s' `shouldBe` True
+
+    it "extern \"C\": the one-declaration form declares, the block form defines" $ do
+      ns <- extractNodes "cpp" GranularityFunction "c.hpp"
+        "extern \"C\" int counter;\nextern \"C\" { int total; void reset(void); }\nnamespace fmt { void vprint(int); }\n"
+      c <- nodeNamed ns "Variable" "counter"
+      t <- nodeNamed ns "Variable" "total"
+      r <- nodeNamed ns "Function" "reset"
+      v <- nodeNamed ns "Function" "vprint"
+      map isDecl [c, t, r, v] `shouldBe` [True, False, True, True]
+
+    it "Prototype misread because of an attribute macro" $ do
+      ns <- extract "c" GranularityFunction "tmux.h" "void printflike(1, 2) cfg_add_cause(const char *, ...);\n"
+      noNodeWithLabel ns "cfg_add_cause"
+      noNodeWithLabel ns "printflike"
+
+    -- Struct members keep their pre-existing `Field` nodes (labelled by
+    -- their text when the name is behind a declarator); no declaration
+    -- symbol is made of them or of a function's locals.
+    it "Local variable and member declarations excluded" $ do
+      mapM_ (\gran -> do
+               ns <- extract "c" gran "l.c"
+                 "struct ops { int (*fn)(void); int count; };\nint run(void) { int n = 0; extern int g; int helper(int); return n; }\n"
+               -- (fine granularity has its `return n;` statement node)
+               mapM_ (noNodeWithLabel ns) ["fn", "g", "helper"]
+               [ l | (k, l) <- ns, k /= "Return", l == "n" ] `shouldBe` []
+               [ (k, l) | (k, l) <- ns, k `elem` ["Function", "Variable", "Constant"] ]
+                 `shouldBe` [("Function", "run")])
+            [GranularityFunction, GranularityFine]
+
+    it "Macro-only header" $ do
+      ns <- extract "c" GranularityFunction "queue.h"
+        "#ifndef QUEUE_H\n#define QUEUE_H\n#define TAILQ_FIRST(head) ((head)->tqh_first)\n#endif\n"
+      kinds ns `shouldBe` ["Module"]
+
+    it "nothing of the kind at file granularity" $ do
+      ns <- extract "c" GranularityFile "tmux.h" "int f(void);\nextern int g;\nint t;\n"
+      kinds ns `shouldBe` ["Module"]
+
+    it "keeps every pre-existing node id of a .c / .h pair, and the pair's same-named nodes apart" $ do
+      let hdr = "#ifndef FOO_H\n#define FOO_H\nstruct foo { int n; };\nint foo_run(struct foo *);\nextern int foo_depth;\nstatic const int foo_max = 8;\n#endif\n"
+          src = "#include \"foo.h\"\nint foo_depth;\nconst char *foo_name = \"foo\";\nint foo_run(struct foo *f) { return f->n + foo_max; }\n"
+      h <- extractNodes "c" GranularityFunction "src/foo.h" hdr
+      c <- extractNodes "c" GranularityFunction "src/foo.c" src
+      let ids = map nodeId (h ++ c)
+      -- the ids `main` emitted for this pair before declaration nodes
+      mapM_ (\i -> ids `shouldSatisfy` elem i) baselineFooIds
+      length ids `shouldBe` length (Map.keys (Map.fromList [ (i, ()) | i <- ids ]))
+      hr <- nodeNamed h "Function" "foo_run"
+      cr <- nodeNamed c "Function" "foo_run"
+      hd <- nodeNamed h "Variable" "foo_depth"
+      cd <- nodeNamed c "Variable" "foo_depth"
+      nodeId hr `shouldNotBe` nodeId cr
+      nodeId hd `shouldNotBe` nodeId cd
+      map isDecl [hr, cr, hd, cd] `shouldBe` [True, False, True, False]
 
   -- extraction-semantic-enrichment: the ConvertSpec.hs unit tests pin down
   -- individual field-based behaviors against hand-built TSNodeInfo literals
