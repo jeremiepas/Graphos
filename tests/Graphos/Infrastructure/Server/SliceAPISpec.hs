@@ -121,6 +121,26 @@ spec = describe "slice + group HTTP API (graph-slice-api, query-groups)" $ do
           at ["graph_hash"] (decodeObj b1) `shouldNotBe` at ["graph_hash"] (decodeObj b2)
           at ["totals", "nodes"] (decodeObj b2) `shouldBe` Number 1221
 
+    it "changes the hash on a property-only edit and 409s a cursor issued before it (#371)" $
+      withSystemTempDirectory "graphos-slice-relabel" $ \dir ->
+        withShared pagingFixture (dir </> "graph.json") $ \sapp _ -> do
+          (_, _, b1) <- get sapp "/api/slice/overview"
+          (s1, _, p1) <- get sapp "/api/slice/community?id=1&size=500"
+          s1 `shouldBe` status200
+          cursor <- case at ["next_cursor"] (decodeObj p1) of
+            String c -> pure (TE.encodeUtf8 c)
+            v        -> fail ("no next_cursor: " ++ show v)
+          (s2, _, _) <- get sapp ("/api/slice/community?id=1&size=500&cursor=" <> cursor)
+          s2 `shouldBe` status200
+          (stm, _, _) <- runReq sapp methodPost "/api/cypher/mutate" [("X-API-Key", "graphos-dev")]
+                           "{\"query\":\"MATCH (n) WHERE n.id = 'm0005' SET n.label = 'Renamed'\"}"
+          stm `shouldBe` status200
+          (_, _, b2) <- get sapp "/api/slice/overview"
+          at ["graph_hash"] (decodeObj b1) `shouldNotBe` at ["graph_hash"] (decodeObj b2)
+          at ["totals", "nodes"] (decodeObj b2) `shouldBe` Number 1220
+          (s3, _, _) <- get sapp ("/api/slice/community?id=1&size=500&cursor=" <> cursor)
+          s3 `shouldBe` status409
+
   describe "GET /api/slice/community" $ do
     it "pages a 1,200-member community to completion in 3 pages of 500" $ do
       let walk cur acc n = do

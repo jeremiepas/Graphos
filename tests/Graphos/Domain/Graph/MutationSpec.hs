@@ -74,3 +74,30 @@ spec = do
       Map.member "c" (gAdjFwd g') `shouldBe` False
       Map.member "b" (gAdjBack g') `shouldBe` False
       Map.member "c" (gAdjBack g') `shouldBe` False
+  describe "graph hash covers what a slice serves (#371)" $ do
+    let ns = [node "a", node "b"]
+        es = [edge "a" "b"]
+        g0 = buildGraph True (extractionFromLists ns es)
+        withNode nid f g = rebuildAdjacency g { gNodes = Map.adjust f nid (gNodes g) }
+        withEdge f g = rebuildAdjacency g { gEdges = Map.map f (gEdges g) }
+    it "is deterministic for the same content" $
+      gHash (buildGraph True (extractionFromLists ns es)) `shouldBe` gHash g0
+    it "changes on a relabel" $
+      gHash (withNode "a" (\n -> n { nodeLabel = fromText "Renamed" }) g0) `shouldNotBe` gHash g0
+    it "changes on a kind change" $
+      gHash (withNode "a" (\n -> n { nodeKind = Just (fromText "Function") }) g0) `shouldNotBe` gHash g0
+    it "changes on a community change" $
+      gHash (withNode "a" (\n -> n { nodeCommunityId = Just 3 }) g0) `shouldNotBe` gHash g0
+    it "changes on a source file or line change" $ do
+      gHash (withNode "a" (\n -> n { nodeSourceFile = fromText "other.hs" }) g0) `shouldNotBe` gHash g0
+      gHash (withNode "a" (\n -> n { nodeLineStart = Just 2 }) g0) `shouldNotBe` gHash g0
+    it "changes on an edge relation or weight change" $ do
+      gHash (withEdge (\e -> e { edgeRelation = Imports }) g0) `shouldNotBe` gHash g0
+      gHash (withEdge (\e -> e { edgeWeight = 0.5 }) g0) `shouldNotBe` gHash g0
+    it "does not move a label's characters into the next field" $ do
+      let shifted = withNode "a" (\n -> n { nodeLabel = fromText "ab", nodeSourceFile = fromText "c" })
+                      (withNode "a" (\n -> n { nodeLabel = fromText "a", nodeSourceFile = fromText "bc" }) g0)
+          other = withNode "a" (\n -> n { nodeLabel = fromText "a", nodeSourceFile = fromText "bc" }) g0
+      gHash shifted `shouldNotBe` gHash other
+    it "ignores fields no slice serves (signature, extra)" $
+      gHash (withNode "a" (\n -> n { nodeSignature = Just (fromText "a :: Int") }) g0) `shouldBe` gHash g0

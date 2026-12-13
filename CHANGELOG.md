@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Fixed
+- **`graph_hash` changes on property-only edits (#371).** The hash
+  covered node ids and edge endpoints only, so a `cypher_mutate`
+  `SET n.label = …` left it unchanged: slice clients (`/api/slice/*`,
+  `/api/groups*`) kept their old labels and cursors issued before the edit
+  stayed valid. The hash now covers every field a slice serves (node label,
+  kind, community, file type, source file, start line and bridge flag; edge
+  relation and weight), so such an edit changes it and the server answers
+  409 to older cursors. Fields no slice serves (signature, extra properties)
+  still leave it unchanged. The `graph_hash` written to `graph.json` is
+  recomputed at export, so it matches what a reload computes. Every
+  existing `graph_hash` value changes once.
 - **Node ids no longer collide across directories (#362).** The directory
   prefix of every node id was a 16-bit hash, so two directories could share
   it (on langgraph, `libs/sdk-py/langgraph_sdk/stream/transport/` and

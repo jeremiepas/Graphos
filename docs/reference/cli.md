@@ -420,7 +420,10 @@ totals and explicit `truncated` flags:
 | `GET /api/groups`, `GET /api/groups/export` | the group set saved in `query-groups.json` beside `graph.json` (export as a download) |
 | `PUT /api/groups` | save (import) a group set; token-gated like `/api/cypher/mutate` |
 
-A cursor issued before the graph was replaced (e.g. by a mutation) is answered with 409.
+`graph_hash` covers every field a slice serves: node ids, labels, kinds, communities,
+file types, source files, start lines and bridge flags, and edge endpoints, relations
+and weights. A property-only mutation such as `SET n.label = …` therefore changes it.
+A cursor issued before the graph changed (e.g. by a mutation) is answered with 409.
 A community page that reaches the 20,000-edge cap ends at that member and its
 `next_cursor` resumes there, so walking the cursors still yields every internal edge.
 
