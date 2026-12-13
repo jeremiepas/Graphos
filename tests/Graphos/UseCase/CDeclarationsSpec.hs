@@ -314,6 +314,19 @@ spec = describe "c-declaration-prototypes" $ do
       (dlsLinked links, dlsUnlinked links) `shouldBe` (2, 1)
       sort (callsFrom ex mainF) `shouldBe` sort [fDecl, spDecl, helper2Decl, helperDef]
 
+    it "f7: a definition does not implement an overload prototype of another parameter list" $ do
+      (ex, links, _) <- built
+        [ ("o.hpp", "int f(char);\nint g(int);\nint k();\n")
+        , ("o.cpp", "int f(double d) { return 0; }\nint g(int x) { return x; }\nint k(int x) { return x; }\n") ]
+      fDecl <- nodeAt ex "o.hpp" "f"
+      gDecl <- nodeAt ex "o.hpp" "g"
+      kDecl <- nodeAt ex "o.hpp" "k"
+      gDef <- nodeAt ex "o.cpp" "g"
+      kDef <- nodeAt ex "o.cpp" "k"
+      [ t | (_, t) <- edgesOf Implements ex ] `shouldNotSatisfy` elem fDecl
+      edgesOf Implements ex `shouldBe` sort [(gDef, gDecl), (kDef, kDecl)]
+      (dlsLinked links, dlsUnlinked links) `shouldBe` (2, 1)
+
     it "f4: a struct tag of the callee's name is no include-scoped candidate" $ do
       (ex, _, calls) <- built
         [ ("compat.h", "struct stat { int a; };\nint stat(const char *, struct stat *);\n")

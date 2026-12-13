@@ -185,6 +185,7 @@ Two keys of `metadata.extra` tell them apart:
 |---|---|
 | `declaration` | `true` on a prototype and on an `extern` object without initialiser (also `extern "C" int x;`): the node declares a name defined elsewhere. Absent on definitions, tentative definitions included. |
 | `linkage` | `"internal"` on a node whose declaration or function definition is `static`, or that stands in an anonymous namespace. Absent otherwise. |
+| `parameters` | Outside `.c` files, on a prototype or function definition with parameters: the parameter list without names and whitespace (`int,constchar*`). Two prototypes that differ are two overloads, and a definition only implements a prototype with the same list. |
 | `scope` | On a declaration or function definition inside a namespace or named by a qualified name: the namespaces, then the qualifier, joined by `::` (`a::b`; `A` for `void A::f() {}`; `(anonymous)`). Absent at file scope. |
 
 A file holds one node per name, kind family, scope and parameter list: a

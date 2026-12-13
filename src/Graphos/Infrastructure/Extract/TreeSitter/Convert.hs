@@ -584,6 +584,10 @@ tsNodesToExtraction sf gran budget rawRoots
       -- so a file never holds two nodes of one name, kind family, scope and
       -- parameter list.
       dropped = forwardDeclarations markMap paramsMap rawsAll
+      -- A non-empty parameter list is also written to `extra.parameters`,
+      -- so the link pass does not link C++ overloads that differ.
+      exportedMarks = Map.unionWith (++) markMap
+        (Map.fromList [ (k, [("parameters", String ps)]) | (k, ps) <- Map.toList paramsMap, not (T.null ps) ])
       raws = [ r | r <- rawsAll, not (Set.member (rawKey r) dropped) ]
       -- A dropped node takes its `contains` edge with it, unless a kept node
       -- of the same (base id, row) key shares that edge.
@@ -625,7 +629,7 @@ tsNodesToExtraction sf gran budget rawRoots
         , not (null shape)
         , let bid = makeNodeId sf (T.pack (tsTypeToKind (tsnType n))) (emittedIdentifier sf gran n) ]
       notables = notableTriples sf gran nodes
-      graphNodes = [ rnFinalNode annMap shapeMap markMap r fid | (r, fid) <- resolved ]
+      graphNodes = [ rnFinalNode annMap shapeMap exportedMarks r fid | (r, fid) <- resolved ]
                  ++ importTargetNodes sf [ t | (_src, t) <- imports ]
                  ++ notableNodes notables
       nodeIds = Set.fromList (map nodeId graphNodes)
@@ -683,9 +687,17 @@ resolveCollisions _sf raws =
           go [] = []
           go (r : rest)
             | null rest  = [ (r, rnBaseId r) ]
-            | otherwise  = ( r, rnBaseId r )
-                          : [ (r', rnBaseId r' <> "#L" <> T.pack (show (rnLine r')))
-                            | r' <- rest ]
+            | otherwise  = ( r, rnBaseId r ) : suffixed Set.empty rest
+          -- `#L<line>`; a C/C++ declarator without initialiser whose line
+          -- suffix an earlier node of the group already took (two overload
+          -- prototypes on one line) also gets `C<column>`. No other node
+          -- changes, so every id emitted before stays byte-identical.
+          suffixed _ [] = []
+          suffixed used (r' : more) =
+            let lineId = rnBaseId r' <> "#L" <> T.pack (show (rnLine r'))
+                fid | rnBare r' && Set.member (rnLine r') used = lineId <> "C" <> T.pack (show (rnCol r'))
+                    | otherwise = lineId
+            in (r', fid) : suffixed (Set.insert (rnLine r') used) more
       in go sorted
 
 -- ───────────────────────────────────────────────
@@ -1982,18 +1994,25 @@ markCScope path anonymous scope = scope { tsnChildren = map visit (tsnChildren s
         [] -> Nothing
         fs -> do
           plist <- childByField "parameters" (last fs)
-          let ps = [ paramText p | p <- tsnChildren plist, tsnIsNamed p ]
+          let ps = [ paramText p | p <- tsnChildren plist, tsnIsNamed p, tsnType p /= "comment" ]
           pure (if ps == ["void"] then "" else T.intercalate "," ps)
     chainOf n = n : maybe [] chainOf (declaratorChild n)
+    -- The parameter's tokens without the name its declarator declares
+    -- (found by position, so `int a[na]` keeps `na`), a default value,
+    -- comments and namespace qualifiers (`fmt::file&` and `file&` are one
+    -- type written two ways).
     paramText p =
-      let txt = normalizeText (tsnText p)
-          noDefault = T.strip (fst (T.breakOn "=" txt))
-          named' = case childByField "declarator" p >>= cDeclaratorChain of
-            Just (leaf, _, _) | not (T.null (tsnText leaf)) ->
-              let (pre, post) = T.breakOnEnd (tsnText leaf) noDefault
-              in if T.null pre then noDefault else T.dropEnd (T.length (tsnText leaf)) pre <> post
-            _ -> noDefault
-      in T.filter (/= ' ') named'
+      let nameAt = case childByField "declarator" p >>= cDeclaratorChain of
+            Just (leaf, _, _) -> Just (tsnType leaf, tsnStartRow leaf, tsnStartCol leaf)
+            Nothing           -> Nothing
+          render n
+            | Just (tsnType n, tsnStartRow n, tsnStartCol n) == nameAt = ""
+            | tsnFieldName n `elem` [Just "default_value", Just "scope", Just "namespace"] = ""
+            | tsnType n == "comment" = ""
+            | not (tsnIsNamed n) && tsnText n `elem` ["=", "::"] = ""
+            | null (tsnChildren n) = tsnText n
+            | otherwise = T.concat (map render (tsnChildren n))
+      in T.filter (\c -> c /= ' ' && c /= '\t' && c /= '\n') (render p)
     qualifiedChain n = tsnType n `elem` ["qualified_identifier", "scoped_identifier"]
                        || maybe False qualifiedChain (childByField "declarator" n)
     markNode at ty = at { tsnType = ty, tsnFieldName = Nothing, tsnText = "", tsnIsNamed = False, tsnChildren = [] }

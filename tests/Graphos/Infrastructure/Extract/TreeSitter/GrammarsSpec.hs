@@ -987,6 +987,23 @@ spec = describe "tree-sitter grammars" $ do
       map (T.isInfixOf "#L" . nodeId) defH `shouldBe` [False]
       [ edgeTarget e | e <- Map.elems (extractionEdges exH), edgeRelation e == Calls ] `shouldBe` map nodeId defH
 
+    it "f7: two overload prototypes on one line keep a node each" $ do
+      ns <- extractNodes "cpp" GranularityFunction "o.cpp" "int f(char); int f(long);\nint f(double d) { return 0; }\n"
+      sort [ (snd (T.breakOnEnd "_Function:" (nodeId n)), isDecl n, extraText "parameters" n)
+           | n <- ns, fmap toText (nodeKind n) == Just "Function" ]
+        `shouldBe` [ ("f", False, Just "double"), ("f#L0", True, Just "char"), ("f#L0C17", True, Just "long") ]
+
+    it "a parameter's name is removed by position, not by its last occurrence" $ do
+      ns <- extractNodes "cpp" GranularityFunction "a.cpp" "void h(int a[sizea]);\nvoid h(int b[sizea]) { }\n"
+      [ isDecl n | n <- ns, toText (nodeLabel n) == "h" ] `shouldBe` [False]
+
+    it "parameter lists ignore comments and namespace qualifiers (ugrep latin1, fmt read)" $ do
+      ns <- extractNodes "cpp" GranularityFunction "u.h"
+        "int latin1(int, ///< lower bound\n  bool);\nnamespace fmt { class file; }\nint read(fmt::file &f, std::size_t n);\n"
+      l <- nodeNamed ns "Function" "latin1"
+      r <- nodeNamed ns "Function" "read"
+      map (extraText "parameters") [l, r] `shouldBe` [Just "int,bool", Just "file&,size_t"]
+
     it "anonymous namespaces give internal linkage and their scope" $ do
       ns <- extractNodes "cpp" GranularityFunction "t.cpp" "namespace { int anon_f(int x) { return x; } int hidden; }\n"
       f <- nodeNamed ns "Function" "anon_f"

@@ -48,6 +48,7 @@ module Graphos.UseCase.CallResolution
   , inferredCallConfidence
   ) where
 
+import Control.DeepSeq (force)
 import Data.List (partition, nub)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -157,22 +158,26 @@ resolveImportBound declDef ext
           -- its files; the callee's candidates come from one index of the
           -- C/C++ function and object nodes by label, kept when their file
           -- is in the closure.
-          closures = Map.fromList
-            [ (m, Set.fromList [ fileOf mn | c <- Set.toList (includeClosure includeGraph m)
-                                           , Just mn <- [Map.lookup c nodes] ])
-            | m <- nub (map pcImportTarget includeRecs) ]
+          -- Records are resolved one caller module at a time, each outcome
+          -- forced, so only one module's closure is alive at once.
+          byModule = Map.fromListWith (flip (++)) [ (pcImportTarget pc, [pc]) | pc <- includeRecs ]
+          closureFiles m = Set.fromList [ fileOf mn | c <- Set.toList (includeClosure includeGraph m)
+                                                    , Just mn <- [Map.lookup c nodes] ]
           symbolIndex = Map.fromListWith (++)
             [ (toText (nodeLabel n), [(fileOf n, nodeId n)])
             | not (null includeRecs)
             , n <- Map.elems nodes, isCFamilyNode n, Just _ <- [kindFamily n]
             , nodeLineStart n /= Nothing ]
-          includeOne pc =
-            let files = Map.findWithDefault Set.empty (pcImportTarget pc) closures
-                found = nub [ Map.findWithDefault c c declDef
+          includeOne files pc =
+            let found = nub [ Map.findWithDefault c c declDef
                             | (f, c) <- Map.findWithDefault [] (pcCallee pc) symbolIndex
                             , Set.member f files ]
             in filter (/= pcCaller pc) found
-          includeOutcomes = [ (pc, includeOne pc) | pc <- includeRecs ]
+          includeOutcomes = reverse $ foldl'
+            (\acc (m, recs) ->
+               let files = closureFiles m
+               in foldl' (\a pc -> let r = force (includeOne files pc) in r `seq` ((pc, r) : a)) acc recs)
+            [] (Map.toList byModule)
           includeHits = [ (pcCaller pc, d, pcCallee pc) | (pc, [d]) <- includeOutcomes ]
           includeAmbiguousN = length [ () | (_, _ : _ : _) <- includeOutcomes ]
           inferredEdges = Map.fromList $
@@ -385,8 +390,18 @@ linkDeclarations ext
       [ ((toText (nodeLabel n), fam, scopeOf n), [nodeId n])
       | n <- cNodes, not (isDeclarationNode n), not (isInternalNode n)
       , Just fam <- [kindFamily n] ]
-    outcomes = [ (d, Map.findWithDefault [] (toText (nodeLabel d), fam, scopeOf d) index)
+    outcomes = [ (d, [ c | c <- Map.findWithDefault [] (toText (nodeLabel d), fam, scopeOf d) index
+                         , compatibleParameters d c ])
                | d <- decls, Just fam <- [kindFamily d] ]
+    -- A C++ overload whose recorded parameter list differs is another
+    -- function (`int f(char);` is not implemented by `int f(double) {…}`).
+    compatibleParameters d c =
+      case (parametersOf d, Map.lookup c nodes >>= parametersOf) of
+        (Just a, Just b) -> a == b
+        _                -> True
+    parametersOf n = case extraKey "parameters" n of
+      Just (String t) -> Just t
+      _               -> Nothing
     links = Map.fromList [ (edgeId e, e) | (d, [def]) <- outcomes, let e = implementsEdge def (nodeId d) ]
     isOldLink e = edgeRelation e == Implements
                   && maybe False isDeclarationNode (Map.lookup (edgeTarget e) nodes)

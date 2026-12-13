@@ -50,7 +50,11 @@ family, scope and parameter list, a tentative definition SHALL win over the decl
 earliest SHALL be the one emitted (a repeated prototype; `extern int x;` followed by `int x;` emits
 `int x;`); C++ overloads (`int f(int); int f(double);`) are each emitted. When two emitted nodes
 share a base id, a node of a declarator with initialiser or a function definition SHALL keep the
-plain id and the declarator without initialiser SHALL take the `#L<line>` suffix. So every node id
+plain id and the declarator without initialiser SHALL take the `#L<line>` suffix, followed by
+`C<column>` when another node of that base id already took that line's suffix (two overload
+prototypes on one line). Outside `.c` files, a prototype or function definition with a non-empty
+parameter list SHALL carry it in `extra.parameters`, without parameter names and whitespace
+(`const char *s` gives `constchar*`). So every node id
 emitted before this requirement stays emitted, for the same declaration. A declaration with a parse error in its specifiers or
 declarators, or whose declarator is named by a C/C++ keyword, SHALL NOT produce a node; nor SHALL a
 declarator without initialiser of a declaration holding a token the parser inserted as missing, nor
@@ -134,7 +138,9 @@ declaration (`Function` for a `Function` declaration; `Variable` or `Constant` f
 edge from the candidate to the declaration. When there is none (a library API, a definition outside
 the corpus) or more than one (overloads, two programs of one repository defining the same name), the
 declaration SHALL have no such edge and SHALL be counted in the build log as unlinked or ambiguous.
-Linking SHALL be name-based and SHALL NOT use parameter types. Two declarations of one name (the same
+Linking SHALL be name-based and SHALL NOT otherwise use parameter types: a candidate whose
+`extra.parameters` differs from the declaration's, both present, SHALL NOT count (a C++ overload
+`int f(char);` is not implemented by `int f(double d) { … }`). Two declarations of one name (the same
 prototype in two headers) SHALL each be linked to the same definition.
 
 #### Scenario: Header prototype and source definition

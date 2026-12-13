@@ -205,7 +205,11 @@ definition; anything else stays ambiguous as before.
 Review follow-up (PR #373): candidates are `Function`, `Variable` and `Constant` nodes only (a
 `struct stat` tag made a call to `stat` ambiguous). They come from one index of the corpus's C/C++
 function and object nodes by label, kept when their file is in the caller module's closure, instead
-of a walk over the closure's files per record.
+of a walk over the closure's files per record. Records are resolved one caller module at a time,
+each outcome forced, so only one module's closure file set is alive at once (a kernel-sized corpus
+would otherwise hold one set per module). C++ overload prototypes carry their parameter list in
+`extra.parameters` (outside `.c` files; names, comments, default values and namespace qualifiers
+removed), and a definition does not link to a prototype whose recorded list differs.
 
 ### D9. Incremental builds re-resolve the edges this change made
 
