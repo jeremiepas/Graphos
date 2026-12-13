@@ -31,7 +31,7 @@ import Graphos.Infrastructure.Extract.TreeSitter.Grammar (LanguageInfo(..), lang
 import Graphos.Infrastructure.Extract.TreeSitter.Imports (includeContext)
 import Graphos.Infrastructure.Logging (LogLevel(..), defaultLogEnv)
 import Graphos.Infrastructure.Observability.SDK (initObservability, ObservabilityEnv(..))
-import Graphos.Infrastructure.Wiring (getGrammarPtr, productionExtractionPort, productionAppEnvWithConfig)
+import Graphos.Infrastructure.Wiring (getGrammarPtr, hasLinkedGrammar, productionExtractionPort, productionAppEnvWithConfig)
 import Graphos.UseCase.Extract.Core (extractAll)
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
@@ -116,7 +116,7 @@ spec = describe "remaining language grammars (#158)" $ do
     it "leaves no default code extension as an undeclared stub" $ do
       let resolves ext = case Map.lookup ext defaultExtractors of
             Just ec | ecMode ec == ExtractTreeSitter, Just g <- ecGrammar ec ->
-              isJust (getGrammarPtr g) || g `elem` builtInExtractorGrammars || g == "haskell"
+              hasLinkedGrammar g || g `elem` builtInExtractorGrammars || g == "haskell"
             Just _ -> True
             Nothing -> False
       [ ext | ext <- fecCode defaultFileExtensions

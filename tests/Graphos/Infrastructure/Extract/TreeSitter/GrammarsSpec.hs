@@ -31,7 +31,7 @@ import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Kotlin (kotlinParseInput, normalizeKotlinRoot)
 import qualified Data.ByteString.Char8 as BC
 import Graphos.Infrastructure.Extract.TreeSitter.Grammar (LanguageInfo(..), languageForExt)
-import Graphos.Infrastructure.Wiring (getGrammarPtr)
+import Graphos.Infrastructure.Wiring (getGrammarPtr, hasLinkedGrammar)
 import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
 
 -- | Parse @src@ with @grammar@ and return the (kind, label) of every node.
@@ -146,7 +146,7 @@ spec = describe "tree-sitter grammars" $ do
     let grammars = [ (ext, g) | (ext, ec) <- Map.toList defaultExtractors
                               , ecMode ec == ExtractTreeSitter, Just g <- [ecGrammar ec] ]
         unbound = [ (ext, g) | (ext, g) <- grammars
-                             , not (isJust (getGrammarPtr g))
+                             , not (hasLinkedGrammar g)
                              , g `notElem` builtInExtractorGrammars ]
     unbound `shouldBe` []
 
