@@ -88,6 +88,7 @@ import qualified Graphos.Domain.Graph.ScoreSpec
 import qualified Graphos.Domain.Graph.BoundedSpec
 import qualified Graphos.Domain.Graph.IndexSpec
 import qualified Graphos.Domain.Graph.CollisionSpec
+import qualified Graphos.Domain.Graph.DirHashSpec
 import qualified Graphos.Domain.Graph.NaturTransformationSpec
 import qualified Graphos.Domain.Graph.SCCSpec
 import qualified Graphos.Domain.Graph.StructuralSpec
@@ -273,6 +274,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.Graph.BoundedSpec.spec
   Graphos.Domain.Graph.IndexSpec.spec
   Graphos.Domain.Graph.CollisionSpec.spec
+  Graphos.Domain.Graph.DirHashSpec.spec
   Graphos.Domain.Graph.NaturTransformationSpec.spec
   Graphos.Domain.Graph.SCCSpec.spec
   Graphos.Domain.Graph.StructuralSpec.spec

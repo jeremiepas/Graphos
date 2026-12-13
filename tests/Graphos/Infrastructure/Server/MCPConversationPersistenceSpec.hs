@@ -35,7 +35,7 @@ import Graphos.Domain.Context (ConversationNode(..), chatCommunityId)
 import Graphos.Domain.Graph (buildGraph, gNodes, gEdges)
 import Graphos.Domain.Types (Node(..), FileType(..), Edge(..), EdgeId(..), Relation(..)
                             , Confidence(..), extractionFromLists)
-import Graphos.UseCase.Conversation (ConversationOverlay(..))
+import Graphos.UseCase.Conversation (ConversationOverlay(..), legacyIdSuffix)
 import Graphos.UseCase.LiveGraph (LiveGraph(..), RestoreSummary(..), restoreConversations, refreshDerived)
 import Graphos.Infrastructure.Config (loadConfigFrom)
 import Graphos.Infrastructure.FileSystem.Conversation
@@ -64,11 +64,15 @@ fixtureEdges = [ mkEdge "router" "node_X" ]
 
 -- | Write the fixture graph as a (legacy-layout) graph.json in @dir@.
 writeGraphFile :: FilePath -> IO FilePath
-writeGraphFile dir = do
+writeGraphFile dir = writeGraphFileWith dir fixtureNodes
+
+-- | 'writeGraphFile' with other nodes (the fixture edges kept).
+writeGraphFileWith :: FilePath -> [Node] -> IO FilePath
+writeGraphFileWith dir nodes = do
   let path = dir </> "graph.json"
   BSL.writeFile path $ encode $ Object $ KM.fromList
     [ ("schema_version", String "1")
-    , ("nodes", Array (V.fromList (map toJSON fixtureNodes)))
+    , ("nodes", Array (V.fromList (map toJSON nodes)))
     , ("edges", Array (V.fromList (map toJSON fixtureEdges))) ]
   pure path
 
@@ -339,7 +343,7 @@ restoreSpec = describe "restoreConversations (pure)" $ do
   it "has no edge to a node gone after re-extraction and keeps the conversation (Dangling reference after re-extraction)" $ do
     let c = conv "conv_1" "old question" ["node_X", "node_gone"]
         (live, summary) = restoreConversations [c] live0
-    summary `shouldBe` RestoreSummary { rsRestored = 1, rsDroppedEdges = 1 }
+    summary `shouldBe` RestoreSummary { rsRestored = 1, rsDroppedEdges = 1, rsRemappedLinks = 0, rsUnresolvedLegacyLinks = 0 }
     Map.member "conv_1" (gNodes (lgHistory live)) `shouldBe` True
     Map.keys (gEdges (lgHistory live)) `shouldSatisfy` elem ("conv_1", "node_X")
     Map.keys (gEdges (lgHistory live)) `shouldNotSatisfy` any ((== "node_gone") . snd)
@@ -359,9 +363,46 @@ restoreSpec = describe "restoreConversations (pure)" $ do
     lgVersion live `shouldBe` lgVersion live0
     Map.findWithDefault [] chatCommunityId (lgCommunities live) `shouldBe` ["conv_1", "conv_2"]
 
+  -- #362: links saved under the 16-bit id scheme
+  it "remaps an old-scheme link to the one current node with the same suffix, and counts the others" $ do
+    let dbA = "79588d18feba99d2_db_Function:dbGetById"   -- src/db.ts
+        auth = "8eabebcbc7a182f5_base_Module:base.py"     -- src/auth/base.py
+        authB = "17b3a1cd1aaba946_base_Module:base.py"    -- another base.py
+        gl = buildGraph False (extractionFromLists
+               (fixtureNodes ++ map (`mkNode` "n") [dbA, auth, authB]) fixtureEdges)
+        liveL = mcpLive (emptyMcpState gl)
+        c = conv "conv_1" "q" [ "65227_db_Function:dbGetById"  -- one match: remapped
+                              , "63407_base_Module:base.py"    -- two matches: left alone
+                              , "12_nowhere_Function:f"        -- no match: left alone
+                              , "node_X" ]                     -- current id: untouched
+        (live, summary) = restoreConversations [c] liveL
+    rsRemappedLinks summary `shouldBe` 1
+    rsUnresolvedLegacyLinks summary `shouldBe` 2
+    rsDroppedEdges summary `shouldBe` 2
+    convRelevantNodes <$> Map.lookup "conv_1" (coConversations (lgOverlay live))
+      `shouldBe` Just [dbA, "63407_base_Module:base.py", "12_nowhere_Function:f", "node_X"]
+    Map.keys (gEdges (lgHistory live)) `shouldSatisfy` elem ("conv_1", dbA)
+    Map.keys (gEdges (lgHistory live)) `shouldSatisfy` elem ("conv_1", "node_X")
+
+  it "leaves a link alone when its old-scheme id is still present in the graph" $ do
+    let gl = buildGraph False (extractionFromLists
+               (fixtureNodes ++ map (`mkNode` "n") ["65227_db_Function:f", "79588d18feba99d2_db_Function:f"]) fixtureEdges)
+        (live, summary) = restoreConversations [conv "conv_1" "q" ["65227_db_Function:f"]] (mcpLive (emptyMcpState gl))
+    (rsRemappedLinks summary, rsUnresolvedLegacyLinks summary) `shouldBe` (0, 0)
+    convRelevantNodes <$> Map.lookup "conv_1" (coConversations (lgOverlay live))
+      `shouldBe` Just ["65227_db_Function:f"]
+
+  it "recognises only a 1-5 digit prefix as the old scheme" $ do
+    legacyIdSuffix "65227_db_Function:f" `shouldBe` Just "db_Function:f"
+    legacyIdSuffix "0_doc_README" `shouldBe` Just "doc_README"
+    legacyIdSuffix "123456_db_Function:f" `shouldBe` Nothing
+    legacyIdSuffix "79588d18feba99d2_db_Function:f" `shouldBe` Nothing
+    legacyIdSuffix "node_X" `shouldBe` Nothing
+    legacyIdSuffix "65227" `shouldBe` Nothing
+
   it "restores nothing from an empty list" $ do
     let (live, summary) = restoreConversations [] live0
-    summary `shouldBe` RestoreSummary 0 0
+    summary `shouldBe` RestoreSummary 0 0 0 0
     lgOverlay live `shouldBe` lgOverlay live0
 
 startupSpec :: Spec
@@ -385,6 +426,31 @@ startupSpec = describe "startup restore" $ do
       case [ o | l <- C8.lines out, Just (Object o) <- [decodeStrict l] ] of
         [o] -> KM.member "result" o `shouldBe` True
         other -> expectationFailure ("expected one response, got " ++ show other)
+
+  it "logs the old-scheme links it remapped and leaves the saved file as it was (#362)" $
+    withSystemTempDirectory "conv-startup" $ \dir -> do
+      let memDir = dir </> "memory"
+          dbA = "79588d18feba99d2_db_Function:dbGetById"
+      path <- writeGraphFileWith dir (fixtureNodes ++ [mkNode dbA "dbGetById"])
+      saveConversationToFile memDir (conv "conv_20260417T180000Z" "q" ["65227_db_Function:dbGetById", "7_gone_Function:g"])
+      files <- listDirectory memDir
+      saved <- mapM (BS.readFile . (memDir </>)) files
+      (srv, report) <- openServer path memDir
+      (rrRemappedLinks report, rrUnresolvedLegacyLinks report) `shouldBe` (1, 1)
+      restoreReportLines report `shouldSatisfy`
+        elem "[graphos] 1 conversation link(s) remapped to the new id scheme, 1 unresolved"
+      st <- readMcpState srv
+      Map.keys (gEdges (lgHistory (mcpLive st))) `shouldSatisfy` elem ("conv_20260417T180000Z", dbA)
+      reread <- mapM (BS.readFile . (memDir </>)) files
+      reread `shouldBe` saved
+
+  it "logs no remap line when no link uses the old scheme" $
+    withSystemTempDirectory "conv-startup" $ \dir -> do
+      graphPath <- writeGraphFile dir
+      let memDir = dir </> "memory"
+      saveConversationToFile memDir (conv "conv_20260417T180000Z" "q" ["node_X"])
+      (_, report) <- openServer graphPath memDir
+      restoreReportLines report `shouldNotSatisfy` any (T.isInfixOf "remapped to the new id scheme")
 
   it "reports one dropped conversation edge for a reference to a vanished node" $
     withSystemTempDirectory "conv-startup" $ \dir -> do

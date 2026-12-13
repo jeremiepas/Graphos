@@ -212,18 +212,25 @@ data RestoreReport = RestoreReport
   { rrMemoryDir    :: FilePath
   , rrRestored     :: Int                  -- ^ Conversations now in the live state
   , rrDroppedEdges :: Int                  -- ^ References to node ids absent from the graph
+  , rrRemappedLinks :: Int                 -- ^ Old-scheme references remapped to current ids (#362)
+  , rrUnresolvedLegacyLinks :: Int         -- ^ Old-scheme references with no single current match
   , rrRejected     :: [(FilePath, Text)]   -- ^ Files skipped, with the reason
   } deriving (Eq, Show)
 
--- | The stderr lines of a restore: one summary line, then one line per
--- skipped file.
+-- | The stderr lines of a restore: one summary line, a line on the links
+-- saved under the 16-bit id scheme when there were any (#362), then one line
+-- per skipped file.
 restoreReportLines :: RestoreReport -> [Text]
 restoreReportLines r =
   ( "[graphos] restored " <> showT (rrRestored r) <> " conversation(s) from "
       <> T.pack (rrMemoryDir r) <> "; dropped " <> showT (rrDroppedEdges r)
       <> " conversation edge(s) to unknown nodes; rejected "
       <> showT (length (rrRejected r)) <> " file(s)" )
-  : [ "[graphos] skipped conversation file " <> T.pack f <> ": " <> why
+  : [ "[graphos] " <> showT (rrRemappedLinks r)
+        <> " conversation link(s) remapped to the new id scheme, "
+        <> showT (rrUnresolvedLegacyLinks r) <> " unresolved"
+    | rrRemappedLinks r + rrUnresolvedLegacyLinks r > 0 ]
+  ++ [ "[graphos] skipped conversation file " <> T.pack f <> ": " <> why
     | (f, why) <- rrRejected r ]
   where showT = T.pack . show
 
@@ -255,6 +262,8 @@ openMcpServerFromFile limits temporal hboost semantic memDir path = do
         { rrMemoryDir = memDir
         , rrRestored = rsRestored summary
         , rrDroppedEdges = rsDroppedEdges summary
+        , rrRemappedLinks = rsRemappedLinks summary
+        , rrUnresolvedLegacyLinks = rsUnresolvedLegacyLinks summary
         , rrRejected = lcRejected stored }))
 
 -- | Run the request loop of a server over the given handles until end of input.

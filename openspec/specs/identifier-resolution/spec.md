@@ -58,7 +58,7 @@ emitted through the existing `renderNotFoundJSON` / `renderAmbiguousJSON` render
 interleaved log lines. (PRD §13.2 flags)
 
 #### Scenario: Explain refuses to guess
-- **WHEN** `graphos explain "15996_shared-run-command_Function:executeSharedRunCommand"` is run
+- **WHEN** `graphos explain "ffe611966f9492e6_shared-run-command_Function:executeSharedRunCommand"` is run
   and no node has that id or identifier
 - **THEN** stdout reports `Node not found` with suggestions and the exit status is non-zero,
   instead of printing an unrelated node

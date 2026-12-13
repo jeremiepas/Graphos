@@ -21,6 +21,10 @@ module Graphos.UseCase.Conversation
   , conversationIdsForNode
   , invertReferences
   , discussedTimes
+    -- * Links saved under the 16-bit id scheme (#362)
+  , LegacyRemap(..)
+  , remapLegacyReferences
+  , legacyIdSuffix
     -- * Conversation summaries (conversation-summarization)
   , SummarySource(..)
   , summarySourceName
@@ -33,6 +37,7 @@ module Graphos.UseCase.Conversation
   , summaryPromptAnswerChars
   ) where
 
+import Data.Char (isDigit, isHexDigit, isLower)
 import Data.List (sortOn)
 import Data.Ord (Down(..))
 import Data.Time (UTCTime)
@@ -160,6 +165,75 @@ historyView :: Graph -> ConversationOverlay -> Graph
 historyView g overlay
   | Map.null (coNodes overlay) = g
   | otherwise = addEdges (g { gNodes = Map.union (gNodes g) (coNodes overlay) }) (coEdges overlay)
+
+-- ───────────────────────────────────────────────
+-- Links saved under the 16-bit id scheme (pure, #362)
+-- ───────────────────────────────────────────────
+
+-- | What 'remapLegacyReferences' did to the relevant-node lists.
+data LegacyRemap = LegacyRemap
+  { lrRemapped   :: !Int  -- ^ Old-scheme references rewritten to a current node id
+  , lrUnresolved :: !Int  -- ^ Old-scheme references left as they are (no match, or several)
+  } deriving (Eq, Show)
+
+-- | The part of an id after an old-scheme directory prefix: 1 to 5 decimal
+-- digits and an underscore (@65227_db_Function:x@ gives @db_Function:x@).
+-- 'Nothing' for any other id, including a current one (16 hex digits).
+legacyIdSuffix :: NodeId -> Maybe Text
+legacyIdSuffix nid =
+  let (p, rest) = T.break (== '_') nid
+   in if not (T.null p) && T.length p <= 5 && T.all isDigit p && not (T.null rest)
+        then Just (T.drop 1 rest)
+        else Nothing
+
+-- | The part of an id after a current directory prefix: 16 lowercase hex
+-- digits and an underscore.
+currentIdSuffix :: NodeId -> Maybe Text
+currentIdSuffix nid =
+  let (p, rest) = T.splitAt 16 nid
+   in if T.length p == 16 && T.all (\c -> isDigit c || (isHexDigit c && isLower c)) p
+           && "_" `T.isPrefixOf` rest
+        then Just (T.drop 1 rest)
+        else Nothing
+
+-- | Rewrite the relevant-node references that conversations saved before
+-- node ids moved to a 64-bit directory hash (#362). A reference absent from
+-- the given ids whose prefix is the old 1-5 digit hash is replaced by the
+-- one current id with the same text after the prefix; when no current id or
+-- several share that text (same-named files in several directories), it is
+-- left as it is and counted as unresolved. Other references are untouched.
+-- Only the in-memory records change: the files under @memory/@ are not
+-- rewritten.
+remapLegacyReferences :: Set.Set NodeId -> [ConversationNode] -> ([ConversationNode], LegacyRemap)
+remapLegacyReferences present convs
+  | Map.null candidates = (convs, LegacyRemap 0 0)
+  | otherwise =
+      ( map (\c -> c { convRelevantNodes = map remap (convRelevantNodes c) }) convs
+      , LegacyRemap (length [ () | Remapped _ <- outcomes ])
+                    (length [ () | Unresolved <- outcomes ]) )
+  where
+    stale nid = not (Set.member nid present)
+    -- Old-scheme references to look up, by suffix
+    candidates = Map.fromList
+      [ (nid, suf) | c <- convs, nid <- convRelevantNodes c, stale nid
+                   , Just suf <- [legacyIdSuffix nid] ]
+    wanted = Set.fromList (Map.elems candidates)
+    -- Current ids by suffix, restricted to the suffixes asked for
+    bySuffix = Map.fromListWith (++)
+      [ (suf, [nid]) | nid <- Set.toList present
+                     , Just suf <- [currentIdSuffix nid], Set.member suf wanted ]
+    outcome nid = case Map.lookup nid candidates of
+      Nothing  -> Untouched
+      Just suf -> case Map.findWithDefault [] suf bySuffix of
+        [one] -> Remapped one
+        _     -> Unresolved
+    remap nid = case outcome nid of
+      Remapped one -> one
+      _             -> nid
+    outcomes = [ outcome nid | c <- convs, nid <- convRelevantNodes c ]
+
+-- | The fate of one reference in 'remapLegacyReferences'.
+data RemapOutcome = Untouched | Remapped NodeId | Unresolved
 
 -- | Replace conversations rebuilt from graph nodes (which lose the answer
 -- summary) by the overlay's full records when the overlay holds them.

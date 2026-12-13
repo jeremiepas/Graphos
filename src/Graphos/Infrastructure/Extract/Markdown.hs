@@ -22,6 +22,7 @@ import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.Key as Key
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
+import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
 import Data.Text.Short (fromText)
 import System.IO (withFile, IOMode(ReadMode), hGetContents')
 
@@ -83,9 +84,8 @@ docNodes filePath content =
 docFileNode :: FilePath -> Node
 docFileNode filePath =
   let name = T.pack $ takeWhile (/= '.') $ reverse $ takeWhile (/= '/') $ reverse filePath
-      dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
-      nid = T.pack (show dirHash) <> "_doc_" <> name
+      dirHash = directoryHashOfFile filePath
+      nid = dirHash <> "_doc_" <> name
    in Node
       { nodeId           = nid
      , nodeLabel        = fromText name
@@ -130,10 +130,9 @@ parseHeader line =
 -- | Create a node for a header
 mkHeaderNode :: FilePath -> Int -> T.Text -> Int -> Node
 mkHeaderNode filePath level title lineNum =
-  let dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
+  let dirHash = directoryHashOfFile filePath
       cleanTitle = T.filter (\c -> isAlphaNum c || c `elem` (" -'_/" :: String)) title
-      nid = T.pack (show dirHash) <> "_h" <> T.pack (show level) <> "_" <> cleanTitle
+      nid = dirHash <> "_h" <> T.pack (show level) <> "_" <> cleanTitle
    in Node
     { nodeId           = nid
     , nodeLabel        = fromText cleanTitle
@@ -185,9 +184,8 @@ extractTags text = go False text
 -- | Create a node for a tag
 mkTagNode :: FilePath -> T.Text -> Node
 mkTagNode filePath tag =
-  let dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
-      nid = T.pack (show dirHash) <> "_tag_" <> tag
+  let dirHash = directoryHashOfFile filePath
+      nid = dirHash <> "_tag_" <> tag
    in Node
     { nodeId           = nid
     , nodeLabel        = fromText ("#" <> tag)
@@ -212,9 +210,8 @@ mkTagNode filePath tag =
 -- | Build edges: file→header (contains), file→tag (tags), wikilinks (references)
 docEdges :: FilePath -> T.Text -> [Node] -> [Edge]
 docEdges filePath content nodes =
-  let dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = abs (T.foldl' (\acc c -> acc * 31 + fromEnum c) (0 :: Int) (T.pack dirPart) `mod` 65536)
-      fileNid = T.pack (show dirHash) <> "_doc_" <> T.pack (takeWhile (/= '.') (reverse $ takeWhile (/= '/') $ reverse filePath))
+  let dirHash = directoryHashOfFile filePath
+      fileNid = dirHash <> "_doc_" <> T.pack (takeWhile (/= '.') (reverse $ takeWhile (/= '/') $ reverse filePath))
       headerEdges = [ Edge
         { edgeId        = EdgeId (fileNid <> "->" <> nodeId n <> ":contains")
         , edgeSource    = fileNid
