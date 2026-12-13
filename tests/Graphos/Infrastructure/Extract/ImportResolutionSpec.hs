@@ -17,10 +17,12 @@ import System.FilePath ((</>), takeDirectory)
 import System.IO.Temp (withSystemTempDirectory)
 
 import Graphos.Domain.Config (Granularity(..))
-import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Extraction(..))
+import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Extraction(..), PendingCall(..))
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.ImportResolution
+import Graphos.Domain.Graph (mergeExtractions)
+import Graphos.Domain.Types.Graph (extractionFromLists)
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
 
 writeTree :: FilePath -> [(FilePath, Text)] -> IO ()
@@ -29,14 +31,13 @@ writeTree root = mapM_ $ \(rel, body) -> do
   createDirectoryIfMissing True (takeDirectory p)
   BS.writeFile p (TE.encodeUtf8 body)
 
--- | Extract every TS/JS file of the tree and merge, as the pipeline does.
+-- | Extract every TS/JS file of the tree and merge, as the pipeline does
+-- ('mergeExtractions': a file's declared module node wins over the
+-- placeholder another file's import emits under the same id).
 extractTree :: FilePath -> [FilePath] -> IO Extraction
 extractTree root rels = do
   exs <- mapM one rels
-  pure Extraction
-    { extractionNodes = Map.unions (map extractionNodes exs)
-    , extractionEdges = Map.unions (map extractionEdges exs)
-    , extractionErrors = [], extractionPendingCalls = [] }
+  pure (foldr mergeExtractions (extractionFromLists [] []) exs)
   where
     one rel = do
       let path = root </> rel
@@ -152,11 +153,24 @@ spec = describe "Corpus-aware import resolution (bunch-real-projects D4)" $ do
       targets `shouldBe` ["./src/b.ts+line"]
       rsExtension stats `shouldBe` 1
 
+  it "a relative import naming no corpus file leaves no module node, edge or call for it (GH #385)" $
+    resolveTree [ ("src/a.ts", "import m from './missing';\nimport { b } from './b';\nexport const a = () => m(b);\n")
+                , ("src/b.ts", "export const b = 1;\n") ] $ \root ex stats -> do
+      importsFrom root "src/a.ts" ex `shouldBe` ["src/b.ts"]
+      [ toText (nodeSourceFile n) | n <- Map.elems (extractionNodes ex), nodeLineStart n == Nothing
+                                  , fmap toText (nodeKind n) == Just "Module" ] `shouldBe` []
+      [ () | e <- Map.elems (extractionEdges ex), Map.notMember (edgeTarget e) (extractionNodes ex) ]
+        `shouldBe` []
+      [ () | pc <- extractionPendingCalls ex, Map.notMember (pcImportTarget pc) (extractionNodes ex) ]
+        `shouldBe` []
+      rsUnresolved stats `shouldBe` 1
+      rsExtension stats `shouldBe` 1
+
   it "is the identity on a corpus without placeholders" $
     resolveTree [ ("src/a.ts", "import { b } from './b.ts';\nexport const a = b;\n")
                 , ("src/b.ts", "export const b = 1;\n") ] $ \root ex stats -> do
       importsFrom root "src/a.ts" ex `shouldBe` ["src/b.ts"]
-      stats `shouldBe` ResolutionStats 0 0 0 0
+      stats `shouldBe` ResolutionStats 0 0 0 0 0
 
   describe "parsePathsConfig" $ do
     it "reads baseUrl and paths, ignoring comments and trailing commas" $

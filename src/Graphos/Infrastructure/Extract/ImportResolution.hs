@@ -22,8 +22,12 @@
 -- suffix match resolves only when exactly one corpus file matches. Scoped
 -- packages, @node:@ builtins and bare names stay external. A rewritten edge
 -- keeps its 'EdgeId'; a placeholder node left with no incoming edge is
--- dropped. The pass reads nothing but the extraction and the parsed configs,
--- and executes nothing.
+-- dropped. A relative import whose path names no corpus file (@./x@ when
+-- there is no @x.ts@, @x/index.ts@, …) is unresolved: its edges and pending
+-- call records are removed and its placeholder dropped, so no module node
+-- stands for a file that does not exist (GH #385); the imports are counted.
+-- The pass reads nothing but the extraction and the parsed configs, and
+-- executes nothing.
 --
 -- These are the built-in @path-alias@ / @tsconfig-paths@ resolvers registered
 -- by the @resolve:@ framework of @avi-1766-custom-extractors@; the declarative
@@ -49,7 +53,7 @@ import qualified Data.ByteString as BS
 import Data.Char (isSpace)
 import Data.List (isPrefixOf, isSuffixOf, nub, sortOn)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (listToMaybe)
+import Data.Maybe (isNothing, listToMaybe)
 import Data.Ord (Down(..))
 import qualified Data.Set as Set
 import qualified Data.Text as T
@@ -58,7 +62,7 @@ import Data.Text.Short (toText)
 import qualified Data.Vector as V
 import System.FilePath (takeDirectory, takeExtension, takeFileName, dropExtension, splitDirectories)
 
-import Graphos.Domain.Types (Node(..), Edge(..), Extraction(..), NodeId)
+import Graphos.Domain.Types (Node(..), Edge(..), Extraction(..), NodeId, PendingCall(..), Relation(..))
 import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveDots)
 
 -- | One @tsconfig.json@ / @jsconfig.json@ with @compilerOptions.paths@.
@@ -70,10 +74,11 @@ data PathsConfig = PathsConfig
 
 -- | What the pass did, for the build log.
 data ResolutionStats = ResolutionStats
-  { rsExtension :: !Int  -- ^ edges resolved by rule 1 (extension / index)
-  , rsAlias     :: !Int  -- ^ edges resolved by rule 2 (root alias)
-  , rsPaths     :: !Int  -- ^ edges resolved by rule 3 (tsconfig paths or suffix)
-  , rsDropped   :: !Int  -- ^ placeholder nodes dropped
+  { rsExtension  :: !Int  -- ^ edges resolved by rule 1 (extension / index)
+  , rsAlias      :: !Int  -- ^ edges resolved by rule 2 (root alias)
+  , rsPaths      :: !Int  -- ^ edges resolved by rule 3 (tsconfig paths or suffix)
+  , rsDropped    :: !Int  -- ^ placeholder nodes dropped
+  , rsUnresolved :: !Int  -- ^ relative imports naming no corpus file, whose edge was removed
   } deriving (Eq, Show)
 
 data Rule = RExt | RAlias | RPaths deriving (Eq, Show)
@@ -342,18 +347,35 @@ resolveCorpusImports cfgs ext =
           if tgt == edgeSource e then Nothing else Just (tgt, rule)
       decided = Map.mapMaybe (\e -> fmap (\d -> (e, d)) (decide e)) (extractionEdges ext)
       rewritten = Map.map (\(e, (tgt, _)) -> e { edgeTarget = tgt }) decided
-      edges' = Map.union rewritten (extractionEdges ext)
-      touched = Set.fromList [ edgeTarget e | (e, _) <- Map.elems decided ]
+      -- A relative import from a TS/JS-family file whose path names no
+      -- corpus file is unresolved: its edges (the `imports` edge and the
+      -- calls bound to the import) are removed with the placeholder, rather
+      -- than leaving a module node for a file that does not exist.
+      unresolvedEdge e = case Map.lookup (edgeTarget e) placeholders of
+        Just ph@(PRelative _)
+          | Just importer <- fileOf (edgeSource e), isJsFamily importer ->
+              isNothing (resolvePlaceholder corpus cfgs importer ph)
+        _ -> False
+      removed = Map.filter unresolvedEdge (extractionEdges ext)
+      edges' = Map.union rewritten (extractionEdges ext) `Map.difference` removed
+      touched = Set.fromList ([ edgeTarget e | (e, _) <- Map.elems decided ]
+                              ++ map edgeTarget (Map.elems removed))
       stillTargeted = Set.fromList (map edgeTarget (Map.elems edges'))
       stillSourced = Set.fromList (map edgeSource (Map.elems edges'))
       dropped = Set.filter (\nid -> not (Set.member nid stillTargeted) && not (Set.member nid stillSourced)) touched
       nodes' = Map.withoutKeys nodes dropped
+      -- the pending call records bound to an unresolved import go with it
+      -- (those of a resolved placeholder are left to call resolution)
+      unresolvedTargets = Set.fromList (map edgeTarget (Map.elems removed))
+      pending' = [ pc | pc <- extractionPendingCalls ext
+                      , not (Set.member (pcImportTarget pc) unresolvedTargets) ]
       count r = length [ () | (_, (_, r')) <- Map.elems decided, r' == r ]
       stats = ResolutionStats
         { rsExtension = count RExt
         , rsAlias = count RAlias
         , rsPaths = count RPaths
-        , rsDropped = Set.size dropped }
+        , rsDropped = Set.size dropped
+        , rsUnresolved = Map.size (Map.filter ((== Imports) . edgeRelation) removed) }
   in if Map.null placeholders
-       then (ext, ResolutionStats 0 0 0 0)
-       else (ext { extractionNodes = nodes', extractionEdges = edges' }, stats)
+       then (ext, ResolutionStats 0 0 0 0 0)
+       else (ext { extractionNodes = nodes', extractionEdges = edges', extractionPendingCalls = pending' }, stats)

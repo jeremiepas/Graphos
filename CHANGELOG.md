@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Fixed
+- **A missing relative import leaves no phantom module (#385).** In a
+  `.svelte` file, `import x from "./x"` with no `x.ts`, `x/index.ts`, …
+  in the repository left a `Module` node for `./x` (no source file, no
+  line span) and an `imports` edge to it. A `.ts` file did exactly the
+  same, so the fix is in the corpus-wide import pass shared by the whole
+  TS/JS family (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`,
+  `.vue`, `.svelte`): a relative import whose path names no corpus file is
+  unresolved; its `imports` edge, the calls bound to it and the
+  placeholder node are removed, and the build log counts it ("N relative
+  import(s) naming no file of the corpus"). A relative import of a file no
+  extractor emits a module for (`./app.css`) is unresolved the same way.
+  Resolved imports, aliases, tsconfig `paths` and packages are unchanged.
 - **Removed the collision-prone FGL adapter (#375).** `FGL.nidToInt`
   keyed fgl nodes by a base-31 hash of the node id, so two distinct ids
   could share a key and `toFGL` merged them silently (one node lost, both
