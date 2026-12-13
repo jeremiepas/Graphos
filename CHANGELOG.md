@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Fixed
+- **`get_community` finds communities on JGF graphs that carry them only
+  on their nodes (#333).** A `graph.json` whose nodes have
+  `metadata.community_id` but whose `graph.metadata.graphos` has no
+  `communities` section loaded with an empty community map, so the MCP
+  `get_community` tool, the slice API and the CLI saw no community at all.
+  The loader now rebuilds the map from the nodes' `community_id` when the
+  section is absent or empty; a non-empty section still wins.
 - **Node ids no longer collide across directories (#362).** The directory
   prefix of every node id was a 16-bit hash, so two directories could share
   it (on langgraph, `libs/sdk-py/langgraph_sdk/stream/transport/` and

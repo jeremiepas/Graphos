@@ -117,6 +117,31 @@ spec = do
           nodeCount lr `shouldBe` 98
           lrSkippedNodes lr `shouldBe` 2
 
+  describe "communities from node metadata (#333)" $ do
+    it "rebuilds the community map of a JGF graph that carries community_id only on its nodes" $ do
+      res <- loadGraphFromFile "tests/fixtures/jgf/community-metadata-only.json"
+      case res of
+        Left e -> fail $ "expected success, got: " <> T.unpack e
+        Right lr ->
+          lrCommunities lr `shouldBe`
+            Map.fromList [(0, ["auth_login", "auth_token"]), (3, ["store_save"])]
+    it "rebuilds the community map when the communities section is present but empty" $ do
+      let json = "{\"nodes\":[{\"id\":\"a\",\"label\":\"A\",\"file_type\":\"code\",\"community_id\":2}"
+                 <> ",{\"id\":\"b\",\"label\":\"B\",\"file_type\":\"code\",\"community_id\":2}]"
+                 <> ",\"edges\":[],\"communities\":{}}"
+      res <- withTempGraph json loadGraphFromFile
+      case res of
+        Left e -> fail $ "expected success, got: " <> T.unpack e
+        Right lr -> lrCommunities lr `shouldBe` Map.fromList [(2, ["a", "b"])]
+    it "keeps a non-empty communities section over the node metadata" $ do
+      let json = "{\"nodes\":[{\"id\":\"a\",\"label\":\"A\",\"file_type\":\"code\",\"community_id\":2}"
+                 <> ",{\"id\":\"b\",\"label\":\"B\",\"file_type\":\"code\",\"community_id\":2}]"
+                 <> ",\"edges\":[],\"communities\":{\"7\":[\"a\",\"b\"]}}"
+      res <- withTempGraph json loadGraphFromFile
+      case res of
+        Left e -> fail $ "expected success, got: " <> T.unpack e
+        Right lr -> lrCommunities lr `shouldBe` Map.fromList [(7, ["a", "b"])]
+
   describe "writer/loader round-trip" $ do
     it "preserves all top-level sections" roundTripTest
 

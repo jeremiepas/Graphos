@@ -35,6 +35,7 @@ import qualified Data.ByteString.Lazy as BSL
 import qualified Data.Vector as V
 import qualified Data.Vector.Unboxed as VU
 import Data.Map.Strict (Map, empty)
+import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Text.Short (fromText)
@@ -43,7 +44,7 @@ import System.IO (hPutStrLn, stderr)
 import System.FilePath (takeDirectory, (</>), isAbsolute)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gCompositions, gEmbeddings, gEmbeddingsPath)
+import Graphos.Domain.Graph (Graph, buildGraph, gCompositions, gEmbeddings, gEmbeddingsPath, gNodes)
 import Graphos.Domain.Community.Composition (CompositionMap)
 import Graphos.Domain.Graph.Index (GraphIndex, buildIndexWithLabels)
 import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
@@ -212,7 +213,7 @@ parseGraphFileLegacy strict path km = do
     Just _          -> Left $ "graph.json: \"schema_version\" must be a string"
   (nodes, degradedTypes, skippedNodes) <- parseNodes strict km
   (edges, degradedRels, skippedEdges) <- parseEdges strict km
-  communities <- parseSection "communities" km (empty :: CommunityMap)
+  communitySection <- parseSection "communities" km (empty :: CommunityMap)
   cohesion    <- parseSection "cohesion" km (empty :: CohesionMap)
   godNodes    <- parseSection "god_nodes" km ([] :: [GodNode])
   labels      <- parseSection "community_labels" km (empty :: Map Int Text)
@@ -224,6 +225,9 @@ parseGraphFileLegacy strict path km = do
       graph = buildGraph False extraction
       graphWithComps = graph { gCompositions = compositions
                              , gEmbeddingsPath = fmap T.unpack embeddingsPath }
+      communities
+        | Map.null communitySection = communityMapFromNodes graphWithComps
+        | otherwise                 = communitySection
       idx = buildIndexWithLabels graphWithComps communities labels
       cachedFGL = toCachedFGL graphWithComps
   pure LoadResult
@@ -242,6 +246,17 @@ parseGraphFileLegacy strict path km = do
     , lrSkippedEdges        = skippedEdges
     , lrCommunityHierarchy  = hierarchy
     }
+
+-- | The community map carried by the nodes' own @community_id@ fields,
+-- members in ascending id order. Used when the file has no (or an empty)
+-- @communities@ section, as JGF graphs whose nodes carry
+-- @metadata.community_id@ only do: without it @get_community@ and the
+-- community index see no community at all. A graph with no clustered node
+-- still yields the empty map.
+communityMapFromNodes :: Graph -> CommunityMap
+communityMapFromNodes g =
+  Map.fromListWith (flip (++))
+    [ (cid, [nid]) | (nid, n) <- Map.toList (gNodes g), Just cid <- [nodeCommunityId n] ]
 
 -- | Parse an optional top-level section; absent keys default to the given value.
 parseSection :: FromJSON a => Text -> KM.KeyMap Value -> a -> Either Text a
