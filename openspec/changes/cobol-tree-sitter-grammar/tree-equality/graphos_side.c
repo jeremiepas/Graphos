@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 typedef struct { const char *type, *field; uint32_t sb, eb, sr, sc, er, ec, child_count; uint8_t named, err, missing, r; } N;
-N *graphos_cobol_parse(const char *, uint32_t, int, int, uint64_t, uint32_t *, uint32_t *);
+N *graphos_cobol_parse(const char *, uint32_t, int, int, uint64_t, const size_t *, uint32_t *, uint32_t *);
 void graphos_cobol_free(N *);
 static uint32_t pos;
 static N *nodes;
@@ -19,7 +19,7 @@ int main(int argc, char **argv) {
     FILE *f = fopen(argv[a], "rb"); fseek(f, 0, SEEK_END); long len = ftell(f); rewind(f);
     char *buf = malloc(len + 1); if (fread(buf, 1, len, f) != (size_t)len) return 1; fclose(f);
     uint32_t count, errors;
-    nodes = graphos_cobol_parse(buf, len, fmt, 0 /* every visible node */, 0, &count, &errors);
+    nodes = graphos_cobol_parse(buf, len, fmt, 0 /* every visible node */, 0, NULL, &count, &errors);
     if (!nodes) { printf("%s FAILED\n", argv[a]); continue; }
     printf("%s nodes=%u errors=%u root=%s\n", argv[a], count, errors, nodes[0].type);
     if (getenv("SEXP")) { pos = 0; sexp(stdout); putchar('\n'); }

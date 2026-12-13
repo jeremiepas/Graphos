@@ -6,14 +6,17 @@
 # (cobol-tree-sitter-grammar, design D1 route 3).
 #
 # Usage: scripts/check-ts-abi14-symbols.sh [object]
-#   Without an argument, checks the cobol_grammar.o of the cabal build in
-#   dist-newstyle, or compiles cbits/cobol_grammar.c when there is none.
+#   Without an argument, checks the newest cobol_grammar.o of the cabal build
+#   in dist-newstyle, or compiles cbits/cobol_grammar.c when there is none.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 obj=${1:-}
 if [ -z "$obj" ]; then
-  obj=$(find "$root/dist-newstyle" -path '*/build/cbits/cobol_grammar.o' 2>/dev/null | head -n 1 || true)
+  # the newest object: with several build directories (other GHC versions,
+  # flags or package versions) the first hit may be a stale one
+  obj=$(find "$root/dist-newstyle" -path '*/build/cbits/cobol_grammar.o' -printf '%T@ %p\n' 2>/dev/null \
+          | sort -rn | head -n 1 | cut -d' ' -f2- || true)
 fi
 if [ -z "$obj" ]; then
   tmp=$(mktemp -d)

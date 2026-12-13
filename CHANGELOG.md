@@ -15,6 +15,16 @@
   import naming no file of the scanned tree leaves no placeholder module
   (it is counted as unresolved), while an ignored, asset or above-root
   path keeps its own placeholder, with its `..` kept.
+- **COBOL parse cancellation and test guards (#395, cobol-grammar-followups).**
+  A COBOL parse that reaches its time limit is stopped inside C by
+  tree-sitter's own limit; a watchdog sets a cancellation flag one second
+  later as a backstop that also covers the tree walk. The call always returns
+  and frees what it built, so the node buffer is released; before, a Haskell
+  `timeout` arriving as the call returned could lose the returned buffer. The scanner regression parses run in
+  a child process killed after 10 s, so a scanner loop fails its test
+  instead of hanging the suite. `scripts/check-ts-abi14-symbols.sh` checks
+  the newest `cobol_grammar.o`. The COBOL documentation now says program
+  names are the line reader's.
 - **Import resolution edge cases (#393).** Follow-up of #385:
   `require("./x")`, `import("./x")` and `export … from "./x"` now give
   `Import` / `Export` nodes and `imports` edges from the file's module
@@ -340,8 +350,9 @@
 - **COBOL tree-sitter grammar (cobol-tree-sitter-grammar).** COBOL files are
   now parsed with the vendored `tree-sitter-cobol` grammar (upstream
   `550020d`), in a fixed- and a free-format variant sharing one parse table.
-  Program names and, at `--granularity fine`, sections and paragraphs come
-  from the parse tree; `COPY`, `CALL "…"`, `SET … TO ENTRY "…"`,
+  At `--granularity fine`, sections and paragraphs come from the parse tree;
+  program names are in effect the line reader's (the tree's are used only
+  when they agree with them), and `COPY`, `CALL "…"`, `SET … TO ENTRY "…"`,
   `END PROGRAM` and `FUNCTION-ID` stay lexical. A file whose tree names its
   programs differently from the line reader keeps the lexical programs, and a
   section or paragraph header on a line the tree did not parse (an error
