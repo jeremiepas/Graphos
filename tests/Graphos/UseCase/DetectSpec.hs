@@ -4,9 +4,10 @@ module Graphos.UseCase.DetectSpec (spec) where
 
 import Test.Hspec
 import System.Directory
-  ( createDirectoryIfMissing, removeDirectoryRecursive, doesDirectoryExist
+  ( createDirectoryIfMissing
   )
 import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
 
 import Graphos.UseCase.Detect
   ( rootAnchoredIgnoreDirs
@@ -44,13 +45,10 @@ import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.Aeson.Key as AesKey
 
 -- | Create a temporary test directory tree, run the action, then clean up.
-withTestTree :: FilePath -> IO a -> IO a
-withTestTree dir action = do
-  createDirectoryIfMissing True dir
-  result <- action
-  exists <- doesDirectoryExist dir
-  if exists then removeDirectoryRecursive dir else pure ()
-  pure result
+-- The directory is unique to this run, so concurrent test suites never share
+-- it (GH #382).
+withTestTree :: String -> (FilePath -> IO a) -> IO a
+withTestTree = withSystemTempDirectory
 
 mkSubdirs :: FilePath -> [FilePath] -> IO ()
 mkSubdirs parent = mapM_ (\d -> createDirectoryIfMissing True (parent </> d))
@@ -91,8 +89,7 @@ spec = do
 
   describe "detectFiles (integration with real filesystem)" $ do
     it "does not prune nested build dirs but prunes top-level build" $ do
-      let tmpDir = "/tmp/graphos-test-detect-spec-1"
-      withTestTree tmpDir $ do
+      withTestTree "graphos-test-detect-spec-1" $ \tmpDir -> do
         mkSubdirs tmpDir [ "src" </> "domain" </> "build"
                         , "src" </> "services" </> "phase" </> "build"
                         , "build"
@@ -115,16 +112,14 @@ spec = do
 
   describe "full pattern path agrees with root-anchoring (fix-treesitter-graph-fidelity)" $ do
     it "nested build dir is NOT pruned when real ignore patterns are loaded" $ do
-      let tmpDir = "/tmp/graphos-test-detect-spec-2"
-      withTestTree tmpDir $ do
+      withTestTree "graphos-test-detect-spec-2" $ \tmpDir -> do
         patterns <- loadIgnorePatterns tmpDir
         let matcher _ ps path = shouldIgnore ps path
         isIgnoredEntryRoot tmpDir matcher "build" (tmpDir </> "src" </> "domain") (tmpDir </> "src" </> "domain" </> "build") patterns
           `shouldBe` False
 
     it "top-level build dir IS pruned when real ignore patterns are loaded" $ do
-      let tmpDir = "/tmp/graphos-test-detect-spec-3"
-      withTestTree tmpDir $ do
+      withTestTree "graphos-test-detect-spec-3" $ \tmpDir -> do
         patterns <- loadIgnorePatterns tmpDir
         let matcher _ ps path = shouldIgnore ps path
         isIgnoredEntryRoot tmpDir matcher "build" tmpDir (tmpDir </> "build") patterns
@@ -132,8 +127,7 @@ spec = do
 
   describe "negation-first evaluation (fix-treesitter-graph-fidelity task 5)" $ do
     it ".graphosignore !dist/keep/** re-includes a root-anchored dist directory" $ do
-      let tmpDir = "/tmp/graphos-test-detect-spec-neg-1"
-      withTestTree tmpDir $ do
+      withTestTree "graphos-test-detect-spec-neg-1" $ \tmpDir -> do
         mkSubdirs tmpDir [ "dist" </> "keep" ]
         touch (tmpDir </> "dist" </> "keep") "a.ts"
         writeFile (tmpDir </> ".graphosignore") "!dist/keep/**\n"
@@ -145,8 +139,7 @@ spec = do
           `shouldBe` False
 
     it "without negation, ./dist/bundle.js remains excluded" $ do
-      let tmpDir = "/tmp/graphos-test-detect-spec-neg-2"
-      withTestTree tmpDir $ do
+      withTestTree "graphos-test-detect-spec-neg-2" $ \tmpDir -> do
         mkSubdirs tmpDir [ "dist" ]
         touch (tmpDir </> "dist") "bundle.js"
         patterns <- loadIgnorePatterns tmpDir
@@ -155,8 +148,7 @@ spec = do
           `shouldBe` True
 
     it ".graphosignore !src/**/build/** re-includes nested build dirs" $ do
-      let tmpDir = "/tmp/graphos-test-detect-spec-neg-3"
-      withTestTree tmpDir $ do
+      withTestTree "graphos-test-detect-spec-neg-3" $ \tmpDir -> do
         mkSubdirs tmpDir [ "src" </> "domain" </> "build" ]
         writeFile (tmpDir </> ".graphosignore") "!src/**/build/**\n"
         patterns <- loadIgnorePatterns tmpDir
@@ -169,8 +161,7 @@ spec = do
 
   describe "per-class exclusion accounting (fix-treesitter-graph-fidelity task 5)" $ do
     it "root-anchored build dir is counted as root-anchored exclusion" $ do
-      let tmpDir = "/tmp/graphos-test-detect-spec-exc-1"
-      withTestTree tmpDir $ do
+      withTestTree "graphos-test-detect-spec-exc-1" $ \tmpDir -> do
         mkSubdirs tmpDir [ "build", "src" </> "domain" ]
         touch (tmpDir </> "build") "output.js"
         touch (tmpDir </> "src" </> "domain") "app.ts"
@@ -183,8 +174,7 @@ spec = do
         exc `shouldBe` emptyExclusionCounts { excRootAnchored = 1 }
 
     it "node_modules is counted as depth-independent exclusion" $ do
-      let tmpDir = "/tmp/graphos-test-detect-spec-exc-2"
-      withTestTree tmpDir $ do
+      withTestTree "graphos-test-detect-spec-exc-2" $ \tmpDir -> do
         mkSubdirs tmpDir [ "node_modules", "src" ]
         patterns <- loadIgnorePatterns tmpDir
         let matcher _ ps path = shouldIgnore ps path
@@ -193,8 +183,7 @@ spec = do
 
   describe "individual file ignore accounting (honor-graphosignore)" $ do
     it "a supported file matching an ignore pattern is counted in excIgnoredFiles and excluded" $ do
-      let tmpDir = "/tmp/graphos-test-detect-spec-file-1"
-      withTestTree tmpDir $ do
+      withTestTree "graphos-test-detect-spec-file-1" $ \tmpDir -> do
         mkSubdirs tmpDir [ "src" ]
         touch (tmpDir </> "src") "lib.rs"
         touch (tmpDir </> "src") "main.rs"
@@ -205,8 +194,7 @@ spec = do
         (tmpDir </> "src" </> "lib.rs") `notElem` files `shouldBe` True
 
     it "no ignored files are counted when no pattern matches" $ do
-      let tmpDir = "/tmp/graphos-test-detect-spec-file-2"
-      withTestTree tmpDir $ do
+      withTestTree "graphos-test-detect-spec-file-2" $ \tmpDir -> do
         mkSubdirs tmpDir [ "src" ]
         touch (tmpDir </> "src") "lib.rs"
         touch (tmpDir </> "src") "main.rs"
@@ -219,8 +207,7 @@ spec = do
   -- multi-format-input, "Extensionless scripts are detected by shebang"
   -- (shell-script-extraction 1.2).
   describe "extensionless scripts detected by shebang (shell-script-extraction)" $ do
-    let tmpDir = "/tmp/graphos-test-detect-shebang"
-        fixture = do
+    let fixture tmpDir = do
           mkSubdirs tmpDir [ "bin", "gen" ]
           writeFile (tmpDir </> "nvm-exec") "#!/usr/bin/env bash\nexec \"$@\"\n"
           writeFile (tmpDir </> "bin" </> "tool") "#!/usr/bin/python3\ndef main():\n    pass\n"
@@ -229,42 +216,42 @@ spec = do
           writeFile (tmpDir </> "run.py") "#!/bin/sh\nprint('x')\n"
           writeFile (tmpDir </> "install.sh") "#!/bin/sh\necho hi\n"
           writeFile (tmpDir </> "gen" </> "stub") "#!/bin/sh\n# Automatically generated by tool\n"
-        detected = withTestTree tmpDir $ do
-          fixture
-          detectFiles defaultDetectionConfig tmpDir
+        detected = withTestTree "graphos-test-detect-shebang" $ \tmpDir -> do
+          fixture tmpDir
+          d <- detectFiles defaultDetectionConfig tmpDir
+          pure (tmpDir, d)
         codeOf d = sort (Map.findWithDefault [] CodeFiles (detectionFiles d))
 
     it "lists a bash script without extension among the code files, as shell" $ do
-      d <- detected
+      (tmpDir, d) <- detected
       codeOf d `shouldContain` [tmpDir </> "nvm-exec"]
       Map.lookup (tmpDir </> "nvm-exec") (detectionScriptExtensions d) `shouldBe` Just ".sh"
 
     it "lists a python script without extension among the code files, as python" $ do
-      d <- detected
+      (tmpDir, d) <- detected
       codeOf d `shouldContain` [tmpDir </> "bin" </> "tool"]
       Map.lookup (tmpDir </> "bin" </> "tool") (detectionScriptExtensions d) `shouldBe` Just ".py"
 
     it "leaves extensionless files without a shebang undetected" $ do
-      d <- detected
+      (tmpDir, d) <- detected
       let everywhere = concat (Map.elems (detectionFiles d)) ++ concat (Map.elems (detectionClassification d))
       everywhere `shouldNotContain` [tmpDir </> "LICENSE"]
       everywhere `shouldNotContain` [tmpDir </> "Makefile"]
 
     it "lets the extension win over a shebang" $ do
-      d <- detected
+      (tmpDir, d) <- detected
       codeOf d `shouldSatisfy` (\fs -> all (`elem` fs) [tmpDir </> "run.py", tmpDir </> "install.sh"])
       Map.member (tmpDir </> "run.py") (detectionScriptExtensions d) `shouldBe` False
       let cfg = defaultConfig { cfgScriptExtensions = detectionScriptExtensions d }
       grammarForFile cfg (tmpDir </> "run.py") `shouldBe` "python"
 
     it "applies provenance classification to shebang scripts" $ do
-      d <- detected
+      (tmpDir, d) <- detected
       Map.findWithDefault [] Generated (detectionClassification d) `shouldContain` [tmpDir </> "gen" </> "stub"]
       codeOf d `shouldNotContain` [tmpDir </> "gen" </> "stub"]
 
     it "applies ignore rules to extensionless files" $
-      withTestTree (tmpDir ++ "-ignore") $ do
-        let root = tmpDir ++ "-ignore"
+      withTestTree "graphos-test-detect-shebang-ignore" $ \root -> do
         writeFile (root </> "nvm-exec") "#!/usr/bin/env bash\n"
         writeFile (root </> "hidden") "#!/usr/bin/env bash\n"
         let patterns = [ parseGitignoreLine 2 "hidden" ]
@@ -282,8 +269,7 @@ spec = do
 
   describe "multi-source detection (3.1) — union walk + provenance" $ do
     it "two sources sharing a relative path yield distinct qualified paths" $ do
-      let tmpDir = "/tmp/graphos-multi-distinct"
-      withTestTree tmpDir $ do
+      withTestTree "graphos-multi-distinct" $ \tmpDir -> do
         let repoA = tmpDir </> "repoA"
             repoB = tmpDir </> "repoB"
         mkSubdirs tmpDir ["repoA", "repoB"]
@@ -299,8 +285,7 @@ spec = do
           Nothing -> error "expected multi-source provenance"
 
     it "a file inside a nested-worktree is attributed to the inner source exactly once" $ do
-      let tmpDir = "/tmp/graphos-multi-nested"
-      withTestTree tmpDir $ do
+      withTestTree "graphos-multi-nested" $ \tmpDir -> do
         let repoA = tmpDir </> "repoA"
             repoB = tmpDir </> "repoA" </> "sub"
         mkSubdirs tmpDir ["repoA", "repoA" </> "sub"]
@@ -316,8 +301,7 @@ spec = do
           Nothing -> error "expected multi-source provenance"
 
     it "a per-source ignore list scopes to that source only" $ do
-      let tmpDir = "/tmp/graphos-multi-ignore"
-      withTestTree tmpDir $ do
+      withTestTree "graphos-multi-ignore" $ \tmpDir -> do
         let repoA = tmpDir </> "repoA"
             repoB = tmpDir </> "repoB"
         mkSubdirs tmpDir ["repoA", "repoB"]
@@ -333,8 +317,7 @@ spec = do
           Nothing -> error "expected multi-source provenance"
 
     it "with no sources configured, provenance is Nothing (single-source regression)" $ do
-      let tmpDir = "/tmp/graphos-multi-empty"
-      withTestTree tmpDir $ do
+      withTestTree "graphos-multi-empty" $ \tmpDir -> do
         mkSubdirs tmpDir ["repoA"]
         touch (tmpDir </> "repoA") "app.py"
         (_, provIO) <- detectMultiSources testFSP defaultDetectionConfig allSupportedExtensions [] (\_ -> pure ())
