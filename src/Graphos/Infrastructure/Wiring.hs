@@ -106,6 +106,7 @@ import qualified Graphos.Infrastructure.Extract.Cobol as Cobol
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Vendored as TSVendored
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Component as Component
 import qualified Graphos.Infrastructure.Extract.TreeSitter.Shell as Shell
+import qualified Graphos.Infrastructure.Extract.TreeSitter.Kotlin as Kotlin
 
 -- UseCase imports (for delegation to sub-modules)
 import Graphos.UseCase.Extract.Haskell (extractHaskellStub)
@@ -474,6 +475,9 @@ parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath conte
     -- see 'Shell.shellParseInput': a leading `\.` would be glued to the
     -- previous command by the vendored bash grammar
     parseInput | grammar == "bash" = Shell.shellParseInput content
+               -- see 'Kotlin.kotlinParseInput': a Kotlin line end is a
+               -- statement end the Java grammar needs spelled `;`
+               | grammar == "kotlin" = Kotlin.kotlinParseInput content
                | otherwise         = content
 
     parseAndConvert lang mq = do

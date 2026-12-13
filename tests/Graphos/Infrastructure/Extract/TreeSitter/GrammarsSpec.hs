@@ -27,6 +27,8 @@ import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Extraction)
 import Graphos.Domain.Types.Graph (extractionNodes, extractionEdges, extractionFromLists)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
+import Graphos.Infrastructure.Extract.TreeSitter.Kotlin (kotlinParseInput)
+import qualified Data.ByteString.Char8 as BC
 import Graphos.Infrastructure.Extract.TreeSitter.Grammar (LanguageInfo(..), languageForExt)
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
 import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
@@ -649,6 +651,108 @@ spec = describe "tree-sitter grammars" $ do
     hasNode ns "Module" "A.kt"
     hasNode ns "Class" "Cart"
     hasNode ns "Import" "foo.Bar"
+
+  -- ── kotlin-expression-body-functions (GH #384): Kotlin functions the Java
+  -- grammar misreads are Function / Method nodes, whatever their body ──
+  describe "kotlin-expression-body-functions" $ do
+    -- the bytes Wiring hands the Java grammar for a Kotlin file
+    let kotlin = kotlinParseInput . TE.encodeUtf8
+        kotlinApp = T.unlines
+          [ "package demo"
+          , ""
+          , "class App {"
+          , "    fun run(): Int = 1"
+          , "    fun block(): Int { return 1 }"
+          , "    fun bare() = helper()"
+          , "    private fun twice(x: Int): Int = x * 2"
+          , "    override fun toString(): String = \"App\""
+          , "}"
+          , ""
+          , "fun top(): Int = helper()"
+          , "fun area(w: Int, h: Int) = w * h"
+          , "fun twiceTop(x: Int): Int ="
+          , "    x * 2"
+          , "fun helper(): Int {"
+          , "    return 1"
+          , "}"
+          ]
+        idSuffix n = snd (T.breakOn "_" (nodeId n))
+
+    it "a member with an expression body is a Method with the id shape of its block-bodied sibling" $ do
+      ex <- extractAll "kotlin" GranularityFunction "App.kt" (kotlin kotlinApp)
+      let ns = Map.elems (extractionNodes ex)
+      expr <- nodeNamed ns "Method" "run"
+      blk <- nodeNamed ns "Method" "block"
+      idSuffix expr `shouldBe` "_App_Method:run"
+      idSuffix blk `shouldBe` "_App_Method:block"
+      mapM_ (nodeNamed ns "Method") ["bare", "twice", "toString"]
+      -- the return type is no longer read as a field or variable name
+      [ toText (nodeLabel n) | n <- ns, fmap toText (nodeKind n) `elem` [Just "Variable", Just "Field"] ]
+        `shouldBe` []
+
+    it "a top-level function is a Function with an expression or a block body" $ do
+      ex <- extractAll "kotlin" GranularityFunction "App.kt" (kotlin kotlinApp)
+      let ns = Map.elems (extractionNodes ex)
+      top <- nodeNamed ns "Function" "top"
+      helper <- nodeNamed ns "Function" "helper"
+      idSuffix top `shouldBe` "_App_Function:top"
+      idSuffix helper `shouldBe` "_App_Function:helper"
+      mapM_ (nodeNamed ns "Function") ["area", "twiceTop"]
+
+    it "a file the Java grammar reads only as an error still has its module node" $ do
+      ns <- extract "kotlin" GranularityFunction "Handler.kt" $ kotlin $ T.unlines
+        [ "package demo"
+        , "import foo.Bar"
+        , "class Handler(private val bar: Bar) {"
+        , "    fun register() {"
+        , "        get(\"/x\") {"
+        , "            val principal = require()"
+        ]
+      hasNode ns "Module" "Handler.kt"
+      hasNode ns "Function" "register"
+
+    it "the signature stops before the expression body" $ do
+      ns <- extractNodes "kotlin" GranularityFunction "App.kt" (kotlin kotlinApp)
+      run <- nodeNamed ns "Method" "run"
+      fmap toText (nodeSignature run) `shouldBe` Just "fun run(): Int"
+      twice <- nodeNamed ns "Method" "twice"
+      fmap toText (nodeSignature twice) `shouldBe` Just "private fun twice(x: Int): Int"
+
+    it "a call in an expression body is a calls edge from the function" $ do
+      ex <- extractAll "kotlin" GranularityFunction "App.kt" (kotlin kotlinApp)
+      let ns = Map.elems (extractionNodes ex)
+      top <- nodeNamed ns "Function" "top"
+      helper <- nodeNamed ns "Function" "helper"
+      [ () | e <- Map.elems (extractionEdges ex), edgeRelation e == Calls
+           , edgeSource e == nodeId top, edgeTarget e == nodeId helper ]
+        `shouldBe` [()]
+
+    it "functions of a class the Java grammar cannot read (primary constructor) are Functions" $ do
+      ns <- extract "kotlin" GranularityFunction "Svc.kt" $ kotlin $ T.unlines
+        [ "class Service(private val repo: Repo) {"
+        , "    fun total(): Int = repo.count() + 1"
+        , ""
+        , "    private fun helper(x: Int): Int = x * 2"
+        , "}"
+        ]
+      hasNode ns "Function" "total"
+      hasNode ns "Function" "helper"
+      noNodeWithLabel ns "Int"
+
+    it "the end of an expression body before a declaration is a statement end for the Java grammar, and only there" $ do
+      kotlinParseInput "fun a() = w * h\nfun b() = 1\n" `shouldBe` "fun a() = w * h;\nfun b() = 1\n"
+      -- a header over several lines; a body over several lines; a closing brace next
+      kotlinParseInput "fun a(\n  x: Int,\n): Int =\n  x * 2\n}\n" `shouldBe` "fun a(\n  x: Int,\n): Int =\n  x * 2;\n}\n"
+      -- blank lines and comments are skipped when looking for the next line
+      kotlinParseInput "fun z() = 1\n\n// c\nprivate val w = 2\n" `shouldBe` "fun z() = 1;\n\n// c\nprivate val w = 2\n"
+      -- the statements of a block body, a property, a continued line and an annotation keep their bytes
+      let untouched = [ "fun f(): Int {\n  return 1\n}\n"
+                      , "val x = a\nval y = b\n"
+                      , "fun h() = a +\n    b\n"
+                      , "fun i() = foo()\n    .bar()\n"
+                      , "@JvmStatic\nfun j() = 1\n" ]
+      mapM_ (\src -> kotlinParseInput src `shouldBe` src) untouched
+      length (BC.lines (kotlinParseInput (TE.encodeUtf8 kotlinApp))) `shouldBe` length (T.lines kotlinApp)
 
   -- ── declaration-symbol-shapes: top-level C/C++ declarations with an
   -- initialiser are symbols; module-level constants carry their shape ──
