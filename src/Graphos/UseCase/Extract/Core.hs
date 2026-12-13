@@ -14,6 +14,7 @@ module Graphos.UseCase.Extract.Core
   , declarationShapesVersion
   , cDeclarationsVersion
   , kotlinFunctionsVersion
+  , relativeImportsVersion
   , fileCacheFingerprint
   , importAwareFingerprint
   , importContextDigest
@@ -935,9 +936,20 @@ declarationShapesVersion = "2"
 -- (expression bodies, top-level functions, Kotlin-only modifiers) are
 -- @Function@ / @Method@ nodes instead of @Variable@ / @Field@ nodes
 -- (kotlin-expression-body-functions, GH #384), so a cached extraction from
--- before that change is never reused.
+-- before that change is never reused. @2@: a nested block comment and a raw
+-- string ending in a run of quotes no longer leak into the parse (GH #392).
 kotlinFunctionsVersion :: String
-kotlinFunctionsVersion = "1"
+kotlinFunctionsVersion = "2"
+
+-- | Version of the relative-import output of the tree-sitter extraction,
+-- part of the extraction fingerprint. @1@: JavaScript / TypeScript
+-- @require("…")@, @import("…")@ and @export … from "…"@ are @Import@ /
+-- @Export@ nodes with an @imports@ edge, and a relative path climbing above
+-- the start of the importing file's path keeps its @..@ instead of being
+-- clamped into the tree (import-resolution-edge-cases, GH #393), so a
+-- cached extraction from before that change is never reused.
+relativeImportsVersion :: String
+relativeImportsVersion = "1"
 
 extractionConfigFingerprint :: PipelineConfig -> IO Text
 extractionConfigFingerprint config = do
@@ -986,6 +998,9 @@ extractionConfigFingerprint config = do
           -- Kotlin functions rebuilt from the Java grammar's parse
           -- (kotlin-expression-body-functions)
         , "kotlinFunctions=" ++ kotlinFunctionsVersion
+          -- JS/TS require / import() / export-from edges and above-root
+          -- relative paths (import-resolution-edge-cases)
+        , "relativeImports=" ++ relativeImportsVersion
           -- command extractors change the output of an unchanged file when the
           -- gate or their invocation plan changes (custom-extractors 5.3)
         , "allowCommand=" ++ show (cfgAllowCommandExtractors config)

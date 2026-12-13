@@ -41,7 +41,8 @@ resolveImport base specifier
           targetName = T.pack $ takeFileName finalTarget
       in Just (finalTarget, targetName)
 
--- | Resolve '.' and '..' path components in a FilePath.
+-- | Resolve '.' and '..' path components in a FilePath. A '..' above the
+-- start of a relative path is kept (@a/../../b@ is @../b@).
 resolveDots :: FilePath -> FilePath
 resolveDots p = T.unpack (T.intercalate "/" (go (T.splitOn "/" (T.pack p)) []))
   where
@@ -50,7 +51,12 @@ resolveDots p = T.unpack (T.intercalate "/" (go (T.splitOn "/" (T.pack p)) []))
     go (x : rest) acc
       | x == "." = go rest acc
       | x == ".." = case acc of
-          [] -> go rest acc
+          -- above the start of a relative path: kept, so a path leaving the
+          -- scanned tree (`../shared/x`) stays distinct from one inside it
+          -- (`shared/x`) instead of being clamped into it (GH #393)
+          [] -> go rest (".." : acc)
+          (".." : _) -> go rest (".." : acc)
+          -- above the root of an absolute path: nothing is there
           ("" : _) -> go rest acc
           (_ : restAcc) -> go rest restAcc
       | otherwise = go rest (x : acc)

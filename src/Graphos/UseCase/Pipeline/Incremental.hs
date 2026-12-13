@@ -2,6 +2,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 module Graphos.UseCase.Pipeline.Incremental
   ( runIncrementalPipeline
+  , createdFiles
   , runSingleFilePipeline
   , SingleFileResult(..)
   , clusterAndInfer
@@ -66,7 +67,8 @@ import Graphos.UseCase.Pipeline.Core
   , withHeapGuard
   , pipelineErrorHandler
   , generateGraphEmbeddings
-  , resolveCorpusWithLinks
+  , resolveCorpusWithLinksIn
+  , importScopeFor
   , callResolutionLogLine
   )
 import Graphos.Infrastructure.System.Memory (readMemInfo)
@@ -100,36 +102,43 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
   -- never inputs (GH #370).
   (changedOwn, cobolExtra) <- dropOutputPaths config changedFiles0 >>= watchExtractionSets config
   retainedLoad <- loadCleanRetainedGraph (cfgOutputDir configWithStreaming)
-  -- GH #385: a relative import naming no file leaves nothing in the graph,
-  -- so when a file appears, the TS/JS files whose import names it are
-  -- extracted again and the corpus pass resolves the import.
-  let knownFiles = maybe Set.empty
-        (Set.fromList . map (pathNormalize . toText . nodeSourceFile) . Map.elems . gNodes . fst) retainedLoad
-  createdOwn <- filterM doesFileExist
-    [ f | f <- changedOwn, not (pathNormalize (T.pack f) `Set.member` knownFiles) ]
-  importerCandidates <- filterM doesFileExist $
-    importersOfCreated createdOwn
-      [ (T.unpack (toText (nodeSourceFile n)), toText (nodeLabel n))
-      | Just (old, _) <- [retainedLoad], n <- Map.elems (gNodes old)
-      , fmap toText (nodeKind n) == Just "Import" ]
-  let importerExtra = [ f | f <- importerCandidates, f `notElem` changedOwn, f `notElem` cobolExtra ]
-      changedFiles = changedOwn ++ cobolExtra ++ importerExtra
   when (not (null cobolExtra)) $
     lpLogInfo lp $ T.pack $ "[watch] A COBOL file changed: re-extracting the "
       ++ show (length cobolExtra) ++ " other COBOL file(s) of the corpus"
-  when (not (null importerExtra)) $
-    lpLogInfo lp $ T.pack $ "[watch] New file(s) named by an unresolved import: re-extracting "
-      ++ show (length importerExtra) ++ " importing file(s)"
-  lpLogInfo lp $ T.pack $ "[watch] Re-extracting " ++ show (length changedFiles) ++ " changed files..."
+  let baseFiles = changedOwn ++ cobolExtra
+  lpLogInfo lp $ T.pack $ "[watch] Re-extracting " ++ show (length baseFiles) ++ " changed files..."
 
   -- A deleted file is only removed from the graph; extracting it would
-  -- leave a placeholder node behind. A sources: build tags the changed
-  -- files' nodes with their source, as the full build does, and its graph
-  -- spells them by the qualified path.
-  present <- filterM doesFileExist changedFiles
+  -- leave a placeholder node behind.
+  presentBase <- filterM doesFileExist baseFiles
+  rawBase <- withHeapGuard lp (cfgActiveBudgetBytes config) "extract"
+    (extractChangedFiles appEnv configWithStreaming presentBase)
+
+  -- GH #385: a relative import naming no file leaves nothing in the graph,
+  -- so when a file appears, the TS/JS files whose import names it are
+  -- extracted again and the corpus pass resolves the import. A file is
+  -- created when the retained graph has no node of it and its extraction
+  -- gives it a file-level node (GH #393): a file nothing extracts (a `.css`
+  -- asset) is never "created", however often it is saved, since no import
+  -- could resolve to it.
+  let created = createdFiles (fmap fst retainedLoad) rawBase presentBase
+  importerCandidates <- filterM doesFileExist $
+    importersOfCreated created
+      [ (T.unpack (toText (nodeSourceFile n)), toText (nodeLabel n))
+      | Just (old, _) <- [retainedLoad], n <- Map.elems (gNodes old)
+      , fmap toText (nodeKind n) `elem` [Just "Import", Just "Export"] ]
+  let importerExtra = [ f | f <- importerCandidates, f `notElem` baseFiles ]
+      changedFiles = baseFiles ++ importerExtra
+  rawExtra <- if null importerExtra then pure emptyExtraction else do
+    lpLogInfo lp $ T.pack $ "[watch] New file(s) named by an unresolved import: re-extracting "
+      ++ show (length importerExtra) ++ " importing file(s)"
+    withHeapGuard lp (cfgActiveBudgetBytes config) "extract"
+      (extractChangedFiles appEnv configWithStreaming importerExtra)
+
+  -- A sources: build tags the changed files' nodes with their source, as
+  -- the full build does, and its graph spells them by the qualified path.
   provenance <- watchProvenance configWithStreaming changedFiles
-  extraction <- applyTaggingSources provenance <$> withHeapGuard lp (cfgActiveBudgetBytes config) "extract"
-    (extractChangedFiles appEnv configWithStreaming present)
+  let extraction = applyTaggingSources provenance (mergeExtractions rawBase rawExtra)
   let graphSpelling f = maybe (T.pack f) snd (provenance >>= Map.lookup (T.pack f))
 
   let directed = cfgDirected configWithStreaming
@@ -149,7 +158,8 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
   -- cross-file callees) run over the merged corpus, since the callee of a
   -- changed file's call usually lives in an unchanged file.
   pathsConfigs <- loadPathsConfigs corpus
-  let (resolvedCorpus, resolution, declLinks, callResolution) = resolveCorpusWithLinks pathsConfigs corpus
+  scope <- importScopeFor configWithStreaming (fileSystemPort appEnv)
+  let (resolvedCorpus, resolution, declLinks, callResolution) = resolveCorpusWithLinksIn scope pathsConfigs corpus
       graph = buildGraphFromExtractions directed [resolvedCorpus]
       addedA = [nid | nid <- Map.keys (gNodes graph)
                    , case retained of
@@ -401,6 +411,22 @@ clusterAndInfer res seCfg force density directed graph =
                                   (Map.elems (gEdges graph) ++ allInferred)])
              { gEmbeddings = Nothing }
   in (enriched, commMap, mode, semanticEdges)
+
+-- | The changed files a watch tick creates (GH #385, #393): the retained
+-- graph has no node of them and their fresh extraction gives them a
+-- file-level node (module, document, file). A file nothing extracts (a
+-- `.css` asset) is never created, however often it is saved: no import can
+-- resolve to it, so its importers are not extracted again for nothing.
+createdFiles :: Maybe Graph -> Extraction -> [FilePath] -> [FilePath]
+createdFiles retained fresh present =
+  let known = maybe Set.empty
+        (Set.fromList . map (pathNormalize . toText . nodeSourceFile) . Map.elems . gNodes) retained
+      fileLevel = Set.fromList
+        [ pathNormalize (toText (nodeSourceFile n))
+        | n <- Map.elems (extractionNodes fresh)
+        , maybe False ((`elem` ["Module", "Document", "File"]) . toText) (nodeKind n) ]
+  in [ f | f <- present, let p = pathNormalize (T.pack f)
+         , not (p `Set.member` known), p `Set.member` fileLevel ]
 
 -- | Load the persisted graph from the output directory (if present), with its
 -- community labels, stripping any edges previously marked Inferred. Re-inferring on top of a retained graph would
