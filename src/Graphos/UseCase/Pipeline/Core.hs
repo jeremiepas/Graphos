@@ -104,7 +104,9 @@ import Graphos.UseCase.Cluster
 import Graphos.UseCase.ClusterEval
   ( sweepGraph, defaultSweepOptions, sweepReport, directoryTruthFor
   , swAlgorithm, swSelected, soBunch, soAgglomerative )
-import Graphos.UseCase.Analyze (analyzeGraph)
+import Graphos.UseCase.Analyze (analyzeGraphWith)
+import Graphos.Domain.Critique (CritiqueBackend(..), CritiqueBackendSelection(..), critiqueBackendText)
+import Graphos.Infrastructure.Critique.Backend (selectCritiqueBackend)
 import Graphos.UseCase.Infer (inferNonSemanticEdgesWith, inferSemanticEdgesForMode, semanticMode, semanticModeName, SemanticMode(..))
 import Graphos.UseCase.Label (labelCommunities)
 import Graphos.UseCase.Load (validateGraphFile, corruptGraphMessage)
@@ -860,6 +862,19 @@ runPipelineStages appEnv config = do
   where
     allFiles d = concat (Map.elems (detectionFiles d))
 
+-- | Report the critique backend (AVI-1677). The default case — Haskell
+-- because the build does not link Lean and nothing asked for it — stays at
+-- debug level; a Lean selection, the explicit Haskell kill switch and every
+-- fallback are logged at info level so the choice is observable, and version
+-- drift or a bad setting is a warning.
+logCritiqueBackend :: LoggingPort -> CritiqueBackendSelection -> IO ()
+logCritiqueBackend lp sel = do
+  let line = "Critique backend: " <> critiqueBackendText (cbsBackend sel) <> " (" <> cbsReason sel <> ")"
+      notable = cbsBackend sel == LeanBackend
+             || not ("Lean backend not linked" `T.isPrefixOf` cbsReason sel)
+  (if notable then lpLogInfo lp else lpLogDebug lp) line
+  mapM_ (lpLogWarn lp . ("Critique backend: " <>)) (cbsWarnings sel)
+
 -- | Shared clustering + analysis stage (Steps 4-5). Used by both the full
 -- pipeline and --cluster-only so neither duplicates community detection, edge
 -- inference, re-clustering, analysis, labeling, or aggregation logic.
@@ -874,6 +889,9 @@ clusterGraph appEnv graph config _embeddingsPath = do
   let lp = loggingPort appEnv
       op = observabilityPort appEnv
       mBudget = cfgActiveBudgetBytes config
+  critique <- selectCritiqueBackend
+  logCritiqueBackend lp critique
+  let analyzeGraph = analyzeGraphWith (cbsScoring critique)
   if cfgNoCluster config
     then do
       lpLogInfo lp "Step 4: Skipping clustering (--no-cluster)"

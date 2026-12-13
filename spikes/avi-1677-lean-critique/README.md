@@ -6,7 +6,9 @@
 > (release [v0.2.1](https://github.com/jeremiepas/graphos-lean-critique/releases/tag/v0.2.1)),
 > which adds the stable C ABI layer, version queries, pkg-config, tests and
 > governance. This directory is the frozen Stage-0 reference kept for the
-> contract inventory; do not build Graphos against it.
+> contract inventory; do not build Graphos against it. Graphos consumes the
+> pinned release (`scripts/lean-critique/pin.env`); see
+> [`docs/reference/lean-critique-backend.md`](../../docs/reference/lean-critique-backend.md).
 
 Lean 4 computation mirroring the numeric arm of
 `Graphos.Domain.Analysis.surpriseScore` (see `src/Graphos/Domain/Analysis.hs`),

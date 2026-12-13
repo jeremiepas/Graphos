@@ -212,6 +212,8 @@ above the cap.
 
 **Output**: `Analysis { godNodes, surprisingConnections, suggestedQuestions, bridgeNodes, communityStats }`
 
+**Scoring backend**: the surprise score is computed by the Haskell reference by default. A build with the `lean-critique` Cabal flag can score it with the Lean 4 library instead, selected by `GRAPHOS_CRITIQUE_BACKEND` and logged at the start of this stage; see [Lean critique backend](../reference/lean-critique-backend.md).
+
 **Why**: Analysis turns raw graph data into human- and LLM-consumable insights. God nodes tell you what matters. Bridge nodes tell you what connects modules. Surprising connections reveal hidden coupling.
 
 ---

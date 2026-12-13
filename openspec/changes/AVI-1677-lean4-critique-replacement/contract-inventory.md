@@ -162,6 +162,18 @@ inputs. Graphos should link through pkg-config (`--static`) or the equivalent
 `include/`. `gmp` and `libuv` remain system dependencies (NixOS: `pkgs.gmp`,
 `pkgs.libuv`).
 
+Graphos pin (V.3): `scripts/lean-critique/pin.env` names release 0.2.1, its
+tag commit and the SHA256 of the asset, `SHA256SUMS`, `libgraphoslean.a` and
+the header; `scripts/lean-critique/fetch.sh` verifies them and stages only the
+static archive, so the link is static. In practice the release archive links
+into GHC programs without the Lean runtime libraries: the ABI entry points
+reference no Lean runtime symbol, and GHC links with `-Wl,--gc-sections`, so
+the module initialiser (the only code calling into the Lean runtime) is
+dropped (checked: `initialize_GraphosLeanCritique_Critique` is absent from the
+linked binary). A consumer linking without section garbage collection still
+needs the `Libs.private` runtime libraries. The flag-on `graphos` executable needs only GHC's own
+`libgmp` at run time.
+
 
 ## Files touched by this contract
 

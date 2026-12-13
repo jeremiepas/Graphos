@@ -186,6 +186,7 @@ library
                     Graphos.Domain.Community.Runtime
                     Graphos.Domain.Random
                    Graphos.Domain.Analysis
+                   Graphos.Domain.Critique
                     Graphos.Domain.Extraction
                      Graphos.Domain.Intent.Classifier
                      Graphos.Domain.Intent.Projection
@@ -327,6 +328,7 @@ library
                       -- Infrastructure - Server
                       Graphos.Infrastructure.Server.MCP
                       Graphos.Infrastructure.Server.OriginPolicy
+                      Graphos.Infrastructure.Critique.Backend
                       Graphos.Infrastructure.Server.Static
                       Graphos.Infrastructure.Server.QueryAPI
                       Graphos.Infrastructure.Server.ResearchAPI
@@ -389,10 +391,16 @@ library
   if flag(lean-critique)
     exposed-modules: Graphos.Infrastructure.Critique.Lean
     extra-libraries: graphoslean
-    -- The Lean library (libgraphoslean.a) and its headers are an external
-    -- build dependency (see spikes/avi-1677-lean-critique/README.md).  Supply
-    -- their location via --extra-lib-dirs / --include-dirs at configure time;
-    -- keeping them out of the .cabal file avoids non-portable relative paths.
+    cpp-options:     -DLEAN_CRITIQUE
+    -- The Lean library (libgraphoslean.a) and its header are an external
+    -- build dependency: the release pinned in scripts/lean-critique/pin.env
+    -- (exact version + SHA256). scripts/lean-critique/fetch.sh downloads and
+    -- verifies it; scripts/lean-critique/test.sh builds with
+    --   -flean-critique --extra-lib-dirs=<release>/static
+    --   --extra-include-dirs=<release>/include
+    -- (docs/reference/lean-critique-backend.md). Paths stay out of this file to
+    -- keep it portable. The static archive links without a Lean toolchain:
+    -- the ABI entry points need no Lean runtime symbols.
 
   other-modules:
                     Paths_graphos
@@ -594,6 +602,7 @@ test-suite graphos-test
     Graphos.Domain.RandomSpec
     Graphos.Domain.LabelingSpec
     Graphos.Domain.AnalysisSpec
+    Graphos.Domain.CritiqueSpec
     Graphos.Domain.ContextSpec
     Graphos.Infrastructure.Critique.LeanSpec
      Graphos.UseCase.PipelineSpec
@@ -713,6 +722,7 @@ test-suite graphos-test
     Graphos.Infrastructure.Export.ResearchHTMLSpec
     Graphos.UseCase.SubgraphSpec
     Graphos.ConsumableFixtures
+    Graphos.CritiqueFixtures
     Graphos.UseCase.DiffSpec
     Graphos.UseCase.SubgraphSeedSpec
     Graphos.UseCase.Query.CypherFormatSpec
@@ -778,8 +788,36 @@ test-suite graphos-test
      , yaml                 >= 0.11
      , zip-archive          >= 0.4
 
-  if flag(lean-critique)
-    cpp-options: -DLEAN_CRITIQUE
+-- ───────────────────────────────────────────────
+-- Test suite: Lean critique parity (AVI-1677)
+-- ───────────────────────────────────────────────
+-- Compares the linked graphos-lean-critique release with the Haskell
+-- reference: ABI version checks, the full uint8 input domain, the golden
+-- score table, golden graph fixtures, backend selection, leak and timing
+-- checks. Buildable only with -flean-critique; the default build skips it.
+-- Run locally (downloads + verifies the pinned release, no CI needed):
+--   devenv shell -- scripts/lean-critique/test.sh
+test-suite graphos-lean-parity
+  import:         shared
+  type:           exitcode-stdio-1.0
+  main-is:        LeanParityMain.hs
+  hs-source-dirs: tests
+  other-modules:  Graphos.Infrastructure.Critique.LeanParitySpec
+                  Graphos.CritiqueFixtures
+  ghc-options:    -rtsopts
+  if !flag(lean-critique)
+    buildable: False
+  build-depends:
+      base
+    , graphos
+    , hspec                >= 2.10
+    , QuickCheck           >= 2.14
+    , containers
+    , deepseq              >= 1.4
+    , directory            >= 1.3
+    , text
+    , text-short           >= 0.1
+    , time                 >= 1.12
 
 test-suite graphos-test-focus
   import:         shared

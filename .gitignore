@@ -53,3 +53,5 @@ opencode.jsonc
 __pycache__/
 .lake/
 .hermes/
+.lean-critique/
+dist-newstyle-lean-critique/
