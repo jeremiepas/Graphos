@@ -150,6 +150,50 @@ spec = describe "slice + group HTTP API (graph-slice-api, query-groups)" $ do
         st `shouldBe` status200
         allowed hs `shouldBe` expectedFor "https://studio.example"
 
+  describe "cross-origin reads (#383)" $ do
+    let getFrom o p = runReq app methodGet p [("Origin", o)] ""
+        acao = lookup "Access-Control-Allow-Origin"
+        reads' = [ "/api/query?q=auth", "/api/symbols?name=m0001", "/api/neighbors?id=m0001"
+                 , "/api/slice/overview", "/api/slice/community?id=1&size=5"
+                 , "/api/groups/evaluate?q=m00", "/api/research?terms=auth", "/api/unknown" ]
+    it "answers no allow-origin to a refused origin on every read route" $
+      forM_ reads' $ \p -> do
+        (_, hs, _) <- getFrom "https://evil.example" p
+        (p, acao hs, lookup "Vary" hs) `shouldBe` (p, Nothing, Just "Origin")
+    it "echoes a loopback origin (the graphos-studio dev stack) on every read route" $
+      forM_ reads' $ \p -> do
+        (_, hs, _) <- getFrom "http://127.0.0.1:8090" p
+        (p, acao hs) `shouldBe` (p, Just "http://127.0.0.1:8090")
+    it "answers no allow-origin to a refused origin on POST /api/groups/resolve" $ do
+      (st, hs, _) <- runReq app methodPost "/api/groups/resolve"
+                       (("Origin", "https://evil.example") : jsonCT)
+                       "{\"groups\":[{\"name\":\"g\",\"query\":\"m00\",\"color\":\"#ff0000\"}],\"node_ids\":[]}"
+      st `shouldBe` status200
+      acao hs `shouldBe` Nothing
+    it "echoes an origin listed in GRAPHOS_SERVE_ALLOWED_ORIGINS" $
+      withEnv "GRAPHOS_SERVE_ALLOWED_ORIGINS" "https://studio.example" $ do
+        (_, hs, _) <- getFrom "https://studio.example" "/api/groups"
+        acao hs `shouldBe` Just "https://studio.example"
+        (_, he, _) <- getFrom "https://evil.example" "/api/groups"
+        acao he `shouldBe` Nothing
+    it "answers * on reads under the GRAPHOS_SERVE_ALLOWED_ORIGINS=* opt-in, never on preflights or writes" $
+      withEnv "GRAPHOS_SERVE_ALLOWED_ORIGINS" "*" $
+        withSystemTempDirectory "graphos-cors-wildcard" $ \dir ->
+          withShared pagingFixture (dir </> "graph.json") $ \sapp _ -> do
+            (_, hr, _) <- runReq sapp methodGet "/api/query?q=auth" [("Origin", "https://evil.example")] ""
+            acao hr `shouldBe` Just "*"
+            (sp, hp, _) <- runReq sapp methodOptions "/api/cypher/mutate"
+                             [ ("Origin", "https://evil.example")
+                             , ("Access-Control-Request-Method", "POST") ] ""
+            sp `shouldBe` status403
+            acao hp `shouldBe` Nothing
+            (sm, hm, _) <- runReq sapp methodPost "/api/cypher/mutate"
+                             [ ("Origin", "https://evil.example"), ("X-API-Key", "graphos-dev")
+                             , ("Content-Type", "application/json") ]
+                             "{\"query\":\"MERGE (m:Module {id: 'wild'})\"}"
+            sm `shouldBe` status403
+            acao hm `shouldBe` Nothing
+
   describe "cross-origin writes (#372)" $ do
     let mutateFrom hdrs sapp = runReq sapp methodPost "/api/cypher/mutate"
           (("Content-Type", "application/json") : hdrs)
@@ -201,10 +245,10 @@ spec = describe "slice + group HTTP API (graph-slice-api, query-groups)" $ do
             nodesOf sapp `shouldReturn` Number 1221
 
   describe "GET /api/slice/overview" $ do
-    it "returns aggregates, totals and hash only, with CORS" $ do
+    it "returns aggregates, totals and hash only, with no wildcard origin" $ do
       (st, hs, body) <- get app "/api/slice/overview"
       st `shouldBe` status200
-      lookup "Access-Control-Allow-Origin" hs `shouldBe` Just "*"
+      lookup "Access-Control-Allow-Origin" hs `shouldBe` Nothing
       let o = decodeObj body
       at ["totals", "nodes"] o `shouldBe` Number 1220
       at ["totals", "communities"] o `shouldBe` Number 2
