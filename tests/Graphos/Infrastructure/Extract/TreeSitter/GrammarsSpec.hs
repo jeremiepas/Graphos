@@ -795,6 +795,32 @@ spec = describe "tree-sitter grammars" $ do
         `shouldBe` [(nodeId after3, nodeId helper)]
       nodeId tpl `shouldSatisfy` (not . T.null)
 
+    it "a nested block comment hides its declarations from the Java grammar too (GH #392)" $ do
+      let src = "/* outer /* inner */ fun fake() = 1 */\nfun after() = helper()\nfun helper(): Int {\n    return 1\n}\n"
+          out = kotlinParseInput src
+      -- the inner delimiters are blanked, so Java closes the comment where Kotlin does
+      out `shouldBe` "/* outer    inner    fun fake() = 1 */\nfun after() = helper();\nfun helper(): Int {\n    return 1\n}\n"
+      ex <- kotlinAll "Nested.kt" out
+      let ns = Map.elems (extractionNodes ex)
+      noNodeWithLabel [ (maybe "" toText (nodeKind n), toText (nodeLabel n)) | n <- ns ] "fake"
+      afterFn <- nodeNamed ns "Function" "after"
+      helper <- nodeNamed ns "Function" "helper"
+      [ (edgeSource e, edgeTarget e) | e <- Map.elems (extractionEdges ex), edgeRelation e == Calls ]
+        `shouldBe` [(nodeId afterFn, nodeId helper)]
+
+    it "a raw string ending in quotes closes on the last three of the run (GH #392)" $ do
+      let src = "fun r() = \"\"\"x\"\"\"\"\nfun after() = helper()\nfun helper(): Int {\n    return 1\n}\n"
+          out = kotlinParseInput src
+      -- `"""x""""` holds `x"`: the string ends at the line's end, the `;` follows it
+      out `shouldBe` "fun r() = \"\"      ;\nfun after() = helper();\nfun helper(): Int {\n    return 1\n}\n"
+      ex <- kotlinAll "Raw.kt" out
+      let ns = Map.elems (extractionNodes ex)
+      _ <- nodeNamed ns "Function" "r"
+      afterFn <- nodeNamed ns "Function" "after"
+      helper <- nodeNamed ns "Function" "helper"
+      [ (edgeSource e, edgeTarget e) | e <- Map.elems (extractionEdges ex), edgeRelation e == Calls ]
+        `shouldBe` [(nodeId afterFn, nodeId helper)]
+
     it "a declaration inside a raw string or a block comment is no node" $ do
       ns <- kotlinPairs "Raw.kt" $ kotlin $ T.unlines
         [ "fun t() = \"\"\""

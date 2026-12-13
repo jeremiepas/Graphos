@@ -935,9 +935,10 @@ declarationShapesVersion = "2"
 -- (expression bodies, top-level functions, Kotlin-only modifiers) are
 -- @Function@ / @Method@ nodes instead of @Variable@ / @Field@ nodes
 -- (kotlin-expression-body-functions, GH #384), so a cached extraction from
--- before that change is never reused.
+-- before that change is never reused. @2@: a nested block comment and a raw
+-- string ending in a run of quotes no longer leak into the parse (GH #392).
 kotlinFunctionsVersion :: String
-kotlinFunctionsVersion = "1"
+kotlinFunctionsVersion = "2"
 
 extractionConfigFingerprint :: PipelineConfig -> IO Text
 extractionConfigFingerprint config = do
