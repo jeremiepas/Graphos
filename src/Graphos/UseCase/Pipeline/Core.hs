@@ -6,6 +6,7 @@ module Graphos.UseCase.Pipeline.Core
   , PipelineResult(..)
   , ClusterOutput(..)
   , clusterGraph
+  , writeGraphJson
   , edgeCollapseThreshold
   , generateGraphEmbeddings
   , generateGraphEmbeddingsGuarded
@@ -25,7 +26,7 @@ import Control.Concurrent.STM
   )
 import Control.Concurrent.Async (mapConcurrently)
 import Control.DeepSeq (deepseq)
-import Control.Exception (catch, SomeException, evaluate, bracket, AsyncException(..), fromException, throwIO)
+import Control.Exception (catch, SomeException, evaluate, bracket, AsyncException(..), fromException, throwIO, bracketOnError)
 import Control.Monad (forM_, when)
 import System.Exit (exitWith, ExitCode(..))
 import Data.Maybe (isJust, fromJust)
@@ -1055,6 +1056,18 @@ writeClusterOutput ep iw clusterOut embeddingsPath = do
   epFlushWriter ep iw
   epCloseWriter ep iw
 
+-- | Write a clustered graph to @path@ (a @graph.json@) through the
+-- incremental writer: the sections of 'writeClusterOutput', committed by
+-- renaming a temp file over the target. On an exception, while writing or
+-- committing, the temp file is removed and the target left untouched
+-- ('bracketOnError': no exception can arrive between the open and the
+-- installation of the cleanup). Shared by @--cluster-only@ and the watch
+-- ticks (GH #370), so every writer of @graph.json@ emits one format.
+writeGraphJson :: ExportPort -> FilePath -> ClusterOutput -> Maybe FilePath -> IO ()
+writeGraphJson ep path clusterOut embeddingsPath =
+  bracketOnError (epOpenIncrementalWriter ep path) (epAbortWriter ep)
+    (\iw -> writeClusterOutput ep iw clusterOut embeddingsPath)
+
 -- | Step 7b: write @community_graph.json@ when @--community-graph@ is set and
 -- clustering ran.
 exportCommunityGraphIfRequested :: LoggingPort -> ExportPort -> PipelineConfig -> ClusterOutput -> IO ()
@@ -1105,8 +1118,7 @@ runClusterOnlyPipeline appEnv config = catch (do
           embeddingsPath = gEmbeddingsPath graph
       lpLogInfo lp $ T.pack $ "  Clustered into " ++ show commCount ++ " communities."
       lpLogInfo lp $ T.pack $ "Writing " ++ graphPath ++ " (--cluster-only)..."
-      iw <- epOpenIncrementalWriter ep graphPath
-      writeClusterOutput ep iw clusterOut embeddingsPath
+      writeGraphJson ep graphPath clusterOut embeddingsPath
       lpLogInfo lp "Exporting outputs (--cluster-only)..."
       _ <- withHeapGuard lp (cfgActiveBudgetBytes config) "export" $
         UEP.epExportAll ep (coEnrichedGraph clusterOut) outDir (coAnalysis clusterOut)

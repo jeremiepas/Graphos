@@ -3,6 +3,35 @@
 ## Unreleased
 
 ### Fixed
+- **Watch mode writes `graph.json` on every tick (#370).** A `--watch` tick
+  rewrote `GRAPH_REPORT.md` but never `graph.json`, so each tick restarted
+  from the initial build's graph (a file added by one tick was gone by the
+  next) and anything reading the file never saw an update. Each tick now
+  writes `graph.json` through the full build's writer, atomically (temp
+  file then rename; a failed write leaves the previous file and no temp
+  file), with the same sections (JGF wrapper, communities joined to nodes,
+  cohesion, god nodes, compositions, aggregates). Tools that read the file
+  when they run (a Neo4j push from file, `query`) see the tick's graph; the
+  MCP server and `serve` load it once at startup and must be restarted.
+  Each tick re-encodes and fsyncs the whole graph (about 1-2 s for a 34 MB
+  `graph.json`). `graph.checkpoint.json`, which only `--cluster-only`
+  reads, is refreshed by a tick only when the output already has one.
+  Without clustering a tick's `graph.json` is byte-identical to a full
+  build of the same tree. With clustering it differs by design in what
+  reads the partition: a tick keeps the bounded-delta update of the
+  previous partition instead of clustering afresh (communities, inferred
+  edges, cohesion, aggregates), and carries no Bunch hierarchy; it calls no
+  LLM, and keeps the `--label` labels of the communities it carries over.
+  Files written under the output directory are no longer reported as
+  changes, so a tick does not start the next one. Watched paths now take
+  the full build's spelling for every language, not only COBOL (#369): a
+  relative input, an absolute input through a symlink, symlinked and
+  deleted files map onto the input as the build spells it, and a
+  `sources:` build keeps its canonical roots and tags the changed files
+  with their source; a changed file replaces its nodes instead of being
+  extracted a second time under other ids. A deleted file is removed
+  without leaving a placeholder node, and loading `graph.json` keeps the
+  `source` of a node.
 - **Node ids no longer collide across directories (#362).** The directory
   prefix of every node id was a 16-bit hash, so two directories could share
   it (on langgraph, `libs/sdk-py/langgraph_sdk/stream/transport/` and
