@@ -234,6 +234,7 @@ library
                            Graphos.Infrastructure.ClusterEval.TruthFile
                            Graphos.Infrastructure.Extract.TreeSitter.Vendored
                            Graphos.Infrastructure.Extract.TreeSitter.Component
+                           Graphos.Infrastructure.Extract.TreeSitter.Kotlin
                            Graphos.Infrastructure.Extract.TreeSitter.Shell
                            Graphos.Infrastructure.Extract.TreeSitter.Terraform
                       -- Infrastructure - PDF
@@ -277,6 +278,7 @@ library
                       Graphos.Infrastructure.Export.PersistMutation
                       -- Infrastructure - Server
                       Graphos.Infrastructure.Server.MCP
+                      Graphos.Infrastructure.Server.OriginPolicy
                       Graphos.Infrastructure.Server.Static
                       Graphos.Infrastructure.Server.QueryAPI
                       Graphos.Infrastructure.Server.ResearchAPI
@@ -616,6 +618,7 @@ test-suite graphos-test
     Graphos.UseCase.Query.SliceSpec
     Graphos.UseCase.Query.GroupsSpec
     Graphos.Infrastructure.Server.StaticSpec
+    Graphos.Infrastructure.Server.OriginPolicySpec
     Graphos.Infrastructure.FileSystem.OfficeConvertSpec
     Graphos.Infrastructure.Extract.OfficeSpec
     Graphos.UseCase.OfficeXmlExtractionSpec
