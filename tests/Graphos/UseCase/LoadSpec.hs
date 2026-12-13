@@ -125,6 +125,22 @@ spec = do
         Right lr ->
           lrCommunities lr `shouldBe`
             Map.fromList [(0, ["auth_login", "auth_token"]), (3, ["store_save"])]
+    it "scores the cohesion of the communities it derives" $ do
+      res <- loadGraphFromFile "tests/fixtures/jgf/community-metadata-only.json"
+      case res of
+        Left e -> fail $ "expected success, got: " <> T.unpack e
+        Right lr -> do
+          Map.keys (lrCohesion lr) `shouldBe` [0, 3]
+          -- auth_login -> auth_token: the two-member community is fully connected
+          Map.lookup 0 (lrCohesion lr) `shouldSatisfy` maybe False (> 0)
+    it "keeps a recorded cohesion section next to derived communities" $ do
+      let json = "{\"nodes\":[{\"id\":\"a\",\"label\":\"A\",\"file_type\":\"code\",\"community_id\":2}"
+                 <> ",{\"id\":\"b\",\"label\":\"B\",\"file_type\":\"code\",\"community_id\":2}]"
+                 <> ",\"edges\":[],\"cohesion\":{\"2\":0.25}}"
+      res <- withTempGraph json loadGraphFromFile
+      case res of
+        Left e -> fail $ "expected success, got: " <> T.unpack e
+        Right lr -> lrCohesion lr `shouldBe` Map.fromList [(2, 0.25)]
     it "rebuilds the community map when the communities section is present but empty" $ do
       let json = "{\"nodes\":[{\"id\":\"a\",\"label\":\"A\",\"file_type\":\"code\",\"community_id\":2}"
                  <> ",{\"id\":\"b\",\"label\":\"B\",\"file_type\":\"code\",\"community_id\":2}]"

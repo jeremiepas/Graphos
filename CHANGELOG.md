@@ -9,7 +9,13 @@
   `communities` section loaded with an empty community map, so the MCP
   `get_community` tool, the slice API and the CLI saw no community at all.
   The loader now rebuilds the map from the nodes' `community_id` when the
-  section is absent or empty; a non-empty section still wins.
+  section is absent or empty; a non-empty section still wins. When it
+  derives the map and the file has no `cohesion` section, it also scores
+  each community's cohesion, so `push`, `push-memgraph` and the MCP server
+  no longer report cohesion 0. A subgraph written by `graphos subgraph`
+  (whose nodes keep their parent graph's `community_id`) now reloads with
+  those parent communities, restricted to the nodes it contains, where it
+  used to reload unclustered.
 - **Node ids no longer collide across directories (#362).** The directory
   prefix of every node id was a 16-bit hash, so two directories could share
   it (on langgraph, `libs/sdk-py/langgraph_sdk/stream/transport/` and

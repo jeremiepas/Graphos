@@ -45,6 +45,7 @@ import System.FilePath (takeDirectory, (</>), isAbsolute)
 
 import Graphos.Domain.Types
 import Graphos.Domain.Graph (Graph, buildGraph, gCompositions, gEmbeddings, gEmbeddingsPath, gNodes)
+import Graphos.Domain.Community (scoreAllCohesion)
 import Graphos.Domain.Community.Composition (CompositionMap)
 import Graphos.Domain.Graph.Index (GraphIndex, buildIndexWithLabels)
 import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
@@ -214,7 +215,7 @@ parseGraphFileLegacy strict path km = do
   (nodes, degradedTypes, skippedNodes) <- parseNodes strict km
   (edges, degradedRels, skippedEdges) <- parseEdges strict km
   communitySection <- parseSection "communities" km (empty :: CommunityMap)
-  cohesion    <- parseSection "cohesion" km (empty :: CohesionMap)
+  cohesionSection <- parseSection "cohesion" km (empty :: CohesionMap)
   godNodes    <- parseSection "god_nodes" km ([] :: [GodNode])
   labels      <- parseSection "community_labels" km (empty :: Map Int Text)
   compositions <- parseCompositions strict km
@@ -225,9 +226,17 @@ parseGraphFileLegacy strict path km = do
       graph = buildGraph False extraction
       graphWithComps = graph { gCompositions = compositions
                              , gEmbeddingsPath = fmap T.unpack embeddingsPath }
+      derived = Map.null communitySection
       communities
-        | Map.null communitySection = communityMapFromNodes graphWithComps
-        | otherwise                 = communitySection
+        | derived   = communityMapFromNodes graphWithComps
+        | otherwise = communitySection
+      -- A map derived from node metadata comes without cohesion scores;
+      -- score it here so push, push-memgraph and the MCP server do not see
+      -- cohesion 0 for every community. Lazy: only paid when read.
+      cohesion
+        | derived && Map.null cohesionSection && not (Map.null communities)
+                    = scoreAllCohesion graphWithComps communities
+        | otherwise = cohesionSection
       idx = buildIndexWithLabels graphWithComps communities labels
       cachedFGL = toCachedFGL graphWithComps
   pure LoadResult
@@ -252,7 +261,8 @@ parseGraphFileLegacy strict path km = do
 -- @communities@ section, as JGF graphs whose nodes carry
 -- @metadata.community_id@ only do: without it @get_community@ and the
 -- community index see no community at all. A graph with no clustered node
--- still yields the empty map.
+-- still yields the empty map. The loader then also scores the derived
+-- communities' cohesion when the file carries none.
 communityMapFromNodes :: Graph -> CommunityMap
 communityMapFromNodes g =
   Map.fromListWith (flip (++))
