@@ -7,8 +7,8 @@
 
 - [x] 2.1 `apiAppRef` rewrites the origin headers of every response (reads and writes); the `QueryAPI`, `SliceAPI` and `ResearchAPI` helpers stop emitting `*`; check: specs for allowed / refused / absent / listed origin on `/api/query`, `/api/symbols`, `/api/slice/overview`, `/api/groups` pass
 - [x] 2.2 `*` in `GRAPHOS_SERVE_ALLOWED_ORIGINS` gives `*` on reads only; check: spec asserts `*` on a read and 403 on the preflight and on a `graphos-dev` mutate from a refused origin
-- [x] 2.3 `staticApp` follows the same policy; check: `StaticSpec` asserts `graph.json` without allow-origin for a refused origin and echoed for a loopback one
-- [x] 2.4 Wire the Host guard into `startServeServer` (with the `--host` bind host), `startStaticServer` and `startQueryServer`; check: `cabal build all`
+- [x] 2.3 `staticApp` follows the same policy; check: `OriginPolicySpec` ("static files (graph.json)") asserts `graph.json` without allow-origin for a refused origin and echoed for a loopback one
+- [x] 2.4 Wire the Host guard into `startServeServer` (with the `--host` bind host, through the exported `serveAppGuarded`), `startStaticServer`, `startQueryServer` and the metrics server; check: `OriginPolicySpec` sends `Host: attacker.example` through `serveAppGuarded` and gets 403
 
 ## 3. Docs and verification
 

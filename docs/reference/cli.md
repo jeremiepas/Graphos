@@ -431,6 +431,10 @@ Browser access follows one origin policy for reads, writes and the static files
 (`graph.json` included). Allowed origins are loopback (`http(s)://localhost`, `127.0.0.1`,
 `[::1]`, any port) and the comma-separated origins in `GRAPHOS_SERVE_ALLOWED_ORIGINS`
 (for example `GRAPHOS_SERVE_ALLOWED_ORIGINS=https://studio.example,http://graphs.lan:8080`).
+Listed origins are compared case-insensitively, trailing `/` ignored. An entry must be
+`scheme://host[:port]` or `*`; others are ignored with a warning at startup. `null` is never
+safe and is always ignored: it is the origin of every sandboxed iframe and `file://` page, on
+any site, so listing it would let all of them read the graph.
 Every response echoes an allowed `Origin` in `Access-Control-Allow-Origin` with
 `Vary: Origin`; a request from any other origin gets its response without
 `Access-Control-Allow-Origin`, so the browser does not let that page read it. No response
@@ -450,7 +454,7 @@ use, e.g. `GRAPHOS_SERVE_ALLOWED_ORIGINS=http://graphs.lan:8080`.
 `GRAPHOS_SERVE_ALLOWED_ORIGINS=*` (a `*` entry) is an explicit opt-in and is **unsafe**: read
 responses then answer `Access-Control-Allow-Origin: *` and the `Host` check is off, so any web
 page you visit can read the whole served graph (symbols, paths, signatures, saved groups). It
-does not widen preflights or writes. Use it only on a machine and network you trust, for
+does not widen preflights (`OPTIONS`, on `/api/*` and static files) or writes. Use it only on a machine and network you trust, for
 example to call the API from a `graph.html` opened from `file://`.
 A community page that reaches the 20,000-edge cap ends at that member and its
 `next_cursor` resumes there, so walking the cursors still yields every internal edge.

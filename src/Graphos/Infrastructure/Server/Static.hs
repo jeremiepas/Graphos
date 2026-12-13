@@ -3,6 +3,7 @@ module Graphos.Infrastructure.Server.Static
   ( startStaticServer
   , startServeServer
   , staticApp
+  , serveAppGuarded
   , staticCandidates
   , firstExisting
   , FileCandidate(..)
@@ -32,7 +33,8 @@ import Graphos.Infrastructure.Logging (LogLevel(..), defaultLogEnv, logInfo)
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult)
 import Graphos.Infrastructure.Server.QueryAPI (apiAppRef, SharedLoad(..))
 import Graphos.Infrastructure.Server.OriginPolicy
-  ( RequestPolicy(..), requestPolicy, rewriteOriginHeaders, hostGuard )
+  ( RequestPolicy(..), requestPolicy, rewriteOriginHeaders, allowedOriginHeaders
+  , hostGuard, warnRejectedOrigins )
 
 mimeTypes :: Map.Map String BS8.ByteString
 mimeTypes = Map.fromList
@@ -122,11 +124,12 @@ firstExisting (FileCandidate root path : rest) = do
 -- graph, so it is shared with the same origins as the API reads (#383).
 staticApp :: FilePath -> Maybe FilePath -> Application
 staticApp rootDir mFrontendDir req respond0 = do
-  RequestPolicy _ readHeaders <- requestPolicy req
+  RequestPolicy origin readHeaders <- requestPolicy req
   let respond = respond0 . mapResponseHeaders (rewriteOriginHeaders readHeaders)
       method = requestMethod req
+  -- A preflight never answers @*@, even under the opt-in (it widens reads only).
   if method == methodOptions
-    then respond $ responseLBS status200 [] ""
+    then respond0 $ responseLBS status200 (allowedOriginHeaders origin) ""
     else if method /= methodGet
       then respond $ responseLBS status405 [] "Method not allowed"
       else do
@@ -168,6 +171,7 @@ startStaticServer dir requestedFrontendDir port = do
   env <- defaultLogEnv LogInfo
   mFrontendDir <- resolveFrontendDir requestedFrontendDir
   describeFrontend False (requestedFrontendDir, mFrontendDir)
+  warnRejectedOrigins
   let app = hostGuard "127.0.0.1" (staticApp dir mFrontendDir)
       warpSettings = setPort port
                    $ setHost "127.0.0.1"
@@ -188,12 +192,19 @@ startServeServer dir requestedFrontendDir graphPath port apiOnly noApi bindHost 
       exitWith (ExitFailure 1)
     Right lr -> do
       ref <- newIORef lr
-      let app = hostGuard bindHost (serveApp dir mFrontendDir graphPath ref apiOnly noApi)
+      warnRejectedOrigins
+      let app = serveAppGuarded bindHost dir mFrontendDir graphPath ref apiOnly noApi
           warpSettings = setPort port
                        $ setHost (fromString bindHost)
                        $ setBeforeMainLoop (logInfo env $ T.pack $ "Serving " ++ dir ++ " + API on http://" ++ bindHost ++ ":" ++ show port)
                        $ defaultSettings
       runSettings warpSettings app
+
+-- | The application 'startServeServer' runs: 'serveApp' behind the Host
+-- guard for the bind host.
+serveAppGuarded :: String -> FilePath -> Maybe FilePath -> FilePath -> IORef LoadResult -> Bool -> Bool -> Application
+serveAppGuarded bindHost dir mFrontendDir graphPath ref apiOnly noApi =
+  hostGuard bindHost (serveApp dir mFrontendDir graphPath ref apiOnly noApi)
 
 serveApp :: FilePath -> Maybe FilePath -> FilePath -> IORef LoadResult -> Bool -> Bool -> Application
 serveApp dir mFrontendDir graphPath ref apiOnly noApi req respond

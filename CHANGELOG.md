@@ -17,7 +17,11 @@
   bind name or the host of a listed origin is refused with 403. A `*` entry
   in `GRAPHOS_SERVE_ALLOWED_ORIGINS` is an explicit, unsafe opt-in that
   restores `*` on reads and turns the Host check off; it does not widen
-  preflights or writes.
+  preflights (`OPTIONS` on `/api/*` and static files) or writes. Listed
+  origins are compared case-insensitively with trailing `/` ignored; a
+  `null` entry or one without `scheme://` is ignored with a startup
+  warning (`null` would admit every sandboxed iframe). The Prometheus
+  metrics endpoint gets the same Host check.
   **Upgrade note:** the graphos-studio dev stack (Studio on
   `http://127.0.0.1:8090`, API on `127.0.0.1:8080`) and any other loopback
   client need nothing. A client on another origin must be listed in

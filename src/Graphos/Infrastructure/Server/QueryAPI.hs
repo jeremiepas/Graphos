@@ -58,7 +58,7 @@ import Graphos.UseCase.Load (LoadResult(..))
 import Graphos.Infrastructure.Server.ResearchAPI (handleResearch)
 import Graphos.Infrastructure.Server.OriginPolicy
   ( OriginCheck(..), RequestPolicy(..), requestPolicy
-  , allowedOriginHeaders, rewriteOriginHeaders, hostGuard )
+  , allowedOriginHeaders, rewriteOriginHeaders, hostGuard, warnRejectedOrigins )
 import Graphos.UseCase.Query
   ( queryGraphWithIndexScored
   , pathQueryWithIndex
@@ -425,6 +425,7 @@ mcpLoadResultFor = id
 -- | Start a query API server on the given port.
 startQueryServer :: Int -> LoadResult -> IO ()
 startQueryServer port lr = do
+  warnRejectedOrigins
   let app = hostGuard "127.0.0.1" (apiApp lr)
       warpSettings = setPort port
                    $ setHost "127.0.0.1"

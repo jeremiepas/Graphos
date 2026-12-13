@@ -20,8 +20,10 @@ import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 
 import Graphos.Infrastructure.Server.OriginPolicy
-  ( OriginCheck(..), classifyOrigin, hostAllowed, hostGuard )
-import Graphos.Infrastructure.Server.Static (staticApp)
+  ( OriginCheck(..), classifyOrigin, hostAllowed, hostGuard, isLoopbackOrigin
+  , parseAllowedOrigins, rewriteOriginHeaders )
+import Graphos.Infrastructure.Server.Static (staticApp, serveAppGuarded)
+import Graphos.UseCase.Query.SliceSpec (pagingFixture)
 
 runReq :: Application -> Method -> ByteString -> Maybe ByteString -> RequestHeaders
        -> IO (Status, ResponseHeaders, BSL.ByteString)
@@ -63,6 +65,37 @@ spec = describe "serve origin policy (#383)" $ do
       classifyOrigin ["*"] (Just "https://evil.example") `shouldBe` OriginRefused "https://evil.example"
       classifyOrigin ["*"] (Just "*") `shouldBe` OriginRefused "*"
 
+  describe "GRAPHOS_SERVE_ALLOWED_ORIGINS entries" $ do
+    it "rejects null (any case) and entries without scheme://" $
+      parseAllowedOrigins "null, NULL ,studio.example,https://ok.example"
+        `shouldBe` (["https://ok.example"], ["null", "NULL", "studio.example"])
+    it "keeps * and normalises scheme, host case and trailing slashes" $
+      parseAllowedOrigins "*,HTTPS://Studio.Example/,http://Graphs.LAN:8080//"
+        `shouldBe` (["*", "https://studio.example", "http://graphs.lan:8080"], [])
+    it "a normalised entry admits the browser's origin and its Host" $ do
+      let (listed, _) = parseAllowedOrigins "HTTPS://Studio.Example/"
+      classifyOrigin listed (Just "https://studio.example") `shouldBe` OriginAllowed "https://studio.example"
+      hostAllowed "127.0.0.1" listed "studio.example" `shouldBe` True
+    it "never lets a listed null admit Origin: null" $ do
+      let (listed, _) = parseAllowedOrigins "null"
+      classifyOrigin listed (Just "null") `shouldBe` OriginRefused "null"
+
+  describe "isLoopbackOrigin" $
+    it "is case-insensitive over the whole origin, scheme included" $ do
+      isLoopbackOrigin "HTTP://LOCALHOST:5173" `shouldBe` True
+      isLoopbackOrigin "Https://127.0.0.1" `shouldBe` True
+      isLoopbackOrigin "HTTP://evil.example" `shouldBe` False
+
+  describe "rewriteOriginHeaders" $ do
+    it "merges a handler's Vary values with Origin, each once" $
+      rewriteOriginHeaders [("Vary", "Origin")]
+        [("Vary", "Accept-Encoding, origin"), ("Access-Control-Allow-Origin", "*"), ("Content-Type", "x")]
+        `shouldBe` [("Content-Type", "x"), ("Vary", "Accept-Encoding, origin")]
+    it "replaces the handler's allow-origin by the policy's" $
+      rewriteOriginHeaders [("Access-Control-Allow-Origin", "http://localhost"), ("Vary", "Origin")]
+        [("Access-Control-Allow-Origin", "*")]
+        `shouldBe` [("Access-Control-Allow-Origin", "http://localhost"), ("Vary", "Origin")]
+
   describe "hostAllowed" $ do
     let bind = "127.0.0.1"
     it "accepts loopback names and IP literals, with or without a port" $
@@ -88,6 +121,9 @@ spec = describe "serve origin policy (#383)" $ do
       (st, _, body) <- runReq (hostGuard "127.0.0.1" okApp) methodGet "/api/query" (Just "attacker.example:8080") []
       st `shouldBe` status403
       body `shouldNotBe` "ran"
+    it "marks the 403 body nosniff" $ do
+      (_, hs, _) <- runReq (hostGuard "127.0.0.1" okApp) methodGet "/" (Just "attacker.example") []
+      lookup "X-Content-Type-Options" hs `shouldBe` Just "nosniff"
     it "serves the graphos-studio dev stack host and requests without Host" $ do
       (st1, _, b1) <- runReq (hostGuard "127.0.0.1" okApp) methodGet "/api/query" (Just "127.0.0.1:8080") []
       (st1, b1) `shouldBe` (status200, "ran")
@@ -101,6 +137,21 @@ spec = describe "serve origin policy (#383)" $ do
       withEnv "GRAPHOS_SERVE_ALLOWED_ORIGINS" "*" $ do
         (st, _, _) <- runReq (hostGuard "127.0.0.1" okApp) methodGet "/" (Just "attacker.example") []
         st `shouldBe` status200
+
+  describe "graphos serve application (serveAppGuarded)" $ do
+    let withServe k = withSystemTempDirectory "graphos-serve-guard" $ \dir -> do
+          writeFile (dir </> "graph.json") "{}"
+          ref <- newIORef pagingFixture
+          k (serveAppGuarded "127.0.0.1" dir Nothing (dir </> "graph.json") ref False False)
+    it "refuses a rebinding Host on API routes and static files" $ withServe $ \app ->
+      forM_ ["/api/slice/overview", "/graph.json"] $ \p -> do
+        (st, _, _) <- runReq app methodGet p (Just "attacker.example:8080") []
+        (p, st) `shouldBe` (p, status403)
+    it "serves the graphos-studio dev stack (Host 127.0.0.1:8080, Origin 127.0.0.1:8090)" $ withServe $ \app -> do
+      (st, hs, _) <- runReq app methodGet "/api/slice/overview" (Just "127.0.0.1:8080")
+                       [("Origin", "http://127.0.0.1:8090")]
+      st `shouldBe` status200
+      lookup "Access-Control-Allow-Origin" hs `shouldBe` Just "http://127.0.0.1:8090"
 
   describe "static files (graph.json)" $ do
     let withOut k = withSystemTempDirectory "graphos-static-origin" $ \dir -> do
@@ -123,6 +174,11 @@ spec = describe "serve origin policy (#383)" $ do
       (st, ho, _) <- runReq app methodOptions "/graph.json" Nothing [("Origin", "https://evil.example")]
       st `shouldBe` status200
       acao ho `shouldBe` Nothing
-    it "answers * under the opt-in" $ withEnv "GRAPHOS_SERVE_ALLOWED_ORIGINS" "*" $ withOut $ \app -> do
+    it "answers * under the opt-in, but never on a preflight" $ withEnv "GRAPHOS_SERVE_ALLOWED_ORIGINS" "*" $ withOut $ \app -> do
       (_, hs, _) <- getFrom app [("Origin", "https://evil.example")]
       acao hs `shouldBe` Just "*"
+      (_, ho, _) <- runReq app methodOptions "/graph.json" Nothing [("Origin", "https://evil.example")]
+      acao ho `shouldBe` Nothing
+    it "ignores a listed null" $ withEnv "GRAPHOS_SERVE_ALLOWED_ORIGINS" "null" $ withOut $ \app -> do
+      (_, hs, _) <- getFrom app [("Origin", "null")]
+      acao hs `shouldBe` Nothing

@@ -20,6 +20,9 @@ module Graphos.Infrastructure.Server.OriginPolicy
   , classifyOrigin
   , isLoopbackOrigin
   , allowedOriginsFromEnv
+  , parseAllowedOrigins
+  , normaliseOrigin
+  , warnRejectedOrigins
   , allowedOriginHeaders
   , readOriginHeaders
   , rewriteOriginHeaders
@@ -32,7 +35,10 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
 import qualified Data.ByteString.Lazy as BSL
 import Data.Char (isDigit, isHexDigit, toLower)
+import Control.Monad (forM_)
+import Data.List (nubBy)
 import Data.Maybe (mapMaybe)
+import System.IO (hPutStrLn, stderr)
 import Network.HTTP.Types (Header, HeaderName, status403, hContentType, hHost)
 import Network.Wai (Middleware, Request, requestHeaders, requestHeaderHost, responseLBS)
 import System.Environment (lookupEnv)
@@ -55,9 +61,42 @@ data RequestPolicy = RequestPolicy
 -- Read per request, so a test (or an operator restarting nothing) sees the
 -- current value; the cost is one environment lookup.
 allowedOriginsFromEnv :: IO [BS.ByteString]
-allowedOriginsFromEnv = maybe [] parseOriginList <$> lookupEnv "GRAPHOS_SERVE_ALLOWED_ORIGINS"
+allowedOriginsFromEnv = maybe [] (fst . parseAllowedOrigins) <$> lookupEnv "GRAPHOS_SERVE_ALLOWED_ORIGINS"
+
+-- | Split a @GRAPHOS_SERVE_ALLOWED_ORIGINS@ value into the accepted entries
+-- (normalised with 'normaliseOrigin') and the rejected ones. Accepted: @*@
+-- and @scheme://host[:port]@ values. Rejected: @null@ (the origin of every
+-- sandboxed iframe and @file://@ page, on any site, so listing it would
+-- allow them all) and any entry without @://@.
+parseAllowedOrigins :: String -> ([BS.ByteString], [BS.ByteString])
+parseAllowedOrigins raw = foldr sortEntry ([], []) entries
   where
-    parseOriginList = filter (not . BS.null) . map BSC.strip . BSC.split ',' . BSC.pack
+    entries = filter (not . BS.null) (map BSC.strip (BSC.split ',' (BSC.pack raw)))
+    sortEntry e (ok, bad)
+      | e == "*"                                        = (e : ok, bad)
+      | BSC.map toLower e == "null"                     = (ok, e : bad)
+      | not ("://" `BS.isInfixOf` e)                    = (ok, e : bad)
+      | otherwise                                       = (normaliseOrigin e : ok, bad)
+
+-- | Lowercase the scheme and authority of an origin and drop trailing
+-- slashes, so @HTTPS://Studio.Example/@ and @https://studio.example@ compare
+-- equal (browsers send the latter form).
+normaliseOrigin :: BS.ByteString -> BS.ByteString
+normaliseOrigin = BSC.map toLower . dropTrailingSlashes
+  where
+    dropTrailingSlashes o = case BSC.unsnoc o of
+      Just (o', '/') -> dropTrailingSlashes o'
+      _              -> o
+
+-- | Report, on stderr, the @GRAPHOS_SERVE_ALLOWED_ORIGINS@ entries that are
+-- ignored. Called once at server start; the per-request reads drop them
+-- silently.
+warnRejectedOrigins :: IO ()
+warnRejectedOrigins = do
+  raw <- lookupEnv "GRAPHOS_SERVE_ALLOWED_ORIGINS"
+  forM_ (maybe [] (snd . parseAllowedOrigins) raw) $ \e ->
+    hPutStrLn stderr ("[serve] warning: ignoring GRAPHOS_SERVE_ALLOWED_ORIGINS entry " ++ show (BSC.unpack e)
+      ++ ": expected scheme://host[:port] or *; null is never allowed (every sandboxed iframe sends it)")
 
 -- | Whether the operator opted into @*@ for reads.
 wildcardListed :: [BS.ByteString] -> Bool
@@ -75,23 +114,24 @@ classifyOrigin :: [BS.ByteString] -> Maybe BS.ByteString -> OriginCheck
 classifyOrigin _ Nothing = NoOrigin
 classifyOrigin listed (Just o)
   | isLoopbackOrigin o                 = OriginAllowed o
-  | o /= "*" && o `elem` listed        = OriginAllowed o
+  | o /= "*" && normaliseOrigin o `elem` listed = OriginAllowed o
   | otherwise                          = OriginRefused o
 
 -- | @http(s)://@ followed by @localhost@, @127.0.0.1@ or @[::1]@, then an
 -- optional @:port@ and nothing else.
 isLoopbackOrigin :: BS.ByteString -> Bool
-isLoopbackOrigin o =
+isLoopbackOrigin o0 =
   case BSC.stripPrefix "http://" o <|> BSC.stripPrefix "https://" o of
     Nothing -> False
     Just rest ->
-      let (host, port) = splitHostPort (BSC.map toLower rest)
+      let (host, port) = splitHostPort rest
       in host `elem` ["localhost", "127.0.0.1", "[::1]"] && validPort port
   where
     validPort p = BS.null p
       || (case BSC.uncons p of
             Just (':', digits) -> not (BS.null digits) && BSC.all isDigit digits
             _                  -> False)
+    o = BSC.map toLower o0
 
 -- | Split @host[:port]@ (the host possibly a bracketed IPv6 literal) into the
 -- host and the rest, the rest starting at the @:@ if any.
@@ -113,12 +153,20 @@ readOriginHeaders listed origin
   | wildcardListed listed = [("Access-Control-Allow-Origin", "*"), ("Vary", "Origin")]
   | otherwise             = allowedOriginHeaders origin
 
--- | Replace whatever origin headers a handler set by the policy's.
+-- | Replace whatever allow-origin header a handler set by the policy's, and
+-- merge the @Vary@ values of the handler and the policy into one header
+-- (each value once, case-insensitively).
 rewriteOriginHeaders :: [Header] -> [Header] -> [Header]
-rewriteOriginHeaders policy hs = filter ((`notElem` originHeaderNames) . fst) hs ++ policy
+rewriteOriginHeaders policy hs =
+  filter ((`notElem` [acao, vary]) . fst) hs
+    ++ filter ((/= vary) . fst) policy
+    ++ [ (vary, BS.intercalate ", " merged) | not (null merged) ]
   where
-    originHeaderNames :: [HeaderName]
-    originHeaderNames = ["Access-Control-Allow-Origin", "Vary"]
+    acao, vary :: HeaderName
+    acao = "Access-Control-Allow-Origin"
+    vary = "Vary"
+    varyValues src = [ BSC.strip v | (n, vs) <- src, n == vary, v <- BSC.split ',' vs, not (BS.null (BSC.strip v)) ]
+    merged = nubBy (\a b -> BSC.map toLower a == BSC.map toLower b) (varyValues hs ++ varyValues policy)
 
 -- | Whether a @Host@ header value may be served. Accepted: @localhost@, an
 -- IPv4 literal, a bracketed IPv6 literal (an IP literal cannot be rebound:
@@ -170,7 +218,7 @@ hostGuard bindHost app req respond = do
   case requestHeaderHost req <|> lookup hHost (requestHeaders req) of
     Just h | not (hostAllowed bindHost listed h) ->
       respond $ responseLBS status403
-        [(hContentType, "text/plain; charset=utf-8")]
+        [(hContentType, "text/plain; charset=utf-8"), ("X-Content-Type-Options", "nosniff")]
         (BSL.fromStrict ("Forbidden: Host " <> BS.take 256 h <> " is not allowed; use localhost or an IP address, "
                          <> "or list the origin you browse from in GRAPHOS_SERVE_ALLOWED_ORIGINS"))
     _ -> app req respond
