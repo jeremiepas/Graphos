@@ -453,6 +453,9 @@ hoistedNodeFields =
   , ("degree", "degree")
   , ("is_bridge", "is_bridge")
   , ("extra", "extra")
+    -- the source of a sources: build; dropping it made a watch tick, which
+    -- re-reads graph.json, write unchanged files without it (GH #370)
+  , ("source", "source")
   ]
 
 -- | Parse one edge entry. Returns the edge plus whether its relation was

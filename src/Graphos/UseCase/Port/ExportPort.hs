@@ -72,6 +72,8 @@ data ExportPort = ExportPort
   , epWriteEmbeddingsPath     :: IncrementalWriter -> Maybe Text -> IO ()
   , epFlushWriter             :: IncrementalWriter -> IO ()
   , epCloseWriter             :: IncrementalWriter -> IO ()
+    -- | Abandon an open writer: its temp file is removed, the target is untouched.
+  , epAbortWriter             :: IncrementalWriter -> IO ()
     -- | Community graph export
   , epExportCommunityGraph    :: Graph -> CommunityMap -> FilePath -> IO ()
      -- | Checkpoint save. The extra 'Text' records the input path as provenance
