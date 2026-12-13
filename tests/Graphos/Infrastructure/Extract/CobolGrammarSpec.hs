@@ -13,6 +13,8 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Text.Short (toText)
+import Data.Maybe (isJust)
+import System.Timeout (timeout)
 
 import Graphos.Domain.Cobol (CobolFormat(..), LabelKind(..), ProcedureLabel(..), ProgramStart(..))
 import Graphos.Domain.Extraction (emptyImportContext)
@@ -88,6 +90,18 @@ spec = describe "COBOL grammar (cobol-tree-sitter-grammar)" $ do
       tsnType (cpRoot p) `shouldNotBe` "ERROR"
       cpErrors p `shouldBe` 0
 
+    it "ends on short fixed-format lines at the end of a file (scanner EOF loop)" $ do
+      -- the sequence-area scan of the upstream scanner never ended when the
+      -- file ended before column 7
+      let inputs = ["a\n", "ab\ncd\n", "  x\n", "abc\n\n", "abc", "a", "000100", "000100 IDENTIFICATION DIVISION.\n0002"]
+      results <- mapM (\src -> timeout 10000000 (parseCobol CobolFixed (TE.encodeUtf8 src))) inputs
+      map (fmap isJust) results `shouldBe` map (const (Just True)) inputs
+
+    it "parses random fixed- and free-format input to the end" $ do
+      let inputs = [ T.pack (take n (cycle (show (i * 7919) ++ " \n.*>-\"'ABC"))) | (i, n) <- zip [1 .. 60 :: Int] (cycle [1, 3, 5, 6, 7, 40, 73, 200]) ]
+      results <- mapM (\(i, src) -> timeout 10000000 (parseCobol (if even i then CobolFixed else CobolFree) (TE.encodeUtf8 src))) (zip [0 :: Int ..] inputs)
+      length [ () | Just (Just _) <- results ] `shouldBe` length inputs
+
     it "needs the right variant: legacy.cbl read as free format has errors" $ do
       p <- parseFile CobolFree "legacy.cbl"
       cpErrors p `shouldSatisfy` (> 0)
@@ -147,6 +161,14 @@ spec = describe "COBOL grammar (cobol-tree-sitter-grammar)" $ do
           tree = Just (CobolParse (TSNodeInfo "ERROR" Nothing src 0 0 9 0 True []) 1)
           ex = cobolExtractionWith tree emptyImportContext GranularityFine CobolFree "lost.cob" src
       definitions ex `shouldMatchList` [("Program", "Lost"), ("Paragraph", "FIRST-PARA")]
+
+    it "keeps the lexical programs when the tree names them differently" $ do
+      let src = cleanProgram "Real"
+          fake = TSNodeInfo "start" Nothing "" 0 0 7 0 True
+            [ TSNodeInfo "identification_division" Nothing "" 0 0 1 0 True
+                [ TSNodeInfo "program_name" Nothing "Wrong" 1 12 1 17 True [] ] ]
+          ex = cobolExtractionWith (Just (CobolParse fake 0)) emptyImportContext GranularityFunction CobolFree "real.cob" src
+      definitions ex `shouldBe` [("Program", "Real")]
 
     it "falls back to the lexical reading when there is no tree" $ do
       let src = cleanProgram "NoTree"

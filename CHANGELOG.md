@@ -210,9 +210,12 @@
   `550020d`), in a fixed- and a free-format variant sharing one parse table.
   Program names and, at `--granularity fine`, sections and paragraphs come
   from the parse tree; `COPY`, `CALL "…"`, `SET … TO ENTRY "…"`,
-  `END PROGRAM` and `FUNCTION-ID` stay lexical, and a file whose tree has
-  fewer programs, or no procedure division outside error regions, keeps its
-  lexical programs or labels. The grammar is ABI 14 and cannot be rewritten
+  `END PROGRAM` and `FUNCTION-ID` stay lexical. A file whose tree names its
+  programs differently from the line reader keeps the lexical programs, and a
+  section or paragraph header on a line the tree did not parse (an error
+  region) is still read from the line, so `fine` loses nothing. In fixed
+  format a header the grammar parses is now a node even outside area A
+  (columns 8–11), which the line reader required. The grammar is ABI 14 and cannot be rewritten
   to the ABI 11 the embedded runtime reads (558 production ids against 8 bits),
   so it is read by a second tree-sitter runtime (v0.24.7) compiled with
   every symbol prefixed `graphos_ts14_`. Each COBOL module node carries

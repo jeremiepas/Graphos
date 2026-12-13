@@ -17,8 +17,8 @@
 -- Lexical fallback (design D3): a lexical label is kept on every line the
 -- tree did not parse as part of a procedure division (inside an error region,
 -- or with no procedure division outside error regions at all), and a file's
--- lexical programs when the tree does not find as many programs as the
--- lexical reader; with no tree at all (a parse past the time limit), the
+-- lexical programs when the tree's program names differ from the lexical
+-- reader's; with no tree at all (a parse past the time limit), the
 -- whole file is read lexically. So @fine@ never gets worse than the lexical
 -- extractor.
 --
@@ -91,14 +91,15 @@ cobolExtractionWith mParse ctx gran fmt file content =
 
     defs = cobolDefinitions fmt content
     tree = treeDefinitions . cpRoot <$> mParse
-    -- Design D3, the lexical fallback: the tree's programs unless it has
-    -- fewer than the lexical reader (then this file's lexical programs);
+    -- Design D3, the lexical fallback: the tree's programs when they carry
+    -- the same names, in the same order, as the lexical reader's (so node
+    -- ids are the lexical extractor's), else this file's lexical programs;
     -- the tree's labels, plus each lexical label on a line the tree did not
     -- parse (outside every procedure division read outside error regions,
     -- or inside an error region), so a file with no such procedure division
     -- keeps all its lexical labels and @fine@ never gets worse.
     starts = case tree of
-      Just td | length (tdPrograms td) >= length (cdPrograms defs) -> tdPrograms td
+      Just td | map psName (tdPrograms td) == map psName (cdPrograms defs) -> tdPrograms td
       _ -> cdPrograms defs
     labels = case tree of
       Just td ->

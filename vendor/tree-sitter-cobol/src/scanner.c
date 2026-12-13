@@ -19,8 +19,8 @@ static bool is_white_space(int c) {
     return iswspace(c) || c == ';' || c == ',';
 }
 
-const int number_of_comment_entry_keywords = 9;
-char* any_content_keyword[] = {
+static const int number_of_comment_entry_keywords = 9;
+static char* any_content_keyword[] = {
     "author",
     "installlation",
     "date-written",
@@ -66,20 +66,22 @@ static bool start_with_word( TSLexer *lexer, char *words[], int number_of_words,
         }
 
         // If the head of the line matches any of specified keywords, return true;
-        char c = lexer->lookahead;
+        // Graphos: test continue_check first and never move a pointer past the
+        // NUL of its keyword (upstream read past the end of the shorter ones).
+        int32_t c = lexer->lookahead;
         for(int i=0; i<number_of_words; ++i) {
-            if(*(keyword_pointer[i]) == 0 && continue_check[i]) {
+            if(continue_check[i] && *(keyword_pointer[i]) == 0) {
                 return true;
             }
         }
 
         // matching keywords
         for(int i=0; i<number_of_words; ++i) {
-            char k = *(keyword_pointer[i]);
             if(continue_check[i]) {
-                continue_check[i] = c == towupper(k) || c == towlower(k);
+                char k = *(keyword_pointer[i]);
+                continue_check[i] = c == (int32_t)towupper(k) || c == (int32_t)towlower(k);
+                (keyword_pointer[i])++;
             }
-            (keyword_pointer[i])++;
         }
 
         // next character
@@ -111,8 +113,18 @@ static bool scan(void *payload, TSLexer *lexer, const bool *valid_symbols, bool 
     }
 
     if(!free && valid_symbols[LINE_PREFIX_COMMENT] && lexer->get_column(lexer) <= 5) {
-        while(lexer->get_column(lexer) <= 5) {
+        /* Graphos: the sequence area ends at column 6, at the end of its line
+         * or at the end of the file. Upstream advanced until column 6 only,
+         * which never comes at the end of the file (advance does not move
+         * there, so a short last line hung the parse) and ran a short line
+         * into the next one. An empty area is no token. */
+        bool consumed = false;
+        while(lexer->get_column(lexer) <= 5 && !lexer->eof(lexer) && lexer->lookahead != '\n') {
             lexer->advance(lexer, true);
+            consumed = true;
+        }
+        if(!consumed) {
+            return false;
         }
         lexer->result_symbol = LINE_PREFIX_COMMENT;
         lexer->mark_end(lexer);
@@ -124,7 +136,7 @@ static bool scan(void *payload, TSLexer *lexer, const bool *valid_symbols, bool 
         if(lexer->lookahead != '>') {
             return false;
         }
-        while(lexer->lookahead != '\n' && lexer->lookahead != 0) {
+        while(lexer->lookahead != '\n' && lexer->lookahead != 0 && !lexer->eof(lexer)) {
             lexer->advance(lexer, true);
         }
         lexer->result_symbol = LINE_COMMENT;
@@ -135,7 +147,7 @@ static bool scan(void *payload, TSLexer *lexer, const bool *valid_symbols, bool 
     if(!free && valid_symbols[LINE_COMMENT]) {
         if(lexer->get_column(lexer) == 6) {
             if(lexer->lookahead == '*' || lexer->lookahead == '/') {
-                while(lexer->lookahead != '\n' && lexer->lookahead != 0) {
+                while(lexer->lookahead != '\n' && lexer->lookahead != 0 && !lexer->eof(lexer)) {
                     lexer->advance(lexer, true);
                 }
                 lexer->result_symbol = LINE_COMMENT;
@@ -151,7 +163,7 @@ static bool scan(void *payload, TSLexer *lexer, const bool *valid_symbols, bool 
 
     if(!free && valid_symbols[LINE_SUFFIX_COMMENT]) {
         if(lexer->get_column(lexer) >= 72) {
-            while(lexer->lookahead != '\n' && lexer->lookahead != 0) {
+            while(lexer->lookahead != '\n' && lexer->lookahead != 0 && !lexer->eof(lexer)) {
                 lexer->advance(lexer, true);
             }
             lexer->result_symbol = LINE_SUFFIX_COMMENT;
@@ -188,7 +200,7 @@ static bool scan(void *payload, TSLexer *lexer, const bool *valid_symbols, bool 
             if(free) {
                 return false;
             }
-            while(lexer->lookahead != 0 && lexer->lookahead != '\n') {
+            while(lexer->lookahead != 0 && lexer->lookahead != '\n' && !lexer->eof(lexer)) {
                 lexer->advance(lexer, true);
             }
             if(lexer->lookahead == 0) {

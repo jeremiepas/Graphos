@@ -107,10 +107,12 @@ lines, as is `FUNCTION-ID`, which the grammar does not parse yet. So
 (`BINARY-LONG-LONG`, `FLOAT-SHORT`), which the grammar cannot parse, never hide
 a `COPY` or a call.
 
-Where the grammar fails, the line reader takes over for that file: when the
-tree holds fewer programs than the lines show, or no procedure division outside
-an error region, the file keeps the programs or the sections and paragraphs
-read from its lines. The build log counts the files with parse errors:
+Where the grammar fails, the line reader takes over: when the tree names a
+file's programs differently from its lines, the file keeps the programs read
+from its lines, and a section or paragraph header on a line inside an error
+region (or outside any procedure division the grammar parsed) is read from the
+line. In fixed format a header the grammar parses is a node even when it
+starts in area B (column 12 or later); the line reader alone wants area A. The build log counts the files with parse errors:
 
 ```text
   COBOL parse errors: 237 of 268 COBOL files parsed with errors

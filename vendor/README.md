@@ -21,7 +21,7 @@ FFI symbols are bound in `Graphos.Infrastructure.Extract.TreeSitter.Vendored`.
 | `tree-sitter-elixir` | <https://github.com/elixir-lang/tree-sitter-elixir> | `549a016` (2026-11-27) | 11 | Apache-2.0 | no upstream revision is below ABI 13: `parser.c` regenerated from `grammar.js` with tree-sitter CLI **0.16.9**, after narrowing the Unicode property classes CLI 0.16.9 rejects (see the Elixir note below); `scanner.c` copied as-is |
 | `tree-sitter-bash` | <https://github.com/tree-sitter/tree-sitter-bash> | `v0.25.1` (`a06c2e4`, 2025-12-02) | 11 | MIT | the last ABI-11 upstream revision (`8ece09c`, 2020) parses modern scripts poorly (on nvm's `nvm.sh`, an `elif case … esac` and a `done <<EOF` turn the rest of the file into `ERROR`: 36 of 149 functions): `parser.c` regenerated from the unmodified `grammar.js` (kept next to `src/`) with tree-sitter CLI **0.16.9**; `scanner.c` and its `tree_sitter/array.h` / `alloc.h` copied as-is (see the Shell note below) |
 | `tree-sitter-hcl` | <https://github.com/tree-sitter-grammars/tree-sitter-hcl> | `64ad627` (2025-08-20, after `v1.2.0`) | 11 | Apache-2.0 | no upstream revision is below ABI 13 (`v0.1.0-alpha`, 2021, is 13; `v1.2.0` is 15): `parser.c` regenerated with tree-sitter CLI **0.16.9** from `grammar.js` + `make_grammar.js` (kept next to `src/`), after narrowing the two Unicode property classes of `identifier` (see the HCL note below); `scanner.c` copied as-is |
-| `tree-sitter-cobol` | <https://github.com/yutaro-sakamoto/tree-sitter-cobol> | `550020d` | **14** | MIT | the one grammar not at ABI 11: no upstream revision is below 14, CLI 0.16.9 does not regenerate it in 2 h, and the ABI-14 table cannot be rewritten to ABI 11 (558 production ids, 8-bit at ABI 11); read by the second runtime `tree-sitter-abi14` (see the COBOL note below). `src/` copied as-is except `scanner.c` (free-format entry point, quoted `parser.h` include) and the added `free_format.c` |
+| `tree-sitter-cobol` | <https://github.com/yutaro-sakamoto/tree-sitter-cobol> | `550020d` | **14** | MIT | the one grammar not at ABI 11: no upstream revision is below 14, CLI 0.16.9 does not regenerate it in 2 h, and the ABI-14 table cannot be rewritten to ABI 11 (558 production ids, 8-bit at ABI 11); read by the second runtime `tree-sitter-abi14` (see the COBOL note below). `src/` copied as-is except `scanner.c` (free-format entry point, quoted `parser.h` include, end-of-file stop of the sequence-area loop and `eof` tests in its other loops, no read past a keyword's NUL) and the added `free_format.c` |
 | `tree-sitter-abi14` | <https://github.com/tree-sitter/tree-sitter> (`lib/`) | `v0.24.7` (`5e8760b`) | 13–14 | MIT | the tree-sitter **runtime**, not a grammar: `lib/include` and `lib/src` (without `wasm/`) copied as-is, compiled only through `cbits/cobol_grammar.c` with every symbol renamed `graphos_ts14_*` (see the COBOL note below) |
 
 `getGrammarPtr "tsx"` and `"javascript"` (`.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`) use `tree-sitter-tsx`: with the plain TypeScript grammar, JSX parsed to an `ERROR` root and the file had no module node. Hackage `tree-sitter-tsx 0.1.0.0` requires `tree-sitter < 0.3` and does not build here.
@@ -188,9 +188,16 @@ usual `TSNodeInfo` tree. No tree-sitter value crosses between the runtimes.
   guard instead of the ABI-11 header of the Haskell package (an `#error`
   guards it). `vendor/tree-sitter-abi14/lib/src` is in `include-dirs` for the
   runtime's `unicode/*.h`.
-- After updating the runtime, run `scripts/gen-ts-abi14-prefix.sh` and check
-  that `nm` of `cobol_grammar.o` defines no global symbol outside
-  `graphos_ts14_*` / `graphos_cobol_*`.
+- After updating the runtime, run `scripts/gen-ts-abi14-prefix.sh`;
+  `scripts/check-ts-abi14-symbols.sh` (a CI step) checks that `nm` of
+  `cobol_grammar.o` defines no global symbol outside `graphos_ts14_*` /
+  `graphos_cobol_*` and references no `ts_*` symbol. Compiling the file
+  outside cabal needs `-Ivendor/tree-sitter-abi14/lib/include` (never on the
+  package's include path: `cbits/runtime_grammar.c` must see the ABI-11
+  `api.h`).
+- `graphos_cobol_parse` returns every visible node, the named ones, or only
+  those the extractor reads (`GRAPHOS_COBOL_EXTRACTOR_NODES`, what Graphos
+  uses).
 - `free_format.c` copies the generated `TSLanguage` and points
   `external_scanner.scan` at the free-format entry point of `scanner.c` (no
   sequence area, indicator column or right margin; `*>` comments, `>>`

@@ -118,8 +118,8 @@ compiles `parser.c` at `-O0`; cabal has no per-file `cc-options`).
 - `Cobol.cobolExtractionWith`: programs (first `program_name` of each `identification_division`,
   error regions included) and labels (`section_header` / `paragraph_header` outside error regions)
   from the tree. Lexical fallback (design D3, amended): a lexical label is kept on every line the
-  tree did not parse as part of a procedure division; the lexical programs when the tree has fewer
-  programs than the lexical reader; the whole lexical reading when there is no tree (time limit).
+  tree did not parse as part of a procedure division; the lexical programs when the tree's program
+  names differ from the lexical reader's; the whole lexical reading when there is no tree (time limit).
   `FUNCTION-ID` stays lexical: the grammar's start rule has no `function_definition`.
 - Measured on CobolCraft (`cabal repl`, both readings of each file): tree programs equal the
   lexical ones in 266 files, 2 files have fewer in the tree and fall back (629 tree programs, 631
@@ -148,3 +148,22 @@ compiles `parser.c` at `-O0`; cabal has no per-file `cc-options`).
 | Binary growth | +13.75 MB (+11.1 %), see §1.2 |
 
 CI is checked on the pull request.
+
+## Review of #390
+
+| Finding | Fix | Check |
+|---|---|---|
+| Fixed-format scanner looped forever at the end of a file whose last line is shorter than 7 columns (`while (get_column <= 5) advance` — `advance` does not move at EOF; the parse timeout is not checked inside a scanner) | the sequence-area loop also stops at EOF and at the end of its line, and an empty area is no token; every other loop of `scanner.c` gained an `eof` test (`free_format.c` has none) | `CobolGrammarSpec`: `"a\n"`, `"ab\ncd\n"`, `"  x\n"`, `"abc\n\n"`, `"abc"`, `"a"`, `"000100"`, a two-line file cut at column 4 all finish in the fixed variant; 60 generated inputs in both variants |
+| `start_with_word` read past the NUL of the shorter keywords | `continue_check` tested first, an exhausted keyword's pointer no longer advances; the keyword table is `static` | ASan + UBSan build: 4 × 1,500 random inputs × 2 variants (a 10 s watchdog per parse), and the reviewer's 436 failing / hanging inputs × 2 variants: no report, no hang |
+| 80,000-line free-format file at `fine`: 861 MB / 3.72 s against 181 MB / 1.46 s | the C side returns only the root, `ERROR` nodes and the six node types the extractor reads (`GRAPHOS_COBOL_EXTRACTOR_NODES`), type and field names are read once per pointer, `tsnText` is decoded only for `program_name` and the two header types, and `malloc_trim` hands the freed parse tree back | same file, three runs each: **267 MB, 3.0–3.2 s** against the `fae8b326` build's 179–227 MB, 1.9–2.4 s; same graph (20,002 nodes). The rest is the parse itself: tree-sitter alone peaks at 237 MB and 1.24 s on this file |
+| Program fallback compared counts | compares the program names in order; lexical programs when they differ, so node ids stay the lexical extractor's | `CobolGrammarSpec` "keeps the lexical programs when the tree names them differently" |
+| `MISSING` inside `ERROR` counted twice; recursive error count | one iterative cursor walk; a `MISSING` node counts only outside `ERROR` | |
+| Length truncated to 32 bits | files of 4 GiB or more are not parsed (lexical reading) | |
+| Parse bound `safe`, async exceptions swallowed | `interruptible` with a 6 s `timeout` backstop as in `TreeSitter.Core`; `SomeAsyncException` rethrown | |
+| Symbol isolation only checked by hand | `scripts/check-ts-abi14-symbols.sh`, a step of the CI `build` job | |
+| Area-B headers | documented (design D3, CHANGELOG, tutorial) | |
+
+After the fixes: tree equality 273 of 273 (unchanged); full suite 3,741 examples, 0 failures,
+13 pending; `cobolcraft` oracle unchanged (files 268/268, programs 631/631, `COPY` pairs 526/526,
+call pairs 602/618, Bunch MQ 18.3808, LSP 182/182); CobolCraft tree-sitter build 2.0 s, 172 MB peak.
+

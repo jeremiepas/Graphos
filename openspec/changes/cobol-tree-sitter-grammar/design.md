@@ -49,7 +49,12 @@ instead: a lexical label is kept on every line the tree did not parse as part of
 division (inside an error region, or outside every `procedure_division` read outside error
 regions), next to the tree's labels. The per-file case is the special case with no such division.
 Result on CobolCraft: 463 labels, none of the lexical ones lost. Programs fall back per file: the
-lexical programs when the tree finds fewer (2 files).
+lexical programs when the tree's program names (in order) differ from the lexical reader's, so
+program node ids stay those of the lexical extractor (review of #390).
+
+One behaviour change at `fine`: in fixed format the lexical reader takes a header only in area A
+(columns 8–11); the grammar accepts a `section_header` / `paragraph_header` wherever it parses one,
+so a header written in area B that the grammar reads is now a node.
 
 ## Risks / Trade-offs
 
