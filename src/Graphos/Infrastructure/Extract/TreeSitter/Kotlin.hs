@@ -34,23 +34,17 @@ module Graphos.Infrastructure.Extract.TreeSitter.Kotlin
   ( normalizeKotlinTree
   , normalizeKotlinRoot
   , kotlinParseInput
-  , isKotlinPath
   ) where
 
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC
-import Data.Char (isAlphaNum, isSpace, toLower)
+import Data.Char (isAlphaNum, isSpace)
 import Data.List (find)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
-import System.FilePath (takeExtension)
 
 import Graphos.Infrastructure.Extract.TreeSitter.Core (TSNodeInfo(..), childByField)
-
--- | A path of a Kotlin source (@.kt@, @.kts@).
-isKotlinPath :: FilePath -> Bool
-isKotlinPath p = map toLower (takeExtension p) `elem` [".kt", ".kts"]
 
 -- | The bytes handed to the Java grammar for a Kotlin file. A Kotlin
 -- statement ends at the end of its line, a Java one at its @;@: without it the
@@ -62,60 +56,66 @@ isKotlinPath p = map toLower (takeExtension p) `elem` [".kt", ".kts"]
 -- that is followed by a line opening a declaration (a declaration keyword or
 -- modifier, an annotation, or a closing @}@) and does not visibly continue
 -- (it does not end with an operator, an opening bracket, a comma or a @;@,
--- and is no annotation, comment or blank line). Nothing else changes: only
--- such line ends gain a byte, so every line keeps its number and every token
--- its column, and a node spanning such a line end has the @;@ in its text.
+-- and is no annotation, comment or blank line).
+--
+-- The lines are read through 'kotlinLines', which blanks string literals
+-- (@"…"@ with escapes, raw @"""…"""@ over several lines, character
+-- literals) and comments (@//@, nested @/* */@): a @fun@, a parenthesis or an
+-- @=@ inside them counts for nothing, a line inside a raw string or a block
+-- comment is no declaration, and no @;@ is ever written inside a string or a
+-- comment — when the line ends in a @//@ comment, the @;@ goes right before
+-- it. Nothing else changes: only such line ends gain a byte, so every line
+-- keeps its number and every token before the @;@ its column.
 kotlinParseInput :: BS.ByteString -> BS.ByteString
-kotlinParseInput src = BC.intercalate "\n" (go NoFunction (BC.split '\n' src))
+kotlinParseInput src = BC.intercalate "\n" (go NoFunction (kotlinLines src))
   where
     go _ [] = []
     go st (l : ls) =
-      let st0 | opensDeclaration l = if isFunHeader l then scan (Params 0) (afterFun l) else NoFunction
-              | otherwise = scan st l
-          next = nextCode ls
-          terminate = st0 == ExpressionBody && endsStatement l
+      let code = klCode l
+          st0 | opensDeclaration code = if isFunHeader code then scan (Params 0) (afterFun code) else NoFunction
+              | otherwise = scan st code
+          next = fmap klCode (nextCode ls)
+          terminate = klEndsInCode l && st0 == ExpressionBody && endsStatement code
                       && maybe False (\n -> opensDeclaration n || closesBlock n) next
-      in if terminate then addSemicolon l : go NoFunction ls else l : go st0 ls
+      in if terminate then addSemicolon l : go NoFunction ls else klBytes l : go st0 ls
     -- where the line stands in a function header: before or inside the
     -- parameters, after them, or in an expression body
     scan st l = case st of
-      Params d -> case BC.uncons l of
-        Nothing -> Params d
-        Just ('(', r) -> scan (Params (d + 1)) r
-        Just (')', r) | d <= 1 -> scan AfterParams r
-                      | otherwise -> scan (Params (d - 1)) r
-        Just (_, r) -> scan (Params d) r
-      AfterParams -> case BC.uncons l of
-        Nothing -> AfterParams
-        Just ('{', _) -> NoFunction
-        Just ('=', r) | not ("=" `BS.isPrefixOf` r) -> ExpressionBody
-        Just (_, r) -> scan AfterParams r
+      Params d -> case l of
+        [] -> Params d
+        ('(' : r) -> scan (Params (d + 1)) r
+        (')' : r) | d <= 1 -> scan AfterParams r
+                  | otherwise -> scan (Params (d - 1)) r
+        (_ : r) -> scan (Params d) r
+      AfterParams -> case l of
+        [] -> AfterParams
+        ('{' : _) -> NoFunction
+        ('=' : r) | take 1 r /= "=" -> ExpressionBody
+        (_ : r) -> scan AfterParams r
       other -> other
-    isFunHeader l = "fun" `elem` takeWhile (not . BC.elem '(') (BC.words l)
-    afterFun l = snd (BS.breakSubstring "fun" l)
-    nextCode ls = case filter (not . isBlankOrComment) ls of
-      (x : _) -> Just x
-      []      -> Nothing
-    isBlankOrComment l = let t = BC.dropWhile isSpace l
-                         in BS.null t || "//" `BS.isPrefixOf` t || "/*" `BS.isPrefixOf` t || "*" `BS.isPrefixOf` t
-    addSemicolon l = case BC.unsnoc l of
-      Just (body, '\r') -> body <> ";\r"
-      _                  -> l <> ";"
+    isFunHeader l = "fun" `elem` takeWhile ('(' `notElem`) (words l)
+    afterFun l = dropFun l
+    dropFun l = case l of
+      [] -> []
+      ('f' : 'u' : 'n' : r) -> r
+      (_ : r) -> dropFun r
+    nextCode = find (not . all isSpace . klCode)
+    addSemicolon l = case klCommentAt l of
+      Just i  -> let (a, b) = BS.splitAt i (klBytes l) in a <> ";" <> b
+      Nothing -> case BC.unsnoc (klBytes l) of
+        Just (body, '\r') -> body <> ";\r"
+        _                  -> klBytes l <> ";"
     endsStatement l =
-      let t = BC.dropWhileEnd isSpace l
-          lead = BC.dropWhile isSpace t
-      in case BC.unsnoc t of
+      let t = dropWhileEnd' isSpace l
+          lead = dropWhile isSpace t
+      in case lastMaybe t of
            Nothing -> False
-           Just (_, c) ->
-             not (isBlankOrComment l)
-             && not ("@" `BS.isPrefixOf` lead)
-             && not ("//" `BS.isInfixOf` t)
-             && c `notElem` ("{([,;=.+-*/%&|!?:<>\\" :: String)
+           Just c -> take 1 lead /= "@" && c `notElem` ("{([,;=.+-*/%&|!?:<>\\" :: String)
     opensDeclaration l =
-      let t = BC.dropWhile isSpace l
-          word = BC.unpack (BC.takeWhile isAlphaNum t)
-      in "@" `BS.isPrefixOf` t || word `elem` declarationWords
-    closesBlock l = "}" `BS.isPrefixOf` BC.dropWhile isSpace l
+      let t = dropWhile isSpace l
+      in take 1 t == "@" || takeWhile isAlphaNum t `elem` declarationWords
+    closesBlock l = take 1 (dropWhile isSpace l) == "}"
+    dropWhileEnd' p = reverse . dropWhile p . reverse
     declarationWords =
       [ "fun", "val", "var", "class", "interface", "object", "enum", "data", "sealed"
       , "abstract", "open", "final", "private", "protected", "public", "internal"
@@ -129,6 +129,82 @@ data HeaderState
   | AfterParams     -- ^ after the parameters, before the body
   | ExpressionBody  -- ^ in an expression body (after @=@)
   deriving (Eq, Show)
+
+-- | One line of a Kotlin file as 'kotlinParseInput' reads it.
+data KotlinLine = KotlinLine
+  { klBytes      :: !BS.ByteString  -- ^ the line handed to the Java grammar (no newline)
+  , klCode       :: String          -- ^ the line with string contents and comments blanked
+  , klEndsInCode :: !Bool           -- ^ the line ends outside any string and block comment
+  , klCommentAt  :: !(Maybe Int)    -- ^ byte offset of a @//@ comment that ends the line
+  }
+
+-- | Lexical state at a point of a Kotlin file.
+data LexState
+  = LCode
+  | LString                 -- ^ inside @"…"@
+  | LRawString              -- ^ inside @"""…"""@
+  | LBlockComment !Int      -- ^ inside nested @/* */@ (depth)
+  deriving (Eq, Show)
+
+-- | The lines of a Kotlin file, each with its code view: the contents of
+-- string and character literals become spaces (their quotes stay, so a
+-- literal still reads as a value), comments become spaces.
+--
+-- The bytes handed to the Java grammar are the file's, except for raw
+-- strings, which Java cannot read (it lexes @"""@ as @""@ then an unclosed
+-- @"@, and the error swallows the code after it): a raw string becomes the
+-- empty string @""@ padded with spaces to its length, its other lines
+-- blank, so every line keeps its length and every token outside it its
+-- position.
+kotlinLines :: BS.ByteString -> [KotlinLine]
+kotlinLines src = goLines LCode (BC.split '\n' src)
+  where
+    goLines _ [] = []
+    goLines st (l : ls) =
+      let (chars, st', commentAt) = lexLine st (BC.unpack l)
+          -- a "…" string cannot span lines: an unclosed one ends here
+          stNext = if st' == LString then LCode else st'
+      in KotlinLine (BC.pack (map snd chars)) (map fst chars) (st' == LCode) commentAt
+           : goLines stNext ls
+
+    -- per byte of the line, its code view and its byte for the Java
+    -- grammar; the state at the line's end; where a line comment starts
+    lexLine :: LexState -> String -> ([(Char, Char)], LexState, Maybe Int)
+    lexLine st0 = walk st0 0
+      where
+        walk st _ [] = ([], st, Nothing)
+        walk st i cs = case st of
+          LCode -> case cs of
+            ('/' : '/' : _) -> ([ (' ', c) | c <- cs ], LCode, Just i)
+            ('/' : '*' : r) -> blank "/*" (LBlockComment 1) r
+            ('"' : '"' : '"' : r) -> emit (zip "\"\"\"" "\"\" ") LRawString r
+            ('"' : r) -> same "\"" LString r
+            ('\'' : '\\' : '\'' : '\'' : r) -> literal "'\\''" r
+            ('\'' : '\\' : c : '\'' : r) | c /= '\'' -> literal ['\'', '\\', c, '\''] r
+            ('\'' : '\\' : r) -> let (lit, rest) = break (== '\'') r
+                                  in literal ("'\\" ++ lit ++ take 1 rest) (drop 1 rest)
+            ('\'' : c : '\'' : r) -> literal ['\'', c, '\''] r
+            (c : r) -> same [c] LCode r
+          LString -> case cs of
+            ('\\' : c : r) -> blank ['\\', c] LString r
+            ('"' : r) -> same "\"" LCode r
+            (c : r) -> blank [c] LString r
+          LRawString -> case cs of
+            ('"' : '"' : '"' : r) -> emit (zip "\"\"\"" "   ") LCode r
+            (c : r) -> emit [(' ', if c == '\r' then c else ' ')] LRawString r
+          LBlockComment d -> case cs of
+            ('*' : '/' : r) -> blank "*/" (if d <= 1 then LCode else LBlockComment (d - 1)) r
+            ('/' : '*' : r) -> blank "/*" (LBlockComment (d + 1)) r
+            (c : r) -> blank [c] (LBlockComment d) r
+          where
+            emit out st' r = let (more, stE, cm) = walk st' (i + length out) r in (out ++ more, stE, cm)
+            -- kept as written, in the code view too
+            same orig = emit [ (c, c) | c <- orig ]
+            -- blank in the code view, kept for the grammar
+            blank orig = emit [ (' ', c) | c <- orig ]
+            -- a character literal: its quotes stay in the code view
+            literal orig r = emit [ (if k == 0 || k == length orig - 1 then c else ' ', c)
+                                  | (k, c) <- zip [0 :: Int ..] orig ] LCode r
 
 -- | 'normalizeKotlinTree' for the root of a file's parse. When the Java
 -- grammar cannot read the file as a whole, its root is an ERROR node, and the

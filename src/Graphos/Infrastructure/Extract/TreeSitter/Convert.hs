@@ -62,7 +62,6 @@ import Graphos.Infrastructure.Extract.TreeSitter.Core
   , extractIdentifier, defaultTruncationBudget, truncateText, truncateWithElision , nodeIdentityBudget
   , childByField, childrenByField )
 import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveImport)
-import Graphos.Infrastructure.Extract.TreeSitter.Kotlin (normalizeKotlinRoot, isKotlinPath)
 import Graphos.Infrastructure.Extract.TreeSitter.Terraform (isHclTree, hclExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Shape
   ( ShapeFamily(..), bindingShape, shapeFamilyOf
@@ -571,11 +570,7 @@ tsNodesToExtractionWith bindings sf gran budget rawRoots
   -- labels (terraform-hcl-extraction)
   | isHclTree rawRoots = hclExtraction sf gran budget rawRoots
   | otherwise =
-  let -- Kotlin is parsed with the Java grammar: its function declarations
-      -- are rebuilt first (kotlin-expression-body-functions, GH #384)
-      kotlinPass | isKotlinPath (sourceFilePathStr sf) = normalizeKotlinRoot
-                 | otherwise = id
-      nodes = map (normalizeTree . kotlinPass) rawRoots
+  let nodes = map normalizeTree rawRoots
       (rawsAll, containsAll, imports) =
         foldr (\n (r, c, i) ->
           let (ns, ces, ies) = traverseNode sf gran budget Nothing False n
