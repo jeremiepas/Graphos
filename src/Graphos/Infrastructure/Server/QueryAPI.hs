@@ -117,7 +117,7 @@ apiAppRef shared req respond = do
   let method = requestMethod req
       path   = pathInfo req
   if method == methodOptions
-    then respond $ corsResponse status200 ""
+    then respond preflightResponse
     else case path of
       ["api", "cypher", "mutate"] -> handleCypherMutate shared req respond
       -- Query groups: resolve is a read with a body (POST); saving a group
@@ -504,6 +504,20 @@ jsonResponseWithStatus status body =
     , ("Access-Control-Allow-Origin", "*")
     ]
     (BSL.fromStrict (TE.encodeUtf8 body))
+
+-- | Answer to a CORS preflight (@OPTIONS@): the same origin policy as every
+-- other response, plus the methods and request headers the API accepts, so
+-- a Studio on another origin can @POST /api/groups/resolve@ (JSON body) and
+-- @PUT /api/groups@ (@X-API-Key@ header).
+preflightResponse :: Response
+preflightResponse =
+  responseLBS status200
+    [ (hContentType, "text/plain; charset=utf-8")
+    , ("Access-Control-Allow-Origin", "*")
+    , ("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+    , ("Access-Control-Allow-Headers", "Content-Type, X-API-Key")
+    ]
+    ""
 
 -- | Build a CORS response with a status and plain text body.
 corsResponse :: Status -> BS.ByteString -> Response

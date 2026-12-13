@@ -421,6 +421,10 @@ totals and explicit `truncated` flags:
 | `PUT /api/groups` | save (import) a group set; token-gated like `/api/cypher/mutate` |
 
 A cursor issued before the graph was replaced (e.g. by a mutation) is answered with 409.
+API responses carry `Access-Control-Allow-Origin: *`; the `OPTIONS` preflight also answers
+`Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS` and
+`Access-Control-Allow-Headers: Content-Type, X-API-Key`, so a Studio on another origin can
+post group resolutions and save group sets.
 A community page that reaches the 20,000-edge cap ends at that member and its
 `next_cursor` resumes there, so walking the cursors still yields every internal edge.
 

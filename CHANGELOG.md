@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Fixed
+- **`graphos serve` answers CORS preflights with the allowed methods and
+  headers (#372).** The `OPTIONS` answer carried only
+  `Access-Control-Allow-Origin`, so a Studio served from another origin
+  could not `POST /api/groups/resolve` (JSON body) or `PUT /api/groups`
+  (`X-API-Key` header). The preflight now also sends
+  `Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS` and
+  `Access-Control-Allow-Headers: Content-Type, X-API-Key`. The origin policy
+  is unchanged.
 - **Node ids no longer collide across directories (#362).** The directory
   prefix of every node id was a 16-bit hash, so two directories could share
   it (on langgraph, `libs/sdk-py/langgraph_sdk/stream/transport/` and

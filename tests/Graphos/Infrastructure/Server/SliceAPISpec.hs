@@ -20,7 +20,7 @@ import Data.Text (Text)
 import qualified Data.Vector as V
 import qualified Data.Text.Encoding as TE
 import Network.HTTP.Types
-  ( Method, Status, ResponseHeaders, RequestHeaders, methodGet, methodPost, methodPut, methodDelete
+  ( Method, Status, ResponseHeaders, RequestHeaders, methodGet, methodPost, methodPut, methodDelete, methodOptions
   , status200, status400, status401, status403, status413, status415, status404, status405, status409, status501
   , decodePathSegments, parseQuery )
 import Network.Wai
@@ -97,6 +97,31 @@ withShared lr graphPath k = do
 spec :: Spec
 spec = describe "slice + group HTTP API (graph-slice-api, query-groups)" $ do
   let app = apiApp pagingFixture
+
+  describe "CORS preflight (#372)" $ do
+    let preflight p reqMethod reqHeaders =
+          runReq app methodOptions p
+            [ ("Origin", "http://localhost:5173")
+            , ("Access-Control-Request-Method", reqMethod)
+            , ("Access-Control-Request-Headers", reqHeaders) ] ""
+        allowed hs = ( lookup "Access-Control-Allow-Origin" hs
+                     , lookup "Access-Control-Allow-Methods" hs
+                     , lookup "Access-Control-Allow-Headers" hs )
+        expected = ( Just "*"
+                   , Just "GET, POST, PUT, OPTIONS"
+                   , Just "Content-Type, X-API-Key" )
+    it "allows a cross-origin JSON POST to /api/groups/resolve" $ do
+      (st, hs, _) <- preflight "/api/groups/resolve" "POST" "content-type"
+      st `shouldBe` status200
+      allowed hs `shouldBe` expected
+    it "allows a cross-origin PUT to /api/groups with an X-API-Key header" $ do
+      (st, hs, _) <- preflight "/api/groups" "PUT" "content-type, x-api-key"
+      st `shouldBe` status200
+      allowed hs `shouldBe` expected
+    it "answers the same preflight on every API route" $ do
+      (st, hs, _) <- preflight "/api/cypher/mutate" "POST" "content-type, x-api-key"
+      st `shouldBe` status200
+      allowed hs `shouldBe` expected
 
   describe "GET /api/slice/overview" $ do
     it "returns aggregates, totals and hash only, with CORS" $ do
