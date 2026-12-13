@@ -166,6 +166,31 @@ vis-network renders just the subgraph (not the full graph with dimming). The det
 a new `<div id="research-detail">` populated on node hover via the existing vis-network
 `selectNode` event — a ~30-line JS addition to the existing scaffolding.
 
+### As built: standalone `renderResearchHtml` (amends the choice above)
+
+The parameterisation above was not built. The in-repo `graph.html` viewer scaffolding was
+removed in #282: `exportHTML` now only assembles the payload and the interactive viewer
+lives in graphos-studio, so there is no `renderHtml` canvas left to parameterise.
+`HtmlRenderConfig`, `renderHtmlConfig` and `inducedGraph` therefore do not exist. What
+shipped instead, in `Graphos.Infrastructure.Export.HTML`:
+
+```haskell
+renderResearchHtml       :: ResearchView -> Text
+renderResearchHtmlTitled :: Maybe Text -> ResearchView -> Text   -- --label as title
+```
+
+It is a self-contained exporter (~150 lines of markup, CSS and JS) that embeds the
+`ResearchView` JSON in `<script type="application/json" id="research-data">` and draws
+`rv.nodes` / `rv.edges` directly with vis-network, so the induced subgraph is the only
+thing on the canvas (the role `inducedGraph` had in the plan). The behaviour the plan
+asked of the wrapper is kept: one legend row per term from `assignTermColors`, each node
+filled with the colour of its first discovering term (grey for `--subgraph`-only nodes),
+and the `#research-detail` panel populated on hover and click with `discovered_by`,
+`best_score`, per-term `scores`, `source_file` and `community`. The spec delta's HTML
+requirement is written against this standalone renderer and names no
+`renderHtmlConfig`; tasks 3.1 and the `inducedGraph` / `HtmlRenderConfig` items of 3.2 are
+closed as not applicable.
+
 ### Offline self-containedness
 
 The HTML inlines vis-network from a CDN `<script>` tag today. For `file://` use, we have two
