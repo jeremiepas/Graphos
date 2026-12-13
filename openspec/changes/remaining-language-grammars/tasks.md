@@ -1,7 +1,7 @@
 ## 1. Shared plumbing
 
 - [x] 1.1 Add `Reshape.hs` (`reshapeFor`, synthetic types, kinds, boundaries), list the synthetic types and the Nix / Lua roots in the `Convert` tables, and call `reshapeFor grammar` in `Wiring.parseWithConfiguredGrammar` before the import resolution and the conversion; verify `cabal build lib:graphos` succeeds with `-Werror`
-- [ ] 1.2 Bump the extraction fingerprint (`moreGrammars=…;reshape=1`); verify the new `CacheSoundnessSpec` case (the fingerprint names every new grammar revision and `reshape=1`) passes
+- [x] 1.2 Bump the extraction fingerprint (`moreGrammars=…;reshape=1`); verify the new `CacheSoundnessSpec` case (the fingerprint names every new grammar revision and `reshape=1`) passes
 - [x] 1.3 Replace the `nix` exception of the "binds every tree-sitter grammar named in defaultExtractors" test by the full check and add the declared-stub invariant test (every default code extension has a resolving extractor or is file-level); verify both pass
 
 ## 2. Nix (gate: the Nix scenario of the spec passes)
@@ -46,6 +46,6 @@
 
 ## 10. Docs and verification
 
-- [ ] 10.1 `vendor/README.md` rows and notes per grammar (revision, edits, known limits), `docs/reference/supported-file-types.md`, `CHANGELOG.md` Unreleased; verify the docs tests (`DocsSpec`) pass
+- [x] 10.1 `vendor/README.md` rows and notes per grammar (revision, edits, known limits), `docs/reference/supported-file-types.md`, `CHANGELOG.md` Unreleased; verify the docs tests (`DocsSpec`) pass
 - [x] 10.2 Pipeline run on a tree holding one file per new extension logs no `No grammar for` and no missing-grammar warning, and every file has a `Module` node (spec: declared-stub requirement, second scenario)
-- [ ] 10.3 `devenv shell -- bash -c 'cabal build all && cabal test graphos-test'` passes; `openspec validate remaining-language-grammars --strict` passes
+- [x] 10.3 `devenv shell -- bash -c 'cabal build all && cabal test graphos-test'` passes; `openspec validate remaining-language-grammars --strict` passes
