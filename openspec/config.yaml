@@ -70,7 +70,7 @@ context: |
   - community_graph.json, obsidian/, index.json
 
   ## Context Stores Available
-  - fgl: FGL graph library (Data.Graph.Inductive.*), Patricia Tree, nidToInt hashing, BFS/DFS, articulation points
+  - fgl: FGL graph library (Data.Graph.Inductive.*), Patricia Tree, toCachedFGL sequential (bijective) indexing, BFS/DFS, articulation points
   - lsp: Language Server Protocol (lsp-types), JSON-RPC 2.0, initialize handshake, documentSymbol/references/callHierarchy
   - leiden: Leiden community detection algorithm, modularity, resolution parameter, cohesion scoring, merge strategies
   - aeson: Aeson JSON serialization, FromJSON/ToJSON, Options, generic derivation

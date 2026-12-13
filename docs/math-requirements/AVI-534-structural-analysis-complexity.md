@@ -211,7 +211,7 @@ Graphos promises deterministic output (`gHash` over sorted keys; `computeGraphHa
 **Surface map:**
 - Types: `Types/Node.hs`, `Types/Edge.hs`, `Graph/Core.hs` (`Graph`, `computeGraphHash`).
 - Analysis: `Graph/Analysis.hs` (`articulationPoints:107`, `biconnectedComponents:119`, `dominators:131`, `edgeBetweenness:152`, `toCachedFGL:64`).
-- FGL adapter: `Graph/FGL.hs` (`toFGL`, `nidToInt`).
+- FGL adapter: `Graph/FGL.hs` (label types only); conversion is `Graph/Analysis.hs` `toCachedFGL` (sequential, bijective). The hash-keyed `toFGL`/`nidToInt` were removed in #375.
 - Specs: openspec `leiden-scalability`, `bounded-edge-inference`, `fgl-adapter`, `domain-types`.
 
 ---

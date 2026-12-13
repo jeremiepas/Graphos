@@ -5,7 +5,7 @@ TBD - created by archiving change fix-mcp-query-perf-and-correctness. Update Pur
 ## Requirements
 ### Requirement: Bijective node-index mapping
 
-The FGL conversion (`toCachedFGL` and/or `toFGL`) SHALL assign each `NodeId` a distinct `Int` index in the range `0 .. N-1` where N is the number of nodes. The mapping SHALL be bijective: two distinct `NodeId`s MUST NOT share an FGL Int index. The reverse mapping (`cfgNidMap :: Map Int NodeId`) SHALL cover every index. `cachedFindIdx` SHALL be O(log N) via a `Map NodeId Int`, not O(N) association-list lookup.
+The FGL conversion (`toCachedFGL`, the only one; the hash-keyed `toFGL` was removed) SHALL assign each `NodeId` a distinct `Int` index in the range `0 .. N-1` where N is the number of nodes. The mapping SHALL be bijective: two distinct `NodeId`s MUST NOT share an FGL Int index. The reverse mapping (`cfgNidMap :: Map Int NodeId`) SHALL cover every index. `cachedFindIdx` SHALL be O(log N) via a `Map NodeId Int`, not O(N) association-list lookup.
 
 #### Scenario: No node is lost to hash collision
 

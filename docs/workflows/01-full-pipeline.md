@@ -128,7 +128,7 @@ entries, so changing any of them invalidates cached extractions.
 **Input**: LabeledGraph + Resolution
 
 **Process**:
-1. Convert to FGL graph (`Domain.Graph.FGL.toFGL`)
+1. Convert to FGL graph (`Domain.Graph.Analysis.toCachedFGL`, sequential node indices)
 2. Run Leiden community detection (3 phases: local moving → refinement → aggregation)
 3. Merge small communities below `resMinSize` using `resMergeInto` strategy
 4. Compute cohesion scores for all communities

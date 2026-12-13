@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Fixed
+- **Removed the collision-prone FGL adapter (#375).** `FGL.nidToInt`
+  keyed fgl nodes by a base-31 hash of the node id, so two distinct ids
+  could share a key and `toFGL` merged them silently (one node lost, both
+  nodes' edges on the survivor). Production never used it: analysis,
+  communities, paths and Cypher go through `Analysis.toCachedFGL`, which
+  numbers nodes sequentially. `nidToInt`, `toFGL` and `fromFGL` are deleted
+  so the path cannot be picked up again; the naturality tests now check the
+  sequential view against the graph itself, including the pair of ids that
+  collided under the old hash.
 - **`graph_hash` changes on property-only edits (#371).** The hash
   covered node ids and edge endpoints only, so a `cypher_mutate`
   `SET n.label = …` left it unchanged: slice clients (`/api/slice/*`,

@@ -39,7 +39,7 @@ Module `Graphos.UseCase.Build` SHALL export: `buildGraph :: [Extraction] -> Bool
 - **THEN** `graph.checkpoint.json` SHALL exist in `graphos-out/cache/`
 
 ### Requirement: Workflow 01 Stage 4 Cluster — Leiden + merge + cohesion
-Module `Graphos.UseCase.Cluster` SHALL export: `clusterGraph :: LabeledGraph -> Resolution -> (CommunityMap, CohesionMap)`. SHALL (1) convert to FGL via `Domain.Graph.FGL.toFGL`, (2) run `Domain.Community.detectCommunitiesWithResolution`, (3) `mergeSmallCommunities` for below `resMinSize`, (4) `scoreAllCohesion`. Two modes: full Leiden or fast single-node clustering. (PRD §3.2 Cluster, §5, workflow 01 stage 4)
+Module `Graphos.UseCase.Cluster` SHALL export: `clusterGraph :: LabeledGraph -> Resolution -> (CommunityMap, CohesionMap)`. SHALL (1) convert to FGL via `Domain.Graph.Analysis.toCachedFGL` (bijective sequential indices), (2) run `Domain.Community.detectCommunitiesWithResolution`, (3) `mergeSmallCommunities` for below `resMinSize`, (4) `scoreAllCohesion`. Two modes: full Leiden or fast single-node clustering. (PRD §3.2 Cluster, §5, workflow 01 stage 4)
 
 #### Scenario: Cluster produces CommunityMap and CohesionMap
 - **WHEN** `clusterGraph` runs on a graph with 200 nodes

@@ -4,15 +4,16 @@
 -- | Property tests for the four natural transformations between Graphos graph
 -- representations introduced by AVI-526:
 --
---   * @eta@      : FGL index-scheme switch (@toFGL ==> toSeqFGL@)
+--   * @eta@      : Graph ==> FGL view (@toSeqFGL@, the sequential-index
+--                  'toCachedFGL'; the hash-keyed @toFGL@ was removed in #375)
 --   * @forgetful@: @Graph ==> LabeledGraph@ (drops directedness / metadata)
 --   * @serialize@: @Graph ==> JSON@ (transient embeddings)
 --   * @push@     : @Graph ==> Neo4j statements@ (representative selection)
 --
--- Each transformation is asserted as an HUnit/QuickCheck property. The one
--- non-trivial bijection condition — that @nidToInt@ is injective iff the graph
--- has no duplicate node ids — is captured both as a property and via the
--- committed counterexample pair (see @CollisionSpec@).
+-- Each transformation is asserted as an HUnit/QuickCheck property. The FGL
+-- view must be a bijection on node ids: it is checked as a property and on
+-- the committed pair that collided under the removed base-31 hash (see
+-- @CollisionSpec@).
 module Graphos.Domain.Graph.NaturTransformationSpec where
 
 import Test.Hspec
@@ -38,7 +39,7 @@ import Graphos.Domain.Graph (Graph(..), buildGraph, mergeGraphs, articulationPoi
 import Graphos.Domain.Types.Graph (LabeledGraph(LabeledGraph), extractionFromLists)
 import Graphos.Domain.Types.Node (NodeId, Node(..), FileType(..))
 import Graphos.Domain.Types.Edge (Edge(..), EdgeId(..), Relation(..), Confidence(..), relationToText)
-import Graphos.Domain.Graph.FGL (toFGL, nidToInt, FGLGraph)
+import Graphos.Domain.Graph.FGL (FGLGraph)
 import Graphos.Domain.Graph.Analysis (toCachedFGL, cfgGraph, CachedFGL(..))
 import Graphos.Domain.Community (detectCommunities, selectRepresentatives, buildReverseIndex, communityOf)
 import Graphos.Infrastructure.Export.Neo4j (generateParameterizedStatements)
@@ -113,6 +114,11 @@ fglIncidence gr =
        [ (nodeOf s, nodeOf t, rel, conf)
        | (s, t, (rel, conf, _)) <- FGL.labEdges gr ]
 
+-- | Edge incidence of the graph itself, in the same shape as 'fglIncidence'.
+graphIncidence :: Graph -> Set.Set (NodeId, NodeId, Relation, Confidence)
+graphIncidence g =
+  Set.fromList [ (edgeSource e, edgeTarget e, edgeRelation e, edgeConfidence e) | e <- Map.elems (gEdges g) ]
+
 -- | Articulation point node ids.
 fglArtPoints :: FGLGraph -> Set.Set NodeId
 fglArtPoints gr = Set.fromList [nodeOf i | i <- ArtPoint.ap gr]
@@ -140,13 +146,6 @@ statementRowsOf stmt = case stmt of
       _                     -> []
     _ -> []
   _ -> []
-
--- | The bijection condition: @nidToInt@ is injective over the given ids iff
--- no two distinct ids share an fgl index.
-nidInjective :: [NodeId] -> Bool
-nidInjective nids =
-  let hashed = map nidToInt nids
-  in length hashed == length (nub hashed)
 
 -- ────────────────────────────────────────────────────────────────────────────
 -- Forgetful functor U : Graph ==> LabeledGraph (AC-2)
@@ -222,40 +221,26 @@ dominatorSet g start = Map.keysSet (Map.filter isJust (dominators g start))
 
 spec :: Spec
 spec = do
-  describe "AC-1 eta : toFGL ==> toSeqFGL" $ do
-    describe "structure-preserving iso when nidToInt is injective" $ do
-      it "node id sets agree between hashed and sequential FGL" $ property $ \g ->
-        let g'  = g { gDirected = True }
-            fgl = toFGL (gNodes g') (gEdges g')
-            seqFGL = toSeqFGL g'
-            nids = Map.keys (gNodes g')
-        in if nidInjective nids then fglNodeIds fgl == fglNodeIds seqFGL else True
+  describe "AC-1 eta : Graph ==> sequential FGL view" $ do
+    describe "structure-preserving iso" $ do
+      it "keeps every node id" $ property $ \g ->
+        let g' = g { gDirected = True }
+        in fglNodeIds (toSeqFGL g') == Map.keysSet (gNodes g')
 
-      it "edge incidence sets agree between hashed and sequential FGL" $ property $ \g ->
-        let g'  = g { gDirected = True }
-            fgl = toFGL (gNodes g') (gEdges g')
-            seqFGL = toSeqFGL g'
-            nids = Map.keys (gNodes g')
-         in if nidInjective nids then fglIncidence fgl == fglIncidence seqFGL else True
+      it "keeps every edge's incidence" $ property $ \g ->
+        let g' = g { gDirected = True }
+        in fglIncidence (toSeqFGL g') == graphIncidence g'
 
-    describe "bijection condition: eta_G iso iff nidToInt injective (counterexample)" $ do
-      it "toFGL merges the colliding nodes while toSeqFGL keeps them" $ do
+    describe "bijection on ids that collided under the removed base-31 hash (#375)" $ do
+      it "keeps the formerly colliding nodes and their edges distinct" $ do
         let ext = extractionFromLists
                     [mkNode nidA, mkNode nidB, mkNode "c"]
                     [mkEdge Calls nidA "c", mkEdge Calls nidB "c"]
-            g   = buildGraph False ext
-            fgl = toFGL (gNodes g) (gEdges g)
+            g   = buildGraph True ext
             seqFGL = toSeqFGL g
-        Set.size (fglNodeIds fgl) `shouldBe` 2   -- nidA, nidB collapse to one
-        Set.size (fglNodeIds seqFGL) `shouldBe` 3    -- kept distinct
-
-      it "nidA, nidB are a counterexample generator: distinct yet colliding under nidToInt" $ do
         nidA `shouldNotBe` nidB
-        (nidToInt nidA) `shouldBe` (nidToInt nidB)
-
-      it "nidToInt is injective on decimal ids 0..200" $ do
-        let sample = [T.pack (show k) | k <- [0 .. 200 :: Int]]
-        nidInjective sample `shouldSatisfy` (== True)
+        fglNodeIds seqFGL `shouldBe` Set.fromList [nidA, nidB, "c"]
+        fglIncidence seqFGL `shouldBe` graphIncidence g
 
   describe "AC-2 forgetful U : Graph ==> LabeledGraph" $ do
     it "preserves nodes, edges by content, and adjacency" $ property $ \g ->
@@ -341,18 +326,17 @@ spec = do
       in sM `shouldBe` Set.union s1 s2
 
   describe "AC-5 integrator : naturality holds by construction" $ do
-    it "eta naturality: toFGL and toSeqFGL agree on a multi-node graph" $ do
+    it "eta naturality: the sequential FGL view matches the graph on a multi-node graph" $ do
       let g   = mkGraph True (mkNodes ["0", "1", "2", "3"])
                     [mkEdge Calls "0" "1"
                     , mkEdge Calls "1" "2"
                     , mkEdge References "0" "2"
                     , mkEdge Imports "2" "3"]
-          fgl = toFGL (gNodes g) (gEdges g)
           seqFGL = toSeqFGL g
-      fglNodeIds fgl `shouldBe` fglNodeIds seqFGL
-      fglIncidence fgl `shouldBe` fglIncidence seqFGL
-      fglArtPoints fgl `shouldBe` fglArtPoints seqFGL
-      fglBCC fgl `shouldBe` fglBCC seqFGL
+      fglNodeIds seqFGL `shouldBe` Map.keysSet (gNodes g)
+      fglIncidence seqFGL `shouldBe` graphIncidence g
+      fglArtPoints seqFGL `shouldBe` Set.fromList ["2"]
+      fglBCC seqFGL `shouldBe` Set.fromList [Set.fromList ["0", "1", "2"], Set.fromList ["2", "3"]]
 
     it "forgetful U preserves the structural hash" $ do
       let g = mkGraph True (mkNodes ["0", "1", "2"])
