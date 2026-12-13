@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Fixed
+- **Test suites no longer share fixed temp paths (#382).** `SDKSpec`,
+  `IgnoreSpec`, `DetectSpec`, `LabelCacheSpec`, `HTMLSpec` and
+  `PipelineSpec` wrote under fixed names in the system temp directory
+  (`graphos-sdk-test-bound`, `/tmp/graphos-test-ignore-spec-*`,
+  `graphos-labelcache`, ...), so two `cabal test graphos-test` runs on one
+  machine read and deleted each other's files; the bounded trace-buffer
+  test counted both runs' lines and failed. Each test now writes into a
+  directory unique to its run (`withSystemTempDirectory`), removed when the
+  test ends. Test code only.
 - **Removed the collision-prone FGL adapter (#375).** `FGL.nidToInt`
   keyed fgl nodes by a base-31 hash of the node id, so two distinct ids
   could share a key and `toFGL` merged them silently (one node lost, both

@@ -2,20 +2,18 @@
 module Graphos.Infrastructure.FileSystem.IgnoreSpec where
 
 import Test.Hspec
-import System.Directory (createDirectoryIfMissing, removeDirectoryRecursive, doesDirectoryExist)
+import System.Directory (createDirectoryIfMissing)
 import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
 import qualified Data.List.NonEmpty as NE
 
 import Graphos.Infrastructure.FileSystem.Ignore
 
 -- | Create a temporary test directory, run the action, then clean up.
-withTestDir :: FilePath -> IO a -> IO a
-withTestDir dir action = do
-  createDirectoryIfMissing True dir
-  result <- action
-  exists <- doesDirectoryExist dir
-  if exists then removeDirectoryRecursive dir else pure ()
-  pure result
+-- | Run an action in a fresh temporary directory, unique to this run and
+-- removed afterwards, so concurrent test suites never share it (GH #382).
+withTestDir :: String -> (FilePath -> IO a) -> IO a
+withTestDir = withSystemTempDirectory
 
 spec :: Spec
 spec = do
@@ -217,14 +215,12 @@ spec = do
 
   describe "loadGraphosignore" $ do
     it "returns empty list when .graphosignore does not exist" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-1"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-1" $ \tmpDir -> do
         patterns <- loadGraphosignore tmpDir
         patterns `shouldBe` []
 
     it "parses .graphosignore patterns" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-2"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-2" $ \tmpDir -> do
         writeFile (tmpDir </> ".graphosignore") "node_modules/\n*.log\nbuild\n"
         patterns <- loadGraphosignore tmpDir
         length patterns `shouldBe` 3
@@ -233,22 +229,19 @@ spec = do
         apPattern (patterns !! 2) `shouldBe` ExactPattern "build"
 
     it "ignores comments and blank lines" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-3"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-3" $ \tmpDir -> do
         writeFile (tmpDir </> ".graphosignore") "# comment\n\nbuild\n  \n"
         patterns <- loadGraphosignore tmpDir
         length patterns `shouldBe` 1
 
     it "assigns priority 2 to graphosignore patterns" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-4"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-4" $ \tmpDir -> do
         writeFile (tmpDir </> ".graphosignore") "build\n"
         patterns <- loadGraphosignore tmpDir
         apPriority (NE.head $ NE.fromList patterns) `shouldBe` 2
 
     it "handles negation patterns (!) in .graphosignore (fix-treesitter-graph-fidelity)" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-neg"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-neg" $ \tmpDir -> do
         writeFile (tmpDir </> ".graphosignore") "!dist/keep/**\n"
         patterns <- loadGraphosignore tmpDir
         length patterns `shouldBe` 1
@@ -258,21 +251,18 @@ spec = do
 
   describe "loadGitignore" $ do
     it "returns empty list when .gitignore does not exist" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-5"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-5" $ \tmpDir -> do
         patterns <- loadGitignore tmpDir
         patterns `shouldBe` []
 
     it "parses .gitignore patterns" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-6"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-6" $ \tmpDir -> do
         writeFile (tmpDir </> ".gitignore") "node_modules/\n*.log\nbuild\n"
         patterns <- loadGitignore tmpDir
         length patterns `shouldBe` 3
 
     it "handles negation patterns (!)" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-7"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-7" $ \tmpDir -> do
         writeFile (tmpDir </> ".gitignore") "*.log\n!important.log\n"
         patterns <- loadGitignore tmpDir
         length patterns `shouldBe` 2
@@ -280,15 +270,13 @@ spec = do
         apNegate (patterns !! 1) `shouldBe` True
 
     it "assigns priority 1 to gitignore patterns" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-8"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-8" $ \tmpDir -> do
         writeFile (tmpDir </> ".gitignore") "build\n"
         patterns <- loadGitignore tmpDir
         apPriority (NE.head $ NE.fromList patterns) `shouldBe` 1
 
     it "parses wildcard patterns with star in middle" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-11"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-11" $ \tmpDir -> do
         writeFile (tmpDir </> ".gitignore") ".ghc.environment.*\nresult-*\n"
         patterns <- loadGitignore tmpDir
         length patterns `shouldBe` 2
@@ -296,8 +284,7 @@ spec = do
         apPattern (patterns !! 1) `shouldBe` WildcardPattern "result-*"
 
     it "parses dot-filenames as exact patterns" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-12"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-12" $ \tmpDir -> do
         writeFile (tmpDir </> ".gitignore") "cabal.project.local\n.DS_Store\n"
         patterns <- loadGitignore tmpDir
         length patterns `shouldBe` 2
@@ -305,8 +292,7 @@ spec = do
         apPattern (patterns !! 1) `shouldBe` ExactPattern ".DS_Store"
 
     it "parses negation with wildcard patterns" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-13"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-13" $ \tmpDir -> do
         writeFile (tmpDir </> ".gitignore") "!important.log\n"
         patterns <- loadGitignore tmpDir
         length patterns `shouldBe` 1
@@ -315,16 +301,14 @@ spec = do
 
   describe "loadIgnorePatterns" $ do
     it "returns hardcoded patterns when no ignore files exist" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-9"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-9" $ \tmpDir -> do
         patterns <- loadIgnorePatterns tmpDir
         -- Hardcoded patterns are now ExactPattern (not SuffixPattern for dot-names)
         any (\ap -> apPattern ap == ExactPattern ".git") patterns `shouldBe` True
         any (\ap -> apPattern ap == ExactPattern "node_modules") patterns `shouldBe` True
 
     it "merges hardcoded, gitignore, and graphosignore patterns" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-10"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-10" $ \tmpDir -> do
         writeFile (tmpDir </> ".gitignore") "*.log\n"
         writeFile (tmpDir </> ".graphosignore") "dist/\n"
         patterns <- loadIgnorePatterns tmpDir
@@ -399,8 +383,7 @@ spec = do
 
 
     it "reproduces issue: .graphosignore at scan root does not exclude nested files" $ do
-      let tmpDir = "/tmp/graphos-test-ignore-spec-repro"
-      withTestDir tmpDir $ do
+      withTestDir "graphos-test-ignore-spec-repro" $ \tmpDir -> do
         let nestedDir = tmpDir </> "nested"
         createDirectoryIfMissing True nestedDir
         writeFile (tmpDir </> ".graphosignore") "nested/\n"
