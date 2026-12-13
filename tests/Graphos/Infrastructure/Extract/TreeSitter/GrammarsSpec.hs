@@ -138,14 +138,14 @@ shapeOf n = (extraText "declared_type" n, extraText "initializer_kind" n)
 spec :: Spec
 spec = describe "tree-sitter grammars" $ do
   -- `extraction` spec, "Every default extractor resolves to a linked
-  -- grammar": `nix` is the one declared exception (startup warning).
-  it "binds every tree-sitter grammar named in defaultExtractors (nix excepted)" $ do
+  -- grammar": no exception since `nix` is linked (remaining-language-grammars).
+  it "binds every tree-sitter grammar named in defaultExtractors" $ do
     let grammars = [ (ext, g) | (ext, ec) <- Map.toList defaultExtractors
                               , ecMode ec == ExtractTreeSitter, Just g <- [ecGrammar ec] ]
         unbound = [ (ext, g) | (ext, g) <- grammars
                              , not (isJust (getGrammarPtr g))
                              , g `notElem` builtInExtractorGrammars ]
-    filter ((/= "nix") . snd) unbound `shouldBe` []
+    unbound `shouldBe` []
 
   it "routes .c to c and .h to cpp, consistently with the grammar registry" $ do
     fmap ecGrammar (Map.lookup ".c" defaultExtractors) `shouldBe` Just (Just "c")

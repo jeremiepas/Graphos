@@ -63,6 +63,8 @@ import Graphos.Infrastructure.Extract.TreeSitter.Core
   , childByField, childrenByField )
 import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveImport)
 import Graphos.Infrastructure.Extract.TreeSitter.Terraform (isHclTree, hclExtraction)
+import Graphos.Infrastructure.Extract.TreeSitter.Reshape
+  ( reshapedTypes, reshapedBoundaryTypes, reshapedImportType, reshapedKind )
 import Graphos.Infrastructure.Extract.TreeSitter.Shape
   ( ShapeFamily(..), bindingShape, shapeFamilyOf
   , cConstantDeclaratorType, cVariableDeclaratorType, cDeclaredTypeType )
@@ -77,6 +79,8 @@ structureTypes =
   [ "module", "program", "source_file", "translation_unit"
   , "compilation_unit"      -- C#, Scala
   , "source"                -- Elixir
+  , "source_code"           -- Nix
+  , "chunk"                 -- Lua
   , "package_clause"        -- Go
   , "mod_item"              -- Rust
   , "document"              -- JSON
@@ -165,6 +169,9 @@ apiSurfaceTypes =
   , "object_definition", "trait_definition"
      -- Elixir: `call` nodes renamed by 'normalizeTree'
   ] ++ elixirDefinitionTypes
+     -- Nix, Lua, Zig, Julia, Swift, Dart, Objective-C, PowerShell: the
+     -- synthetic definitions of "Graphos.Infrastructure.Extract.TreeSitter.Reshape"
+    ++ map fst reshapedTypes
 
 importExportTypes :: [String]
 importExportTypes =
@@ -180,6 +187,7 @@ importExportTypes =
   , "require_expression"          -- PHP: require 'file.php' (tree-sitter-php: "require_expression")
   , "require_once_expression"     -- PHP: require_once 'file.php'
   , "namespace_use_declaration"   -- PHP: use Foo\Bar;
+  , reshapedImportType            -- Reshape: specifier in its first child
   ]
 
 -- | Tier 3 — implementation detail: statements, parameters, locals, JSON
@@ -217,7 +225,7 @@ functionBoundaryTypes =
                                   -- omitted here made every Ruby call's
                                   -- enclosing scope resolve to the module
                                   -- instead of the method — extraction-semantic-enrichment)
-  ]
+  ] ++ reshapedBoundaryTypes      -- Reshape: functions, methods, constructors, macros
 
 -- | AST types that carry no identifier of their own and must never be emitted
 -- as a node in their own right. Their single inner declaration is emitted
@@ -256,6 +264,8 @@ moduleTypes =
   [ "module", "program", "source_file", "translation_unit"
   , "compilation_unit"
   , "source"            -- Elixir
+  , "source_code"       -- Nix
+  , "chunk"             -- Lua
   , "package_clause", "mod_item"
   -- A YAML/JSON `document` *is* its file, so it names itself after the file
   -- like any other root. Without this it has no identifier child, so every
@@ -415,6 +425,7 @@ plainImportTypes =
   [ "import_declaration", "import_statement", "import_from_statement"
   , "include_expression", "include_once_expression"
   , "require_expression", "require_once_expression"
+  , reshapedImportType
   ] ++ bareSpecifierTypes
 
 -- | Specifier of an unquoted import: drop the leading keyword and its
@@ -1826,6 +1837,8 @@ tsTypeToKind t = case t of
   "source_file" -> "Module"
   "compilation_unit" -> "Module"
   "source" -> "Module"   -- Elixir
+  "source_code" -> "Module"  -- Nix
+  "chunk" -> "Module"        -- Lua
   "document" -> "Document"
   "object" -> "Object"
   "array" -> "Array"
@@ -1864,6 +1877,9 @@ tsTypeToKind t = case t of
   "elixir_defmodule" -> "Module"
   "elixir_def" -> "Function"
   "elixir_import" -> "Import"
+  -- Nix, Lua, Zig, Julia, Swift, Dart, Objective-C, PowerShell (synthetic
+  -- types, see "Graphos.Infrastructure.Extract.TreeSitter.Reshape")
+  _ | Just k <- reshapedKind t -> k
   _ -> t
 
 -- ───────────────────────────────────────────────

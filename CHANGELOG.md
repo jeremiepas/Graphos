@@ -196,6 +196,27 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **Nix, Lua, Zig, Julia, Swift, Dart, Objective-C and PowerShell grammars
+  (#158, remaining-language-grammars).** `.nix` no longer logs `No grammar
+  for nix` per file, and `.lua`, `.zig`, `.jl`, `.swift`, `.dart`, `.m`,
+  `.mm`, `.ps1` and the new `.psm1` are parsed instead of being bare stubs.
+  Eight grammars are vendored under `vendor/`, each regenerated at ABI 11
+  with tree-sitter CLI 0.16.9 from a pinned upstream revision (Unicode
+  identifier classes narrowed for Julia, Swift and Objective-C, as for
+  Elixir and HCL). A per-grammar reshaping pass maps their definitions to
+  the usual kinds: functions, methods, constructors, macros, classes,
+  structs, unions, enums, protocols (`Interface`), extensions and
+  `@implementation` (`Impl`), mixins, type aliases, Julia modules,
+  constants, variables and properties, plus Nix top-level bindings. Imports
+  written as a relative path resolve to the file (`import ./lib.nix`,
+  `include("util.jl")`, `@import("util.zig")`, `import 'utils.dart'`,
+  `. "$PSScriptRoot\lib.ps1"`), others become `external:<name>`;
+  Objective-C `#import` / `#include` go through the C include resolver, and
+  `.m` / `.mm` node ids keep the extension like C files. Every code
+  extension of the default configuration now resolves to a grammar or a
+  built-in extractor, or is a declared file-level extension (`.xml`). The
+  extraction cache fingerprint changes, so these files are re-extracted on
+  the next build.
 - **COBOL.** `.cob`, `.cbl` and `.cpy` (in any case, `.CBL` too) are read by
   a built-in, line-based COBOL extractor, in fixed or free source format
   (detected per file, `source_format` pins it; fixed-format continuation

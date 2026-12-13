@@ -20,6 +20,14 @@ FFI symbols are bound in `Graphos.Infrastructure.Extract.TreeSitter.Vendored`.
 | `tree-sitter-elixir` | <https://github.com/elixir-lang/tree-sitter-elixir> | `549a016` (2026-11-27) | 11 | Apache-2.0 | no upstream revision is below ABI 13: `parser.c` regenerated from `grammar.js` with tree-sitter CLI **0.16.9**, after narrowing the Unicode property classes CLI 0.16.9 rejects (see the Elixir note below); `scanner.c` copied as-is |
 | `tree-sitter-bash` | <https://github.com/tree-sitter/tree-sitter-bash> | `v0.25.1` (`a06c2e4`, 2025-12-02) | 11 | MIT | the last ABI-11 upstream revision (`8ece09c`, 2020) parses modern scripts poorly (on nvm's `nvm.sh`, an `elif case … esac` and a `done <<EOF` turn the rest of the file into `ERROR`: 36 of 149 functions): `parser.c` regenerated from the unmodified `grammar.js` (kept next to `src/`) with tree-sitter CLI **0.16.9**; `scanner.c` and its `tree_sitter/array.h` / `alloc.h` copied as-is (see the Shell note below) |
 | `tree-sitter-hcl` | <https://github.com/tree-sitter-grammars/tree-sitter-hcl> | `64ad627` (2025-08-20, after `v1.2.0`) | 11 | Apache-2.0 | no upstream revision is below ABI 13 (`v0.1.0-alpha`, 2021, is 13; `v1.2.0` is 15): `parser.c` regenerated with tree-sitter CLI **0.16.9** from `grammar.js` + `make_grammar.js` (kept next to `src/`), after narrowing the two Unicode property classes of `identifier` (see the HCL note below); `scanner.c` copied as-is |
+| `tree-sitter-nix` | <https://github.com/nix-community/tree-sitter-nix> | `fa13efe` (2026-12-13, after `v0.3.0`) | 11 | MIT | `parser.c` regenerated with tree-sitter CLI **0.16.9** from the unmodified `grammar.js` (kept next to `src/`); `scanner.c` copied as-is |
+| `tree-sitter-lua` | <https://github.com/tree-sitter-grammars/tree-sitter-lua> | `10fe005` (`v0.5.0`, 2026-02-26) | 11 | MIT | `parser.c` regenerated with CLI **0.16.9** after three edits (see the Lua note); `scanner.c` and `tree_sitter/alloc.h` copied as-is |
+| `tree-sitter-zig` | <https://github.com/maxxnino/tree-sitter-zig> | `a80a6e9` (2024-10-13) | 11 | MIT | `parser.c` regenerated with CLI **0.16.9** from the unmodified `grammar.js`; no external scanner |
+| `tree-sitter-julia` | <https://github.com/tree-sitter/tree-sitter-julia> | `e0f9dcd` (`v0.25.0`, 2025-11-08) | 11 | MIT | `parser.c` (44 MB) regenerated with CLI **0.16.9** after narrowing the identifier start class (see the Julia note); `scanner.c` copied as-is |
+| `tree-sitter-swift` | <https://github.com/alex-pinkus/tree-sitter-swift> | `722a65a` (2026-12-12, after `0.7.4`) | 11 | MIT | `parser.c` (22 MB) regenerated with CLI **0.16.9** after narrowing the identifier classes and splitting one rule (see the Swift note); `scanner.c` copied as-is |
+| `tree-sitter-dart` | <https://github.com/UserNobody14/tree-sitter-dart> | `0038280` (2026-10-17) | 11 | MIT | `parser.c` regenerated with CLI **0.16.9** from the unmodified `grammar.js`; `scanner.c` copied as-is |
+| `tree-sitter-objc` | <https://github.com/tree-sitter-grammars/tree-sitter-objc> over <https://github.com/tree-sitter/tree-sitter-c> | `181a81b` (2025-01-31, after `v3.0.2`) over tree-sitter-c `v0.23.4` | 11 | MIT | `parser.c` (23 MB) regenerated with CLI **0.16.9** from `grammar.js` + `c-grammar.js` (see the Objective-C note); no external scanner |
+| `tree-sitter-powershell` | <https://github.com/airbus-cert/tree-sitter-powershell> | `65ea691` (`v0.26.6`, 2026-10-28) | 11 | MIT | `parser.c` regenerated with CLI **0.16.9** after `export default grammar(` → `module.exports = grammar(`; `scanner.c` copied as-is |
 
 `getGrammarPtr "tsx"` and `"javascript"` (`.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`) use `tree-sitter-tsx`: with the plain TypeScript grammar, JSX parsed to an `ERROR` root and the file had no module node. Hackage `tree-sitter-tsx 0.1.0.0` requires `tree-sitter < 0.3` and does not build here.
 
@@ -162,13 +170,63 @@ On terraform-aws-modules/terraform-aws-vpc `b3abd6df` the extraction finds
 every top-level block a line scan finds (92 `resource`, 27 `data`, 293
 `variable`, 1,298 `output`, 47 `module`, 13 `provider`, 19 other blocks).
 
+## Nix, Lua, Zig, Julia, Swift, Dart, Objective-C and PowerShell notes
+
+These eight (remaining-language-grammars, #158) are the current upstream
+grammars regenerated at ABI 11; for every one of them the last upstream
+revision committed at ABI 11 is either missing (Zig, Swift, Objective-C,
+PowerShell) or years older and measurably worse (Julia `6a0863f`, 2020:
+272 `ERROR` nodes on Julia's `base/abstractarray.jl` against 1). Their
+definitions are mapped to node kinds by
+`Graphos.Infrastructure.Extract.TreeSitter.Reshape` (one rule set per
+grammar name). The edits CLI 0.16.9 needed, all in the vendored `grammar.js`:
+
+- **Lua**: `export default grammar(` → `module.exports = grammar(` (and
+  `"type": "module"` dropped from the generation copy of `package.json`,
+  not vendored); `\p{Control}` → `\x00-\x1f\x7f` in `identifier`; the
+  supertypes `statement`, `expression`, `declaration` and `variable` renamed
+  `_statement` … (CLI 0.16.9 requires a supertype to be hidden; newer CLIs
+  hide supertypes implicitly, so the tree has the same shape).
+- **Julia**: the identifier start class
+  `[_\p{XID_Start}<math symbols>&&[^0-9#*]]` → `[_a-zA-Z\u00C0-\u024F\u0370-\u03FF<math symbols>]`
+  (no Unicode classes, no class intersection in CLI 0.16.9): identifiers
+  must start with a Latin or Greek letter, `_`, or one of the math symbols
+  upstream lists.
+- **Swift**: `tree_sitter_version_supports_emoji()` → `false`;
+  `[^a-z\P{XID_Start}]` → `[A-Z\u00C0-\u024F]` and
+  `[^a-z\P{XID_Continue}]` → `[A-Z0-9_\u00C0-\u024F]`; the element of
+  `enum_type_parameters` moved into a hidden rule `_enum_type_parameter`.
+  The last edit keeps the tree identical (verified on upstream test files)
+  but brings the production count from 257 to 255: ABI 11 stores a
+  production id in 8 bits, and as written `REDUCE(…, .production_id = 256)`
+  wrapped to 0 (`gcc -Woverflow`), dropping that production's fields.
+- **Objective-C**: `require('tree-sitter-c/grammar')` → `require('./c-grammar.js')`,
+  `c-grammar.js` being tree-sitter-c `v0.23.4`'s `grammar.js`; in both
+  files `\p{XID_Start}` → `[a-zA-Z\u00C0-\u024F]` and `\p{XID_Continue}`
+  → `[a-zA-Z0-9_\u00C0-\u024F]` (the `/u` flag dropped), and the supertypes
+  `expression`, `statement`, `type_specifier` and `specifier_qualifier`
+  renamed with a leading `_`. `.m` and `.mm` are both read with it; the C++
+  of an `.mm` file parses to `ERROR` subtrees.
+- **PowerShell**: `export default grammar(` → `module.exports = grammar(`.
+- **Nix, Zig, Dart**: none.
+
+Not chosen: `tree-sitter-grammars/tree-sitter-zig` (readable node names, but
+after hiding its supertypes CLI 0.16.9 reports an unresolved
+`container_field` / `_type_expression` conflict). The maxxnino grammar names
+its nodes after the Zig spec (`Decl`, `FnProto`, `VarDecl`,
+`ContainerDecl`), which the reshaping rules read.
+
+Generated sizes and cost with `gcc -O2`: Julia 44 MB (4.3 s, 461 MB peak
+resident memory), Objective-C 23 MB (1.9 s, 234 MB), Swift 22 MB (2.9 s,
+328 MB), the others under 8 MB (under 1.3 s, 190 MB).
+
 ## Kotlin note
 
 No `tree-sitter-kotlin` package exists at ABI 9–11. `getGrammarPtr "kotlin"` is
 an intentional alias for `tree-sitter-java` (see `Wiring.hs:335`) and is
 documented as Java-alias-only.
 
-Every vendored grammar ships a byte-identical `src/tree_sitter/parser.h`, so a single
+Every vendored grammar ships a byte-identical `src/tree_sitter/parser.h` (the one CLI 0.16.9 writes), so a single
 `include-dirs` entry serves all grammars (tsx excepted, see its row).
 
 ## Upgrading
@@ -176,6 +234,10 @@ Every vendored grammar ships a byte-identical `src/tree_sitter/parser.h`, so a s
 Do not drop in a newer `parser.c` without checking its first lines:
 `#define LANGUAGE_VERSION` must be `<= 11`, or `ts_parser_set_language` will
 reject the grammar at runtime and every file of that language becomes a stub.
+Also check that no `.production_id =` in the generated `parser.c` exceeds
+255 (ABI 11 keeps it in 8 bits; `gcc -Woverflow` warns when one does, and
+the production silently loses its fields): split a rule into a hidden helper
+rule to bring the count down, as for Swift.
 
 To regenerate a grammar at ABI 11:
 

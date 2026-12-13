@@ -59,6 +59,7 @@ import qualified Graphos.Infrastructure.LSP.Client as LSP
 import qualified Graphos.Infrastructure.LSP.Protocol as LSPProtocol
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtractionWith)
+import Graphos.Infrastructure.Extract.TreeSitter.Reshape (reshapeFor)
 import Graphos.Infrastructure.Extract.TreeSitter.Imports (importsFor, discoverPythonContext, pythonContext, includeContext, cFamilyExtensions)
 import qualified Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar as RG
 import qualified Graphos.Infrastructure.Extract.Command as Cmd
@@ -478,7 +479,7 @@ parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath conte
 
     parseAndConvert lang mq = do
       result <- parseWithGrammar lang parseInput
-      case result of
+      case fmap (reshapeFor grammar) result of
         Nothing -> pure Nothing
         Just nodes -> do
           -- Compile/apply the optional runtime queries against the same file
@@ -530,6 +531,14 @@ getGrammarPtr "scala"        = Just TSVendored.tree_sitter_scala
 getGrammarPtr "elixir"       = Just TSVendored.tree_sitter_elixir
 getGrammarPtr "bash"         = Just TSVendored.tree_sitter_bash
 getGrammarPtr "hcl"          = Just TSVendored.tree_sitter_hcl
+getGrammarPtr "nix"          = Just TSVendored.tree_sitter_nix
+getGrammarPtr "lua"          = Just TSVendored.tree_sitter_lua
+getGrammarPtr "zig"          = Just TSVendored.tree_sitter_zig
+getGrammarPtr "julia"        = Just TSVendored.tree_sitter_julia
+getGrammarPtr "swift"        = Just TSVendored.tree_sitter_swift
+getGrammarPtr "dart"         = Just TSVendored.tree_sitter_dart
+getGrammarPtr "objc"         = Just TSVendored.tree_sitter_objc
+getGrammarPtr "powershell"   = Just TSVendored.tree_sitter_powershell
 getGrammarPtr _              = Nothing
 
 -- | Production source reader for @graphos source@ (function-source-access).
