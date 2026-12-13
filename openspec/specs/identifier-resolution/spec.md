@@ -1,7 +1,7 @@
 # identifier-resolution Specification
 
 ## Purpose
-TBD - created by archiving change usable-graph-for-code-review. Update Purpose after archive.
+Turn a name, path or id typed by a user or agent into exactly one graph node, or report the ambiguity with its candidates, so CLI queries and MCP tools act on the node that was meant.
 
 ## Requirements
 
@@ -31,8 +31,11 @@ the only way `symbols`, `explain`, `path` and `neighbors` turn a CLI argument in
 §13, workflows 04–06). Resolution order: (1) exact node id, (2) exact identifier, (3)
 case-insensitive identifier. Exactly one match yields `ResolvedSingle`; more than one yields
 `Ambiguous` with every candidate (id, label, kind, source file, line); none yields `NotFound`.
-Resolution SHALL NOT tokenize the argument, score candidates, or traverse the graph; fuzzy
-matching remains the behaviour of `query` only.
+When there is more than one match and every match but one is a C/C++ declaration node
+(`extra.declaration = true`) linked to the remaining match by an `implements` edge from it, the
+result SHALL be `ResolvedSingle` with the remaining match, the definition. Resolution SHALL NOT
+tokenize the argument, score candidates, or traverse the graph; fuzzy matching remains the
+behaviour of `query` only.
 
 #### Scenario: Exact identifier wins without fuzzy search
 - **WHEN** `resolveNodeArg "executeSharedRunCommand"` is evaluated on a graph with one node
@@ -47,6 +50,17 @@ matching remains the behaviour of `query` only.
 #### Scenario: Unknown name is not found
 - **WHEN** `resolveNodeArg "doesNotExist"` is evaluated
 - **THEN** the result is `NotFound`, not a best-effort fuzzy node
+
+#### Scenario: A C function and its linked prototype
+- **WHEN** `tmux.h` declares `struct window *window_find_by_id(u_int);`, `window.c` defines it and
+  the built graph links the declaration to the definition
+- **THEN** `resolveNodeArg "window_find_by_id"` returns `ResolvedSingle` with the node of
+  `window.c`, so `graphos callers window_find_by_id` lists its callers
+
+#### Scenario: An unlinked declaration keeps the name ambiguous
+- **WHEN** a header declares `int main_loop(void);` and two source files each define a non-static
+  `main_loop`, so the declaration is linked to neither
+- **THEN** `resolveNodeArg "main_loop"` returns `Ambiguous` with the three nodes
 
 ### Requirement: Node-argument commands report resolution outcomes
 
