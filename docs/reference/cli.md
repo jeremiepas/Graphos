@@ -427,14 +427,31 @@ Clients that key stored state by `graph_hash` (graphos-studio keys its groups, t
 edit log by it) lose that state after any such edit, as after a structural one
 (jeremiepas/graphos-studio#34).
 A cursor issued before the graph changed (e.g. by a mutation) is answered with 409.
-Read responses carry `Access-Control-Allow-Origin: *`. Cross-origin writes are limited to
-allowed origins: loopback (`http(s)://localhost`, `127.0.0.1`, `[::1]`, any port) and the
-comma-separated origins in `GRAPHOS_SERVE_ALLOWED_ORIGINS`. For those, the `OPTIONS` preflight
-echoes the origin with `Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS` and
-`Access-Control-Allow-Headers: Content-Type, X-API-Key, X-Api-Token, Authorization`, and write
-responses echo it too; any other origin gets a 403 preflight. Without `GRAPHOS_API_KEY`, the
-`graphos-dev` token is refused on a request from a non-allowed `Origin`; a configured token is
-accepted from any origin.
+Browser access follows one origin policy for reads, writes and the static files
+(`graph.json` included). Allowed origins are loopback (`http(s)://localhost`, `127.0.0.1`,
+`[::1]`, any port) and the comma-separated origins in `GRAPHOS_SERVE_ALLOWED_ORIGINS`
+(for example `GRAPHOS_SERVE_ALLOWED_ORIGINS=https://studio.example,http://graphs.lan:8080`).
+Every response echoes an allowed `Origin` in `Access-Control-Allow-Origin` with
+`Vary: Origin`; a request from any other origin gets its response without
+`Access-Control-Allow-Origin`, so the browser does not let that page read it. No response
+carries `Access-Control-Allow-Origin: *` by default. The `OPTIONS` preflight echoes an allowed
+origin with `Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS` and
+`Access-Control-Allow-Headers: Content-Type, X-API-Key, X-Api-Token, Authorization`; any other
+origin gets a 403 preflight. Without `GRAPHOS_API_KEY`, the `graphos-dev` token is refused on a
+request from a non-allowed `Origin`; a configured token is accepted from any origin. Requests
+without an `Origin` (curl, scripts, same-origin page loads) are served as before, minus the `*`.
+
+Every request is also checked against its `Host` header, against DNS rebinding: the host must
+be `localhost`, an IPv4 or bracketed IPv6 address, the `--host` bind name, or the host of an
+origin listed in `GRAPHOS_SERVE_ALLOWED_ORIGINS`; any other host gets a 403 before any file or
+API route runs. To serve under a hostname (LAN name, reverse proxy), list the origin browsers
+use, e.g. `GRAPHOS_SERVE_ALLOWED_ORIGINS=http://graphs.lan:8080`.
+
+`GRAPHOS_SERVE_ALLOWED_ORIGINS=*` (a `*` entry) is an explicit opt-in and is **unsafe**: read
+responses then answer `Access-Control-Allow-Origin: *` and the `Host` check is off, so any web
+page you visit can read the whole served graph (symbols, paths, signatures, saved groups). It
+does not widen preflights or writes. Use it only on a machine and network you trust, for
+example to call the API from a `graph.html` opened from `file://`.
 A community page that reaches the 20,000-edge cap ends at that member and its
 `next_cursor` resumes there, so walking the cursors still yields every internal edge.
 

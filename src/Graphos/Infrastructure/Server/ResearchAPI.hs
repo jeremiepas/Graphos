@@ -144,9 +144,7 @@ parseResearchParams q = do
 -- | Same headers as the other query-family routes.
 jsonHeaders :: ResponseHeaders
 jsonHeaders =
-  [ (hContentType, "application/json; charset=utf-8")
-  , ("Access-Control-Allow-Origin", "*")
-  ]
+  [ (hContentType, "application/json; charset=utf-8") ]
 
 -- | JSON error body @{"error": msg}@ with the given status.
 errorResponse :: Status -> Text -> Response

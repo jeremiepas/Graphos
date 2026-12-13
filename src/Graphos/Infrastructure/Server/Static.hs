@@ -31,6 +31,8 @@ import Data.IORef (IORef, newIORef)
 import Graphos.Infrastructure.Logging (LogLevel(..), defaultLogEnv, logInfo)
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult)
 import Graphos.Infrastructure.Server.QueryAPI (apiAppRef, SharedLoad(..))
+import Graphos.Infrastructure.Server.OriginPolicy
+  ( RequestPolicy(..), requestPolicy, rewriteOriginHeaders, hostGuard )
 
 mimeTypes :: Map.Map String BS8.ByteString
 mimeTypes = Map.fromList
@@ -114,11 +116,17 @@ firstExisting (FileCandidate root path : rest) = do
       if exists then pure (Just cPath) else firstExisting rest
     else firstExisting rest
 
+-- | Static files of the graph output and the frontend bundle. Their origin
+-- headers follow the read policy of
+-- "Graphos.Infrastructure.Server.OriginPolicy": @graph.json@ is the whole
+-- graph, so it is shared with the same origins as the API reads (#383).
 staticApp :: FilePath -> Maybe FilePath -> Application
-staticApp rootDir mFrontendDir req respond = do
-  let method = requestMethod req
+staticApp rootDir mFrontendDir req respond0 = do
+  RequestPolicy _ readHeaders <- requestPolicy req
+  let respond = respond0 . mapResponseHeaders (rewriteOriginHeaders readHeaders)
+      method = requestMethod req
   if method == methodOptions
-    then respond $ responseLBS status200 corsHeaders ""
+    then respond $ responseLBS status200 [] ""
     else if method /= methodGet
       then respond $ responseLBS status405 [] "Method not allowed"
       else do
@@ -127,11 +135,8 @@ staticApp rootDir mFrontendDir req respond = do
           Just cPath -> do
             contents <- BSL.readFile cPath
             let mime = mimeTypeFor (takeExtension cPath)
-            respond $ responseLBS status200
-              ((hContentType, mime) : corsHeaders) contents
-          Nothing -> respond $ responseLBS status404 corsHeaders "Not found"
-  where
-    corsHeaders = [("Access-Control-Allow-Origin", "*")]
+            respond $ responseLBS status200 [(hContentType, mime)] contents
+          Nothing -> respond $ responseLBS status404 [] "Not found"
 
 -- | Resolve the frontend bundle: an explicit @--frontend-dir@ is used as
 -- given; otherwise the conventional @graphos-studio@ checkouts beside the
@@ -163,7 +168,7 @@ startStaticServer dir requestedFrontendDir port = do
   env <- defaultLogEnv LogInfo
   mFrontendDir <- resolveFrontendDir requestedFrontendDir
   describeFrontend False (requestedFrontendDir, mFrontendDir)
-  let app = staticApp dir mFrontendDir
+  let app = hostGuard "127.0.0.1" (staticApp dir mFrontendDir)
       warpSettings = setPort port
                    $ setHost "127.0.0.1"
                    $ setBeforeMainLoop (logInfo env $ T.pack $ "Serving " ++ dir ++ " at http://localhost:" ++ show port ++ "/graph.html")
@@ -183,7 +188,7 @@ startServeServer dir requestedFrontendDir graphPath port apiOnly noApi bindHost 
       exitWith (ExitFailure 1)
     Right lr -> do
       ref <- newIORef lr
-      let app = serveApp dir mFrontendDir graphPath ref apiOnly noApi
+      let app = hostGuard bindHost (serveApp dir mFrontendDir graphPath ref apiOnly noApi)
           warpSettings = setPort port
                        $ setHost (fromString bindHost)
                        $ setBeforeMainLoop (logInfo env $ T.pack $ "Serving " ++ dir ++ " + API on http://" ++ bindHost ++ ":" ++ show port)
