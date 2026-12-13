@@ -221,7 +221,13 @@
   `include("util.jl")`, `@import("util.zig")`, `import 'utils.dart'`,
   `. "$PSScriptRoot\lib.ps1"`), others become `external:<name>`;
   Objective-C `#import` / `#include` go through the C include resolver, and
-  `.m` / `.mm` node ids keep the extension like C files. Every code
+  `.m` / `.mm` node ids keep the extension like C files. A `.m` file that is
+  MATLAB or Mercury (no Objective-C marker, first line `function`,
+  `classdef`, `%` or `:- module`) gets its module node only. A definition
+  whose name is missing after a parse error is no node, Lua function
+  expressions are no nodes (a callback is no definition), an import of an
+  absolute path goes to `external:<path>`, and a Nix `import ./dir` reads
+  `dir/default.nix`. Every code
   extension of the default configuration now resolves to a grammar or a
   built-in extractor, or is a declared file-level extension (`.xml`). The
   extraction cache fingerprint changes, so these files are re-extracted on

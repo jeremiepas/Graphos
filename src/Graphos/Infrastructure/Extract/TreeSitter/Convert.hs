@@ -64,7 +64,7 @@ import Graphos.Infrastructure.Extract.TreeSitter.Core
 import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveImport)
 import Graphos.Infrastructure.Extract.TreeSitter.Terraform (isHclTree, hclExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Reshape
-  ( reshapedTypes, reshapedBoundaryTypes, reshapedImportType, reshapedKind )
+  ( reshapedTypes, reshapedBoundaryTypes, reshapedImportType, reshapedKind, isAbsoluteSpec )
 import Graphos.Infrastructure.Extract.TreeSitter.Shape
   ( ShapeFamily(..), bindingShape, shapeFamilyOf
   , cConstantDeclaratorType, cVariableDeclaratorType, cDeclaredTypeType )
@@ -796,6 +796,14 @@ traverseNode sf gran budget parentEmitted isExported node =
 importPartsFor :: SourceFile -> (NodeId, Int) -> String -> TSNodeInfo -> [((NodeId, Int), ImportTarget)]
 importPartsFor sf parentKey tType node =
   case extractSpecifier sf node of
+    Just spec
+      -- a reshaped import of an absolute path (`import /etc/x.nix`,
+      -- `. C:\Scripts\x.ps1`) is never a repository file
+      | tType == reshapedImportType, isAbsoluteSpec spec ->
+          [ (parentKey, ImportTarget
+              { itPath = "external:" ++ T.unpack spec
+              , itName = spec
+              , itIsReExport = False }) ]
     Just spec ->
       let impPath = case resolveImport (sourceFilePathStr sf) (T.unpack spec) of
                       Just (p, _) -> p

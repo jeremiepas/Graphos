@@ -44,8 +44,15 @@
 - [x] 9.1 Vendor `tree-sitter-powershell` `65ea691` regenerated at ABI 11 (CommonJS export), route `.ps1` / `.psm1` and list `.psm1` as code; verify the binding and routing tests pass
 - [x] 9.2 PowerShell rules (function / filter, class, methods, properties, enum, `Import-Module`, `using module`, dot-sourcing); verify the `MoreGrammarsSpec` PowerShell examples pass
 
-## 10. Docs and verification
+## 10. Review fixes (#391)
 
-- [x] 10.1 `vendor/README.md` rows and notes per grammar (revision, edits, known limits), `docs/reference/supported-file-types.md`, `CHANGELOG.md` Unreleased; verify the docs tests (`DocsSpec`) pass
-- [x] 10.2 Pipeline run on a tree holding one file per new extension logs no `No grammar for` and no missing-grammar warning, and every file has a `Module` node (spec: declared-stub requirement, second scenario)
-- [x] 10.3 `devenv shell -- bash -c 'cabal build all && cabal test graphos-test'` passes; `openspec validate remaining-language-grammars --strict` passes
+- [x] 10.0a A definition whose name is missing or blank is no node (Zig `const = struct {};`, `pub fn (x: i32) void {}`); verify the `review fixes (#391)` Zig example passes
+- [x] 10.0b Lua function expressions renamed `lua_function_body`, so no anonymous `Function` at any granularity; verify the fine-granularity Lua example passes
+- [x] 10.0c `.m` files recognised as MATLAB or Mercury get their module node only (content sniff); verify the MATLAB function / classdef / script and Mercury examples pass and the Objective-C one still yields its method
+- [x] 10.0d Absolute and drive-letter import paths go to `external:<path>`; Nix `import ./dir` targets `dir/default.nix`; tree-sitter-c's license vendored as `LICENSE.tree-sitter-c`; the no-warning scenario asserts on captured logs; fingerprint `reshape=2`; verify the corresponding examples pass
+
+## 11. Docs and verification
+
+- [x] 11.1 `vendor/README.md` rows and notes per grammar (revision, edits, known limits), `docs/reference/supported-file-types.md`, `CHANGELOG.md` Unreleased; verify the docs tests (`DocsSpec`) pass
+- [x] 11.2 Pipeline run on a tree holding one file per new extension logs no `No grammar for` and no missing-grammar warning, and every file has a `Module` node (spec: declared-stub requirement, second scenario)
+- [x] 11.3 `devenv shell -- bash -c 'cabal build all && cabal test graphos-test'` passes; `openspec validate remaining-language-grammars --strict` passes

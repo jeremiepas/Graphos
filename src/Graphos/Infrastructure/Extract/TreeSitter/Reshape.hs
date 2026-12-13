@@ -24,6 +24,8 @@ module Graphos.Infrastructure.Extract.TreeSitter.Reshape
   , reshapedBoundaryTypes
   , reshapedImportType
   , reshapedKind
+  , isAbsoluteSpec
+  , isForeignDotM
   ) where
 
 import Data.Char (isSpace, toLower)
@@ -114,8 +116,24 @@ walk rules n =
 
 -- | A definition of synthetic type @ty@ named by @name@ (a leading
 -- @name@-field child; the node's other children are kept).
+--
+-- A name that is empty once stripped (the zero-width @MISSING@ identifier
+-- tree-sitter inserts in @const = struct {};@) is no name: the node is left
+-- as parsed, so it is no definition.
 define :: String -> Maybe TSNodeInfo -> TSNodeInfo -> TSNodeInfo
-define ty name n = n { tsnType = ty, tsnChildren = maybe [] pure name ++ tsnChildren n }
+define ty name n = case name of
+  Just nm | blank nm -> n
+  _ -> n { tsnType = ty, tsnChildren = maybe [] pure name ++ tsnChildren n }
+
+-- | 'define' for a definition that must be named: 'Nothing' (no reshaping)
+-- when the name is absent or blank.
+defineNamed :: String -> Maybe TSNodeInfo -> TSNodeInfo -> Maybe TSNodeInfo
+defineNamed ty name n = case name of
+  Just nm | not (blank nm) -> Just (define ty name n)
+  _ -> Nothing
+
+blank :: TSNodeInfo -> Bool
+blank = T.null . T.strip . tsnText
 
 -- | A @name@-field leaf holding the text of @at@.
 nameOf :: TSNodeInfo -> TSNodeInfo
@@ -166,8 +184,19 @@ unquote t0 =
 -- prefixed with @./@ otherwise.
 relativeSpec :: Text -> Text
 relativeSpec s
-  | "." `T.isPrefixOf` s || "/" `T.isPrefixOf` s = s
+  | "." `T.isPrefixOf` s || isAbsoluteSpec s = s
   | otherwise = "./" <> s
+
+-- | An absolute path (@/etc/x@, @C:\\x@, @C:/x@): never a repository file,
+-- so its import goes to @external:<path>@.
+isAbsoluteSpec :: Text -> Bool
+isAbsoluteSpec s = "/" `T.isPrefixOf` s || "\\" `T.isPrefixOf` s || drive
+  where
+    drive = case T.unpack (T.take 3 s) of
+      [c, ':', sep] -> isAsciiLetter c && sep `elem` ("/\\" :: String)
+      [c, ':']      -> isAsciiLetter c
+      _             -> False
+    isAsciiLetter c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 
 -- ───────────────────────────────────────────────
 -- Nix
@@ -214,11 +243,19 @@ nixRules = nodeRules $ \n -> case tsnType n of
     let callee = T.strip (tsnText f)
     if callee == "import" || "callPackage" `T.isSuffixOf` callee
       then case tsnType arg of
-        "path_expression"  -> Just (importOf n (T.strip (tsnText arg)))
+        "path_expression"  -> Just (importOf n (nixPath (T.strip (tsnText arg))))
         "spath_expression" -> Just (importOf n (T.dropAround (`elem` ("<>" :: String)) (T.strip (tsnText arg))))
         _                  -> Nothing
       else Nothing
   _ -> Nothing
+
+-- | @import ./dir@ reads @./dir/default.nix@: a path whose last component
+-- has no extension names a directory.
+nixPath :: Text -> Text
+nixPath p
+  | T.any (== '.') lastPart && lastPart `notElem` [".", ".."] = p
+  | otherwise = T.dropWhileEnd (== '/') p <> "/default.nix"
+  where lastPart = T.takeWhileEnd (/= '/') (T.dropWhileEnd (== '/') p)
 
 -- ───────────────────────────────────────────────
 -- Lua
@@ -227,9 +264,13 @@ nixRules = nodeRules $ \n -> case tsnType n of
 -- | Lua: @function a.b:c() end@ is already a named @function_declaration@;
 -- @x = function() end@ (an assignment of one function) and @{ f = function()
 -- end }@ (a table field) become 'def_function' named by the target;
--- @require "m"@ / @require("m")@ is an import of @m@.
+-- @require "m"@ / @require("m")@ is an import of @m@. Every function
+-- expression is renamed @lua_function_body@: the definition is the
+-- assignment or field holding it, and a callback (@pcall(function() end)@)
+-- is no definition at all.
 luaRules :: Rules
 luaRules = nodeRules $ \n -> case tsnType n of
+  "function_definition" -> Just (n { tsnType = "lua_function_body" })
   "function_call"
     | Just f <- childByField "name" n, T.strip (tsnText f) == "require" -> do
         s <- childByField "arguments" n >>= descendantOf ["string"]
@@ -241,12 +282,12 @@ luaRules = nodeRules $ \n -> case tsnType n of
     , [target] <- named vl
     , [value] <- named el
     , tsnType value == "function_definition" ->
-        Just (define "def_function" (Just (nameOf target)) n)
+        defineNamed "def_function" (Just (nameOf target)) n
   "field"
     | Just k <- childByField "name" n
     , Just v <- childByField "value" n
     , tsnType v == "function_definition" ->
-        Just (define "def_function" (Just (nameOf k)) n)
+        defineNamed "def_function" (Just (nameOf k)) n
   _ -> Nothing
 
 -- ───────────────────────────────────────────────
@@ -262,15 +303,15 @@ zigRules :: Rules
 zigRules = nodeRules $ \n -> case tsnType n of
   "Decl"
     | Just fp <- childOfType "FnProto" n ->
-        Just (define "def_function" (nameOf <$> childByField "function" fp) n)
+        defineNamed "def_function" (nameOf <$> childByField "function" fp) n
     | Just vd <- childOfType "VarDecl" n -> do
         nameNode <- childByField "variable_type_function" vd
-        pure $ case zigValue vd of
-          Just (ZigImport spec) -> importOf n spec
-          Just (ZigContainer ty) -> define ty (Just (nameOf nameNode)) n
+        if blank nameNode then Nothing else case zigValue vd of
+          Just (ZigImport spec) -> Just (importOf n spec)
+          Just (ZigContainer ty) -> defineNamed ty (Just (nameOf nameNode)) n
           Nothing ->
             let ty = if "const" `elem` take 3 (T.words (tsnText vd)) then "def_constant" else "def_variable"
-            in define ty (Just (nameOf nameNode)) n
+            in defineNamed ty (Just (nameOf nameNode)) n
   "TestDecl" ->
     let label = T.strip (T.takeWhile (/= '{') (tsnText n))
     in Just (define "def_function" (Just (nameText n label)) n)
@@ -325,9 +366,9 @@ juliaRules = nodeRules $ \n -> case tsnType n of
   "assignment"
     | Just lhs <- firstNamed n, isCallLike lhs, Just nm <- juliaHead lhs ->
         Just (define "def_function" (Just (nameOf nm)) n)
-  "struct_definition" -> Just (define "def_struct" (typeHeadName n) n)
-  "abstract_definition" -> Just (define "def_type" (typeHeadName n) n)
-  "primitive_definition" -> Just (define "def_type" (typeHeadName n) n)
+  "struct_definition" -> defineNamed "def_struct" (typeHeadName n) n
+  "abstract_definition" -> defineNamed "def_type" (typeHeadName n) n
+  "primitive_definition" -> defineNamed "def_type" (typeHeadName n) n
   "const_statement"
     | Just a <- childOfType "assignment" n, Just lhs <- firstNamed a ->
         Just (n { tsnType = "def_constant"
@@ -427,7 +468,7 @@ dartRules = Rules dartNode dartSiblings
     dartNode n = case tsnType n of
       "declaration"
         | Just sig <- find (isSignature . tsnType) (tsnChildren n) -> Just (dartDefinition sig n)
-      "mixin_declaration" -> Just (define "def_mixin" (nameOf <$> childOfType "identifier" n) n)
+      "mixin_declaration" -> defineNamed "def_mixin" (nameOf <$> childOfType "identifier" n) n
       "extension_declaration" -> Just (n { tsnType = "def_impl" })
       "import_or_export" -> dartImport n
       "part_directive" -> dartImport n
@@ -508,9 +549,9 @@ dartTopLevel root
 -- C includes, resolved by the C include resolver.
 objcRules :: Rules
 objcRules = nodeRules $ \n -> case tsnType n of
-  "class_interface" -> Just (define "def_class" (className n) n)
-  "class_implementation" -> Just (define "def_impl" (className n) n)
-  "protocol_declaration" -> Just (define "def_interface" (nameOf <$> childOfType "identifier" n) n)
+  "class_interface" -> defineNamed "def_class" (className n) n
+  "class_implementation" -> defineNamed "def_impl" (className n) n
+  "protocol_declaration" -> defineNamed "def_interface" (nameOf <$> childOfType "identifier" n) n
   t | t `elem` ["method_declaration", "method_definition"] ->
         Just (n { tsnChildren = maybe [] pure (selector n) ++ tsnChildren n })
   "property_declaration" ->
@@ -546,6 +587,20 @@ objcRules = nodeRules $ \n -> case tsnType n of
            (i : _) | not (null parts) -> Just (nameText i (T.concat parts))
            _ -> Nothing
 
+-- | A @.m@ file that is MATLAB or Mercury, not Objective-C: it has none of
+-- @\@interface@ / @\@implementation@ / @\@protocol@ / @#import@ / @#include@,
+-- and its first significant line starts with @function@, @classdef@, a @%@
+-- comment, or @:- module@. Such a file is extracted at file level.
+isForeignDotM :: Text -> Bool
+isForeignDotM src = not objc && otherLanguage
+  where
+    objc = any (`T.isInfixOf` src) ["@interface", "@implementation", "@protocol", "#import", "#include"]
+    firstLine = fromMaybe "" (find (not . T.null) (map T.strip (T.lines src)))
+    firstWord = T.takeWhile (\c -> c /= '(' && c /= '[' && not (isSpace c)) firstLine
+    otherLanguage = "%" `T.isPrefixOf` firstLine
+              || ":- module" `T.isPrefixOf` firstLine
+              || firstWord `elem` ["function", "classdef"]
+
 -- ───────────────────────────────────────────────
 -- PowerShell
 -- ───────────────────────────────────────────────
@@ -556,13 +611,13 @@ objcRules = nodeRules $ \n -> case tsnType n of
 -- relative to the script, @$PSScriptRoot@ included).
 psRules :: Rules
 psRules = nodeRules $ \n -> case tsnType n of
-  "function_statement" -> Just (define "def_function" (nameOf <$> childOfType "function_name" n) n)
-  "class_statement" -> Just (define "def_class" (nameOf <$> childOfType "simple_name" n) n)
-  "class_method_definition" -> Just (define "def_method" (nameOf <$> childOfType "simple_name" n) n)
+  "function_statement" -> defineNamed "def_function" (nameOf <$> childOfType "function_name" n) n
+  "class_statement" -> defineNamed "def_class" (nameOf <$> childOfType "simple_name" n) n
+  "class_method_definition" -> defineNamed "def_method" (nameOf <$> childOfType "simple_name" n) n
   "class_property_definition" ->
     Just (define "def_property" ((\v -> nameText v (T.dropWhile (== '$') (T.strip (tsnText v))))
                                    <$> childOfType "variable" n) n)
-  "enum_statement" -> Just (define "def_enum" (nameOf <$> childOfType "simple_name" n) n)
+  "enum_statement" -> defineNamed "def_enum" (nameOf <$> childOfType "simple_name" n) n
   "command" -> psImport n
   _ -> Nothing
 

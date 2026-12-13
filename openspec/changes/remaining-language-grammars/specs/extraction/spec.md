@@ -9,12 +9,17 @@ each binding of its top-level attribute set or top-level `let` block (reached th
 function header, `let … in`, `with …;` and parentheses) SHALL be a `Variable` node, or a `Function`
 node when its value is a function, labelled with its attribute path; `import <path>` and
 `callPackage <path>` SHALL be `Import` nodes whose `imports` edge targets the repository file of a
-relative path and `external:<name>` for a search path `<name>`. Bindings of nested attribute sets
-SHALL NOT be nodes.
+relative path (`<path>/default.nix` when the path names a directory) and `external:<name>` for a
+search path `<name>`; an absolute path SHALL target `external:<path>`. Bindings of nested attribute
+sets SHALL NOT be nodes.
 
 #### Scenario: Nix file parsed with tree-sitter
 - **WHEN** a `devenv.nix` file `{ pkgs ? import <nixpkgs> {} }: let helper = x: x + 1; lib = import ./lib.nix; in { greet = name: "hi ${name}"; packages = [ pkgs.git ]; }` is extracted with no `extractors` configured
 - **THEN** the extraction holds a module node for `devenv.nix`, `Function` nodes `helper` and `greet`, `Variable` nodes `lib` and `packages`, and `Import` nodes `./lib.nix` and `nixpkgs`, and no `No grammar for nix` warning is logged
+
+#### Scenario: Nix directory and absolute imports
+- **WHEN** `hosts/a.nix` holds `import ./hardware` and `import /etc/nixos/extra.nix`
+- **THEN** the first `imports` edge targets `hosts/hardware/default.nix` and the second `external:/etc/nixos/extra.nix`
 
 ### Requirement: Tree-sitter grammar binding for Lua
 
@@ -23,11 +28,17 @@ The system SHALL provide a tree-sitter language binding for the `lua` grammar, c
 produce a module node; `function f()`, `local function f()`, `function M.f()` and `function M:f()`
 SHALL be `Function` nodes labelled with the written name (`M.f`, `M:f`), as SHALL an assignment of
 one function expression (`M.add = function() end`) and a table field holding one (`{ f =
-function() end }`); `require "m"` and `require("m")` SHALL be `Import` nodes for `m`.
+function() end }`); `require "m"` and `require("m")` SHALL be `Import` nodes for `m`. A function
+expression SHALL NOT be a node of its own at any granularity (a callback passed to a call is no
+definition).
 
 #### Scenario: Lua module parsed with tree-sitter
 - **WHEN** a `.lua` file holding `local json = require("dkjson")`, `local M = {}`, `function M.greet(n) end`, `local function helper() end` and `M.add = function(a, b) return a + b end` is extracted
 - **THEN** the extraction holds a module node, `Function` nodes `M.greet`, `helper` and `M.add`, and an `Import` node `dkjson` with an `imports` edge to `external:dkjson`
+
+#### Scenario: Lua function expressions at fine granularity
+- **WHEN** a `.lua` file holding `M.add = function(a, b) return a + b end` and `pcall(function() return 1 end)` is extracted at `fine` granularity
+- **THEN** its only `Function` node is `M.add`
 
 ### Requirement: Tree-sitter grammar binding for Zig
 
@@ -39,11 +50,16 @@ node; a declaration whose value is a `struct`, `enum`, `union` or `opaque` conta
 by the declared identifier, with the functions of the container contained in it; any other
 container-level `const` SHALL be a `Constant` node and `var` a `Variable` node; a `test "name"`
 block SHALL be a `Function` node; `@import("x")` SHALL be an `Import` node, relative to the file
-when `x` ends in `.zig` or `.zon` and `external:x` otherwise.
+when `x` ends in `.zig` or `.zon` and `external:x` otherwise. A declaration whose name is missing
+(a parse error such as `const = struct {};` or `pub fn (x: i32) void {}`) SHALL be no node.
 
 #### Scenario: Zig file parsed with tree-sitter
 - **WHEN** a `.zig` file holds `const std = @import("std");`, `const Point = struct { x: i32, pub fn len(self: Point) i32 { return self.x; } };`, `const Color = enum { red, green };` and `pub fn main() void {}`
 - **THEN** the extraction holds a module node, a `Struct` node `Point` containing a `Function` node `len`, an `Enum` node `Color`, a `Function` node `main` and an `Import` node `std`
+
+#### Scenario: Zig declaration without a name
+- **WHEN** a `.zig` file holds `const = struct {};`, `pub fn (x: i32) void {}` and `pub fn ok() void {}`
+- **THEN** its only nodes are the module node and the `Function` node `ok`: no node has an empty label or the source text as label
 
 ### Requirement: Tree-sitter grammar binding for Julia
 
@@ -106,11 +122,18 @@ contained in its class; `@property` SHALL be a `Property` node named by its decl
 `#import` and `#include` SHALL be resolved to repository headers like C includes, and `@import M;`
 SHALL be an `Import` node for `M`. Node ids of `.m` / `.mm` files SHALL be keyed on the full file
 name, so `Greeter.h` and `Greeter.m` share no id. C++ constructs of an `.mm` file are not part of
-the grammar and parse to error subtrees without hiding the rest of the file.
+the grammar and parse to error subtrees without hiding the rest of the file. A `.m` file that holds
+none of `@interface`, `@implementation`, `@protocol`, `#import` or `#include` and whose first
+significant line starts with `function`, `classdef`, a `%` comment or `:- module` is MATLAB or
+Mercury source: it SHALL produce its module node only.
 
 #### Scenario: Objective-C implementation file parsed with tree-sitter
 - **WHEN** `Greeter.m` holds `#import "Greeter.h"`, `@interface Greeter : NSObject - (void)greet:(NSString *)name with:(int)n; @end`, `@implementation Greeter - (void)greet:(NSString *)name with:(int)n {} @end` and `int helper(int x) { return x; }`, and `Greeter.h` is in the same directory
 - **THEN** the extraction holds a `Class` node `Greeter`, an `Impl` node `Greeter` containing a `Method` node `greet:with:`, a `Function` node `helper`, and an `imports` edge to the module node of `Greeter.h`
+
+#### Scenario: MATLAB and Mercury `.m` files
+- **WHEN** a MATLAB function file, a MATLAB `classdef` file, a MATLAB script starting with a `%` comment and a Mercury module (`:- module hello.`) are extracted with the default `.m` extractor
+- **THEN** each produces exactly one node, its `Module` node
 
 ### Requirement: Tree-sitter grammar binding for PowerShell
 
@@ -120,8 +143,9 @@ extractors SHALL route both to it (language id `powershell`). A PowerShell file 
 module node; `function` and `filter` SHALL be `Function` nodes; `class` SHALL be a `Class` node
 containing its methods (`Method` nodes) and properties (`Property` nodes named without `$`); `enum`
 SHALL be an `Enum` node; `Import-Module m`, `using module m` and dot-sourcing (`. ./lib.ps1`,
-`. "$PSScriptRoot\lib.ps1"`) SHALL be `Import` nodes, a path resolving relative to the script and
-a module name to `external:<name>`.
+`. "$PSScriptRoot\lib.ps1"`) SHALL be `Import` nodes, a relative path resolving relative to the
+script, an absolute or drive-letter path (`C:\Scripts\x.ps1`) to `external:<path>` and a module
+name to `external:<name>`.
 
 #### Scenario: PowerShell script parsed with tree-sitter
 - **WHEN** a `.ps1` file holds `Import-Module Pester`, `. "$PSScriptRoot\helpers.ps1"`, `function Get-Greeting { param([string]$Name) "hi $Name" }` and `class Point { [int]$X; [int] Len() { return $this.X } }`
@@ -141,7 +165,7 @@ extraction with a `No grammar for` warning per file.
 
 #### Scenario: A repository of the formerly stubbed languages logs no grammar warning
 - **WHEN** the pipeline runs with default configuration on a tree holding one `.nix`, `.lua`, `.zig`, `.jl`, `.swift`, `.dart`, `.m`, `.mm`, `.ps1` and `.psm1` file
-- **THEN** no `No grammar for` warning and no missing-grammar startup warning is logged, and every file produces a module node of kind `Module`
+- **THEN** the log holds no `No grammar for` warning and no missing-grammar startup warning, and every file produces a module node of kind `Module`
 
 ## MODIFIED Requirements
 

@@ -34,7 +34,7 @@ import System.IO (hPutStrLn, stderr)
 import Graphos.Domain.Types (Extraction(..), extractionFromLists)
 import Graphos.Domain.Graph (makeStubNode)
 import Graphos.Domain.Types.Pipeline (PipelineConfig(..), Neo4jStreamingConfig(..))
-import Graphos.Domain.Config (GraphosConfig(..), Granularity, defaultGraphosConfig)
+import Graphos.Domain.Config (GraphosConfig(..), Granularity(..), defaultGraphosConfig)
 import Graphos.Domain.Config (ResolveConfig(..), ResolveKind(..), SourceConfig(..))
 import Graphos.Domain.Extraction (ImportContext(..), emptyImportContext)
 import System.FilePath (dropTrailingPathSeparator, isAbsolute, normalise, takeExtension, (</>))
@@ -58,8 +58,8 @@ import qualified Graphos.Infrastructure.Config as Cfg
 import qualified Graphos.Infrastructure.LSP.Client as LSP
 import qualified Graphos.Infrastructure.LSP.Protocol as LSPProtocol
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
-import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtractionWith)
-import Graphos.Infrastructure.Extract.TreeSitter.Reshape (reshapeFor)
+import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction, tsNodesToExtractionWith)
+import Graphos.Infrastructure.Extract.TreeSitter.Reshape (reshapeFor, isForeignDotM)
 import Graphos.Infrastructure.Extract.TreeSitter.Imports (importsFor, discoverPythonContext, pythonContext, includeContext, cFamilyExtensions)
 import qualified Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar as RG
 import qualified Graphos.Infrastructure.Extract.Command as Cmd
@@ -481,6 +481,12 @@ parseWithConfiguredGrammar ctx gran grammar mGrammarPath mQueries filePath conte
       result <- parseWithGrammar lang parseInput
       case fmap (reshapeFor grammar) result of
         Nothing -> pure Nothing
+        -- a `.m` file that is MATLAB or Mercury: its module node only
+        Just nodes
+          | grammar == "objc"
+          , isForeignDotM (TE.decodeUtf8With TEE.lenientDecode content) ->
+              pure (Just (tsNodesToExtraction (extractedSourceFile filePath) GranularityFile
+                                              defaultTruncationBudget nodes))
         Just nodes -> do
           -- Compile/apply the optional runtime queries against the same file
           -- content. Their captures are currently advisory; the conversion

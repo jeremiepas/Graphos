@@ -77,6 +77,7 @@ extra-source-files: vendor/README.md
                     vendor/tree-sitter-objc/LICENSE
                     vendor/tree-sitter-objc/grammar.js
                     vendor/tree-sitter-objc/c-grammar.js
+                    vendor/tree-sitter-objc/LICENSE.tree-sitter-c
                     vendor/tree-sitter-objc/src/tree_sitter/parser.h
                     vendor/tree-sitter-objc/src/node-types.json
                     vendor/tree-sitter-powershell/LICENSE

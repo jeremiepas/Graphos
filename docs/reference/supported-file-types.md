@@ -288,6 +288,31 @@ hiding the rest of the file. Node ids are keyed on the file stem except for
 `.m` / `.mm`, which keep the extension like C, so `Greeter.h` and
 `Greeter.m` never share an id.
 
+Imports of an absolute path (`import /etc/nixos/x.nix`, `. C:\Scripts\x.ps1`)
+are never repository files: they point to `external:<path>`. A Nix
+`import ./dir` reads `./dir/default.nix`. Lua function expressions are not
+nodes: `M.f = function() end` is the `Function` `M.f`, and a callback such as
+`pcall(function() end)` gives no node.
+
+### `.m`: Objective-C, MATLAB or Mercury
+
+`.m` is also the extension of MATLAB and Mercury source. A `.m` file with
+none of `@interface`, `@implementation`, `@protocol`, `#import` or
+`#include`, whose first significant line starts with `function`, `classdef`,
+a `%` comment or `:- module`, is not read as Objective-C: it gets its module
+node only, with no symbol. A MATLAB script that starts with a statement
+rather than a comment is still read as Objective-C, and its assignments can
+show up as `Variable` nodes. In a MATLAB or Mercury repository, route `.m`
+elsewhere in `graphos.yaml`, for example to a runtime grammar or a command
+extractor:
+
+```yaml
+extractors:
+  ".m":
+    mode: command
+    command: ["my-matlab-extractor", "{file}"]
+```
+
 ## C/C++ include roots
 
 An include is looked up, first hit winning: (1) for a quoted include

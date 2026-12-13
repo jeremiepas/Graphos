@@ -104,6 +104,12 @@ node ids are keyed on the full file name so `Greeter.h` / `Greeter.m` never coll
 same grammar: an Objective-C++ file is mostly Objective-C; its C++ constructs parse to `ERROR`
 subtrees (alternative: the cpp grammar, which loses every `@interface` / `@implementation`).
 
+`.m` is also MATLAB and Mercury. A cheap content sniff (no Objective-C marker, first significant
+line `function`, `classdef`, `%` or `:- module`) sends such a file to file level (its module node
+only) instead of producing spurious symbols; a full MATLAB grammar is out of scope, and the
+`extractors` override stays available (rejected: dropping `.m` from the defaults, which would lose
+every Objective-C implementation file).
+
 ### D4. Declared stubs
 
 The "declared stub" is the existing `fileLevelExtensions` mechanism (`.xml`): one file node, never
@@ -113,7 +119,8 @@ file-level code extension is `.xml`.
 
 ### D5. Cache
 
-The extraction fingerprint gains `moreGrammars=<grammar>-<rev>,…;reshape=1`, so cached stubs of
+The extraction fingerprint gains `moreGrammars=<grammar>-<rev>,…;reshape=N` (`reshape=2` since the
+review fixes of #391), so cached stubs of
 these files are not reused; a later change to a reshaping rule bumps `reshape`. `.m` / `.mm` also
 get the C include-context key through `cFamilyExtensions`.
 

@@ -205,8 +205,10 @@ grammar name). The edits CLI 0.16.9 needed, all in the vendored `grammar.js`:
   files `\p{XID_Start}` → `[a-zA-Z\u00C0-\u024F]` and `\p{XID_Continue}`
   → `[a-zA-Z0-9_\u00C0-\u024F]` (the `/u` flag dropped), and the supertypes
   `expression`, `statement`, `type_specifier` and `specifier_qualifier`
-  renamed with a leading `_`. `.m` and `.mm` are both read with it; the C++
-  of an `.mm` file parses to `ERROR` subtrees.
+  renamed with a leading `_`. tree-sitter-c's license is
+  `LICENSE.tree-sitter-c` next to `c-grammar.js`. `.m` and `.mm` are both
+  read with it; the C++ of an `.mm` file parses to `ERROR` subtrees, and a
+  `.m` file recognised as MATLAB or Mercury gets its module node only.
 - **PowerShell**: `export default grammar(` → `module.exports = grammar(`.
 - **Nix, Zig, Dart**: none.
 

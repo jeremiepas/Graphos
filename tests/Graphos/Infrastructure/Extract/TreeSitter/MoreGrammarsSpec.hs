@@ -34,13 +34,20 @@ import Graphos.Infrastructure.Observability.SDK (initObservability, Observabilit
 import Graphos.Infrastructure.Wiring (getGrammarPtr, productionExtractionPort, productionAppEnvWithConfig)
 import Graphos.UseCase.Extract.Core (extractAll)
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..))
+import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
+import Graphos.UseCase.AppEnv (AppEnv(..))
+import Data.IORef (newIORef, modifyIORef', readIORef)
 
 -- | Extraction of one in-memory file at function granularity.
 extractWith :: ImportContext -> String -> FilePath -> Text -> IO Extraction
-extractWith ctx grammar path body = do
+extractWith ctx = extractAt ctx GranularityFunction
+
+-- | Extraction of one in-memory file at the given granularity.
+extractAt :: ImportContext -> Granularity -> String -> FilePath -> Text -> IO Extraction
+extractAt ctx gran grammar path body = do
   logEnv <- defaultLogEnv LogError
   let ep = productionExtractionPort logEnv defaultGraphosConfig
-  r <- epParseWithGrammar ep ctx GranularityFunction grammar Nothing Nothing path (TE.encodeUtf8 body)
+  r <- epParseWithGrammar ep ctx gran grammar Nothing Nothing path (TE.encodeUtf8 body)
   case r of
     Just ex -> pure ex
     Nothing -> expectationFailure ("parse failed for " ++ grammar) >> fail "unreachable"
@@ -145,9 +152,18 @@ spec = describe "remaining language grammars (#158)" $ do
               , detectionExclusions = emptyExclusionCounts
               , detectionScriptExtensions = Map.empty }
         obsEnv <- initObservability LogError defaultOtelConfig Nothing (root </> "traces")
-        let appEnv = productionAppEnvWithConfig (otelLogEnv obsEnv) obsEnv defaultGraphosConfig
+        logRef <- newIORef []
+        let record line = modifyIORef' logRef (line :)
+            capture = LoggingPort
+              { lpLogTrace = record, lpLogDebug = record, lpLogInfo = record
+              , lpLogWarn = record, lpLogError = record }
+            appEnv = (productionAppEnvWithConfig (otelLogEnv obsEnv) obsEnv defaultGraphosConfig)
+                       { loggingPort = capture }
         ex <- extractAll appEnv config detection Nothing
         extractionErrors ex `shouldBe` []
+        logged <- readIORef logRef
+        filter (\l -> "No grammar for" `T.isInfixOf` l || "No tree-sitter grammar binding" `T.isInfixOf` l
+                      || "no grammar for" `T.isInfixOf` l) logged `shouldBe` []
         let modules = [ T.unpack (toText (nodeSourceFile n)) | n <- Map.elems (extractionNodes ex)
                       , fmap toText (nodeKind n) == Just "Module", nodeLineStart n /= Nothing ]
         [ p | p <- paths, p `notElem` modules ] `shouldBe` []
@@ -426,3 +442,40 @@ spec = describe "remaining language grammars (#158)" $ do
       importTargets ex `shouldBe`
         [ "external:MyModule", "external:Pester"
         , "scripts/helpers.ps1", "scripts/lib/Util.psm1" ]
+
+  describe "review fixes (#391)" $ do
+    it "Zig: a declaration whose name is missing is no definition" $ do
+      ex <- extract "zig" "src/broken.zig" "const = struct {};\npub fn (x: i32) void {}\npub fn ok() void {}\n"
+      has ex "Function" "ok"
+      [ l | (k, l) <- kl ex, k /= "Module" ] `shouldBe` ["ok"]
+
+    it "Lua: function expressions are no nodes, at fine granularity either" $ do
+      let src = T.unlines
+            [ "local M = {}"
+            , "M.add = function(a, b) return a + b end"
+            , "pcall(function() return 1 end)"
+            , "return M" ]
+      fine <- extractAt emptyImportContext GranularityFine "lua" "m.lua" src
+      [ l | (k, l) <- kl fine, k == "Function" ] `shouldBe` ["M.add"]
+      fn <- extract "lua" "m.lua" src
+      [ l | (k, l) <- kl fn, k == "Function" ] `shouldBe` ["M.add"]
+
+    it ".m files that are MATLAB or Mercury are extracted at file level" $ do
+      let foreignFiles =
+            [ ("Account.m", "classdef Account < handle\n    properties\n        Balance = 0\n    end\n    methods\n        function obj = Account(b)\n            obj.Balance = b;\n        end\n    end\nend\n")
+            , ("computeStats.m", "function [mu, sigma] = computeStats(x)\n% mean and std\n    mu = mean(x);\n    sigma = std(x);\nend\n")
+            , ("script.m", "% a script\nA = [1 2; 3 4];\nx = @(t) t.^2;\n")
+            , ("hello.m", ":- module hello.\n:- interface.\n:- import_module io.\n:- pred main(io::di, io::uo) is det.\n")
+            ]
+      mapM_ (\(f, body) -> do
+               ex <- extract "objc" ("m/" ++ f) body
+               kl ex `shouldBe` [("Module", T.pack f)])
+            foreignFiles
+      objc <- extract "objc" "m/Greeter.m" "#import \"Greeter.h\"\n@implementation Greeter\n- (void)greet:(NSString *)n { NSLog(@\"%@\", n); }\n@end\n"
+      has objc "Method" "greet:"
+
+    it "absolute import paths are external; a Nix directory import reads default.nix" $ do
+      nix <- extract "nix" "hosts/a.nix" "{ imports = [ (import ./hardware) (import /etc/nixos/extra.nix) ]; }\n"
+      importTargets nix `shouldBe` ["external:/etc/nixos/extra.nix", "hosts/hardware/default.nix"]
+      ps <- extract "powershell" "scripts/b.ps1" ". C:\\Scripts\\x.ps1\nImport-Module /opt/mods/M.psm1\n"
+      importTargets ps `shouldBe` ["external:/opt/mods/M.psm1", "external:C:/Scripts/x.ps1"]
