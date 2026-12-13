@@ -25,9 +25,10 @@ import Graphos.Domain.Graph (mergeExtractions, gNodes)
 import qualified Data.Set as Set
 import Graphos.UseCase.Build (buildGraphFromExtractions)
 import Graphos.UseCase.Pipeline.Core (resolveCorpus)
-import Graphos.UseCase.Pipeline.Incremental (incrementalCorpus)
+import Graphos.UseCase.Pipeline.Incremental (incrementalCorpus, createdFiles)
 import Graphos.Domain.Types.Graph (extractionFromLists)
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
+import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveImport)
 
 writeTree :: FilePath -> [(FilePath, Text)] -> IO ()
 writeTree root = mapM_ $ \(rel, body) -> do
@@ -203,6 +204,90 @@ spec = describe "Corpus-aware import resolution (bunch-real-projects D4)" $ do
                 , ("src/app/b.ts", "export const b = 1;\n") ] $ \root ex stats -> do
       length (importsFrom root "src/app/a.ts" ex) `shouldBe` 2
       rsUnresolved stats `shouldBe` 0
+
+  describe "import-resolution edge cases (GH #393)" $ do
+    it "require(), import() and export … from are Import / Export nodes with imports edges" $
+      resolveTree [ ("src/m.ts", "export { c } from './ea';\nexport * from './sa';\nconst r = require('./ra');\nconst d = import('./da');\nexport const z = 1;\n")
+                  , ("src/ea.ts", "export const c = 1;\n"), ("src/sa.ts", "export const c = 1;\n")
+                  , ("src/ra.ts", "export const c = 1;\n"), ("src/da.ts", "export const c = 1;\n") ] $ \root ex _ -> do
+        let fromFile = sort [ (fmap toText (nodeKind s'), rel (toText (nodeSourceFile t)))
+                            | e <- Map.elems (extractionEdges ex), edgeRelation e == Imports
+                            , Just s' <- [Map.lookup (edgeSource e) (extractionNodes ex)]
+                            , toText (nodeSourceFile s') == T.pack (root </> "src/m.ts")
+                            , Just t <- [Map.lookup (edgeTarget e) (extractionNodes ex)] ]
+            rel t = maybe t id (T.stripPrefix (T.pack root <> "/") t)
+        -- re-exports leave the module; require / import() leave the binding they initialise
+        fromFile `shouldBe` sort [ (Just "Module", "src/ea.ts"), (Just "Module", "src/sa.ts")
+                                 , (Just "Variable", "src/ra.ts"), (Just "Variable", "src/da.ts") ]
+        sort [ (fmap toText (nodeKind n), toText (nodeLabel n)) | n <- Map.elems (extractionNodes ex)
+             , fmap toText (nodeKind n) `elem` [Just "Import", Just "Export"] ]
+          `shouldBe` sort [ (Just "Export", "./ea"), (Just "Export", "./sa"), (Just "Import", "./ra"), (Just "Import", "./da") ]
+
+    it "a path above the start of the importing file's path stays above it" $ do
+      fmap fst (resolveImport "src/a.ts" "../../shared/x") `shouldBe` Just "../shared/x"
+      fmap fst (resolveImport "packages/app/src/a.ts" "../../shared/x") `shouldBe` Just "packages/shared/x"
+      fmap fst (resolveImport "packages/app/src/a.ts" "../../../../shared/x") `shouldBe` Just "../shared/x"
+      normalisePath "./src/../../x" `shouldBe` "../x"
+
+    let scope root ignored = Just (ImportScope root ignored)
+        scoped sc files k = withSystemTempDirectory "graphos-d4" $ \root -> do
+          writeTree root files
+          ex <- extractTree root [ f | (f, _) <- files ]
+          let (ex', stats) = resolveCorpusImportsIn (sc root) [] ex
+          k root ex' stats
+
+    it "with the scanned tree known, a missing module of the tree is dropped, wherever it lies" $
+      scoped (\root -> scope root (const False))
+             [ ("src/a.ts", "import t from './typo';\nimport n from './nowhere/deep';\nexport const a = 1;\n") ] $ \root ex stats -> do
+        importsFrom root "src/a.ts" ex `shouldBe` []
+        rsUnresolved stats `shouldBe` 2
+
+    it "an ignored file next to scanned code keeps its target node" $
+      scoped (\root -> scope root (\p -> "generated" `T.isInfixOf` T.pack p))
+             [ ("src/a.ts", "import g from './generated';\nimport b from './b';\nexport const a = g + b;\n")
+             , ("src/b.ts", "export const b = 1;\n") ] $ \root ex stats -> do
+        importsFrom root "src/a.ts" ex `shouldBe` ["src/b.ts", "src/generated"]
+        rsUnresolved stats `shouldBe` 0
+
+    it "a path leaving the scanned tree keeps its target node" $
+      scoped (\root -> scope (root </> "app") (const False))
+             [ ("app/src/a.ts", "import s from '../../shared/x';\nexport const a = s;\n") ] $ \root ex stats -> do
+        importsFrom root "app/src/a.ts" ex `shouldBe` ["shared/x"]
+        rsUnresolved stats `shouldBe` 0
+
+    it "a missing asset keeps its target node whether or not its directory holds code" $
+      scoped (\root -> scope root (const False))
+             [ ("src/a.ts", "import './app.css';\nimport logo from '../assets/logo.svg';\nexport const a = logo;\n") ] $ \root ex stats -> do
+        importsFrom root "src/a.ts" ex `shouldBe` ["assets/logo.svg", "src/app.css"]
+        rsUnresolved stats `shouldBe` 0
+
+    it "a missing asset keeps its target node without a known scanned tree too" $
+      resolveTree [ ("src/a.ts", "import './app.css';\nimport logo from '../assets/logo.svg';\nexport const a = logo;\n") ] $ \root ex stats -> do
+        importsFrom root "src/a.ts" ex `shouldBe` ["assets/logo.svg", "src/app.css"]
+        rsUnresolved stats `shouldBe` 0
+
+    it "a saved file nothing extracts is never 'created'; a new module is, once" $ do
+      new <- withSystemTempDirectory "graphos-d4" $ \root -> do
+        writeTree root [("src/n.ts", "export const n = 1;\n")]
+        extractTree root ["src/n.ts"]
+      nPath <- case [ toText (nodeSourceFile n) | n <- Map.elems (extractionNodes new) ] of
+        (p : _) -> pure (T.unpack p)
+        []      -> fail "no node"
+      let retained = buildGraphFromExtractions True [new]
+      createdFiles Nothing new [nPath, "src/app.css"] `shouldBe` [nPath]
+      createdFiles (Just retained) new [nPath, "src/app.css"] `shouldBe` []
+
+    it "watch mode heals a require() once its file appears" $
+      withSystemTempDirectory "graphos-d4" $ \root -> do
+        writeTree root [("src/a.ts", "const m = require('./missing');\nexport const run = () => m.f();\n")]
+        initial <- extractTree root ["src/a.ts"]
+        let (resolvedInitial, _, _) = resolveCorpus [] initial
+            old = buildGraphFromExtractions True [resolvedInitial]
+        writeTree root [("src/missing.ts", "export function f() { return 1; }\n")]
+        importersOfCreated [root </> "src/missing.ts"]
+          [ (T.unpack (toText (nodeSourceFile n)), toText (nodeLabel n))
+          | n <- Map.elems (gNodes old), fmap toText (nodeKind n) `elem` [Just "Import", Just "Export"] ]
+          `shouldBe` [root </> "src/a.ts"]
 
   describe "watch mode heals an unresolved import once its file appears (GH #385)" $ do
     it "names the importers of a created file" $ do

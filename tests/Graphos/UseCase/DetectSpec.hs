@@ -14,6 +14,7 @@ import Graphos.UseCase.Detect
   , depthIndependentIgnoreDirs
   , hardcodedIgnoreDirNames
   , isIgnoredEntryRoot
+  , pathIgnoredUnder
   , findAllFilesWithExclusions
   , allSupportedExtensions
   , detectMultiSources
@@ -266,6 +267,18 @@ spec = do
       stubbed `shouldBe` ["LICENSE"]
       grammarForFile cfg "bin/tool" `shouldBe` "python"
       grammarForFile cfg "nvm-exec" `shouldBe` "bash"
+
+  describe "pathIgnoredUnder (import-resolution-edge-cases, GH #393)" $ do
+    let pats = [ parseGitignoreLine 2 "gen/", parseGitignoreLine 2 "*.generated.ts" ]
+        ignored = pathIgnoredUnder ignoreMatches "proj" pats
+    it "ignores a file under an ignored directory, a hard-coded one, or matching a file pattern" $ do
+      ignored "proj/gen/api.ts" `shouldBe` True
+      ignored "proj/src/node_modules/x/index.ts" `shouldBe` True
+      ignored "proj/src/a.generated.ts" `shouldBe` True
+    it "keeps a scanned file" $ do
+      ignored "proj/src/a.ts" `shouldBe` False
+      pathIgnoredUnder ignoreMatches "." pats "src/a.ts" `shouldBe` False
+      pathIgnoredUnder ignoreMatches "." pats "./gen/api.ts" `shouldBe` True
 
   describe "multi-source detection (3.1) — union walk + provenance" $ do
     it "two sources sharing a relative path yield distinct qualified paths" $ do

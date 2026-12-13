@@ -19,6 +19,7 @@ module Graphos.UseCase.Detect
   , depthIndependentIgnoreDirs
   , isIgnoredEntry
    , isIgnoredEntryRoot
+   , pathIgnoredUnder
    , findAllFilesWithExclusions
    , detectMultiSources
    ) where
@@ -553,6 +554,32 @@ isIgnoredEntryRoot scanRoot shouldIgnoreFn entry parentPath entryPath ignorePatt
   in if hardcodedMatch
        then not (negationCovers scanRoot ignorePatterns entryPath)
        else shouldIgnoreFn scanRoot ignorePatterns entryPath
+
+-- | Whether the scan of @scanRoot@ skips @path@ (spelled under it, with or
+-- without a leading @./@): one of its directories is pruned as the walk
+-- prunes it ('isIgnoredEntryRoot'), or the file itself is ignored. Used by
+-- import resolution to tell an ignored file from a missing one (GH #393).
+pathIgnoredUnder :: (FilePath -> [AnnotatedPattern] -> FilePath -> Bool)
+                 -> FilePath -> [AnnotatedPattern] -> FilePath -> Bool
+pathIgnoredUnder shouldIgnoreFn scanRoot patterns path =
+  let strip p = case p of
+        ('.' : '/' : r) -> strip r
+        _ -> p
+      root = strip scanRoot
+      rel0 = strip path
+      rel | root `elem` ["", "."] = rel0
+          | (root ++ "/") `isPrefixOf` rel0 = drop (length root + 1) rel0
+          | otherwise = rel0
+      comps = splitOnSlash rel
+      dirs = if null comps then [] else init comps
+      parents = scanl (</>) scanRoot dirs
+      dirIgnored = or [ isIgnoredEntryRoot scanRoot shouldIgnoreFn d parent (parent </> d) patterns
+                      | (parent, d) <- zip parents dirs ]
+  in dirIgnored || shouldIgnoreFn scanRoot patterns (scanRoot </> rel)
+  where
+    splitOnSlash s = case break (== '/') s of
+      (a, [])      -> [a | not (null a)]
+      (a, _ : r)   -> [a | not (null a)] ++ splitOnSlash r
 
 -- | Check if any negation pattern in the list matches the given path, or
 -- covers a path inside it (i.e. the directory is an ancestor of the

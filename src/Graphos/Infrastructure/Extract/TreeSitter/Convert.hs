@@ -105,6 +105,7 @@ apiSurfaceTypes =
   , "const_declaration", "const_item"
   , "let_declaration"
   , "import_declaration", "import_statement", "import_from_statement"
+  , importCallType, exportFromType  -- JS/TS require(…), import(…), export … from (normalizeTree)
   , "export_statement", "export_default_declaration"
   , "property_signature", "property_definition", "property_declaration"
   , "arrow_function", "generator_function_declaration"
@@ -169,6 +170,7 @@ apiSurfaceTypes =
 importExportTypes :: [String]
 importExportTypes =
   [ "import_declaration", "import_statement", "import_from_statement"
+  , importCallType, exportFromType
   , "export_statement", "export_default_declaration"
   , "using_directive"             -- C#: using System;
   , "use_no_statement"            -- Perl: use Foo; (see apiSurfaceTypes comment)
@@ -412,7 +414,7 @@ bareSpecifierTypes =
 -- @export ... from@).
 plainImportTypes :: [String]
 plainImportTypes =
-  [ "import_declaration", "import_statement", "import_from_statement"
+  [ "import_declaration", "import_statement", "import_from_statement", importCallType
   , "include_expression", "include_once_expression"
   , "require_expression", "require_once_expression"
   ] ++ bareSpecifierTypes
@@ -1781,6 +1783,8 @@ tsTypeToKind t = case t of
   "static_item" -> "Constant"
   "import_declaration" -> "Import"
   "import_statement" -> "Import"
+  "import_call" -> "Import"
+  "export_from_statement" -> "Export"
   "import_from_statement" -> "Import"
   "use_declaration" -> "Import"
   "export_statement" -> "Export"
@@ -1919,9 +1923,40 @@ normalizeNode n =
   case elixirDefinition n of
     Just n' -> n' { tsnChildren = map normalizeNode (tsnChildren n') }
     Nothing
+      | Just spec <- importCallSpecifier n ->
+          n { tsnType = importCallType, tsnChildren = [spec] }
+      | tsnType n == "export_statement", isJust (childByField "source" n)
+      , isNothing (childByField "declaration" n) ->
+          n { tsnType = exportFromType, tsnChildren = map normalizeNode (tsnChildren n) }
       | tsnType n `elem` bodiedSpecifierTypes, isNothing (childByField "body" n) ->
           n { tsnType = tsnType n ++ "_reference", tsnChildren = map normalizeNode (tsnChildren n) }
       | otherwise -> n { tsnChildren = map normalizeNode (tsnChildren n) }
+
+-- | Synthetic node type of a JavaScript / TypeScript @require("./x")@ or
+-- dynamic @import("./x")@ with a literal specifier (GH #393): an @Import@
+-- node whose only child is the specifier string, so it gets an @imports@
+-- edge like an @import@ statement.
+importCallType :: String
+importCallType = "import_call"
+
+-- | Synthetic node type of a JavaScript / TypeScript re-export
+-- @export { x } from "./y"@ / @export * from "./y"@ (an @export_statement@
+-- with a @source@ and no declaration): an @Export@ node with a re-export
+-- @imports@ edge, instead of a transparent wrapper with no edge (GH #393).
+exportFromType :: String
+exportFromType = "export_from_statement"
+
+-- | The specifier string of a @require("…")@ / @import("…")@ call whose one
+-- argument is a string literal.
+importCallSpecifier :: TSNodeInfo -> Maybe TSNodeInfo
+importCallSpecifier n = do
+  True <- Just (tsnType n == "call_expression")
+  fn <- childByField "function" n
+  True <- Just ((tsnType fn == "identifier" && tsnText fn == "require") || tsnType fn == "import")
+  args <- childByField "arguments" n
+  [str] <- Just (filter tsnIsNamed (tsnChildren args))
+  True <- Just (tsnType str == "string")
+  pure str
 
 -- | C / C++ nodes whose children stand at file scope when they do
 -- (declaration-symbol-shapes): preprocessor conditionals (include guards),
