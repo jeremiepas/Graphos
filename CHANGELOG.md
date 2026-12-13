@@ -16,6 +16,54 @@
   (whose nodes keep their parent graph's `community_id`) now reloads with
   those parent communities, restricted to the nodes it contains, where it
   used to reload unclustered.
+- **`graphos serve` answers CORS preflights for allowed origins only, and
+  refuses the dev token from other origins (#372).** The `OPTIONS` answer
+  carried only `Access-Control-Allow-Origin: *`, so a Studio served from
+  another origin could not `POST /api/groups/resolve` (JSON body) or
+  `PUT /api/groups` (token header). The preflight now answers an allowed
+  origin with that origin echoed (never `*`), `Vary: Origin`,
+  `Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS` and
+  `Access-Control-Allow-Headers: Content-Type, X-API-Key, X-Api-Token,
+  Authorization`. Allowed origins are loopback (`http(s)://localhost`,
+  `127.0.0.1`, `[::1]`, any port) plus the comma-separated list in the new
+  `GRAPHOS_SERVE_ALLOWED_ORIGINS` environment variable; any other origin
+  gets a 403 preflight. Write responses (`POST /api/cypher/mutate`,
+  `PUT /api/groups`) echo an allowed origin instead of `*`. **Security:**
+  without `GRAPHOS_API_KEY` the server accepts the public `graphos-dev`
+  token; it now refuses that token on a request whose `Origin` is not
+  allowed, so a page on another site cannot write to the served graph. A
+  configured secret token still works from any origin, and requests with
+  no `Origin` (curl, scripts) are unchanged. Read responses keep
+  `Access-Control-Allow-Origin: *`.
+- **Watch mode writes `graph.json` on every tick (#370).** A `--watch` tick
+  rewrote `GRAPH_REPORT.md` but never `graph.json`, so each tick restarted
+  from the initial build's graph (a file added by one tick was gone by the
+  next) and anything reading the file never saw an update. Each tick now
+  writes `graph.json` through the full build's writer, atomically (temp
+  file then rename; a failed write leaves the previous file and no temp
+  file), with the same sections (JGF wrapper, communities joined to nodes,
+  cohesion, god nodes, compositions, aggregates). Tools that read the file
+  when they run (a Neo4j push from file, `query`) see the tick's graph; the
+  MCP server and `serve` load it once at startup and must be restarted.
+  Each tick re-encodes and fsyncs the whole graph (about 1-2 s for a 34 MB
+  `graph.json`). `graph.checkpoint.json`, which only `--cluster-only`
+  reads, is refreshed by a tick only when the output already has one.
+  Without clustering a tick's `graph.json` is byte-identical to a full
+  build of the same tree. With clustering it differs by design in what
+  reads the partition: a tick keeps the bounded-delta update of the
+  previous partition instead of clustering afresh (communities, inferred
+  edges, cohesion, aggregates), and carries no Bunch hierarchy; it calls no
+  LLM, and keeps the `--label` labels of the communities it carries over.
+  Files written under the output directory are no longer reported as
+  changes, so a tick does not start the next one. Watched paths now take
+  the full build's spelling for every language, not only COBOL (#369): a
+  relative input, an absolute input through a symlink, symlinked and
+  deleted files map onto the input as the build spells it, and a
+  `sources:` build keeps its canonical roots and tags the changed files
+  with their source; a changed file replaces its nodes instead of being
+  extracted a second time under other ids. A deleted file is removed
+  without leaving a placeholder node, and loading `graph.json` keeps the
+  `source` of a node.
 - **Node ids no longer collide across directories (#362).** The directory
   prefix of every node id was a 16-bit hash, so two directories could share
   it (on langgraph, `libs/sdk-py/langgraph_sdk/stream/transport/` and

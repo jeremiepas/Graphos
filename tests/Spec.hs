@@ -175,6 +175,7 @@ import qualified Graphos.Domain.ShebangSpec
 import qualified Graphos.Domain.CobolSpec
 import qualified Graphos.UseCase.CobolCallResolutionSpec
 import qualified Graphos.UseCase.CobolWatchSpec
+import qualified Graphos.UseCase.WatchGraphJsonSpec
 import qualified Graphos.UseCase.CobolLspDispatchSpec
 import qualified Graphos.UseCase.TerraformReferencesSpec
 import qualified Graphos.UseCase.DetectClassificationSpec
@@ -361,6 +362,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.CobolSpec.spec
   Graphos.UseCase.CobolCallResolutionSpec.spec
   Graphos.UseCase.CobolWatchSpec.spec
+  Graphos.UseCase.WatchGraphJsonSpec.spec
   Graphos.UseCase.CobolLspDispatchSpec.spec
   Graphos.UseCase.TerraformReferencesSpec.spec
   Graphos.UseCase.DetectClassificationSpec.spec

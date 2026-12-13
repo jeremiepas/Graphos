@@ -50,7 +50,8 @@ import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as TEE
 import qualified Data.Vector as V
-import System.IO (hFlush, hClose, hPutStr)
+import Control.Exception (onException)
+import System.IO (Handle, hFlush, hClose, hPutStr)
 
 import Graphos.Domain.Types
 import Graphos.Domain.Community.Composition (CompositionMap)
@@ -80,6 +81,11 @@ openWriter path = do
   -- Write to a temp file in the target's directory; the caller commits it
   -- atomically via 'closeWriter' (rename over the target only on success).
   (tmpPath, h) <- openAtomicHandle path
+  openHeader tmpPath h path `onException` discardAtomicHandle tmpPath h
+
+-- | The envelope header of 'openWriter', on a freshly opened temp handle.
+openHeader :: FilePath -> Handle -> FilePath -> IO W.IncrementalWriter
+openHeader tmpPath h path = do
   firstRef <- newIORef True
   graphosRef <- newIORef False
   hPutStr h "{\n"
@@ -113,8 +119,10 @@ closeWriter iw = do
     _ -> hClose (W.iwHandle iw)
 
 -- | Abort an in-flight incremental write: close the handle and remove the
--- temp file, leaving the target untouched. Safe to call after 'closeWriter'
--- (the temp path is cleared once committed).
+-- temp file, leaving the target untouched. Both steps are best effort and
+-- ignore errors, so it is harmless after 'closeWriter' failed late: once the
+-- temp file was renamed over the target there is nothing left to remove,
+-- and the committed target stays.
 abortWriter :: W.IncrementalWriter -> IO ()
 abortWriter iw = case (W.iwTmpPath iw, W.iwTarget iw) of
   (Just tmpPath, Just _) -> do

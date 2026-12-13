@@ -239,11 +239,14 @@ spec = do
       status `shouldBe` status200
       body `shouldBe` encodeExpected expected
 
-    it "OPTIONS /api/query returns 200 with CORS header" $ do
+    -- No Origin header: not a browser preflight, so no origin is echoed and
+    -- never @*@ (#372); the accepted methods are still listed.
+    it "OPTIONS /api/query without an Origin returns 200, no wildcard origin" $ do
       (status, headers, body) <- runApi methodOptions "/api/query"
       status `shouldBe` status200
       body `shouldBe` ""
-      lookup "Access-Control-Allow-Origin" headers `shouldBe` Just "*"
+      lookup "Access-Control-Allow-Origin" headers `shouldBe` Nothing
+      lookup "Access-Control-Allow-Methods" headers `shouldBe` Just "GET, POST, PUT, OPTIONS"
 
     it "POST /api/query returns 405" $ do
       (status, _headers, _body) <- runApi methodPost "/api/query"
