@@ -294,7 +294,9 @@ are never repository files: they point to `external:<path>`. A Nix
 otherwise the path is taken as written (`import ../../etc/passwd` never
 becomes `…/passwd/default.nix`). The `Import` node keeps the written path,
 without redundant `.` segments (`import ././lib.nix` is labelled
-`./lib.nix`). Lua function expressions are not
+`./lib.nix`). A relative import naming no file of the scanned tree leaves no
+node (it is counted as unresolved, like a TypeScript one); a path above the
+scan root, an ignored file or an asset keeps its own target node. Lua function expressions are not
 nodes: `M.f = function() end` is the `Function` `M.f`, and a callback such as
 `pcall(function() end)` gives no node.
 

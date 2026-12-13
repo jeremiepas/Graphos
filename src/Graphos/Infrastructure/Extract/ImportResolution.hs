@@ -181,6 +181,21 @@ pathCandidates p0 =
 isNix :: FilePath -> Bool
 isNix p = takeExtension p == ".nix"
 
+-- | A file of a grammar whose relative imports name a file by its path
+-- (#158): Nix @import ./x@, Zig @\@import("x.zig")@, Dart @import 'x.dart'@,
+-- PowerShell dot-sourcing / @Import-Module ./x.psm1@, Julia
+-- @include("x.jl")@, Lua. Its unresolved relative imports follow the TS/JS
+-- rule (GH #394).
+isPathImportGrammar :: FilePath -> Bool
+isPathImportGrammar p = takeExtension p `elem` [".nix", ".zig", ".dart", ".ps1", ".psm1", ".jl", ".lua"]
+
+-- | The corpus file a path import of @p@ from @importer@ names: the path as
+-- written (Nix also tries @p/default.nix@, 'nixTarget').
+pathImportTarget :: Corpus -> FilePath -> FilePath -> Maybe FilePath
+pathImportTarget c importer p
+  | isNix importer = nixTarget c p
+  | otherwise = let q = normalisePath p in if Map.member q (cTargets c) then Just q else Nothing
+
 -- | The corpus file a Nix import of @p@ reads: @p@ itself, else
 -- @p/default.nix@ when @p@ is a directory holding one (@import ./hardware@,
 -- @import ./.@). An extension-less path that is not such a directory
@@ -444,9 +459,9 @@ resolveCorpusImportsIn scope cfgs ext =
       decide e = do
         ph <- Map.lookup (edgeTarget e) placeholders
         importer <- fileOf (edgeSource e)
-        if isNix importer then do
+        if isPathImportGrammar importer then do
           PRelative p <- Just ph
-          f <- nixTarget corpus p
+          f <- pathImportTarget corpus importer p
           tgt <- Map.lookup f (cTargets corpus)
           if tgt == edgeSource e then Nothing else Just (tgt, RExt)
         else if not (isJsFamily importer) then Nothing else do
@@ -474,6 +489,11 @@ resolveCorpusImportsIn scope cfgs ext =
         Just ph@(PRelative p)
           | Just importer <- fileOf (edgeSource e), isJsFamily importer, droppable p ->
               isNothing (resolvePlaceholder corpus cfgs importer ph)
+          -- the same rule for the path imports of the grammars of #158
+          -- (GH #394): a missing in-tree target is a typo, an above-root,
+          -- ignored or asset path keeps its placeholder
+          | Just importer <- fileOf (edgeSource e), isPathImportGrammar importer, droppable p ->
+              isNothing (pathImportTarget corpus importer p)
         _ -> False
       removed = Map.filter unresolvedEdge (extractionEdges ext)
       edges' = Map.union rewritten (extractionEdges ext) `Map.difference` removed

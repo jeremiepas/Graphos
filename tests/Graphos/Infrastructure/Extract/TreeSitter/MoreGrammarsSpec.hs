@@ -34,7 +34,7 @@ import Graphos.Infrastructure.Observability.SDK (initObservability, Observabilit
 import Graphos.Infrastructure.Wiring (getGrammarPtr, hasLinkedGrammar, productionExtractionPort, productionAppEnvWithConfig)
 import Graphos.UseCase.Extract.Core (extractAll)
 import Graphos.Infrastructure.Extract.TreeSitter.Reshape (isForeignDotM)
-import Graphos.Infrastructure.Extract.ImportResolution (resolveCorpusImports)
+import Graphos.Infrastructure.Extract.ImportResolution (resolveCorpusImports, resolveCorpusImportsIn, ImportScope(..))
 import Graphos.Domain.Graph (mergeExtractions)
 import Graphos.Domain.Types.Graph (extractionFromLists)
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..))
@@ -521,3 +521,41 @@ spec = describe "remaining language grammars (#158)" $ do
       targets `shouldSatisfy` elem "hosts/hardware/default.nix"
       targets `shouldSatisfy` elem "hosts/default.nix"
       targets `shouldSatisfy` notElem "etc/passwd/default.nix"
+
+    -- items 3-4: the unresolved-import rule of #389 / #397
+    describe "relative imports naming no corpus file, and above-root paths" $ do
+      let cases =
+            [ ("zig", "zig", "const b = @import(\"b.zig\");\nconst m = @import(\"missing.zig\");\nconst u = @import(\"../../up.zig\");\n", "pub fn f() void {}\n")
+            , ("dart", "dart", "import 'b.dart';\nimport 'missing.dart';\nimport '../../up.dart';\n", "void f() {}\n")
+            , ("powershell", "ps1", ". ./b.ps1\n. ./missing.ps1\n. ../../up.ps1\n", "function F { }\n")
+            , ("julia", "jl", "include(\"b.jl\")\ninclude(\"missing.jl\")\ninclude(\"../../up.jl\")\n", "f(x) = x\n")
+            , ("nix", "nix", "{ b = import ./b.nix; m = import ./missing.nix; u = import ../../up.nix; d = import ./missingdir; }\n", "{ }\n")
+            ]
+      mapM_ (\(grammar, ext, importer, other) ->
+        it (grammar ++ ": a missing in-tree target leaves no placeholder, an above-root one stays distinct") $ do
+          let a = "src/a." ++ ext
+              b = "src/b." ++ ext
+          exA <- extract grammar a importer
+          exB <- extract grammar b other
+          let merged = mergeExtractions exA exB
+              (resolved, _) = resolveCorpusImportsIn (Just (ImportScope "." (const False))) [] merged
+              targets = sort
+                [ toText (nodeSourceFile t)
+                | e <- Map.elems (extractionEdges resolved), edgeRelation e == Imports
+                , Just src <- [Map.lookup (edgeSource e) (extractionNodes resolved)]
+                , toText (nodeSourceFile src) == T.pack a
+                , Just t <- [Map.lookup (edgeTarget e) (extractionNodes resolved)] ]
+              files = map (toText . nodeSourceFile) (Map.elems (extractionNodes resolved))
+              missing = T.pack ("src/missing." ++ ext)
+          targets `shouldSatisfy` elem (T.pack b)
+          targets `shouldSatisfy` elem (T.pack ("../up." ++ ext))
+          targets `shouldSatisfy` notElem missing
+          files `shouldSatisfy` notElem missing
+          files `shouldSatisfy` notElem "src/missingdir") cases
+
+      it "zig: with an absolute input path, an above-root target stays outside the tree" $ do
+        exA <- extract "zig" "/abs/proj/src/a.zig" "const u = @import(\"../../up.zig\");\nconst m = @import(\"missing.zig\");\n"
+        let (resolved, _) = resolveCorpusImportsIn (Just (ImportScope "/abs/proj" (const False))) [] exA
+            files = map (toText . nodeSourceFile) (Map.elems (extractionNodes resolved))
+        files `shouldSatisfy` elem "/abs/up.zig"
+        files `shouldSatisfy` notElem "/abs/proj/src/missing.zig"

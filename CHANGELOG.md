@@ -10,7 +10,11 @@
   MATLAB file Objective-C. A Nix `import ./dir` reads `./dir/default.nix`
   only when the build holds that file (`import ../../etc/passwd` no longer
   targets `…/passwd/default.nix`), and the `Import` label keeps the written
-  path without redundant `.` segments.
+  path without redundant `.` segments. Relative path imports of Nix, Zig,
+  Dart, PowerShell, Julia and Lua files now follow the #389 / #393 rule: an
+  import naming no file of the scanned tree leaves no placeholder module
+  (it is counted as unresolved), while an ignored, asset or above-root
+  path keeps its own placeholder, with its `..` kept.
 - **Import resolution edge cases (#393).** Follow-up of #385:
   `require("./x")`, `import("./x")` and `export … from "./x"` now give
   `Import` / `Export` nodes and `imports` edges from the file's module
