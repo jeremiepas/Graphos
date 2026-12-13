@@ -33,9 +33,10 @@
 -- prototype in the caller's own file) is moved to the definition.
 --
 -- A COBOL record ('pcRelation' set, cobol-language-support D5) has no edge
--- either: its literal is looked up among the @Program@ and @Function@ nodes
--- of the corpus, nearest scope first ('resolveScopedCall'), and one edge of
--- the record's relation is added from the caller to the program found.
+-- either: its literal is looked up among the @Program@ nodes of COBOL files
+-- of the corpus, nearest scope first ('resolveScopedCalls'), and one edge of
+-- the record's relation is added from the caller to the program found. A
+-- function, method or class of another language is never a candidate.
 --
 -- Resolution is by name only, never by type. The records are consumed: the
 -- result carries no pending call, so nothing of them reaches @graph.json@.
@@ -63,6 +64,7 @@ import System.FilePath (takeExtension)
 
 import Graphos.Infrastructure.Extract.TreeSitter.Core (cFamilyExtensions)
 
+import Graphos.Domain.Cobol (isCobolPath)
 import Graphos.Domain.Types
   ( Node(..), Edge(..), EdgeId(..), Extraction(..), PendingCall(..), PendingScope(..)
   , NodeId, Relation(..), Confidence(..) )
@@ -77,7 +79,7 @@ data CallResolutionStats = CallResolutionStats
   , crsIncludeUnresolved :: !Int  -- ^ include-scoped records with no candidate in the include closure
   , crsIncludeAmbiguous  :: !Int  -- ^ include-scoped records with several candidates
   , crsRetargeted        :: !Int  -- ^ @calls@ edges moved from a linked declaration to its definition
-  , crsScopedResolved  :: !Int  -- ^ COBOL call sites resolved to a program
+  , crsScopedResolved  :: !Int  -- ^ COBOL call sites resolved to a program (a recursive call of the calling program included)
   , crsScopedAmbiguous :: !Int  -- ^ COBOL call sites whose nearest scope names several programs
   , crsScopedExternal  :: !Int  -- ^ COBOL call sites naming no program of the corpus
   } deriving (Eq, Show)
@@ -217,16 +219,20 @@ resolveImportBound declDef ext
 -- ───────────────────────────────────────────────
 
 -- | Where one COBOL call site goes.
-data ScopedOutcome = ScopedTo !NodeId | ScopedAmbiguous | ScopedExternal
+data ScopedOutcome = ScopedTo !NodeId | ScopedSelf | ScopedAmbiguous | ScopedExternal
   deriving (Eq, Show)
 
 -- | Add one edge per COBOL record that resolves; count (resolved, ambiguous,
--- external). Repeated sites from one caller to one target are one edge.
+-- external). Repeated sites from one caller to one target are one edge. A
+-- program that calls its own name (a recursive program) resolves to itself:
+-- the site counts as resolved and adds no edge, and a homonym elsewhere is
+-- never its target.
 resolveScopedCalls :: [PendingCall] -> Extraction -> (Extraction, (Int, Int, Int))
 resolveScopedCalls [] ext = (ext, (0, 0, 0))
 resolveScopedCalls recs ext =
   let nodes = extractionNodes ext
-      programs = [ n | n <- Map.elems nodes, Just k <- [nodeKind n], toText k `elem` ["Program", "Function"] ]
+      programs = [ n | n <- Map.elems nodes, nodeKind n == Just "Program"
+                     , isCobolPath (T.unpack (toText (nodeSourceFile n))) ]
       programIds = Set.fromList (map nodeId programs)
       parentOf = Map.fromList
         [ (edgeTarget e, edgeSource e)
@@ -236,7 +242,10 @@ resolveScopedCalls recs ext =
       fileOf nid = maybe "" (normaliseFile . toText . nodeSourceFile) (Map.lookup nid nodes)
       byName = Map.fromListWith (++) [ (toText (nodeLabel n), [n]) | n <- programs ]
       byUpper = Map.fromListWith (++) [ (T.toUpper (toText (nodeLabel n)), [n]) | n <- programs ]
-      outcome pc =
+      callerName = maybe "" (T.toUpper . toText . nodeLabel) . flip Map.lookup nodes
+      outcome pc
+        | isProgramId (pcCaller pc) && callerName (pcCaller pc) == T.toUpper (pcCallee pc) = ScopedSelf
+        | otherwise =
         let caller = pcCaller pc
             isProgram = caller `Set.member` programIds
             parent = if isProgram then Map.lookup caller parentOf else Nothing
@@ -260,6 +269,7 @@ resolveScopedCalls recs ext =
                 ([], _ : _ : _) -> ScopedAmbiguous
                 ([], [])  -> step more
         in if null loose then ScopedExternal else step scopes
+      isProgramId = (`Set.member` programIds)
       results = [ (pc, outcome pc) | pc <- recs ]
       newEdges = Map.fromList
         [ (edgeId e, e)
@@ -268,7 +278,8 @@ resolveScopedCalls recs ext =
         , let e = scopedEdge rel (pcCaller pc) t ]
       count o = length [ () | (_, r) <- results, r == o ]
   in ( ext { extractionEdges = Map.union (extractionEdges ext) newEdges }
-     , ( length [ () | (_, ScopedTo _) <- results ], count ScopedAmbiguous, count ScopedExternal ) )
+     , ( length [ () | (_, ScopedTo _) <- results ] + count ScopedSelf
+       , count ScopedAmbiguous, count ScopedExternal ) )
 
 -- | The edge of a resolved COBOL site: @calls@ (id @->call:@) or
 -- @references@ (id @->ref:@), the ids the tree-sitter converter uses.

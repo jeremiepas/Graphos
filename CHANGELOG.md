@@ -3,6 +3,27 @@
 ## Unreleased
 
 ### Fixed
+- **Calls to functions imported from another Python file get a `calls`
+  edge.** The call resolution only read quoted import specifiers, so the
+  names Python's `import` / `from … import` statements bind never reached
+  it. The bindings found by the Python import resolver now do:
+  `from one import b` then `b()` (also `from one import b as g`, relative
+  `from .mod import f`) ends on `b` in `one.py`, and `import pkg.mod as m`
+  then `m.f()` (or `pkg.mod.f()`, `import one` then `one.b()`) ends on `f`
+  in `pkg/mod.py`. An import in a function body binds inside that function
+  only, and a definition of the file still wins over a module-level import
+  of the same name. A name bound by two imports, by an external or
+  unresolved import, or only through a shorter module prefix gives no
+  edge. Each file's imports are resolved once for both the import edges
+  and the calls. Cached extractions are redone (`callEdgesVersion` 5)
+  (#361).
+- **The `graphos research` HTML keeps its graph in the window and inspectable.**
+  The page grew with its community list, so on a view with many communities
+  the canvas ran past the viewport and nodes below the fold could not be
+  hovered; the canvas now fills the window and the sidebar scrolls. vis-network
+  no longer logs errors for two unknown options, a hovered or selected node
+  keeps its term colour, and moving off a hovered node shows the selected
+  node's details instead of an empty panel (openspec change `research-view`).
 - **The `mcp:` configuration serialises with its graphos.yaml key names.**
   Its JSON encoding dropped one letter too many from each field
   (`axRequestNodes`, `equestTimeout`); it now writes `maxRequestNodes`,
@@ -63,14 +84,16 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
-- **COBOL.** `.cob`, `.cbl` and `.cpy` are read by a built-in, line-based
-  COBOL extractor, in fixed or free source format (detected per file,
-  `source_format` pins it); a tree-sitter grammar is a planned follow-up. Programs and functions become nodes, nested
+- **COBOL.** `.cob`, `.cbl` and `.cpy` (in any case, `.CBL` too) are read by
+  a built-in, line-based COBOL extractor, in fixed or free source format
+  (detected per file, `source_format` pins it; fixed-format continuation
+  lines are joined); a tree-sitter grammar is a planned follow-up. Programs and functions become nodes, nested
   programs contained in their parent; `COPY` becomes an `imports` edge to the
   copybook, `CALL "Name"` a `calls` edge and `SET … TO ENTRY "Name"` a
-  `references` edge to the program of that name, resolved at build time,
-  nearest scope first, with resolved / ambiguous / external counts in the
-  log. `mode: lsp` maps the three extensions to SuperBOL (`superbol-free
+  `references` edge to the COBOL program of that name, resolved at build
+  time, nearest scope first, with resolved / ambiguous / external counts in
+  the log. In watch mode a COBOL change re-extracts every COBOL file, so the
+  edges match a full build. `mode: lsp` maps the three extensions to SuperBOL (`superbol-free
   lsp`). A new CI job, `cobolcraft`, builds meyfa/CobolCraft at a pinned
   commit with the default extractor, Bunch and SuperBOL and checks each graph
   against counts taken from the files (on CobolCraft: 631 of 631 programs,

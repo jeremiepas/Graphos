@@ -55,7 +55,7 @@
 ## 6. CALL and ENTRY resolution
 
 - [x] 6.1 Record a pending record per lexical `CALL "…"` and `SET … TO ENTRY "…"` site of 5.1 (attributed program id, literal, relation); extend the pending-record type with the scope-resolved constructor and bump the cache schema version. Check: a unit test lists the records of `main.cob`; the dynamic call yields none; the cache round-trip spec passes.
-  - Done (`pcRelation`).
+  - Done (`pcRelation`), as an optional field rather than a constructor, so the cache schema version was **not** bumped: records cached before the change decode with `pcRelation = Nothing`, and COBOL files never read an older entry because their cache key carries `cobolResolutionVersion` and the COBOL context digest (`cobolAwareFingerprint`, task 9.3).
 - [x] 6.2 Resolve the records at build time over the program index, in the scope order of the spec, with resolved, ambiguous and external counts in the build log; wire the pass into the full and the incremental pipeline. Check: all 2.5 cases pass, including the cached-callee case.
   - Done.
 
@@ -90,3 +90,10 @@
 - [x] 9.4 Run `devenv shell -- cabal build all --flag dev` and `devenv shell -- cabal test graphos-test`, then the oracle on the corpus with the release-flag binary; record the measured counts, precision, recall, MQ, module count, run times and binary size growth in `README.md`. Check: both commands pass and every threshold of `cobol-corpus-validation` is met.
   - Done locally (README §9.4).
 - [x] 9.5 Run `openspec validate cobol-language-support --strict`. Check: it reports the change valid.
+
+## 10. Review follow-ups (PR #365)
+
+- [x] 10.1 `CALL` and `ENTRY` candidates are `Program` nodes of COBOL files only; a recursive self-call resolves to the caller (resolved, no edge). Check: `CobolCallResolutionSpec` mixed-language and self-call cases.
+- [x] 10.2 Fixed format: continuation lines joined (literal and word), `D`/`d` debugging lines read as comments, an unterminated literal is no site, `PROGRAM-ID.NAME.` without a space. Check: `Graphos.Domain.CobolSpec`.
+- [x] 10.3 Upper-case `.CBL`/`.COB`/`.CPY` in detection, extractor dispatch, language-server grouping, server lookup and `lsp:` entry of a session (one-file and shared), and language id (`normaliseCobolExtension`); `sourceStem` already ignored case and node ids keep the written name. Check: the watch spec's `NEWBOOK.CPY`.
+- [x] 10.4 Watch mode: the COBOL context is computed over the saved corpus plus the changed files (`source_format` and the corpus majority honoured), saved back, and every COBOL file is re-extracted on a COBOL change; `cobolResolutionVersion` is 2 since the extraction output changed. Changed COBOL files take the full build's spelling (absolute watcher paths under a relative input), so none is extracted twice. Check: `CobolWatchSpec` compares the watch edges with a full build after two changes and with a relative input; `CobolLspDispatchSpec` covers a mixed-case group.

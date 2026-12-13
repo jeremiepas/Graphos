@@ -140,9 +140,13 @@ Notes:
 - **Call pairs.** The oracle pairs a call with every file that defines the called name; Graphos
   links the nearest definition only, and a name defined twice at the same distance gets no edge
   (the 2 ambiguous sites are the `codegen/templates` registrations). That is the 16-pair gap.
-- **Cross-language calls.** 50 of the 83 `CALL` sites that name no COBOL program resolve to the
-  `extern "C"` functions of `cpp/cobolcraft_util.cpp` (`SocketRead`, `GzipCompress`, …): real
-  calls, outside what the oracle counts. 31 sites stay external (GnuCOBOL runtime routines).
+- **Cross-language calls.** 50 of the 83 `CALL` sites that name no COBOL program name the
+  `extern "C"` functions of `cpp/cobolcraft_util.cpp` (`SocketRead`, `GzipCompress`, …). The first
+  version linked them; after the review of #365 only COBOL `Program` nodes are candidates (the spec
+  counts C functions as external), and the default build logs
+  `COBOL call sites: 2618 resolved to a program, 2 ambiguous, 84 external`. The oracle measures are
+  unchanged (call pairs 602 of 618, precision 1.0000) and Bunch MQ is 18.3808 (local run,
+  2026-12-13).
 - **Bunch lone-file check.** `debug-subscription.cob` shares its module only with
   `cpp/cobolcraft_util.cpp`; the check now counts every source file of a module, not only COBOL
   files.

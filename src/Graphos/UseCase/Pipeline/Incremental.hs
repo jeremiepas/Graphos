@@ -43,6 +43,7 @@ import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..))
 import qualified Graphos.UseCase.Port.ExportPort as UEP
 import Graphos.UseCase.Port.ExportPort (ExportPort(..))
 import Graphos.UseCase.Extract (extractChangedFiles)
+import Graphos.UseCase.Extract.Core (watchExtractionSet)
 import Graphos.UseCase.Build (buildGraphFromExtractions)
 import Graphos.UseCase.Cluster (clusterGraphWithResolution, clusterSingle, ShapeSettings(..), shapeSettingsFromConfig, shapeParamsFor, shapeLargeGraph)
 import Graphos.UseCase.Analyze (analyzeGraph)
@@ -67,7 +68,7 @@ import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
 
 -- | Run incremental pipeline for --watch mode.
 runIncrementalPipeline :: AppEnv -> PipelineConfig -> [FilePath] -> IO (Either Text PipelineResult)
-runIncrementalPipeline appEnv config changedFiles = catch (do
+runIncrementalPipeline appEnv config changedFiles0 = catch (do
   let lp = loggingPort appEnv
       _op = observabilityPort appEnv
       _fsp = fileSystemPort appEnv
@@ -87,6 +88,13 @@ runIncrementalPipeline appEnv config changedFiles = catch (do
                                              } }
         _ -> config
 
+  -- A COBOL change re-extracts every COBOL file, so the COPY and CALL
+  -- edges of unchanged COBOL files are resolved again as a full build
+  -- resolves them (cobol-language-support).
+  changedFiles <- watchExtractionSet config changedFiles0
+  when (length changedFiles > length changedFiles0) $
+    lpLogInfo lp $ T.pack $ "[watch] A COBOL file changed: re-extracting the "
+      ++ show (length changedFiles - length changedFiles0) ++ " other COBOL file(s) of the corpus"
   lpLogInfo lp $ T.pack $ "[watch] Re-extracting " ++ show (length changedFiles) ++ " changed files..."
 
   extraction <- withHeapGuard lp (cfgActiveBudgetBytes config) "extract" $

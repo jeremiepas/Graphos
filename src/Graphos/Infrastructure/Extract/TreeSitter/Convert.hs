@@ -15,6 +15,10 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Graphos.Infrastructure.Extract.TreeSitter.Convert
   ( tsNodesToExtraction
+  , tsNodesToExtractionWith
+  , CallBindings(..)
+  , ScopedBindings(..)
+  , noCallBindings
   , makeNodeId
   , makeNode
   , tsNodeLabel
@@ -36,7 +40,7 @@ import Data.Ord (comparing)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Text.Short (fromText, toText)
-import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe, listToMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, mapMaybe, listToMaybe)
 import Data.Aeson (object, (.=), Value(..), toJSON)
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
@@ -552,7 +556,16 @@ type Acc = ([RawNode], [ContainEdge], [((NodeId, Int), ImportTarget)])
 -- node ids — disambiguated per (base id, line) so overloaded siblings each
 -- keep their own edge instead of one silently shadowing the other.
 tsNodesToExtraction :: SourceFile -> Granularity -> Int -> [TSNodeInfo] -> Extraction
-tsNodesToExtraction sf gran budget rawRoots
+tsNodesToExtraction = tsNodesToExtractionWith noCallBindings
+
+-- | 'tsNodesToExtraction' with the import bindings a repository-aware
+-- resolver found for the file ('CallBindings'), so a call to an imported
+-- name gets its @calls@ edge to the imported module node and a pending call
+-- record, exactly as a TypeScript import binding does. The module nodes the
+-- bindings name are not added here: the caller adds them with the file's
+-- @imports@ edges (@Imports.withImportEdges@).
+tsNodesToExtractionWith :: CallBindings -> SourceFile -> Granularity -> Int -> [TSNodeInfo] -> Extraction
+tsNodesToExtractionWith bindings sf gran budget rawRoots
   -- HCL names and kinds its generic `block` nodes from their type and
   -- labels (terraform-hcl-extraction)
   | isHclTree rawRoots = hclExtraction sf gran budget rawRoots
@@ -633,11 +646,17 @@ tsNodesToExtraction sf gran budget rawRoots
                  ++ importTargetNodes sf [ t | (_src, t) <- imports ]
                  ++ notableNodes notables
       nodeIds = Set.fromList (map nodeId graphNodes)
+      -- Module nodes named by the resolver's bindings: added with the
+      -- file's import edges, after this conversion.
+      boundModules = Set.fromList $
+        map fst (Map.elems (cbNames bindings)) ++ Map.elems (cbModules bindings)
+        ++ concat [ map fst (Map.elems (sbNames sb)) ++ Map.elems (sbModules sb) | sb <- cbScoped bindings ]
       callTriples = [ (s', t', orig)
-                    | (s, t, orig) <- callEdgeTriples sf gran nodes
+                    | (s, t, orig) <- callEdgeTriples bindings sf gran nodes
                     , let s' = remap2 s
                     , let t' = remap t
-                    , s' `Set.member` nodeIds, t' `Set.member` nodeIds ]
+                    , s' `Set.member` nodeIds
+                    , t' `Set.member` nodeIds || t' `Set.member` boundModules ]
       callEdges = [ mkCallEdge s' t' | (s', t', _) <- callTriples ]
       -- c-declaration-prototypes D5: in a C/C++ file, an unqualified call
       -- to a name the file neither defines nor binds is looked up through
@@ -648,7 +667,7 @@ tsNodesToExtraction sf gran budget rawRoots
       includeCalls =
         [ PendingCall s' m callee [] Nothing ScopeIncludes
         | m : _ <- [filter (`Set.member` nodeIds) moduleIds]
-        , (s, callee) <- unboundCallSites sf gran nodes
+        , (s, callee) <- unboundCallSites bindings sf gran nodes
         , let s' = remap2 s
         , s' `Set.member` nodeIds ]
       pendingCalls = Set.toList $ Set.fromList $
@@ -795,6 +814,39 @@ data CallsCtx = CallsCtx
   , callsCtxLocal   :: Map.Map Text NodeId  -- ^ top-level definition name -> base node id
   }
 
+-- | Import bindings of one file found by a repository-aware resolver
+-- (@Imports.hs@) for grammars whose import statements carry no quoted
+-- specifier, so 'collectCallsCtx' cannot read them (Python, issue #361).
+-- Only unambiguous bindings to a repository file belong here: a name bound
+-- twice, or bound by an import that did not resolve to one file, is left
+-- out, so it yields no edge rather than a guessed one.
+data CallBindings = CallBindings
+  { cbNames   :: !(Map.Map Text (NodeId, Text))
+    -- ^ local name -> (module node of the imported file, name in that file):
+    --   @from m import f as g@ binds @g@ to (@m@, @f@); a bare call @g()@
+    --   resolves through it
+  , cbModules :: !(Map.Map Text NodeId)
+    -- ^ receiver text -> module node of the imported file:
+    --   @import a.b as m@ binds @m@, @import a.b@ binds @a.b@; a qualified
+    --   call @m.f()@ resolves to @f@ of that module
+  , cbScoped  :: ![ScopedBindings]
+    -- ^ bindings of imports inside a function body, seen only by the calls
+    --   inside that function; the two maps above are module-level imports
+  } deriving (Eq, Show)
+
+-- | The bindings of the imports of one function body: they apply to the
+-- calls whose start lies in the (row, column) range of that function.
+data ScopedBindings = ScopedBindings
+  { sbFrom    :: !(Int, Int)
+  , sbTo      :: !(Int, Int)
+  , sbNames   :: !(Map.Map Text (NodeId, Text))
+  , sbModules :: !(Map.Map Text NodeId)
+  } deriving (Eq, Show)
+
+-- | No resolver bindings: the conversion every grammar but Python uses.
+noCallBindings :: CallBindings
+noCallBindings = CallBindings Map.empty Map.empty []
+
 -- | AST types that denote a call, across every supported grammar's own
 -- vocabulary (extraction-semantic-enrichment). Verified against each pinned
 -- grammar's `node-types.json` (java 0.7.0.3, python 0.9.0.4, ruby 0.5.0.4, go
@@ -903,7 +955,9 @@ allDefinitions gran = go
 -- nested inside a class/namespace/impl/module).
 --
 -- KNOWN GAP: @callsCtxImports@ is populated only via 'extractSpecifier' —
--- the generic "quoted specifier" path TS/JS/Python import syntax exposes.
+-- the generic "quoted specifier" path TS/JS import syntax exposes. Python
+-- is covered by the resolver's 'CallBindings' instead (issue #361), which
+-- 'callEdgeTriples' consults after this map.
 -- Java/Kotlin/C#/PHP/Perl import declarations carry an *unquoted* path
 -- (@import a.b.C;@) that 'extractSpecifier' deliberately returns 'Nothing'
 -- for (see its doc comment): their real resolution lives entirely in the
@@ -990,41 +1044,28 @@ collectCallsCtx sf gran roots = CallsCtx
 -- node it was emitted as, so the caller resolves it per instance: two
 -- same-named local bindings in two functions (@const cb = () => ...@ at
 -- @fine@) stay two sources instead of merging into the last one.
-callEdgeTriples :: SourceFile -> Granularity -> [TSNodeInfo] -> [((NodeId, Int), NodeId, Maybe Text)]
-callEdgeTriples sf gran roots =
-  [ (src, tgt, orig)
-  | (src, callee, qualified) <- callSites sf gran roots
-  , Just (tgt, orig) <- [resolveCallee ctx qualified callee] ]
-  where
-    ctx = collectCallsCtx sf gran roots
+callEdgeTriples :: CallBindings -> SourceFile -> Granularity -> [TSNodeInfo] -> [((NodeId, Int), NodeId, Maybe Text)]
+callEdgeTriples bindings sf gran roots =
+  [ (src, tgt, orig) | (src, _, _, Just (tgt, orig)) <- callResolutions bindings sf gran roots ]
 
 -- | The calls 'callEdgeTriples' leaves without a target whose callee is
 -- unqualified: the (caller key, callee name) pairs a C/C++ file looks up
 -- through its includes (c-declaration-prototypes D5). @obj.f()@,
 -- @p->f()@ and @ns::f()@ are qualified and never listed.
-unboundCallSites :: SourceFile -> Granularity -> [TSNodeInfo] -> [((NodeId, Int), Text)]
-unboundCallSites sf gran roots =
+unboundCallSites :: CallBindings -> SourceFile -> Granularity -> [TSNodeInfo] -> [((NodeId, Int), Text)]
+unboundCallSites bindings sf gran roots =
   Set.toList $ Set.fromList
-    [ (src, callee)
-    | (src, callee, False) <- callSites sf gran roots
-    , isNothing (resolveCallee ctx False callee) ]
+    [ (src, callee) | (src, callee, False, Nothing) <- callResolutions bindings sf gran roots ]
+
+-- | Every call site of the tree, as (enclosing caller key, callee name,
+-- whether the callee is qualified, its target in the file if any), walked
+-- as 'callEdgeTriples' describes.
+callResolutions :: CallBindings -> SourceFile -> Granularity -> [TSNodeInfo]
+                -> [((NodeId, Int), Text, Bool, Maybe (NodeId, Maybe Text))]
+callResolutions bindings sf gran roots = concatMap (walk Nothing False False) roots
   where
     ctx = collectCallsCtx sf gran roots
 
--- | A callee's target in the file: an import binding (with its name in the
--- imported file) or a same-file definition. A qualified callee skips the
--- import bindings: @this.cache.save()@ is not a call to an imported @save@.
-resolveCallee :: CallsCtx -> Bool -> Text -> Maybe (NodeId, Maybe Text)
-resolveCallee ctx qualified callee =
-  case (if qualified then Nothing else Map.lookup callee (callsCtxImports ctx)) of
-    Just i  -> Just (i, Just (Map.findWithDefault callee callee (callsCtxImportNames ctx)))
-    Nothing -> fmap (\l -> (l, Nothing)) (Map.lookup callee (callsCtxLocal ctx))
-
--- | Every call site of the tree, as (enclosing caller key, callee name,
--- whether the callee is qualified), walked as 'callEdgeTriples' describes.
-callSites :: SourceFile -> Granularity -> [TSNodeInfo] -> [((NodeId, Int), Text, Bool)]
-callSites sf gran = concatMap (walk Nothing False False)
-  where
     -- @wrapped@: @n@ is the @method@ field of a Ruby @method_call@ (see above).
     walk enc wrapped opaque n =
       let tType   = tsnType n
@@ -1033,7 +1074,7 @@ callSites sf gran = concatMap (walk Nothing False False)
           enc'    = if emitted && isCallerNode n
                       then maybe enc (\bid -> Just (bid, tsnStartRow n)) (definitionBaseId sf gran n)
                       else enc
-          here    = [ (src, callee, qualified)
+          here    = [ (src, callee, qualified, resolveCallee n qualified callee)
                     | isCall, not wrapped
                     , Just src <- [enc]
                     , Just (callee, qualified) <- [calleeOf n] ]
@@ -1044,6 +1085,50 @@ callSites sf gran = concatMap (walk Nothing False False)
       in here ++ kids
 
     wrapperOf parent k = tsnType parent == "method_call" && tsnFieldName k == Just "method"
+
+    -- A qualified callee skips the import bindings: @this.cache.save()@ is
+    -- not a call to an imported @save@. Its receiver may name an imported
+    -- module, though (Python @m.f()@ after @import a.b as m@): the call is
+    -- then to @f@ of that module, whatever the file itself defines.
+    --
+    -- For a bare callee the resolver's bindings (issue #361) come in scope
+    -- order: an import in the enclosing function body (innermost first),
+    -- then a definition of the file, then a module-level import. A file's
+    -- own definition thus keeps winning over a module-level import of the
+    -- same name (@try: from _speedups import f@ / @except ImportError:
+    -- def f(): ...@), as it did before those bindings existed.
+    resolveCallee n qualified callee
+      | qualified =
+          case receiverOf n >>= lookupScoped sbModules (cbModules bindings) of
+            Just m  -> Just (m, Just callee)
+            Nothing -> local
+      | otherwise =
+          case Map.lookup callee (callsCtxImports ctx) of
+            Just i  -> Just (i, Just (Map.findWithDefault callee callee (callsCtxImportNames ctx)))
+            Nothing -> case firstJust [ Map.lookup callee (sbNames sb) | sb <- scopesAt ] of
+              Just (m, orig) -> Just (m, Just orig)
+              Nothing -> case local of
+                Just l  -> Just l
+                Nothing -> fmap (\(m, orig) -> (m, Just orig)) (Map.lookup callee (cbNames bindings))
+      where
+        local = fmap (\l -> (l, Nothing)) (Map.lookup callee (callsCtxLocal ctx))
+        pos = (tsnStartRow n, tsnStartCol n)
+        -- the function scopes around the call, innermost first
+        scopesAt = sortBy (flip (comparing sbFrom))
+                     [ sb | sb <- cbScoped bindings, sbFrom sb <= pos, pos <= sbTo sb ]
+        lookupScoped field top key =
+          firstJust ([ Map.lookup key (field sb) | sb <- scopesAt ] ++ [Map.lookup key top])
+        firstJust = listToMaybe . catMaybes
+
+    -- The receiver of a member callee (Python @attribute.object@), spaces
+    -- removed: @pkg.mod@ for @pkg.mod.f()@. Read only when the resolver
+    -- bound a module.
+    receiverOf n
+      | Map.null (cbModules bindings) && all (Map.null . sbModules) (cbScoped bindings) = Nothing
+      | otherwise = do
+          fn  <- childByField "function" n
+          obj <- childByField "object" fn
+          pure (T.filter (\c -> c /= ' ' && c /= '\n' && c /= '\t') (tsnText obj))
 
 -- | Whether an emitted node can be the source of a @calls@ edge
 -- (anonymous-and-module-level-callers D1): a module, a function boundary
