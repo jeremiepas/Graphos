@@ -25,6 +25,9 @@ module Graphos.UseCase.Extract.Core
   , cobolResolutionVersion
   , watchCobolCorpus
   , watchExtractionSet
+  , respellWatchPaths
+  , watchExtractionSets
+  , watchProvenance
   , pruneMissingIncludes
   , scriptAwareFingerprint
   , watchCacheable
@@ -69,8 +72,8 @@ import qualified Crypto.Hash.SHA256 as SHA256
 import qualified Data.ByteString as BS
 import qualified Data.Text.Encoding as TE
 import Text.Printf (printf)
-import System.Directory (canonicalizePath, doesFileExist)
-import System.FilePath (addTrailingPathSeparator, isAbsolute, normalise, takeExtension, takeFileName, (</>))
+import System.Directory (canonicalizePath, doesFileExist, makeAbsolute)
+import System.FilePath (addTrailingPathSeparator, dropTrailingPathSeparator, isAbsolute, normalise, takeExtension, takeFileName, (</>))
 import Data.Char (toLower)
 import System.Mem (performGC)
 import System.Posix.Files (FileStatus, getFileStatus, fileSize, modificationTime)
@@ -80,6 +83,7 @@ import Graphos.Domain.Types (PipelineConfig(..), Extraction(..), ExtractionError
 import Graphos.Domain.Graph (mergeExtractions)
 import Graphos.Domain.Extraction (CommandOutcome(..), ImportContext(..))
 import Graphos.Domain.Cobol (isCobolPath)
+import Graphos.Domain.Config.Source (SourceConfig(..))
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..), AnnotatedPattern)
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..), CommandGate(..))
@@ -1177,54 +1181,100 @@ canonicalOrSelf :: FilePath -> IO FilePath
 canonicalOrSelf f = either (const (normalise f)) id
   <$> (try (canonicalizePath f) :: IO (Either SomeException FilePath))
 
--- | Watch mode: a changed COBOL file in the spelling the full build gives
--- it. The watcher reports absolute paths (fsnotify canonicalises the
--- watched directory) while a build with a relative input spells its files
--- relative to the working directory; under two spellings one file would be
--- extracted twice, under two node ids. A file the saved corpus holds takes
--- its saved spelling; a new file under the input directory takes the
--- input's form when the saved corpus is relative (or, with none saved, the
--- input is). Any other path is returned as it is.
-respellCobolPaths :: PipelineConfig -> Maybe ImportContext -> [FilePath] -> IO [FilePath]
-respellCobolPaths config saved changed = do
-  let savedFiles = maybe [] icCobolFiles saved
-      input = cfgInputPath config
-      relativeForm = case savedFiles of
-        (f : _) -> not (isAbsolute f)
-        []      -> not (isAbsolute input)
-  savedByCanon <- Map.fromList <$> mapM (\f -> flip (,) f <$> canonicalOrSelf f) savedFiles
-  absInput <- canonicalOrSelf input
-  let respell f
-        | not (isCobolPath f) = pure f
-        | otherwise = do
-            c <- canonicalOrSelf f
-            pure $ case Map.lookup c savedByCanon of
-              Just s -> s
-              Nothing
-                | relativeForm && isAbsolute f
-                , Just rel <- List.stripPrefix (addTrailingPathSeparator absInput) c -> input </> rel
-                | otherwise -> f
-  mapM respell changed
+-- | Watch mode: changed files in the spelling the full build gives them,
+-- whatever their language (GH #370; #369 fixed COBOL only). The watcher
+-- reports paths in its own spelling: fsnotify canonicalises the watched
+-- directory, and @sources:@ events are rejoined onto each configured root.
+-- The full build spells a file as its root plus the path below it: the
+-- input as given (relative, absolute or through a symlink) for a single
+-- root; the canonical root for each source of a @sources:@ build
+-- ('Graphos.UseCase.Detect.detectMultiSources'). A file reported under
+-- another spelling would be matched against the previous graph under
+-- neither and extracted twice, under two node ids.
+--
+-- Each path is matched, normalised but not resolved, against every
+-- spelling of every root (as configured, absolute, canonical; the longest
+-- root first, as nested sources claim files), so a symlinked file inside a
+-- root keeps its own name and a deleted file, which no longer resolves,
+-- takes the spelling of a modified one. Only a path under no root is
+-- canonicalised and matched again; a path under no root at all is returned
+-- as it is. One file reported under two spellings is listed once.
+respellWatchPaths :: PipelineConfig -> [FilePath] -> IO [FilePath]
+respellWatchPaths config changed = do
+  roots <- watchRoots config
+  let aliases = sortBy (comparing (negate . length . fst))
+                  [ (alias, spelled) | (spelled, as) <- roots, alias <- as ]
+      match p = case [ spelled </> rel | (alias, spelled) <- aliases, Just rel <- [below alias p] ] of
+        (r : _) -> Just r
+        []      -> Nothing
+      respell f = case match (normalise f) of
+        Just r  -> pure r
+        Nothing -> maybe f id . match <$> canonicalOrSelf f
+  nub <$> mapM respell changed
+  where
+    below alias p
+      | alias == "." = if isAbsolute p || p == "." then Nothing else Just p
+      | otherwise    = case List.stripPrefix (addTrailingPathSeparator alias) p of
+          Just rel | not (null rel) -> Just rel
+          _ -> Nothing
 
--- | Watch mode: the files to re-extract for a set of changed files. When one
--- of them is a COBOL file, every COBOL file of the corpus joins the set
--- ('watchCobolCorpus'): the format majority, @COPY@ and @CALL@ resolution
--- read the whole COBOL corpus, so a new copybook, a new homonym program or
--- a new majority can change the edges of a file that did not change. Re-
--- extracting them all gives the edges a full build gives (cobol-language-
--- support, import-resolution "Watch mode re-resolves every COBOL file").
--- Changed COBOL files take the full build's spelling ('respellCobolPaths').
--- Any other change set is returned as it is.
-watchExtractionSet :: PipelineConfig -> [FilePath] -> IO [FilePath]
-watchExtractionSet config changed
-  | not (any isCobolPath changed) = pure changed
-  | otherwise = do
+-- | Watch mode, @sources:@ build: the provenance of the changed files, as
+-- 'Graphos.UseCase.Detect.detectMultiSources' records it for the full build
+-- (real path -> (source name, @name/relative path@)), so the tick tags
+-- their nodes as the full build tagged them ('applyTaggingSources') and
+-- matches them against the previous graph under the qualified path. The
+-- paths are in the full build's spelling ('respellWatchPaths'); the
+-- innermost source owns a file, as nested sources claim files longest root
+-- first. 'Nothing' for a single-root build.
+watchProvenance :: PipelineConfig -> [FilePath] -> IO (Maybe (Map Text (Text, Text)))
+watchProvenance config changed = case gcSources (cfgGraphosConfig config) of
+  [] -> pure Nothing
+  sources -> do
+    roots <- mapM (\src -> (,) (scName src) <$> canonicalOrSelf (scPath src)) sources
+    let ordered = sortBy (comparing (negate . length . snd)) roots
+        owner f = case [ (name, rel) | (name, root) <- ordered
+                                     , Just rel <- [List.stripPrefix (addTrailingPathSeparator root) f]
+                                     , not (null rel) ] of
+          ((name, rel) : _) -> [(T.pack f, (name, name <> "/" <> T.pack rel))]
+          [] -> []
+    pure (Just (Map.fromList (concatMap owner changed)))
+
+-- | The roots of a build, each with the spelling the full build gives its
+-- files and the spellings a watcher may report it under.
+watchRoots :: PipelineConfig -> IO [(FilePath, [FilePath])]
+watchRoots config = case gcSources (cfgGraphosConfig config) of
+  [] -> (: []) <$> root (cfgInputPath config) (cfgInputPath config)
+  sources -> mapM (\src -> canonicalOrSelf (scPath src) >>= \c -> root c (scPath src)) sources
+  where
+    root spelled given = do
+      absolute <- makeAbsolute given
+      canon <- canonicalOrSelf given
+      pure (spelled, nub (map (dropTrailingPathSeparator . normalise) [given, absolute, canon]))
+
+-- | Watch mode: the files to re-extract for a set of changed files, in the
+-- full build's spelling ('respellWatchPaths'), as the changed files and the
+-- other files their change pulls in. When a changed file is a COBOL file,
+-- every COBOL file of the corpus joins the set ('watchCobolCorpus'): the
+-- format majority, @COPY@ and @CALL@ resolution read the whole COBOL
+-- corpus, so a new copybook, a new homonym program or a new majority can
+-- change the edges of a file that did not change. Re-extracting them all
+-- gives the edges a full build gives (cobol-language-support,
+-- import-resolution "Watch mode re-resolves every COBOL file").
+watchExtractionSets :: PipelineConfig -> [FilePath] -> IO ([FilePath], [FilePath])
+watchExtractionSets config changed0 = do
+  changed <- respellWatchPaths config changed0
+  if not (any isCobolPath changed)
+    then pure (changed, [])
+    else do
       saved <- loadImportContext (cfgOutputDir config)
-      changed' <- respellCobolPaths config saved changed
-      corpus <- watchCobolCorpus saved changed'
-      seen <- mapM canonicalOrSelf changed'
+      corpus <- watchCobolCorpus saved changed
+      seen <- mapM canonicalOrSelf changed
       extra <- filterM (fmap (`notElem` seen) . canonicalOrSelf) corpus
-      pure (changed' ++ extra)
+      pure (changed, extra)
+
+-- | 'watchExtractionSets', as one list: the changed files, then the others.
+watchExtractionSet :: PipelineConfig -> [FilePath] -> IO [FilePath]
+watchExtractionSet config changed = uncurry (++) <$> watchExtractionSets config changed
 
 includeResolutionVersion :: String
 includeResolutionVersion = "2"  -- 2: nearest enclosing include/ first, ambiguity counted

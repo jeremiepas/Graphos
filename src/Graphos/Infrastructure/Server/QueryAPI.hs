@@ -28,6 +28,7 @@ import Network.HTTP.Types
   , status404
   , status409
   , status405
+  , Header
   , hContentType
   , hAuthorization
   , methodGet
@@ -45,6 +46,7 @@ import Data.Aeson (object, (.=), (.:), (.:?), (.!=), eitherDecode, withObject, F
 import Data.IORef (IORef, readIORef, writeIORef)
 import System.Environment (lookupEnv)
 import Control.Applicative ((<|>))
+import Data.Char (isDigit, toLower)
 import Graphos.Domain.Graph (gNodes)
 import Graphos.Domain.Graph.Mutation (MutationSummary(..))
 import Graphos.Domain.Query.Cypher.Parser (parseStatement)
@@ -116,22 +118,27 @@ apiAppRef :: SharedLoad -> Application
 apiAppRef shared req respond = do
   let method = requestMethod req
       path   = pathInfo req
+  origin <- checkOrigin req
+  -- Write routes answer with the caller's origin only when it is allowed,
+  -- never with @*@ (#372 review): a page on any other origin must not read
+  -- the result of a write it could not have sent through a preflight.
+  let respondWrite = respond . mapResponseHeaders (writeCorsHeaders origin)
   if method == methodOptions
-    then respond $ corsResponse status200 ""
+    then respond (preflightResponse origin)
     else case path of
-      ["api", "cypher", "mutate"] -> handleCypherMutate shared req respond
+      ["api", "cypher", "mutate"] -> handleCypherMutate origin shared req respondWrite
       -- Query groups: resolve is a read with a body (POST); saving a group
       -- set is the one write here (PUT, token-gated like mutations).
       ["api", "groups", "resolve"] | method == methodPost -> do
         lr <- readShared shared
         handleGroupResolve defaultSliceLimits lr req >>= respond
       ["api", "groups"] | method == methodPut -> do
-        tokResult <- mutationAuthTokenOK req
+        tokResult <- mutationAuthTokenOK origin req
         case tokResult of
-          Left (st, msg) -> respond $ jsonResponseWithStatus st (encodeText (object ["error" .= msg]))
+          Left (st, msg) -> respondWrite $ jsonResponseWithStatus st (encodeText (object ["error" .= msg]))
           Right () -> do
             lr <- readShared shared
-            handleGroupsPut defaultSliceLimits (sharedGraphPath shared) lr req >>= respond
+            handleGroupsPut defaultSliceLimits (sharedGraphPath shared) lr req >>= respondWrite
       _ | method /= methodGet -> respond $ corsResponse status405 "Method not allowed"
         | otherwise -> do
             lr <- readShared shared
@@ -352,9 +359,9 @@ fullBody req = go []
         then pure (BSL.fromChunks (reverse acc))
         else go (chunk : acc)
 
-handleCypherMutate :: SharedLoad -> Application
-handleCypherMutate shared req respond = do
-  tokResult <- mutationAuthTokenOK req
+handleCypherMutate :: OriginCheck -> SharedLoad -> Application
+handleCypherMutate origin shared req respond = do
+  tokResult <- mutationAuthTokenOK origin req
   case tokResult of
     Left (st, msg) -> respond $ jsonResponseWithStatus st (encodeText (object ["error" .= msg]))
     Right () -> do
@@ -424,11 +431,13 @@ startQueryServer port lr = do
 
 -- | Decide whether the caller may perform a mutation.
 -- A configured token (env GRAPHOS_API_KEY / GRAPHOS_API_TOKEN) is
--- required verbatim; otherwise a well-known local dev token is accepted so
--- that the test/loopback workflow keeps working. Unauthenticated requests
--- are rejected.
-mutationAuthTokenOK :: Request -> IO (Either (Status, Text) ())
-mutationAuthTokenOK req = do
+-- required verbatim, from any origin; otherwise a well-known local dev
+-- token is accepted so that the test/loopback workflow keeps working, but
+-- not from a browser page on a non-allowed origin: the token is public, so
+-- accepting it there would let any site the user visits write to the
+-- served graph. Unauthenticated requests are rejected.
+mutationAuthTokenOK :: OriginCheck -> Request -> IO (Either (Status, Text) ())
+mutationAuthTokenOK origin req = do
   mTok <- configuredMutationToken
   let provided = providedToken req
   case mTok of
@@ -436,6 +445,8 @@ mutationAuthTokenOK req = do
       if Just configured == provided
         then pure (Right ())
         else pure (Left (status401, "Unauthorized: valid API token required (see GRAPHOS_API_KEY)"))
+    _ | OriginRefused _ <- origin ->
+          pure (Left (status403, "Forbidden: the graphos-dev token is not accepted from this origin; use a loopback origin, list it in GRAPHOS_SERVE_ALLOWED_ORIGINS, or set GRAPHOS_API_KEY"))
     _ ->
       if provided == Just "graphos-dev"
         then pure (Right ())
@@ -505,11 +516,94 @@ jsonResponseWithStatus status body =
     ]
     (BSL.fromStrict (TE.encodeUtf8 body))
 
+-- ───────────────────────────────────────────────
+-- CORS
+-- ───────────────────────────────────────────────
+
+-- | The browser origin of a request, checked against the allowed origins:
+-- loopback (@http(s)://localhost@, @127.0.0.1@, @[::1]@ on any port) and
+-- the comma-separated list in @GRAPHOS_SERVE_ALLOWED_ORIGINS@.
+data OriginCheck
+  = NoOrigin                     -- ^ no @Origin@ header (curl, same-origin GET)
+  | OriginAllowed BS.ByteString
+  | OriginRefused BS.ByteString
+  deriving (Eq, Show)
+
+checkOrigin :: Request -> IO OriginCheck
+checkOrigin req = case lookup "Origin" (requestHeaders req) of
+  Nothing -> pure NoOrigin
+  Just o
+    | isLoopbackOrigin o -> pure (OriginAllowed o)
+    | otherwise -> do
+        listed <- maybe [] parseOriginList <$> lookupEnv "GRAPHOS_SERVE_ALLOWED_ORIGINS"
+        pure (if o `elem` listed then OriginAllowed o else OriginRefused o)
+  where
+    parseOriginList = filter (not . BS.null) . map (BSC.strip . BSC.pack) . splitOnComma
+    splitOnComma str = case break (== ',') str of
+      (a, [])       -> [a]
+      (a, _ : rest) -> a : splitOnComma rest
+
+-- | @http(s)://@ followed by @localhost@, @127.0.0.1@ or @[::1]@, then an
+-- optional @:port@ and nothing else.
+isLoopbackOrigin :: BS.ByteString -> Bool
+isLoopbackOrigin o =
+  case BSC.stripPrefix "http://" o <|> BSC.stripPrefix "https://" o of
+    Nothing -> False
+    Just rest ->
+      let lower = BSC.map toLower rest
+          (host, port)
+            | "[" `BS.isPrefixOf` lower =
+                let (h, t) = BSC.break (== ']') lower in (h <> BS.take 1 t, BS.drop 1 t)
+            | otherwise = BSC.break (== ':') lower
+      in host `elem` ["localhost", "127.0.0.1", "[::1]"] && validPort port
+  where
+    validPort p = BS.null p
+      || (case BSC.uncons p of
+            Just (':', digits) -> not (BS.null digits) && BSC.all isDigit digits
+            _                  -> False)
+
+-- | Request headers the API reads cross-origin: the body type and every
+-- header 'providedToken' accepts a token from.
+corsAllowHeaders :: BS.ByteString
+corsAllowHeaders = "Content-Type, X-API-Key, X-Api-Token, Authorization"
+
+corsAllowMethods :: BS.ByteString
+corsAllowMethods = "GET, POST, PUT, OPTIONS"
+
+-- | Plain-text body headers shared by 'corsResponse' and 'preflightResponse'.
+textHeaders :: [Header]
+textHeaders = [(hContentType, "text/plain; charset=utf-8")]
+
+-- | The origin headers of a response to an allowed origin: the origin
+-- echoed (never @*@) and @Vary: Origin@ so caches keep answers apart.
+allowedOriginHeaders :: OriginCheck -> [Header]
+allowedOriginHeaders (OriginAllowed o) = [("Access-Control-Allow-Origin", o), ("Vary", "Origin")]
+allowedOriginHeaders _                 = [("Vary", "Origin")]
+
+-- | Answer to a CORS preflight (@OPTIONS@). An allowed origin gets itself
+-- echoed with the methods and request headers the API accepts, so a Studio
+-- on another allowed origin can @POST /api/groups/resolve@ (JSON body) and
+-- @PUT /api/groups@ (token header). Any other origin gets a 403 without
+-- @Access-Control-Allow-Origin@, so the browser never sends the request.
+preflightResponse :: OriginCheck -> Response
+preflightResponse origin@(OriginRefused _) =
+  responseLBS status403 (textHeaders ++ allowedOriginHeaders origin) "Origin not allowed"
+preflightResponse origin =
+  responseLBS status200
+    (textHeaders ++ allowedOriginHeaders origin ++
+      [ ("Access-Control-Allow-Methods", corsAllowMethods)
+      , ("Access-Control-Allow-Headers", corsAllowHeaders) ])
+    ""
+
+-- | Rewrite the origin headers of a write response: drop the @*@ and echo
+-- the origin only when it is allowed.
+writeCorsHeaders :: OriginCheck -> [Header] -> [Header]
+writeCorsHeaders origin hs =
+  filter ((`notElem` ["Access-Control-Allow-Origin", "Vary"]) . fst) hs ++ allowedOriginHeaders origin
+
 -- | Build a CORS response with a status and plain text body.
 corsResponse :: Status -> BS.ByteString -> Response
 corsResponse status body =
   responseLBS status
-    [ (hContentType, "text/plain; charset=utf-8")
-    , ("Access-Control-Allow-Origin", "*")
-    ]
+    (textHeaders ++ [("Access-Control-Allow-Origin", "*")])
     (BSL.fromStrict body)

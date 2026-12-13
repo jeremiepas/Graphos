@@ -296,6 +296,7 @@ productionExportPort _logEnv _obsEnv =
         , UEP.epWriteEmbeddingsPath = Inc.writeEmbeddingsPath
         , UEP.epFlushWriter = Inc.flushWriter
         , UEP.epCloseWriter = Inc.closeWriter
+        , UEP.epAbortWriter = Inc.abortWriter
         , UEP.epExportCommunityGraph = CommunityGraph.exportCommunityGraph
         , UEP.epSaveCheckpoint = ExportJSON.saveCheckpoint
         , UEP.epLoadCheckpoint = loadCheckpointFromPath

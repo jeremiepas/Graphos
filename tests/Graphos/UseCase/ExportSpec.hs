@@ -74,6 +74,7 @@ spec = describe "exportAll" $ do
             , epWriteEmbeddingsPath = \_ _ -> pure ()
             , epFlushWriter = \_ -> pure ()
             , epCloseWriter = \_ -> pure ()
+            , epAbortWriter = \_ -> pure ()
             , epExportCommunityGraph = \_ _ _ -> pure ()
             , epSaveCheckpoint = \_ _ _ -> pure ()
             , epLoadCheckpoint = \_ -> pure (Left "no checkpoint")
