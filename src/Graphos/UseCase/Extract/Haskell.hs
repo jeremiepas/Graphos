@@ -43,7 +43,7 @@ import System.FilePath (dropExtension, makeRelative, takeDirectory, (</>), takeE
 import System.IO.Unsafe (unsafePerformIO)
 import Data.Bits ((.|.))
 import qualified Data.Text as T
-import Graphos.Domain.Graph.DirHash (directoryHash)
+import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
@@ -68,17 +68,12 @@ extractHaskellStub filePath = catch (do
 canonicalModuleId :: T.Text -> FilePath -> NodeId
 canonicalModuleId name filePath
   | name == T.pack "Main" =
-      let dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-          dirHash = directoryHash (T.pack dirPart)
-      in dirHash <> T.pack "_" <> name
+      directoryHashOfFile filePath <> T.pack "_" <> name
   | otherwise = T.pack "mod_" <> name
 
 -- | The directory hash that prefixes the declaration node ids of a file.
 dirHashPrefix :: FilePath -> T.Text
-dirHashPrefix filePath =
-  let dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = directoryHash (T.pack dirPart)
-  in dirHash
+dirHashPrefix = directoryHashOfFile
 
 -- | Parse Haskell source for module name, imports, and top-level decl names
 haskellStubNodes :: FilePath -> String -> [Node]

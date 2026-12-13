@@ -43,7 +43,7 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
-import Graphos.Domain.Graph.DirHash (directoryHash)
+import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
 import Data.Text.Short (fromText, toText)
 import Data.Word (Word32)
 import qualified Data.Vector.Unboxed as VU
@@ -350,10 +350,8 @@ addEdges graph edges =
 makeStubNode :: FilePath -> Node
 makeStubNode filePath =
   let name = T.pack $ takeWhile (/= '.') $ reverse $ takeWhile (/= '/') $ reverse filePath
-      dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = directoryHash (T.pack dirPart)
-      hashPrefix = dirHash
-      nodeId' = hashPrefix <> T.pack "_" <> name
+      dirHash = directoryHashOfFile filePath
+      nodeId' = dirHash <> T.pack "_" <> name
    in Node
      { nodeId           = nodeId'
      , nodeLabel        = fromText name
@@ -381,8 +379,7 @@ makeStubNode filePath =
 makeFileLevelNode :: FilePath -> Node
 makeFileLevelNode filePath =
   let fileName = T.pack $ reverse $ takeWhile (/= '/') $ reverse filePath
-      dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = directoryHash (T.pack dirPart)
+      dirHash = directoryHashOfFile filePath
    in (makeStubNode filePath)
      { nodeId           = dirHash <> T.pack "_file_" <> fileName
      , nodeLabel        = fromText fileName

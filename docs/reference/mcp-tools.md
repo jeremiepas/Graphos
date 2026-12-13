@@ -172,7 +172,7 @@ Get details of a specific node by ID. Includes rich metadata from LSP extraction
 **Response**:
 ```json
 {
-  "id": "12345_Auth_loginHandler",
+  "id": "79588d18feba99d2_Auth_loginHandler",
   "label": "loginHandler",
   "file_type": "code",
   "source_file": "src/Auth.hs",
@@ -383,7 +383,7 @@ The server remembers, for the lifetime of the MCP session (one stdio server proc
   "include_history": false,
   "node_metadata": [
     {
-      "id": "12345_Auth_loginHandler",
+      "id": "79588d18feba99d2_Auth_loginHandler",
       "kind": "Function",
       "signature": "Handler -> Request -> IO Response",
       "line_start": "L42",
@@ -393,7 +393,7 @@ The server remembers, for the lifetime of the MCP session (one stdio server proc
       "is_bridge": false
     },
     {
-      "id": "12345_Auth_AuthMiddleware",
+      "id": "79588d18feba99d2_Auth_AuthMiddleware",
       "kind": "Class",
       "signature": null,
       "line_start": "L10",

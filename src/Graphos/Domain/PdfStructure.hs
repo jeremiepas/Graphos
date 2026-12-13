@@ -44,7 +44,7 @@ import Data.Bits ((.|.))
 import Data.Char (isAlpha, isAlphaNum, isSpace, isUpper)
 import Data.Text (Text)
 import qualified Data.Text as T
-import Graphos.Domain.Graph.DirHash (directoryHash)
+import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
@@ -357,8 +357,7 @@ pdfStructureToExtraction filePath struct =
 makePdfFileNode :: FilePath -> Text -> Node
 makePdfFileNode filePath title =
   let name = T.pack $ takeWhile (/= '.') $ reverse $ takeWhile (/= '/') $ reverse filePath
-      dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = directoryHash (T.pack dirPart)
+      dirHash = directoryHashOfFile filePath
       nid = dirHash <> "_paper_" <> name
    in Node
         { nodeId           = nid
@@ -408,8 +407,7 @@ convertSections filePath sections =
 -- | Create a section node
 makeSectionNode :: FilePath -> PdfSection -> Node
 makeSectionNode filePath section =
-  let dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = directoryHash (T.pack dirPart)
+  let dirHash = directoryHashOfFile filePath
       levelTag = case psLevel section of
                    PdfTitleLevel      -> "title"
                    PdfChapterLevel    -> "chap"
@@ -445,8 +443,7 @@ convertParagraphs filePath paragraphs fileNode =
 -- | Create a paragraph node
 makeParagraphNode :: FilePath -> PdfParagraph -> Node
 makeParagraphNode filePath para =
-  let dirPart = reverse $ dropWhile (/= '/') $ reverse filePath
-      dirHash = directoryHash (T.pack dirPart)
+  let dirHash = directoryHashOfFile filePath
       nid = dirHash <> "_para_" <> T.pack (show (ppLineStart para))
    in Node
         { nodeId           = nid

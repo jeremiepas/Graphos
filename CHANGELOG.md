@@ -13,8 +13,20 @@
   **Every node id in `graph.json` changes** (`65227_db_Function:dbGetById`
   becomes `79588d18feba99d2_db_Function:dbGetById`): the cache fingerprint
   token `idScheme` moves to 7, so existing extraction caches miss and are
-  rebuilt; anything outside graphos that kept node ids from an earlier
-  build (a Neo4j push, saved queries) needs refreshing.
+  rebuilt. Upgrade notes:
+  - **Neo4j:** the push MERGEs nodes on `sha1(id)` and never deletes, so
+    re-pushing a project leaves every old node beside its new twin. Clear
+    the project's nodes before the first push after upgrading.
+  - **Saved conversations:** the `source_nodes` of conversations in
+    `memory/` hold old ids. When the MCP server restores them, a link whose
+    old id is gone is pointed at the current node with the same id after
+    the directory prefix, when exactly one node matches; other links are
+    left as they are. The files are not rewritten, and the server logs one
+    line: `N conversation link(s) remapped to the new id scheme, M
+    unresolved`.
+  - **Labels:** the community fingerprints in `label-cache.json` are built
+    from member node ids, so the cache misses once: expect one full relabel
+    on the first labelled build.
 - **The `mcp:` configuration serialises with its graphos.yaml key names.**
   Its JSON encoding dropped one letter too many from each field
   (`axRequestNodes`, `equestTimeout`); it now writes `maxRequestNodes`,

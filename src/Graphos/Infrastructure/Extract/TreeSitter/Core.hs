@@ -35,7 +35,7 @@ import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
 import qualified Data.ByteString as BS
 import Data.Text (Text)
 import qualified Data.Text as T
-import Graphos.Domain.Graph.DirHash (directoryHash)
+import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
 import Data.Char (toLower)
 import System.FilePath (takeBaseName, takeExtension, takeFileName)
 import qualified Data.Text.Encoding as TE
@@ -257,8 +257,7 @@ extractedSourceFile fp = (mkSourceFile fp "") { sourceIsScript = null (takeExten
 -- different directories. Shared with every other extractor through
 -- 'directoryHash' (64-bit FNV-1a in hex; issue #362).
 sourceDirHash :: SourceFile -> Text
-sourceDirHash (SourceFile p _ _) =
-  directoryHash (T.reverse (T.dropWhile (/= '/') (T.reverse p)))
+sourceDirHash (SourceFile p _ _) = directoryHashOfFile (T.unpack p)
 
 -- | File stem used as the id prefix: the file name without extension, or,
 -- for a C/C++ file, a shell script or a Terraform / HCL file, the whole file
