@@ -1,24 +1,20 @@
--- | Adapter between Graphos domain types and fgl (Functional Graph Library)
--- 
--- This module provides bidirectional conversion between Graphos's graph data
--- and fgl's Gr type, enabling the use of fgl's rich graph algorithm library
--- while preserving Graphos's domain model.
+-- | Label types of the fgl (Functional Graph Library) view of a Graphos graph,
+-- and accessors over them.
+--
+-- The conversion itself is 'Graphos.Domain.Graph.Analysis.toCachedFGL', which
+-- numbers nodes sequentially through a Map and is therefore bijective. The
+-- former hash-keyed adapter (@nidToInt@, @toFGL@, @fromFGL@) was removed
+-- (#375): its base-31 hash let distinct ids collide, and fgl's @mkGraph@
+-- silently merged the colliding nodes.
 --
 -- IMPORTANT: This module must NOT import Graphos.Domain.Graph to avoid
--- cyclic dependencies. It operates on the raw Map/Set components instead.
+-- cyclic dependencies.
 
 module Graphos.Domain.Graph.FGL
   ( -- * Type aliases for clarity
     FGLNodeLabel
   , FGLEdgeLabel
   , FGLGraph
-  
-    -- * Conversion functions
-  , toFGL
-  , fromFGL
-  
-    -- * Node ID mapping
-  , nidToInt
   
     -- * Helper functions
   , fglNodeId
@@ -28,18 +24,9 @@ module Graphos.Domain.Graph.FGL
   , fglEdgeData
   ) where
 
-import Data.Map.Strict (Map)
-import qualified Data.Map.Strict as Map
-import Data.Set (Set)
-import qualified Data.Set as Set
-import qualified Data.Text as T
-import Data.Graph.Inductive.Graph (LNode, LEdge, mkGraph, labNodes, labEdges)
 import Data.Graph.Inductive.PatriciaTree (Gr)
 
-import Graphos.Domain.Types
-  ( NodeId, Node(..), Edge(..), Relation, Confidence
-  , edgeSource, edgeTarget, edgeRelation, edgeConfidence
-  )
+import Graphos.Domain.Types (NodeId, Node, Edge, Relation, Confidence)
 
 -- | Node label in fgl representation: (NodeId, Node)
 type FGLNodeLabel = (NodeId, Node)
@@ -49,51 +36,6 @@ type FGLEdgeLabel = (Relation, Confidence, Edge)
 
 -- | The fgl graph type specialized to our labels
 type FGLGraph = Gr FGLNodeLabel FGLEdgeLabel
-
--- | Hash a NodeId (Text) to an Int for fgl node IDs
-nidToInt :: NodeId -> Int
-nidToInt nid = fromIntegral (T.foldl' (\acc c -> acc * 31 + fromIntegral (fromEnum c)) (0 :: Integer) nid `mod` fromIntegral (maxBound :: Int))
-
--- | Convert Graphos Maps to fgl's Gr
-toFGL :: Map NodeId Node -> Map (NodeId, NodeId) Edge -> FGLGraph
-toFGL nodeMap edgeMap =
-  let
-    -- Convert nodes
-    fglNodes :: [LNode FGLNodeLabel]
-    fglNodes = [(nidToInt nid, (nid, n)) | (nid, n) <- Map.toList nodeMap]
-    
-    -- Convert edges
-    fglEdges :: [LEdge FGLEdgeLabel]
-    fglEdges = [
-      (nidToInt (edgeSource e), nidToInt (edgeTarget e), (edgeRelation e, edgeConfidence e, e))
-      | e <- Map.elems edgeMap]
-  in mkGraph fglNodes fglEdges
-
--- | Convert fgl's Gr back to Graphos components (Maps and Sets)
-fromFGL :: FGLGraph -> Bool -> (Map NodeId Node, Map (NodeId, NodeId) Edge, Map NodeId (Set NodeId), Map NodeId (Set NodeId))
-fromFGL gr directed =
-  let
-    -- Extract nodes from fgl graph
-    nodeList = labNodes gr
-    nodeMap = Map.fromList [(nid, n) | (_, (nid, n)) <- nodeList]
-    
-    -- Extract edges from fgl graph
-    edgeList = labEdges gr
-    edgeMap = Map.fromList [
-      ((edgeSource e, edgeTarget e), e) |
-      (_, _, (_, _, e)) <- edgeList]
-    
-    -- Build adjacency maps
-    fwdAdj = Map.fromListWith Set.union [
-      (edgeSource e, Set.singleton (edgeTarget e)) | e <- Map.elems edgeMap]
-    
-    bwdAdj = if directed
-      then Map.fromListWith Set.union [
-        (edgeTarget e, Set.singleton (edgeSource e)) | e <- Map.elems edgeMap]
-      else Map.fromListWith Set.union [
-        (edgeTarget e, Set.singleton (edgeSource e)) | e <- Map.elems edgeMap]
-        <> fwdAdj  -- undirected: edges go both ways
-  in (nodeMap, edgeMap, fwdAdj, bwdAdj)
 
 -- | Extract NodeId from fgl node label
 fglNodeId :: FGLNodeLabel -> NodeId

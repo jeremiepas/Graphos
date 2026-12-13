@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Fixed
+- **Removed the collision-prone FGL adapter (#375).** `FGL.nidToInt`
+  keyed fgl nodes by a base-31 hash of the node id, so two distinct ids
+  could share a key and `toFGL` merged them silently (one node lost, both
+  nodes' edges on the survivor). Production never used it: analysis,
+  communities, paths and Cypher go through `Analysis.toCachedFGL`, which
+  numbers nodes sequentially. `nidToInt`, `toFGL` and `fromFGL` are deleted
+  so the path cannot be picked up again; the naturality tests now check the
+  sequential view against the graph itself, including the pair of ids that
+  collided under the old hash.
 - **Node ids no longer collide across directories (#362).** The directory
   prefix of every node id was a 16-bit hash, so two directories could share
   it (on langgraph, `libs/sdk-py/langgraph_sdk/stream/transport/` and
