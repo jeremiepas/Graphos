@@ -190,11 +190,19 @@ kotlinLines src = goLines LCode (BC.split '\n' src)
             ('"' : r) -> same "\"" LCode r
             (c : r) -> blank [c] LString r
           LRawString -> case cs of
-            ('"' : '"' : '"' : r) -> emit (zip "\"\"\"" "   ") LCode r
+            -- a raw string closes on the last three quotes of a run, the
+            -- quotes before them are content (`"""x""""` holds `x"`)
+            ('"' : '"' : '"' : _) ->
+              let run = length (takeWhile (== '"') cs)
+              in emit (replicate (run - 3) (' ', ' ') ++ zip "\"\"\"" "   ") LCode (drop run cs)
             (c : r) -> emit [(' ', if c == '\r' then c else ' ')] LRawString r
           LBlockComment d -> case cs of
-            ('*' : '/' : r) -> blank "*/" (if d <= 1 then LCode else LBlockComment (d - 1)) r
-            ('/' : '*' : r) -> blank "/*" (LBlockComment (d + 1)) r
+            -- Java does not nest comments: it would close the outer one at
+            -- the first inner `*/`, so the inner delimiters are blanked in
+            -- the bytes handed to the grammar too
+            ('*' : '/' : r) | d <= 1 -> blank "*/" LCode r
+                            | otherwise -> emit (zip "  " "  ") (LBlockComment (d - 1)) r
+            ('/' : '*' : r) -> emit (zip "  " "  ") (LBlockComment (d + 1)) r
             (c : r) -> blank [c] (LBlockComment d) r
           where
             emit out st' r = let (more, stE, cm) = walk st' (i + length out) r in (out ++ more, stE, cm)

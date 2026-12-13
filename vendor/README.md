@@ -1,7 +1,8 @@
 # Vendored tree-sitter grammars
 
 Graphos links the Haskell `tree-sitter-0.9` runtime, which accepts only
-grammar **ABI versions 9–11**. Hackage has no `tree-sitter-*` package for the
+grammar **ABI versions 9–11** (COBOL alone is read by a second, ABI-14 runtime;
+see the COBOL note). Hackage has no `tree-sitter-*` package for the
 languages below, and current upstream grammars are generated at ABI 14/15, so
 their sources are vendored here at an ABI-11-compatible revision and compiled
 into the `graphos` library (`c-sources` / `cxx-sources` in `graphos.cabal`).
@@ -28,6 +29,8 @@ FFI symbols are bound in `Graphos.Infrastructure.Extract.TreeSitter.Vendored`.
 | `tree-sitter-dart` | <https://github.com/UserNobody14/tree-sitter-dart> | `0038280` (2026-10-17) | 11 | MIT | `parser.c` regenerated with CLI **0.16.9** from the unmodified `grammar.js`; `scanner.c` copied as-is |
 | `tree-sitter-objc` | <https://github.com/tree-sitter-grammars/tree-sitter-objc> over <https://github.com/tree-sitter/tree-sitter-c> | `181a81b` (2025-01-31, after `v3.0.2`) over tree-sitter-c `v0.23.4` | 11 | MIT | `parser.c` (23 MB) regenerated with CLI **0.16.9** from `grammar.js` + `c-grammar.js` (see the Objective-C note); no external scanner |
 | `tree-sitter-powershell` | <https://github.com/airbus-cert/tree-sitter-powershell> | `65ea691` (`v0.26.6`, 2026-10-28) | 11 | MIT | `parser.c` regenerated with CLI **0.16.9** after `export default grammar(` → `module.exports = grammar(`; `scanner.c` copied as-is |
+| `tree-sitter-cobol` | <https://github.com/yutaro-sakamoto/tree-sitter-cobol> | `550020d` | **14** | MIT | the one grammar not at ABI 11: no upstream revision is below 14, CLI 0.16.9 does not regenerate it in 2 h, and the ABI-14 table cannot be rewritten to ABI 11 (558 production ids, 8-bit at ABI 11); read by the second runtime `tree-sitter-abi14` (see the COBOL note below). `src/` copied as-is except `scanner.c` (free-format entry point, quoted `parser.h` include, end-of-file stop of the sequence-area loop and `eof` tests in its other loops, no read past a keyword's NUL) and the added `free_format.c` |
+| `tree-sitter-abi14` | <https://github.com/tree-sitter/tree-sitter> (`lib/`) | `v0.24.7` (`5e8760b`) | 13–14 | MIT | the tree-sitter **runtime**, not a grammar: `lib/include` and `lib/src` (without `wasm/`) copied as-is, compiled only through `cbits/cobol_grammar.c` with every symbol renamed `graphos_ts14_*` (see the COBOL note below) |
 
 `getGrammarPtr "tsx"` and `"javascript"` (`.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`) use `tree-sitter-tsx`: with the plain TypeScript grammar, JSX parsed to an `ERROR` root and the file had no module node. Hackage `tree-sitter-tsx 0.1.0.0` requires `tree-sitter < 0.3` and does not build here.
 
@@ -222,6 +225,51 @@ Generated sizes and cost with `gcc -O2`: Julia 44 MB (4.3 s, 461 MB peak
 resident memory), Objective-C 23 MB (1.9 s, 234 MB), Swift 22 MB (2.9 s,
 328 MB), the others under 8 MB (under 1.3 s, 190 MB).
 
+## COBOL note
+
+`tree-sitter-cobol` is generated at ABI 14 and stays there
+(cobol-tree-sitter-grammar, `openspec/changes/cobol-tree-sitter-grammar/README.md`
+has the measurements). Rewriting its `parser.c` into the ABI-11 layout fails on
+the parse actions: an ABI-11 reduce action holds an 8-bit production id, the
+table uses ids 0–557, and 341 of its field maps conflict pairwise, so no
+renumbering fits 255 ids. CLI 0.16.9 would hit the same limit.
+
+So the grammar is read by a second tree-sitter runtime, `tree-sitter-abi14`
+(v0.24.7). `cbits/cobol_grammar.c` compiles that runtime as one unity build
+(`lib/src/lib.c`) after `cbits/ts_abi14_prefix.h`, which renames each of its
+252 global symbols `graphos_ts14_*`, so it links beside the ABI 9–11 runtime of
+the Haskell `tree-sitter` package. The same file exposes
+`graphos_cobol_parse`, which returns the tree as a flat pre-order array;
+`Graphos.Infrastructure.Extract.TreeSitter.CobolGrammar` turns it into the
+usual `TSNodeInfo` tree. No tree-sitter value crosses between the runtimes.
+
+- `cbits/cobol_grammar.c` includes the ABI-14 `api.h` by relative path before
+  the runtime sources, so their `#include "tree_sitter/api.h"` hits the include
+  guard instead of the ABI-11 header of the Haskell package (an `#error`
+  guards it). `vendor/tree-sitter-abi14/lib/src` is in `include-dirs` for the
+  runtime's `unicode/*.h`.
+- After updating the runtime, run `scripts/gen-ts-abi14-prefix.sh`;
+  `scripts/check-ts-abi14-symbols.sh` (a CI step) checks that `nm` of
+  `cobol_grammar.o` defines no global symbol outside `graphos_ts14_*` /
+  `graphos_cobol_*` and references no `ts_*` symbol. Compiling the file
+  outside cabal needs `-Ivendor/tree-sitter-abi14/lib/include` (never on the
+  package's include path: `cbits/runtime_grammar.c` must see the ABI-11
+  `api.h`).
+- `graphos_cobol_parse` returns every visible node, the named ones, or only
+  those the extractor reads (`GRAPHOS_COBOL_EXTRACTOR_NODES`, what Graphos
+  uses).
+- `free_format.c` copies the generated `TSLanguage` and points
+  `external_scanner.scan` at the free-format entry point of `scanner.c` (no
+  sequence area, indicator column or right margin; `*>` comments, `>>`
+  directive lines skipped), so both source formats share one parse table.
+- `parser.c` is 30.7 MB and carries `#pragma GCC optimize ("O0")`: it
+  compiles in about 4 s at 0.45 GB peak.
+- The start rule has no `function_definition` (upstream `//todo`), so
+  `FUNCTION-ID` stays lexical. `PROGRAM-ID. X IS RECURSIVE.` parses with the
+  name `X` inside an `ERROR` node and `RECURSIVE` as a second `program_name`:
+  the extractor takes the first `program_name` of the
+  `identification_division`.
+
 ## Kotlin note
 
 No `tree-sitter-kotlin` package exists at ABI 9–11. `getGrammarPtr "kotlin"` is
@@ -234,7 +282,7 @@ Every vendored grammar ships a byte-identical `src/tree_sitter/parser.h` (the on
 ## Upgrading
 
 Do not drop in a newer `parser.c` without checking its first lines:
-`#define LANGUAGE_VERSION` must be `<= 11`, or `ts_parser_set_language` will
+`#define LANGUAGE_VERSION` must be `<= 11` (COBOL excepted, see its note), or `ts_parser_set_language` will
 reject the grammar at runtime and every file of that language becomes a stub.
 Also check that no `.production_id =` in the generated `parser.c` exceeds
 255 (ABI 11 keeps it in 8 bits; `gcc -Woverflow` warns when one does, and

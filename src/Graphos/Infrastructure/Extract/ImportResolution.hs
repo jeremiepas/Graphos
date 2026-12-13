@@ -43,6 +43,9 @@ module Graphos.Infrastructure.Extract.ImportResolution
   ( PathsConfig(..)
   , ResolutionStats(..)
   , resolveCorpusImports
+  , ImportScope(..)
+  , resolveCorpusImportsIn
+  , isAssetPath
   , relativeImportCandidates
   , importersOfCreated
   , parsePathsConfig
@@ -57,7 +60,7 @@ import Data.Aeson (Value(..), eitherDecodeStrict')
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString as BS
-import Data.Char (isSpace)
+import Data.Char (isSpace, toLower)
 import Data.List (isPrefixOf, isSuffixOf, nub, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isNothing, listToMaybe)
@@ -404,7 +407,36 @@ resolvePlaceholder c cfgs importer (PExternal s)
 
 -- | Rewrite placeholder targets to corpus module nodes (see module header).
 resolveCorpusImports :: [PathsConfig] -> Extraction -> (Extraction, ResolutionStats)
-resolveCorpusImports cfgs ext =
+resolveCorpusImports = resolveCorpusImportsIn Nothing
+
+-- | The scanned tree a build reads: its root, spelled as the corpus paths
+-- are, and whether a path under it is ignored by the scan (hard-coded
+-- directories, @.gitignore@, @.graphosignore@, @--ignore@).
+data ImportScope = ImportScope
+  { scopeRoot    :: FilePath
+  , scopeIgnored :: FilePath -> Bool
+  }
+
+-- | A path with an asset extension: an import of it names a stylesheet,
+-- an image, a font, data or text the bundler loads, not a module. Whether
+-- or not the file is in the corpus, such an import keeps its target node
+-- (GH #393), so the outcome does not depend on where the asset lies.
+isAssetPath :: FilePath -> Bool
+isAssetPath p = map toLower (takeExtension (stripQuery p)) `elem`
+  [ ".css", ".scss", ".sass", ".less", ".styl", ".pcss"
+  , ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".bmp"
+  , ".woff", ".woff2", ".ttf", ".otf", ".eot"
+  , ".mp3", ".mp4", ".webm", ".wav", ".ogg"
+  , ".json", ".yaml", ".yml", ".toml", ".md", ".mdx", ".txt", ".csv", ".xml", ".html"
+  , ".wasm", ".glsl", ".graphql", ".gql" ]
+
+-- | 'resolveCorpusImports' with the scanned tree, when the build knows it.
+-- An unresolved relative import is dropped only when its path lies in the
+-- scanned tree, is not ignored by the scan and names no asset; without a
+-- scope, "in the scanned tree" falls back to "in a directory holding files
+-- of the corpus".
+resolveCorpusImportsIn :: Maybe ImportScope -> [PathsConfig] -> Extraction -> (Extraction, ResolutionStats)
+resolveCorpusImportsIn scope cfgs ext =
   let corpus = buildCorpus ext
       nodes = extractionNodes ext
       placeholders = Map.mapMaybe (placeholderOf corpus) nodes
@@ -427,14 +459,20 @@ resolveCorpusImports cfgs ext =
       -- corpus file is unresolved: its edges (the `imports` edge and the
       -- calls bound to the import) are removed with the placeholder, rather
       -- than leaving a module node for a file that does not exist.
-      -- Only a path in a directory that holds files of the corpus is a
-      -- missing file: a path outside the scanned tree (`../../shared/x` from
-      -- one package of a monorepo) or in a directory the scan ignores keeps
-      -- its placeholder, as before.
+      -- Only a missing module in the scanned tree is a typo: a path outside
+      -- it (`../../shared/x` from one package of a monorepo), a file the scan
+      -- ignores, and an asset keep their placeholder.
+      droppable p =
+        let q = normalisePath (stripQuery p)
+        in not (isAssetPath q) && case scope of
+             Just sc -> inTree (normalisePath (scopeRoot sc)) q && not (scopeIgnored sc q)
+             Nothing -> Set.member (takeDirectory q) (cDirs corpus)
+      inTree root q
+        | null root = not (q == ".." || "../" `isPrefixOf` q || "/" `isPrefixOf` q)
+        | otherwise = q == root || (root ++ "/") `isPrefixOf` q
       unresolvedEdge e = case Map.lookup (edgeTarget e) placeholders of
         Just ph@(PRelative p)
-          | Just importer <- fileOf (edgeSource e), isJsFamily importer
-          , Set.member (takeDirectory (normalisePath (stripQuery p))) (cDirs corpus) ->
+          | Just importer <- fileOf (edgeSource e), isJsFamily importer, droppable p ->
               isNothing (resolvePlaceholder corpus cfgs importer ph)
         _ -> False
       removed = Map.filter unresolvedEdge (extractionEdges ext)

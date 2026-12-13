@@ -11,6 +11,33 @@
   only when the build holds that file (`import ../../etc/passwd` no longer
   targets `…/passwd/default.nix`), and the `Import` label keeps the written
   path without redundant `.` segments.
+- **Import resolution edge cases (#393).** Follow-up of #385:
+  `require("./x")`, `import("./x")` and `export … from "./x"` now give
+  `Import` / `Export` nodes and `imports` edges from the file's module
+  (re-exports marked as such), so they resolve, and heal in watch mode,
+  like `import` statements. Calls inside function bodies count too
+  (`lazy(() => import('./Page'))`, `function run() { return require('./b').b() }`),
+  with one `Import` node per specifier, none when an `import` statement
+  already names it, and only in JS-family files. A path climbing above the start of the importing file's path
+  keeps its `..` (`../shared/x`) instead of being clamped into the scanned
+  tree. The full and watch builds pass the scan root and ignore rules to
+  the corpus pass: an unresolved relative import is dropped only when it
+  names a missing module of the scanned tree; an ignored file, a path
+  outside the tree and any asset (`.css`, `.svg`, fonts, media, `.json`,
+  `.md`, …) keep their target node, wherever they lie. In watch mode a
+  changed file counts as created only when it is new to the graph and
+  extraction gives it a node, so saving a `.css` file no longer
+  re-extracts its importers every time. The extraction fingerprint gains
+  `relativeImports=1`.
+- **Kotlin: nested block comments and raw strings ending in a quote (#392).**
+  The Kotlin pre-pass in front of the Java grammar blanked a nested block
+  comment (`/* a /* b */ fun f() = 1 */`) only in its own view: Java closed
+  the comment at the first `*/`, so `f` became a phantom method, the next
+  function was lost and a false `calls` edge appeared. A raw string ending
+  in a quote (`"""x""""`, content `x"`) closed on its first `"""` with the
+  same effect. Inner comment delimiters are now blanked in the bytes the
+  grammar reads, and a raw string closes on the last three quotes of a run.
+  The extraction fingerprint's `kotlinFunctions` entry goes to `2`.
 - **A missing relative import leaves no phantom module (#385).** In a
   `.svelte` file, `import x from "./x"` with no `x.ts`, `x/index.ts`, …
   in the repository left a `Module` node for `./x` (no source file, no
@@ -306,6 +333,24 @@
   built-in extractor, or is a declared file-level extension (`.xml`). The
   extraction cache fingerprint changes, so these files are re-extracted on
   the next build.
+- **COBOL tree-sitter grammar (cobol-tree-sitter-grammar).** COBOL files are
+  now parsed with the vendored `tree-sitter-cobol` grammar (upstream
+  `550020d`), in a fixed- and a free-format variant sharing one parse table.
+  Program names and, at `--granularity fine`, sections and paragraphs come
+  from the parse tree; `COPY`, `CALL "…"`, `SET … TO ENTRY "…"`,
+  `END PROGRAM` and `FUNCTION-ID` stay lexical. A file whose tree names its
+  programs differently from the line reader keeps the lexical programs, and a
+  section or paragraph header on a line the tree did not parse (an error
+  region) is still read from the line, so `fine` loses nothing. In fixed
+  format a header the grammar parses is now a node even outside area A
+  (columns 8–11), which the line reader required. The grammar is ABI 14 and cannot be rewritten
+  to the ABI 11 the embedded runtime reads (558 production ids against 8 bits),
+  so it is read by a second tree-sitter runtime (v0.24.7) compiled with
+  every symbol prefixed `graphos_ts14_`. Each COBOL module node carries
+  `cobol_parse_errors`, and the extract stage logs
+  `COBOL parse errors: N of M COBOL files parsed with errors` when N > 0.
+  `cobol` is no longer a built-in extractor grammar, and the COBOL cache key
+  version is 3, so cached COBOL extractions are rebuilt once.
 - **COBOL.** `.cob`, `.cbl` and `.cpy` (in any case, `.CBL` too) are read by
   a built-in, line-based COBOL extractor, in fixed or free source format
   (detected per file, `source_format` pins it; fixed-format continuation

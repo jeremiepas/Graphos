@@ -14,6 +14,7 @@ module Graphos.UseCase.Extract.Core
   , declarationShapesVersion
   , cDeclarationsVersion
   , kotlinFunctionsVersion
+  , relativeImportsVersion
   , fileCacheFingerprint
   , importAwareFingerprint
   , importContextDigest
@@ -935,9 +936,20 @@ declarationShapesVersion = "2"
 -- (expression bodies, top-level functions, Kotlin-only modifiers) are
 -- @Function@ / @Method@ nodes instead of @Variable@ / @Field@ nodes
 -- (kotlin-expression-body-functions, GH #384), so a cached extraction from
--- before that change is never reused.
+-- before that change is never reused. @2@: a nested block comment and a raw
+-- string ending in a run of quotes no longer leak into the parse (GH #392).
 kotlinFunctionsVersion :: String
-kotlinFunctionsVersion = "1"
+kotlinFunctionsVersion = "2"
+
+-- | Version of the relative-import output of the tree-sitter extraction,
+-- part of the extraction fingerprint. @1@: JavaScript / TypeScript
+-- @require("…")@, @import("…")@ and @export … from "…"@ are @Import@ /
+-- @Export@ nodes with an @imports@ edge, and a relative path climbing above
+-- the start of the importing file's path keeps its @..@ instead of being
+-- clamped into the tree (import-resolution-edge-cases, GH #393), so a
+-- cached extraction from before that change is never reused.
+relativeImportsVersion :: String
+relativeImportsVersion = "1"
 
 extractionConfigFingerprint :: PipelineConfig -> IO Text
 extractionConfigFingerprint config = do
@@ -987,6 +999,9 @@ extractionConfigFingerprint config = do
           -- Kotlin functions rebuilt from the Java grammar's parse
           -- (kotlin-expression-body-functions)
         , "kotlinFunctions=" ++ kotlinFunctionsVersion
+          -- JS/TS require / import() / export-from edges and above-root
+          -- relative paths (import-resolution-edge-cases)
+        , "relativeImports=" ++ relativeImportsVersion
           -- command extractors change the output of an unchanged file when the
           -- gate or their invocation plan changes (custom-extractors 5.3)
         , "allowCommand=" ++ show (cfgAllowCommandExtractors config)
@@ -1161,11 +1176,14 @@ pruneMissingIncludes index =
 -- | Version of the C/C++ @#include@ resolution, part of the cache key of
 -- every C/C++ file ('includeAwareFingerprint'). @1@: include @imports@ edges
 -- (tree-sitter-missing-grammars).
--- | Version of the COBOL extraction that depends on the corpus (source
--- format choice, @COPY@ resolution, call-site records): part of the cache
--- key of COBOL files (cobol-language-support).
+-- | Version of the COBOL extraction (source format choice, @COPY@
+-- resolution, call-site records, and since 3 the parse tree of the compiled
+-- grammar): part of the cache key of COBOL files (cobol-language-support,
+-- cobol-tree-sitter-grammar), so a cached extraction of an older version is
+-- rebuilt once.
 cobolResolutionVersion :: String
-cobolResolutionVersion = "2"  -- 2: continuation lines, debugging lines, PROGRAM-ID.NAME.
+cobolResolutionVersion = "3"  -- 2: continuation lines, debugging lines, PROGRAM-ID.NAME.
+                              -- 3: programs and labels from the compiled grammar, cobol_parse_errors (cobol-tree-sitter-grammar)
 
 -- | @base@ plus, for a COBOL file, 'cobolResolutionVersion' and the digest
 -- of the COBOL context: the whole COBOL file set and the format chosen for
