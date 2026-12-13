@@ -1,6 +1,5 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE BangPatterns #-}
-{-# LANGUAGE InterruptibleFFI #-}
 -- | The compiled COBOL grammar (cobol-tree-sitter-grammar, design D1).
 --
 -- Upstream @yutaro-sakamoto/tree-sitter-cobol@ @550020d@ is generated at ABI
@@ -28,6 +27,7 @@
 module Graphos.Infrastructure.Extract.TreeSitter.CobolGrammar
   ( CobolParse(..)
   , parseCobol
+  , parseCobolWithin
   , textTypes
   ) where
 
@@ -42,11 +42,11 @@ import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as TEE
 import Data.Word (Word8, Word32, Word64)
 import Foreign.C.String (CString, peekCString)
-import Foreign.C.Types (CInt(..))
+import Foreign.C.Types (CInt(..), CSize(..))
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Ptr (Ptr, nullPtr, plusPtr, ptrToWordPtr, WordPtr)
-import Foreign.Storable (peek, peekByteOff)
-import System.Timeout (timeout)
+import Foreign.Storable (peek, peekByteOff, poke)
+import Control.Concurrent (forkIO, killThread, threadDelay)
 
 import Graphos.Domain.Cobol (CobolFormat(..))
 import Graphos.Infrastructure.Extract.TreeSitter.Core (TSNodeInfo(..))
@@ -63,10 +63,12 @@ data CobolParse = CobolParse
 -- @uint32_t@ and four bytes, 48 bytes (checked by @_Static_assert@ there).
 data RawNode
 
--- | Interruptible, like the parse of the other grammars
--- (@TreeSitter.Core.parseWithGrammar@), with the same 'timeout' backstop.
-foreign import ccall interruptible "graphos_cobol_parse"
-  c_graphos_cobol_parse :: CString -> Word32 -> CInt -> CInt -> Word64 -> Ptr Word32 -> Ptr Word32 -> IO (Ptr RawNode)
+-- | A @safe@ call (cobol-grammar-followups D1): the C side owns cancellation
+-- through the flag, so the call always returns to Haskell and the node array
+-- it allocated is always released. An asynchronous exception is acted on
+-- when the call returns, at most the runtime's parse limit later.
+foreign import ccall safe "graphos_cobol_parse"
+  c_graphos_cobol_parse :: CString -> Word32 -> CInt -> CInt -> Word64 -> Ptr CSize -> Ptr Word32 -> Ptr Word32 -> IO (Ptr RawNode)
 
 foreign import ccall unsafe "graphos_cobol_free"
   c_graphos_cobol_free :: Ptr RawNode -> IO ()
@@ -95,22 +97,36 @@ textTypes = ["program_name", "section_header", "paragraph_header"]
 -- fails, runs past the time limit, or the file is 4 GiB or larger (the C
 -- side takes a 32-bit length). Asynchronous exceptions are rethrown.
 parseCobol :: CobolFormat -> ByteString -> IO (Maybe CobolParse)
-parseCobol fmt content
+parseCobol = parseCobolWithin (fromIntegral parseTimeoutMicros)
+
+-- | 'parseCobol' with its time limit in microseconds. Two bounds, both
+-- acted on by the C side, which then frees what it built and returns:
+--
+-- * the runtime's own limit ('ts_parser_set_timeout_micros'), which needs no
+--   other thread and so also holds in the non-threaded RTS of the test suite;
+-- * a cancellation flag a watchdog thread sets one second later, which the C
+--   side also reads between the nodes of the walk (threaded RTS only: in the
+--   non-threaded one no Haskell thread runs during a @safe@ call).
+--
+-- A limit of 0 sets the flag before the parse starts.
+parseCobolWithin :: Int -> CobolFormat -> ByteString -> IO (Maybe CobolParse)
+parseCobolWithin limit fmt content
   | BS.length content > fromIntegral (maxBound :: Word32) = pure Nothing
   | otherwise = do
-      r <- try (timeout 6000000 run)
+      r <- try (alloca $ \flag -> do
+             poke flag (if limit <= 0 then 1 else 0)
+             bracket (forkIO (threadDelay (limit + 1000000) >> poke flag 1)) killThread (const (run flag)))
       case r of
-        Right (Just p) -> pure p
-        Right Nothing  -> pure Nothing
+        Right p -> pure p
         Left (e :: SomeException)
           | Just (_ :: SomeAsyncException) <- fromException e -> throwIO e
           | otherwise -> pure Nothing
   where
     freeFlag = case fmt of CobolFree -> 1; CobolFixed -> 0
-    run = unsafeUseAsCStringLen content $ \(src, len) ->
+    run flag = unsafeUseAsCStringLen content $ \(src, len) ->
       alloca $ \countPtr -> alloca $ \errorsPtr ->
         bracket
-          (c_graphos_cobol_parse src (fromIntegral len) freeFlag extractorNodes parseTimeoutMicros countPtr errorsPtr)
+          (c_graphos_cobol_parse src (fromIntegral len) freeFlag extractorNodes (fromIntegral (max 1 limit)) flag countPtr errorsPtr)
           (\p -> if p == nullPtr then pure () else c_graphos_cobol_free p)
           (\nodes ->
             if nodes == nullPtr

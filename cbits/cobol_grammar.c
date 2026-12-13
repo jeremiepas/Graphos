@@ -88,7 +88,12 @@ typedef struct {
   int failed;
   int mode;
   TSSymbol kept[6];
+  const size_t *cancel; /* set by another thread: stop and free */
 } NodeBuffer;
+
+static int cancelled(const size_t *cancel) {
+  return cancel != NULL && __atomic_load_n(cancel, __ATOMIC_RELAXED) != 0;
+}
 
 static uint32_t push_node(NodeBuffer *buf) {
   if (buf->count == buf->capacity) {
@@ -151,6 +156,10 @@ static uint32_t record(NodeBuffer *buf, TSTreeCursor *cursor, unsigned depth, in
     do {
       /* an anonymous node has no children, so leaving it out loses nothing */
       if (buf->mode != GRAPHOS_COBOL_ALL_NODES && !ts_node_is_named(ts_tree_cursor_current_node(cursor))) continue;
+      if (cancelled(buf->cancel)) {
+        buf->failed = 1;
+        return 0;
+      }
       children += record(buf, cursor, depth + 1, 0);
       if (buf->failed) return 0;
     } while (ts_tree_cursor_goto_next_sibling(cursor));
@@ -197,11 +206,15 @@ static uint32_t error_regions(TSNode root) {
  * source format. `mode` is one of the GRAPHOS_COBOL_*_NODES above; the
  * Haskell extractor asks for GRAPHOS_COBOL_EXTRACTOR_NODES, which keeps its
  * tree small. Returns the nodes in pre-order (the root first) and sets
- * `*count` and `*errors`, or returns NULL when the parse fails or runs past
- * `timeout_micros` (0: no limit). Free the result with graphos_cobol_free. */
+ * `*count` and `*errors`, or returns NULL when the parse fails, runs past
+ * `timeout_micros` (0: no limit) or sees `*cancel` non-zero (`cancel` may be
+ * NULL). The flag is read between parse steps and between the nodes of the
+ * walk; whatever the outcome, everything built here is freed before the
+ * function returns, except the result. Free the result with
+ * graphos_cobol_free. */
 GraphosCobolNode *graphos_cobol_parse(const char *source, uint32_t length, int free_format,
-                                      int mode, uint64_t timeout_micros, uint32_t *count,
-                                      uint32_t *errors) {
+                                      int mode, uint64_t timeout_micros, const size_t *cancel,
+                                      uint32_t *count, uint32_t *errors) {
   *count = 0;
   *errors = 0;
   TSParser *parser = ts_parser_new();
@@ -211,13 +224,14 @@ GraphosCobolNode *graphos_cobol_parse(const char *source, uint32_t length, int f
     return NULL;
   }
   ts_parser_set_timeout_micros(parser, timeout_micros);
-  TSTree *tree = ts_parser_parse_string(parser, NULL, source, length);
+  ts_parser_set_cancellation_flag(parser, cancel);
+  TSTree *tree = cancelled(cancel) ? NULL : ts_parser_parse_string(parser, NULL, source, length);
   ts_parser_delete(parser);
   if (tree == NULL) return NULL;
 
   TSNode root = ts_tree_root_node(tree);
   const TSLanguage *language = ts_tree_language(tree);
-  NodeBuffer buf = {NULL, 0, 0, 0, mode, {0}};
+  NodeBuffer buf = {NULL, 0, 0, 0, mode, {0}, cancel};
   const char *kept[] = {"program_definition", "identification_division", "program_name", "procedure_division",
                         "section_header", "paragraph_header"};
   for (size_t i = 0; i < sizeof(kept) / sizeof(kept[0]); i++)
@@ -233,7 +247,7 @@ GraphosCobolNode *graphos_cobol_parse(const char *source, uint32_t length, int f
    * peak. */
   malloc_trim(0);
 #endif
-  if (buf.failed) {
+  if (buf.failed || cancelled(cancel)) {
     free(buf.nodes);
     return NULL;
   }
