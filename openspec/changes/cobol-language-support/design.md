@@ -185,9 +185,12 @@ that a digest of top-level names leaves stale edges when a nested file is added.
 COBOL has no import that binds a callee, so the import-binding path of `PendingCall` does not
 apply. The call sites come from the lexical scanner of D1; extraction records, per site, the node
 id of the program whose span holds the line (the file's module node when no program does), the
-literal and the kind (`calls` or `references`). `UseCase/CallResolution` gains a pass that indexes `Program` and
-`Function` nodes by name with their file and their enclosing program, and applies the scope order
-of the spec.
+literal and the kind (`calls` or `references`). `UseCase/CallResolution` gains a pass that indexes the
+`Program` nodes of COBOL files by name with their file and their enclosing program, and applies the
+scope order of the spec. Functions, methods and classes of other languages are not in the index (a
+Python `init` must neither capture `CALL "init"` nor make a COBOL `init` ambiguous), and neither is
+a COBOL `FUNCTION-ID`, which `CALL` cannot name. A program that names itself (a recursive program)
+resolves to itself before any scope is searched: counted as resolved, no edge.
 
 | Option | Verdict |
 |---|---|
@@ -200,7 +203,17 @@ than a second constructor: `pcRelation = Nothing` is the import-bound record of 
 `Just Calls` / `Just References` is a COBOL site resolved by scope. A field keeps every existing
 construction and the JSON of cached records valid (an absent `relation` key decodes as `Nothing`),
 where a constructor would have changed every pattern match on the type. The cache schema version is
-bumped once for it.
+not bumped: old cached records decode unchanged, and every COBOL file's cache key carries
+`cobolResolutionVersion` and the COBOL context digest (`cobolAwareFingerprint`), so no extraction
+cached before this change is read for a COBOL file.
+
+Watch mode re-extracts every COBOL file of the corpus when any COBOL file changes, is added or is
+deleted, and computes the COBOL context (file set, `source_format`, corpus majority) over the files
+the last full build saved plus the changed ones, as the full build computes it; the saved context
+takes the new file set. The unchanged files' `imports`, `calls` and `references` edges are then
+resolved again over the new corpus, so watch gives the edges a full build gives. The extraction is
+lexical, with no parser, which is why the whole COBOL corpus is re-read rather than only the files a
+change could affect.
 
 ### D6. SuperBOL as the default COBOL server (Infrastructure)
 
@@ -303,7 +316,8 @@ a COBOL system has).
 
 Additive. Existing graphs are unchanged; a COBOL repository gains nodes on its next build. The
 extraction cache token gains a COBOL grammar entry, which affects only the three new extensions.
-The cache schema bump for the pending-record constructor (D5) invalidates cached extractions once.
+No cache schema bump: the pending-record field decodes from old entries (D5), and only COBOL cache
+keys carry the COBOL version and context digest.
 Rollback is reverting the change; the `cobolcraft` job goes with it.
 
 Verification: `devenv shell -- cabal build all --flag dev` (clean under `-Werror`),

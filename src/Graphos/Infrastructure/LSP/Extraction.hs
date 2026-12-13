@@ -52,6 +52,7 @@ import Graphos.Infrastructure.LSP.Transport
   , readLSPResponseForId
   )
 import Graphos.Infrastructure.LSP.ServerMap (languageIdFromExt, takeExtension)
+import Graphos.Domain.Cobol (normaliseCobolExtension)
 
 -- ───────────────────────────────────────────────
 -- Extraction via LSP
@@ -63,7 +64,7 @@ extractViaLSP :: LSPClient -> FilePath -> IO Extraction
 extractViaLSP client filePath =
   catch (do
     putStrLn $ "[lsp] Extracting: " ++ filePath
-    let ext = takeExtension filePath
+    let ext = normaliseCobolExtension (takeExtension filePath)
         langId = languageIdFromExt ext
 
     -- Read file content strictly to avoid holding the entire file as a lazy

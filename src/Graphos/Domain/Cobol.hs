@@ -35,6 +35,7 @@ module Graphos.Domain.Cobol
   , CopyResolution(..)
   , resolveCopy
   , isCobolPath
+  , normaliseCobolExtension
   ) where
 
 import Data.Char (isAlphaNum, isDigit, isSpace, toLower, toUpper)
@@ -130,7 +131,9 @@ data CobolSite = CobolSite
   } deriving (Eq, Show)
 
 -- | A token of the code area: a word or a string literal, with its line.
-data Token = TWord !Text !Int | TString !Text !Int | TPeriod !Int | TOther !Int
+-- 'TPeriod' is a period that ends a sentence (followed by a space or the end
+-- of the line), 'TDot' any other period.
+data Token = TWord !Text !Int | TString !Text !Int | TPeriod !Int | TDot !Int | TOther !Int
   deriving (Eq, Show)
 
 -- | The sites of a file, in source order. Comments (@*>@, fixed-format
@@ -155,17 +158,56 @@ cobolSites fmt src = go (concat [ toks | (_, _, toks) <- codeLines fmt src ])
     kw = T.map toUpper
 
 -- | The code area of every line: its number, the indentation of the code
--- area, and its tokens. In fixed format, comment-indicator lines are empty and
--- the sequence area and the text past column 72 are dropped.
+-- area, and its tokens. In fixed format, comment-indicator lines (@*@, @/@)
+-- and debugging lines (@D@, @d@) are empty, the sequence area and the text
+-- past column 72 are dropped, and a continuation line (@-@ in column 7) is
+-- joined to the code line before it: that line carries the joined text and
+-- the continuation line is empty.
 codeLines :: CobolFormat -> Text -> [(Int, Int, [Token])]
-codeLines fmt src = [ (n, indent area, tokenize (n, area)) | (n, line) <- zip [1 ..] (T.lines src), let area = codeArea line ]
+codeLines fmt src = [ (n, indent area, tokenize (n, area)) | (n, area) <- areas ]
   where
-    codeArea line = case fmt of
-      CobolFree -> line
-      CobolFixed
-        | T.length line >= 7 && T.index line 6 `elem` ("*/" :: String) -> ""
-        | otherwise -> T.take 65 (T.drop 7 line)
+    numbered = zip [1 ..] (T.lines src)
+    areas = case fmt of
+      CobolFree  -> numbered
+      CobolFixed -> joinContinuations [ (n, indicator line, T.take 65 (T.drop 7 line)) | (n, line) <- numbered ]
+    indicator line = if T.length line >= 7 then T.index line 6 else ' '
     indent = T.length . T.takeWhile (== ' ')
+
+-- | Fixed format: join each continuation line (@-@ in column 7) to the last
+-- code line before it (comment and blank lines in between are skipped). A
+-- continued literal goes on after the opening quote of the continuation
+-- line; a continued word goes on at the first non-blank character. Comment
+-- and debugging lines become empty; one line per input line, in order.
+joinContinuations :: [(Int, Char, Text)] -> [(Int, Text)]
+joinContinuations = sortOn fst . finish . foldl' step (Nothing, [])
+  where
+    -- state: (the open code line, the lines already final)
+    step (open, done) (n, ind, area)
+      | ind `elem` ("*/Dd" :: String) = (open, (n, "") : done)
+      | ind == '-' = case open of
+          Just (m, prev) -> (Just (m, continue prev area), (n, "") : done)
+          Nothing        -> (Nothing, (n, area) : done)
+      | T.all isSpace area = (open, (n, area) : done)
+      | otherwise = (Just (n, area), maybe done (: done) open)
+    finish (open, done) = maybe done (: done) open
+    continue prev area
+      | openLiteral prev = case T.uncons (T.stripStart area) of
+          Just (q, rest) | q == '"' || q == '\'' -> prev <> rest
+          _ -> prev <> T.stripStart area
+      | otherwise = T.stripEnd prev <> T.stripStart area
+
+-- | Whether a line of code area ends inside a string literal (outside a
+-- @*>@ comment).
+openLiteral :: Text -> Bool
+openLiteral = go Nothing . T.unpack
+  where
+    go q s = case (q, s) of
+      (Nothing, '*' : '>' : _) -> False
+      (Nothing, c : cs) | c == '"' || c == '\'' -> go (Just c) cs
+      (Nothing, _ : cs) -> go Nothing cs
+      (Just c, d : cs) | c == d -> go Nothing cs
+      (Just _, _ : cs) -> go q cs
+      (_, []) -> q /= Nothing
 
 -- | Tokens of one line of code area: words, string literals and other
 -- characters, cut at a @*>@ comment outside a literal. A line whose first
@@ -180,12 +222,17 @@ tokenize (ln, line)
     scan s@(c : cs)
       | c == '"' || c == '\'' =
           let (body, rest) = break (== c) cs
-          in TString (T.pack body) ln : scan (drop 1 rest)
+          in case rest of
+               -- an unterminated literal (cut by a continuation the format
+               -- does not join) names nothing
+               [] -> [TOther ln]
+               _  -> TString (T.pack body) ln : scan (drop 1 rest)
       | isWordChar c =
           let (w, rest) = span isWordChar s
           in TWord (T.pack w) ln : scan rest
       | isSpace c || c == ',' || c == ';' = scan cs
       | c == '.' && all isSpace (take 1 cs) = TPeriod ln : scan cs
+      | c == '.' = TDot ln : scan cs
       | otherwise = TOther ln : scan cs
     -- A COBOL word: letters, digits, hyphens and underscores. A period ends a
     -- sentence and is never part of a word.
@@ -251,10 +298,12 @@ cobolDefinitions fmt src = finish (foldl' step (False, False, [], [], []) (codeL
     areaA ind = fmt == CobolFree || ind < 4
 
     definitionOf toks = case toks of
-      (TWord k _ : TPeriod _ : nameTok : _) | kw k `elem` ["PROGRAM-ID", "FUNCTION-ID"] ->
+      (TWord k _ : sep : nameTok : _) | kw k `elem` ["PROGRAM-ID", "FUNCTION-ID"], isPeriod sep ->
         (,) (kw k) <$> nameOf nameTok
       (_ : rest) -> definitionOf rest
       [] -> Nothing
+    -- @PROGRAM-ID.HELLO.@ is read as @PROGRAM-ID. HELLO.@
+    isPeriod t = case t of TPeriod _ -> True; TDot _ -> True; _ -> False
     nameOf (TWord w _) = Just w
     nameOf (TString s _) | not (T.null (T.strip s)) = Just (T.strip s)
     nameOf _ = Nothing
@@ -356,6 +405,15 @@ data CopyIndex = CopyIndex
 -- | A file of a COBOL extension (@.cob@, @.cbl@, @.cpy@, case-insensitive).
 isCobolPath :: FilePath -> Bool
 isCobolPath f = map toLower (takeExtension f) `elem` [".cob", ".cbl", ".cpy"]
+
+-- | The extension that selects a file's extractor, server and settings: a
+-- COBOL extension in lower case (@.CBL@ is @.cbl@: mainframe sources are
+-- often upper case), any other unchanged.
+normaliseCobolExtension :: String -> String
+normaliseCobolExtension ext
+  | lower `elem` [".cob", ".cbl", ".cpy"] = lower
+  | otherwise = ext
+  where lower = map toLower ext
 
 -- | Index the COBOL files of a corpus.
 copyIndex :: [FilePath] -> CopyIndex

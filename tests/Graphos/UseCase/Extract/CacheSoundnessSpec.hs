@@ -116,7 +116,7 @@ spec = describe "extraction cache soundness (custom-extractors 5.5)" $ do
     fp <- fingerprintOf (pipeline defaultGraphosConfig)
     -- The fingerprint of 0.3.2 has no `callEdges=` entry at all.
     fp `shouldSatisfy` T.isInfixOf (T.pack ("callEdges=" ++ callEdgesVersion))
-    callEdgesVersion `shouldBe` "4"
+    callEdgesVersion `shouldBe` "5"
 
   -- shell-script-extraction: the bash grammar, the shell id scheme and the
   -- source resolution all change the output of unchanged files.

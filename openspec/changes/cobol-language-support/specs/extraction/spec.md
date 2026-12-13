@@ -8,7 +8,10 @@ grammar binding, and SHALL NOT produce a missing-grammar warning. (The vendored 
 runtime reads grammars of ABI 9–11 only, and `tree-sitter-cobol` does not regenerate at that ABI
 within two hours; a parse-tree reader is the follow-up change `cobol-tree-sitter-grammar`.) The
 file extension configuration SHALL list `.cob`, `.cbl` and `.cpy` as code, and the default
-extractors SHALL route the three extensions to grammar `cobol` with language id `cobol`. The
+extractors SHALL route the three extensions to grammar `cobol` with language id `cobol`. The three
+extensions SHALL be matched without case in detection, extractor and language-server dispatch and
+the `source_format` setting (`PAYROLL.CBL` goes through the `.cbl` entry); node ids keep the file
+name as written, so `a.cbl` and `A.CBL` in one directory share no id. The
 `graphos init` template SHALL list the three extensions with tree-sitter as the active mode and
 LSP as the commented alternative. Every other tree-sitter entry of the default extractors SHALL
 still resolve to a linked grammar.
@@ -21,6 +24,10 @@ still resolve to a linked grammar.
 - **WHEN** the pipeline runs on a tree holding `src/_copybooks/DD-CLIENTS.cpy`
 - **THEN** `graph.json` holds a module node for that file with file type `code`
 
+#### Scenario: Upper-case extension
+- **WHEN** the pipeline runs on a tree holding `copy/NEWBOOK.CPY` and `src/a.cob` holding `COPY NEWBOOK.`
+- **THEN** `graph.json` holds a module node for `copy/NEWBOOK.CPY` and an `imports` edge from `src/a.cob` to it
+
 #### Scenario: Init template lists COBOL
 - **WHEN** `graphos init` is run
 - **THEN** the generated YAML holds an entry for `.cob` with `mode: tree-sitter`, `grammar: cobol`, `language_id: cobol` and a commented `# mode: lsp` line
@@ -28,8 +35,12 @@ still resolve to a linked grammar.
 ### Requirement: COBOL source format
 
 A COBOL file SHALL be parsed in one of two source formats. In `fixed` format, columns 1–6 are the
-sequence area, column 7 is the indicator area (`*` or `/` makes the line a comment) and text from
-column 73 is ignored. In `free` format, statements start in any column, there is no column limit,
+sequence area, column 7 is the indicator area (`*` or `/` makes the line a comment, `D` or `d` a
+debugging line, read as a comment, and `-` a continuation line) and text from column 73 is
+ignored. A continuation line SHALL be joined to the last code line before it: a continued literal
+goes on after the opening quote of the continuation line, any other word at its first non-blank
+character. A literal still open at the end of a line that no continuation closes SHALL NOT be read
+as a name: it produces no `COPY`, `CALL` or `ENTRY` site. In `free` format, statements start in any column, there is no column limit,
 and `*>` starts a comment that runs to the end of the line. `*>` SHALL start a comment in fixed
 format too.
 
@@ -56,6 +67,10 @@ an extractor entry whose grammar is not `cobol`.
 #### Scenario: Fixed-format file is detected
 - **WHEN** every non-blank line of `legacy.cbl` has digits or spaces in columns 1–6, `000100 IDENTIFICATION DIVISION.` and `000200 PROGRAM-ID. LEGACY.` among them, and one line has `*` in column 7
 - **THEN** the file is parsed as fixed format, holds a `Program` node labelled `LEGACY`, and the line with `*` in column 7 produces no node and no edge
+
+#### Scenario: Continued literal
+- **WHEN** a fixed-format program holds `000400     CALL "LONG-PRO` followed by `000500-    "GRAM".`
+- **THEN** the call is extracted with callee `LONG-PROGRAM`, and no call site names `LONG-PRO`
 
 #### Scenario: Sequence numbers decide fixed format in a free-format corpus
 - **WHEN** `legacy.cbl` has sequence numbers in columns 1–6 of every line and sits in a corpus where rule 3 decides `free` for 12 files
@@ -86,7 +101,8 @@ and per user-defined function, labelled with the name written after `PROGRAM-ID.
 | `FUNCTION-ID. Name.` | `Function` | the file's module node |
 
 Clauses after the name (`IS RECURSIVE`, `IS COMMON`, `IS INITIAL`, `AS "…"`) SHALL NOT be part of
-the label. A `PROGRAM-ID` or `FUNCTION-ID` SHALL be followed by a period and a name or literal; a
+the label. A `PROGRAM-ID` or `FUNCTION-ID` SHALL be followed by a period and a name or literal, with or
+without a space between them (`PROGRAM-ID.HELLO.` declares `HELLO`); a
 template placeholder such as `$progid$` is not a program. Each node SHALL carry the line span from
 its `PROGRAM-ID` / `FUNCTION-ID` paragraph to its `END PROGRAM` / `END FUNCTION`, or to the line
 before the next program at the same level when no end marker is written. A file with no

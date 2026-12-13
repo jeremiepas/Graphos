@@ -24,6 +24,7 @@ import Graphos.UseCase.Port.ExtractionPort
   ( ExtractionPort(..), LSPHandle(..), LSPSessionOptions(..), SymbolResult(..), sessionOptionsFor )
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
 import Graphos.Domain.Graph (makeStubNode)
+import Graphos.Domain.Cobol (normaliseCobolExtension)
 
 -- | A group of files sharing the same LSP server command
 type FileGroup = (String, [FilePath])
@@ -42,7 +43,7 @@ groupByLSPServer langServerCmds files =
       grouped = Map.toList $ Map.fromListWith (++) [(cmd, [fp]) | (cmd, fp) <- fileWithServer]
   in grouped
   where
-    serverCmd cmds fp = case Map.lookup (takeExtension fp) cmds of
+    serverCmd cmds fp = case Map.lookup (normaliseCobolExtension (takeExtension fp)) cmds of
       Just (cmd, _) -> cmd
       Nothing       -> "stub"
 
@@ -68,7 +69,7 @@ doExtractWithSharedLSP appEnv absRoot serverCmd files = do
       logWarn  = lpLogWarn lp
 
   -- The options of the first extension of the group apply to the session.
-  let groupExt = takeExtension (case files of (f:_) -> f; [] -> "")
+  let groupExt = normaliseCobolExtension (takeExtension (case files of (f:_) -> f; [] -> ""))
   mbLSPOpts <- epFindLSPServer ep groupExt
   case mbLSPOpts of
     Nothing -> mapM (\fp -> do
@@ -243,7 +244,7 @@ extractFromFile appEnv filePath = do
       logTrace = lpLogTrace lp
       logDebug = lpLogDebug lp
       logWarn  = lpLogWarn lp
-      ext = takeExtension filePath
+      ext = normaliseCobolExtension (takeExtension filePath)
   logTrace $ T.pack $ "  Extracting: " ++ filePath ++ " (extension: " ++ ext ++ ")"
   absRoot <- canonicalizePath "."
   mbLSPOpts <- epFindLSPServer ep ext

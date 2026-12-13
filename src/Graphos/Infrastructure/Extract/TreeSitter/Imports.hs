@@ -48,6 +48,9 @@ module Graphos.Infrastructure.Extract.TreeSitter.Imports
   , ResolvedImport(..)
   , resolveImportSites
   , resolvePythonSites
+  , importsFor
+  , pythonImports
+  , pythonCallBindings
   , discoverPythonContext
   , pythonContext
   , pythonRootsFor
@@ -108,7 +111,8 @@ import Graphos.Domain.Types
 import Graphos.Domain.Extraction (ImportContext(..), RootNames(..))
 import Graphos.Domain.Config (Granularity(..))
 import Graphos.Infrastructure.Extract.TreeSitter.Core (TSNodeInfo(..), childByField)
-import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId, tsNodesToExtraction, normalizeTree)
+import Graphos.Infrastructure.Extract.TreeSitter.Convert
+  ( makeNodeId, tsNodesToExtraction, normalizeTree, CallBindings(..), ScopedBindings(..), noCallBindings )
 import Graphos.Infrastructure.Extract.TreeSitter.Core (mkSourceFile, extractedSourceFile, defaultTruncationBudget, truncateText, cFamilyExtensions, shellExtensions)
 import Graphos.Infrastructure.Extract.TreeSitter.Shell
   ( ShellSource(..), shellSources, ShellCommand(..), shellCommands )
@@ -831,6 +835,174 @@ longestPrefixFile roots segs =
 firstJustM :: [IO (Maybe a)] -> IO (Maybe a)
 firstJustM [] = pure Nothing
 firstJustM (m : ms) = m >>= maybe (firstJustM ms) (pure . Just)
+
+-- | The call bindings of a file for
+-- 'Graphos.Infrastructure.Extract.TreeSitter.Convert.tsNodesToExtractionWith',
+-- and the step that adds its import edges ('withImportEdges'), from one
+-- resolution of its import statements. Python's bindings come from
+-- 'pythonImports' (issue #361); every other grammar gets 'noCallBindings',
+-- its import names reaching the converter through their quoted specifier or
+-- not at all.
+importsFor :: ImportContext -> String -> FilePath -> [TSNodeInfo] -> IO (CallBindings, Extraction -> IO Extraction)
+importsFor ctx grammar file roots = case (importLangForGrammar grammar, fileModuleNode file roots) of
+  (Just LangPython, Just modNode) -> do
+    (outcomes, bindings) <- pythonImports ctx file roots
+    pure (bindings, pure . withPythonEdges modNode outcomes)
+  _ -> pure (noCallBindings, withImportEdges ctx grammar file roots)
+
+-- | One name a Python import statement binds, before resolution.
+data PyBinding
+  = PyName !Int !Text !Text !Text  -- ^ @from m import orig as local@: level, module, orig, local
+  | PyModule !Int !Text !Text      -- ^ @import m as local@: level, module, receiver
+
+-- | Where a Python import binds its names: the whole file (a module-level
+-- statement, @if TYPE_CHECKING:@ included) or one function body, given as
+-- its (row, column) range.
+type PyScope = Maybe ((Int, Int), (Int, Int))
+
+-- | The parts of an import site its resolution reads: two sites with the
+-- same key resolve to the same targets.
+siteKey :: ImportSite -> (Int, Text, [Text], Bool)
+siteKey s = (siteLevel s, siteSpec s, siteNames s, siteStar s)
+
+-- | Resolve the Python import statements of a file once, with
+-- 'resolvePythonSites' (the resolver of the @imports@ edges, so a call
+-- resolves through the same files the import edges reach), and derive both
+-- the outcomes of its import sites (the @imports@ edges) and its call
+-- bindings:
+--
+--   * @from m import f@ / @from m import f as g@ binds @f@ / @g@ to the name
+--     @f@ of @m@'s file; when @m.f@ is itself a module (a submodule, D3) the
+--     local name is a receiver bound to that module instead (@g.h()@);
+--   * @import a.b@ binds the receiver @a.b@, @import a.b as m@ the receiver
+--     @m@, to the file of the module @a.b@.
+--
+-- A module-level statement binds for the whole file, a statement in a
+-- function body for that function only (nested functions included); one
+-- directly in a class body binds nothing a call can see. A binding is kept
+-- only when it names exactly the module it imports (not a longest-prefix
+-- fallback such as @a.py@ for @import a.b@), that module is a repository
+-- file other than the importing one, and no other import of the same scope
+-- binds the same local name differently (a @try@/@except ImportError@ pair,
+-- two branches). An external or unresolved import still counts as a binding
+-- of its names for that check, so it makes them ambiguous rather than
+-- leaving the other import to win. Star imports bind nothing.
+pythonImports :: ImportContext -> FilePath -> [TSNodeInfo] -> IO ([(ImportSite, [ImportTarget])], CallBindings)
+pythonImports ctx file roots = do
+  let edgeSites = collectImportSites LangPython roots
+      scoped = concatMap (pyBindings Nothing) roots
+      reps = Map.elems (Map.fromList [ (siteKey s, s) | s <- edgeSites ++ concatMap (sitesOf . snd) scoped ])
+  resolved <- resolvePythonSites ctx file reps
+  let byKey = Map.fromList [ (siteKey s, ts) | (s, ts) <- resolved ]
+      targetsOf s = Map.findWithDefault [] (siteKey s) byKey
+      fileOf s = case targetsOf s of
+        [TargetFiles [f]] -> Just f
+        _                 -> Nothing
+      byScope = Map.fromListWith (flip (++)) [ (sc, [resolveBinding fileOf b]) | (sc, b) <- scoped ]
+      scopeMaps rs =
+        let single = Map.mapMaybe (\rs' -> case nub rs' of
+                                             [Just r] -> Just r
+                                             _        -> Nothing)
+                                  (Map.fromListWith (++) [ (local, [r]) | (local, r) <- rs ])
+        in ( Map.fromList [ (l, (pythonModuleId f, orig)) | (l, Left (f, orig)) <- Map.toList single ]
+           , Map.fromList [ (l, pythonModuleId f) | (l, Right f) <- Map.toList single ] )
+      (names, modules) = maybe (Map.empty, Map.empty) scopeMaps (Map.lookup Nothing byScope)
+      scopes = [ ScopedBindings from to ns ms
+               | (Just (from, to), rs) <- Map.toList byScope
+               , let (ns, ms) = scopeMaps rs
+               , not (Map.null ns && Map.null ms) ]
+  pure ([ (s, targetsOf s) | s <- edgeSites ], CallBindings names modules scopes)
+  where
+    site level m names = ImportSite LangPython "from" m Nothing 0 [] level names False False
+    modSite level m = site level m []
+
+    sitesOf (PyName level m orig _) = [modSite level m, site level m [orig]]
+    sitesOf (PyModule level m _)    = [modSite level m]
+
+    -- Left (file, name in it): a bare-call binding; Right file: a receiver.
+    resolveBinding fileOf (PyName level m orig local) =
+      let modFile = fileOf (modSite level m) >>= exactFor (segsOf m)
+          sub = fileOf (site level m [orig]) >>= exactFor (segsOf m ++ [orig])
+      in (local, case (sub, modFile) of
+                   (Just f, Just mf) | f /= mf -> Just (Right f)
+                   (Just f, Nothing)           -> Just (Right f)
+                   (_, Just mf)                -> Just (Left (mf, orig))
+                   _                           -> Nothing)
+    resolveBinding fileOf (PyModule level m local) =
+      (local, Right <$> (fileOf (modSite level m) >>= exactFor (segsOf m)))
+
+    segsOf m = if T.null m then [] else T.splitOn "." m
+
+    -- The file is the module named by these segments, not a shorter prefix
+    -- of it (absolute resolution falls back to the longest prefix a root
+    -- holds). No segment: the package of a relative @from . import x@.
+    exactFor segs f
+      | null segs = Just f
+      | otherwise =
+          let ds = splitDirectories f
+              path = if takeFileName f == "__init__.py" then init ds else init ds ++ [takeBaseName f]
+          in if length path >= length segs && map T.pack (lastN (length segs) path) == segs
+               then Just f else Nothing
+    lastN k xs = drop (length xs - k) xs
+
+-- | The call bindings of a file's Python imports ('pythonImports').
+pythonCallBindings :: ImportContext -> FilePath -> [TSNodeInfo] -> IO CallBindings
+pythonCallBindings ctx file roots = snd <$> pythonImports ctx file roots
+
+-- | The bindings of the Python import statements under a node, wherever
+-- they stand (as 'pythonSites' reads them), each with the scope it binds
+-- in. A function body opens a scope; a statement directly in a class body
+-- binds a class attribute, which no bare call sees, so it is skipped.
+pyBindings :: PyScope -> TSNodeInfo -> [(PyScope, PyBinding)]
+pyBindings = go False
+  where
+    go inClass scope n = case tsnType n of
+      "import_statement" | not inClass ->
+        [ (scope, b) | c <- tsnChildren n, tsnFieldName c == Just "name", Just b <- [plain c] ]
+      "import_from_statement" | not inClass ->
+        map ((,) scope) (fromMaybe [] (fromBindings n))
+      "function_definition" ->
+        concatMap (go False (Just ((tsnStartRow n, tsnStartCol n), (tsnEndRow n, tsnEndCol n)))) (tsnChildren n)
+      "class_definition" -> concatMap (go True scope) (tsnChildren n)
+      _ -> concatMap (go inClass scope) (tsnChildren n)
+
+    plain c = case tsnType c of
+      "dotted_name" -> do
+        m <- dotted c
+        pure (PyModule 0 m m)
+      "aliased_import" -> do
+        m <- childByField "name" c >>= dotted
+        a <- childByField "alias" c
+        pure (PyModule 0 m (T.strip (tsnText a)))
+      _ -> Nothing
+
+    fromBindings n = do
+      modNode <- childByField "module_name" n
+      (level, m) <- case tsnType modNode of
+        "dotted_name" -> (,) 0 <$> dotted modNode
+        "relative_import" ->
+          let lvl = sum [ T.count "." (tsnText c) | c <- tsnChildren modNode, tsnType c == "import_prefix" ]
+          in case [ c | c <- tsnChildren modNode, tsnType c == "dotted_name" ] of
+               (d : _) -> (,) lvl <$> dotted d
+               []      -> Just (lvl, "")
+        _ -> Nothing
+      guard (level > 0 || not (T.null m))
+      pure [ PyName level m orig local
+           | c <- tsnChildren n, tsnFieldName c == Just "name"
+           , Just (orig, local) <- [named c]
+           , not (T.isInfixOf "." orig) ]
+
+    named c = case tsnType c of
+      "dotted_name" -> (\o -> (o, o)) <$> dotted c
+      "aliased_import" -> do
+        o <- childByField "name" c >>= dotted
+        a <- childByField "alias" c
+        pure (o, T.strip (tsnText a))
+      _ -> Nothing
+
+    dotted c =
+      let t = T.filter (not . isSpace) (tsnText c)
+      in if validDotted t then Just t else Nothing
 
 -- | Save the import context of a full build next to its extraction cache, so
 -- watch mode resolves changed files against the same roots.

@@ -109,6 +109,34 @@ spec = describe "Graphos.Domain.Cobol" $ do
       let line = T.replicate 70 " " <> "CALL \"Far-Away\""
       sites CobolFree line `shouldBe` [(SiteCall, "Far-Away", 1)]
 
+    it "joins a fixed-format continued literal (- in column 7)" $ do
+      let fixed = T.unlines
+            [ "000100 IDENTIFICATION DIVISION."
+            , "000200 PROGRAM-ID. A."
+            , "000300 PROCEDURE DIVISION."
+            , "000400     CALL \"LONG-PRO"
+            , "000500-    \"GRAM\"."
+            , "000600     GOBACK."
+            ]
+      sites CobolFixed fixed `shouldBe` [(SiteCall, "LONG-PROGRAM", 4)]
+
+    it "joins a continued word, across a comment line" $ do
+      let fixed = T.unlines
+            [ "000100     COPY DD-LONG-"
+            , "000200* a comment between the two halves"
+            , "000300-        NAME."
+            , "000400     CALL \"B\"."
+            ]
+      sites CobolFixed fixed `shouldBe` [(SiteCopy, "DD-LONG-NAME", 1), (SiteCall, "B", 4)]
+
+    it "never reads a call site from an unterminated literal" $ do
+      sites CobolFree "    CALL \"LONG-PRO\n    GOBACK.\n" `shouldBe` []
+      sites CobolFixed (T.unlines [ "000100     CALL \"LONG-PRO", "000200     GOBACK." ]) `shouldBe` []
+
+    it "reads fixed-format debugging lines (D in column 7) as comments" $
+      sites CobolFixed (T.unlines [ "000100D    CALL \"DEBUG-ONLY\".", "000200d    COPY DBG.", "000300     CALL \"REAL\"." ])
+        `shouldBe` [(SiteCall, "REAL", 3)]
+
   describe "program spans (design D3)" $ do
     let ss = cobolSites CobolFree freeSample
         spans = programSpans [ProgramStart "Server" 2, ProgramStart "Callback-Destroy" 18] ss 24
@@ -142,6 +170,9 @@ spec = describe "Graphos.Domain.Cobol" $ do
             , "    GOBACK.", "FUNCTION-ID. \"Pad\".", "END FUNCTION Pad." ]
       map (\p -> (psName p, psLine p)) (cdPrograms d) `shouldBe` [("Server", 2)]
       map (\p -> (psName p, psLine p)) (cdFunctions d) `shouldBe` [("Pad", 5)]
+    it "reads PROGRAM-ID.NAME. written without a space" $
+      map psName (cdPrograms (defsOf CobolFree [ "IDENTIFICATION DIVISION.", "PROGRAM-ID.HELLO." ]))
+        `shouldBe` ["HELLO"]
     it "skips a template placeholder and a PROGRAM-ID in a comment" $
       cdPrograms (defsOf CobolFree [ "PROGRAM-ID. $progid$.", "*> PROGRAM-ID. Old." ]) `shouldBe` []
     it "reads sections and paragraphs that start a sentence in a procedure division" $
@@ -171,6 +202,11 @@ spec = describe "Graphos.Domain.Cobol" $ do
         [ "PROCEDURE DIVISION.", "P1.", "    GOBACK.", "END PROGRAM A."
         , "IDENTIFICATION DIVISION.", "PROGRAM-ID. B.", "DATA DIVISION.", "FILE-X." ]
         `shouldBe` [ (LabelParagraph, "P1", 2) ]
+
+  describe "COBOL extensions" $
+    it "match without case, and leave other extensions as they are" $ do
+      map normaliseCobolExtension [".CBL", ".Cob", ".cpy", ".C", ".PY"] `shouldBe` [".cbl", ".cob", ".cpy", ".C", ".PY"]
+      isCobolPath "src/PAYROLL.CBL" `shouldBe` True
 
   describe "COPY resolution (import-resolution)" $ do
     let idx = copyIndex
