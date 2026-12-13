@@ -974,8 +974,9 @@ extractionConfigFingerprint config = do
           -- PowerShell grammars and their reshaping pass
           -- (remaining-language-grammars); bump reshape= when a rule changes
           -- (2: blank names, Lua function expressions, MATLAB / Mercury .m files,
-          -- absolute import paths, Nix directory imports)
-        , "moreGrammars=nix-fa13efe,lua-10fe005,zig-a80a6e9,julia-e0f9dcd,swift-722a65a,dart-0038280,objc-181a81b,powershell-65ea691;reshape=2"
+          -- absolute import paths, Nix directory imports; 3: .m sniff with BOM /
+          -- Octave / line-start markers, Nix paths keep their written spelling)
+        , "moreGrammars=nix-fa13efe,lua-10fe005,zig-a80a6e9,julia-e0f9dcd,swift-722a65a,dart-0038280,objc-181a81b,powershell-65ea691;reshape=3"
         , "jsxGrammar=tsx-aa950f5"  -- .tsx/.js/.jsx/.mjs/.cjs parsed with the vendored TSX grammar
           -- bump when tree-sitter node ids/labels/sig scheme changes (AVI-1452)
         , "nodeIdentity=av1452-bounded-ids"

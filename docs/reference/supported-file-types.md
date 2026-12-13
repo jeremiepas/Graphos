@@ -21,7 +21,7 @@ and the LSP notes in the [README](../../README.md)).
 | Symbols + resolved `imports` | `.scala` `.sbt` `.ex` `.exs` | Scala: classes, objects, traits, functions; Elixir: `defmodule` (a `Module` node named after the module), `def`/`defp`/`defmacro` functions. A Scala `import` resolves like a Java one (`.scala`, then `.java`, under `src/main/scala` and the other JVM roots); an Elixir `alias`/`import`/`require`/`use` resolves to the `defmodule` node in `lib/<underscored path>.ex` under the nearest `mix.exs`; anything else becomes `external:<name>`. The grammars are old ABI-11 revisions: Scala 3 indentation syntax and recent Elixir syntax may parse partially |
 | Shell: functions + resolved `source` + `calls` | `.sh` `.bash` `.zsh`, and extensionless scripts with a shell shebang | Parsed with the `bash` grammar (zsh-only syntax yields `ERROR` subtrees; its functions still parse): a `Function` node per `f() { … }` and `function f { … }`. `source PATH` / `. PATH` becomes an `imports` edge, see [Shell sources](#shell-sources). A command named after a function of the same file, or of a file it sources, becomes a `calls` edge; `curl`, `grep` and other programs give none |
 | Terraform / HCL: blocks + local `module` sources + in-module `references` | `.tf` `.tfvars` `.hcl` | Parsed with the `hcl` grammar. A `.tf` file gives one node per top-level block, named by its Terraform address (`aws_vpc.this`, `data.aws_region.current`, `var.cidr`, `output.vpc_id`, `local.len`, `module.vpc`, `provider.aws`); a local `module` source becomes `imports` edges to the `.tf` files of that directory, and a reference between blocks of one directory a `references` edge. `.tfvars` gives `VariableValue` nodes, `.hcl` (Terragrunt, Packer, Nomad) generic `Block` nodes. See [Terraform and HCL](#terraform-and-hcl) |
-| COBOL: programs + resolved `COPY` + `calls` | `.cob` `.cbl` `.cpy` | Parsed with the vendored `tree-sitter-cobol` grammar (`cobol`, ABI 14, read by its own runtime), in its fixed- or free-format variant chosen per file (`source_format` pins it). A `Program` node per `PROGRAM-ID` (nested programs contained in their parent) and `Section` / `Paragraph` nodes at `fine` from the parse tree, with the line reading kept for a file where the tree falls short; a `Function` node per `FUNCTION-ID`. The module node counts the parse-error regions (`cobol_parse_errors`). `COPY` becomes an `imports` edge to the copybook of that name in the corpus, `CALL "Name"` a `calls` edge and `SET … TO ENTRY "Name"` a `references` edge to the program of that name, nearest scope first, or to a function of another language of the corpus (a C function called from COBOL). The sites and `END PROGRAM` are read line by line, so `REPLACING ==…==` pseudo-text or a GnuCOBOL clause the grammar cannot parse never hides a `COPY` or a call. See [COBOL](../tutorials/cobol.md). `mode: lsp` uses SuperBOL (`superbol-free lsp`) |
+| COBOL: programs + resolved `COPY` + `calls` | `.cob` `.cbl` `.cpy` | Parsed with the vendored `tree-sitter-cobol` grammar (`cobol`, ABI 14, read by its own runtime), in its fixed- or free-format variant chosen per file (`source_format` pins it). A `Program` node per `PROGRAM-ID` (nested programs contained in their parent), named as the line reader reads it (the tree's names are used only when they agree), and `Section` / `Paragraph` nodes at `fine` from the parse tree, with the line reading kept on the lines the tree did not parse; a `Function` node per `FUNCTION-ID`. The module node counts the parse-error regions (`cobol_parse_errors`). `COPY` becomes an `imports` edge to the copybook of that name in the corpus, `CALL "Name"` a `calls` edge and `SET … TO ENTRY "Name"` a `references` edge to the program of that name, nearest scope first, or to a function of another language of the corpus (a C function called from COBOL). The sites and `END PROGRAM` are read line by line, so `REPLACING ==…==` pseudo-text or a GnuCOBOL clause the grammar cannot parse never hides a `COPY` or a call. See [COBOL](../tutorials/cobol.md). `mode: lsp` uses SuperBOL (`superbol-free lsp`) |
 | Script blocks | `.vue` `.svelte` | Each `<script>` block is parsed with the TypeScript grammar (`lang="ts"`) or the TSX grammar (JavaScript), its line numbers counted in the component file. The component is the module node holding every script symbol; its imports resolve like TypeScript ones. `<template>` and `<style>` are not read; a component without a script block is one module node |
 | Symbols + literal `imports` | `.nix` `.lua` `.zig` `.jl` `.swift` `.dart` `.m` `.mm` `.ps1` `.psm1` | Functions, types and top-level bindings of each language (see [Nix, Lua, Zig, Julia, Swift, Dart, Objective-C and PowerShell](#nix-lua-zig-julia-swift-dart-objective-c-and-powershell)); an import written as a relative path resolves to that file, anything else to `external:<name>`; `.m` / `.mm` resolve `#import` / `#include` like C. No default code extension is left as a stub: an extension without a grammar is either a built-in extractor or a declared file-level extension (`.xml`) |
 
@@ -290,17 +290,25 @@ hiding the rest of the file. Node ids are keyed on the file stem except for
 
 Imports of an absolute path (`import /etc/nixos/x.nix`, `. C:\Scripts\x.ps1`)
 are never repository files: they point to `external:<path>`. A Nix
-`import ./dir` reads `./dir/default.nix`. Lua function expressions are not
+`import ./dir` reads `./dir/default.nix` when the build holds that file;
+otherwise the path is taken as written (`import ../../etc/passwd` never
+becomes `…/passwd/default.nix`). The `Import` node keeps the written path,
+without redundant `.` segments (`import ././lib.nix` is labelled
+`./lib.nix`). A relative import naming no file of the scanned tree leaves no
+node (it is counted as unresolved, like a TypeScript one); a path above the
+scan root, an ignored file or an asset keeps its own target node. Lua function expressions are not
 nodes: `M.f = function() end` is the `Function` `M.f`, and a callback such as
 `pcall(function() end)` gives no node.
 
-### `.m`: Objective-C, MATLAB or Mercury
+### `.m`: Objective-C, MATLAB, Octave or Mercury
 
-`.m` is also the extension of MATLAB and Mercury source. A `.m` file with
-none of `@interface`, `@implementation`, `@protocol`, `#import` or
-`#include`, whose first significant line starts with `function`, `classdef`,
-a `%` comment or `:- module`, is not read as Objective-C: it gets its module
-node only, with no symbol. A MATLAB script that starts with a statement
+`.m` is also the extension of MATLAB, Octave and Mercury source. A `.m` file
+in which no line starts with `@interface`, `@implementation`, `@protocol`,
+`#import` or `#include` (a mention inside a comment does not count), and
+whose first significant line (after a UTF-8 byte-order mark) starts with
+`function`, `classdef`, a `%` comment, an Octave `#` / `##` / `#!` comment
+or `:- module`, is not read as Objective-C: it gets its module node only,
+with no symbol. A MATLAB script that starts with a statement
 rather than a comment is still read as Objective-C, and its assignments can
 show up as `Variable` nodes. In a MATLAB or Mercury repository, route `.m`
 elsewhere in `graphos.yaml`, for example to a runtime grammar or a command

@@ -97,9 +97,12 @@ extractors:
 
 The extractor parses each file with a tree-sitter grammar,
 [tree-sitter-cobol](https://github.com/yutaro-sakamoto/tree-sitter-cobol), in
-the fixed- or free-format variant chosen for the file. Program names and, at
-`--granularity fine`, the `NAME SECTION.` and `NAME.` headers of the procedure
-division come from the parse tree. The sites are still read line by line:
+the fixed- or free-format variant chosen for the file. At `--granularity fine`,
+the `NAME SECTION.` and `NAME.` headers of the procedure division come from the
+parse tree. Program names are in effect read from the lines: the tree's are
+used only when they are the same names, in the same order, so a program keeps
+its node id whatever the grammar makes of it. The sites are still read line by
+line:
 `COPY`, `CALL "…"`, `ENTRY "…"` and `END PROGRAM` (which gives each program
 its extent and nesting), skipping comments, string literals and `>>` directive
 lines, as is `FUNCTION-ID`, which the grammar does not parse yet. So

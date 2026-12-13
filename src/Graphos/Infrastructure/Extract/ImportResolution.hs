@@ -28,7 +28,9 @@
 -- records are removed and its placeholder dropped, so no module node stands
 -- for a file that does not exist (GH #385); the imports are counted. A
 -- relative import of a file without a module node (@./data.json@,
--- @./README.md@) resolves to that file's document / file node.
+-- @./README.md@) resolves to that file's document / file node. A Nix
+-- import of a directory (@import ./hardware@) resolves to the directory's
+-- @default.nix@ when the corpus has one.
 -- The pass reads nothing but the extraction and the parsed configs, and
 -- executes nothing.
 --
@@ -174,6 +176,35 @@ pathCandidates p0 =
       q = if isJsFamily p then dropExtension p else p
       exts = jsFamilyExtensions ++ [".d.ts"]
   in [p] ++ [ q ++ e | e <- exts ] ++ [ q ++ "/index" ++ e | e <- exts ]
+
+-- | A Nix importer (@import ./x@).
+isNix :: FilePath -> Bool
+isNix p = takeExtension p == ".nix"
+
+-- | A file of a grammar whose relative imports name a file by its path
+-- (#158): Nix @import ./x@, Zig @\@import("x.zig")@, Dart @import 'x.dart'@,
+-- PowerShell dot-sourcing / @Import-Module ./x.psm1@, Julia
+-- @include("x.jl")@, Lua. Its unresolved relative imports follow the TS/JS
+-- rule (GH #394).
+isPathImportGrammar :: FilePath -> Bool
+isPathImportGrammar p = takeExtension p `elem` [".nix", ".zig", ".dart", ".ps1", ".psm1", ".jl", ".lua"]
+
+-- | The corpus file a path import of @p@ from @importer@ names: the path as
+-- written (Nix also tries @p/default.nix@, 'nixTarget').
+pathImportTarget :: Corpus -> FilePath -> FilePath -> Maybe FilePath
+pathImportTarget c importer p
+  | isNix importer = nixTarget c p
+  | otherwise = let q = normalisePath p in if Map.member q (cTargets c) then Just q else Nothing
+
+-- | The corpus file a Nix import of @p@ reads: @p@ itself, else
+-- @p/default.nix@ when @p@ is a directory holding one (@import ./hardware@,
+-- @import ./.@). An extension-less path that is not such a directory
+-- (@import ../../etc/passwd@) names no file.
+nixTarget :: Corpus -> FilePath -> Maybe FilePath
+nixTarget c p0 =
+  let p = normalisePath p0
+      dflt = if null p || p == "." then "default.nix" else p ++ "/default.nix"
+  in listToMaybe [ f | f <- [p, dflt], not (null f), Map.member f (cTargets c) ]
 
 -- | A bundler query suffix (@?worker@, @?raw@, @?url@, …) names no file.
 stripQuery :: FilePath -> FilePath
@@ -428,7 +459,12 @@ resolveCorpusImportsIn scope cfgs ext =
       decide e = do
         ph <- Map.lookup (edgeTarget e) placeholders
         importer <- fileOf (edgeSource e)
-        if not (isJsFamily importer) then Nothing else do
+        if isPathImportGrammar importer then do
+          PRelative p <- Just ph
+          f <- pathImportTarget corpus importer p
+          tgt <- Map.lookup f (cTargets corpus)
+          if tgt == edgeSource e then Nothing else Just (tgt, RExt)
+        else if not (isJsFamily importer) then Nothing else do
           (f, rule) <- resolvePlaceholder corpus cfgs importer ph
           tgt <- Map.lookup f (cTargets corpus)
           if tgt == edgeSource e then Nothing else Just (tgt, rule)
@@ -453,6 +489,11 @@ resolveCorpusImportsIn scope cfgs ext =
         Just ph@(PRelative p)
           | Just importer <- fileOf (edgeSource e), isJsFamily importer, droppable p ->
               isNothing (resolvePlaceholder corpus cfgs importer ph)
+          -- the same rule for the path imports of the grammars of #158
+          -- (GH #394): a missing in-tree target is a typo, an above-root,
+          -- ignored or asset path keeps its placeholder
+          | Just importer <- fileOf (edgeSource e), isPathImportGrammar importer, droppable p ->
+              isNothing (pathImportTarget corpus importer p)
         _ -> False
       removed = Map.filter unresolvedEdge (extractionEdges ext)
       edges' = Map.union rewritten (extractionEdges ext) `Map.difference` removed

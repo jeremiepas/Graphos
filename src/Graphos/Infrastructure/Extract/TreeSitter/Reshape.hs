@@ -249,13 +249,23 @@ nixRules = nodeRules $ \n -> case tsnType n of
       else Nothing
   _ -> Nothing
 
--- | @import ./dir@ reads @./dir/default.nix@: a path whose last component
--- has no extension names a directory.
+-- | The written path of a Nix import with redundant @.@ segments removed
+-- (@././x.nix@ → @./x.nix@, @./.@ → @.@). Whether an extension-less path is
+-- a directory (read as @<path>/default.nix@) is decided by the corpus import
+-- pass, which knows the files of the build.
 nixPath :: Text -> Text
-nixPath p
-  | T.any (== '.') lastPart && lastPart `notElem` [".", ".."] = p
-  | otherwise = T.dropWhileEnd (== '/') p <> "/default.nix"
-  where lastPart = T.takeWhileEnd (/= '/') (T.dropWhileEnd (== '/') p)
+nixPath p0 =
+  let p = T.dropWhileEnd (== '/') p0
+      (lead, segs) = case T.splitOn "/" p of
+        ("" : rest) -> ("/", rest)
+        ("." : rest) -> ("./", rest)
+        rest@(x : _) | x /= "..", not ("~" `T.isPrefixOf` x) -> ("./", rest)  -- `lib/x.nix` is relative
+        rest -> ("", rest)
+      kept = filter (\x -> x /= "." && not (T.null x)) segs
+  in case (lead, kept) of
+       ("./", []) -> "."
+       ("/", [])  -> "/"
+       _          -> lead <> T.intercalate "/" kept
 
 -- ───────────────────────────────────────────────
 -- Lua
@@ -587,17 +597,27 @@ objcRules = nodeRules $ \n -> case tsnType n of
            (i : _) | not (null parts) -> Just (nameText i (T.concat parts))
            _ -> Nothing
 
--- | A @.m@ file that is MATLAB or Mercury, not Objective-C: it has none of
--- @\@interface@ / @\@implementation@ / @\@protocol@ / @#import@ / @#include@,
--- and its first significant line starts with @function@, @classdef@, a @%@
--- comment, or @:- module@. Such a file is extracted at file level.
+-- | A @.m@ file that is MATLAB, Octave or Mercury, not Objective-C: no line
+-- starts with @\@interface@ / @\@implementation@ / @\@protocol@ /
+-- @#import@ / @#include@ (a marker inside a comment does not count), and its
+-- first significant line, after a UTF-8 byte-order mark, starts with
+-- @function@, @classdef@, a @%@ comment, an Octave @#@ comment (@# …@,
+-- @##@, @#!@) or @:- module@. Such a file is extracted at file level.
 isForeignDotM :: Text -> Bool
-isForeignDotM src = not objc && otherLanguage
+isForeignDotM src0 = not objc && otherLanguage
   where
-    objc = any (`T.isInfixOf` src) ["@interface", "@implementation", "@protocol", "#import", "#include"]
-    firstLine = fromMaybe "" (find (not . T.null) (map T.strip (T.lines src)))
+    src = fromMaybe src0 (T.stripPrefix "\xFEFF" src0)
+    significant = filter (not . T.null) (map T.strip (T.lines src))
+    objc = any (\l -> any (`T.isPrefixOf` l) ["@interface", "@implementation", "@protocol", "#import", "#include"])
+               significant
+    firstLine = fromMaybe "" (listToMaybe significant)
     firstWord = T.takeWhile (\c -> c /= '(' && c /= '[' && not (isSpace c)) firstLine
+    octaveComment = case T.unpack (T.take 2 firstLine) of
+      ['#']    -> True
+      ['#', c] -> isSpace c || c == '#' || c == '!'
+      _        -> False
     otherLanguage = "%" `T.isPrefixOf` firstLine
+              || octaveComment
               || ":- module" `T.isPrefixOf` firstLine
               || firstWord `elem` ["function", "classdef"]
 
