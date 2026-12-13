@@ -3,6 +3,24 @@
 ## Unreleased
 
 ### Fixed
+- **`graph_hash` changes on property-only edits (#371).** The hash
+  covered node ids and edge endpoints only, so a `cypher_mutate`
+  `SET n.label = …` left it unchanged: slice clients (`/api/slice/*`,
+  `/api/groups*`) kept their old labels and cursors issued before the edit
+  stayed valid. The hash now covers every field a slice serves (node label,
+  kind, community, file type, source file, start line and bridge flag; edge
+  relation and weight), so such an edit changes it and the server answers
+  409 to older cursors. Fields no slice serves (signature, extra properties)
+  still leave it unchanged. The `graph_hash` written to `graph.json` is
+  recomputed at export, so it matches what a reload computes. Edge weights
+  are hashed by their IEEE-754 bits, with `-0.0` counted as `0.0`.
+  **Upgrade note for graphos-studio:** Studio keys its saved groups, tuning
+  and edit log by `graph_hash`. Every existing `graph_hash` value changes
+  once on upgrade, so those stored entries are orphaned once. From now on a
+  property edit (Studio's own Relabel or Retype, i.e. `SET n.label` or
+  `SET n.kind`) also changes the hash, so after such an edit and a
+  reconnect Studio no longer finds that graph's groups and tuning. The
+  Studio-side migration is tracked in jeremiepas/graphos-studio#34.
 - **`get_community` finds communities on JGF graphs that carry them only
   on their nodes (#333).** A `graph.json` whose nodes have
   `metadata.community_id` but whose `graph.metadata.graphos` has no
