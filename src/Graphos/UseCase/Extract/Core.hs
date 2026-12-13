@@ -895,9 +895,11 @@ stubCoverageWarning sc
 -- binding of a nameless function is the caller of the calls inside it, and
 -- a nameless function is never a caller (anonymous-and-module-level-callers).
 -- @4@: a qualified callee no longer resolves through an import binding, and a
--- default plus namespace import binds both names.
+-- default plus namespace import binds both names. @5@: a Python call to a
+-- name or through a module bound by an import of a repository file resolves
+-- to that file (issue #361).
 callEdgesVersion :: String
-callEdgesVersion = "4"
+callEdgesVersion = "5"
 
 -- | Version of the tree-sitter declaration-shape output, part of the
 -- extraction fingerprint. @1@: top-level C/C++ declarations with an

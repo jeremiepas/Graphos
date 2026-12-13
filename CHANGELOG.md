@@ -3,6 +3,20 @@
 ## Unreleased
 
 ### Fixed
+- **Calls to functions imported from another Python file get a `calls`
+  edge.** The call resolution only read quoted import specifiers, so the
+  names Python's `import` / `from … import` statements bind never reached
+  it. The bindings found by the Python import resolver now do:
+  `from one import b` then `b()` (also `from one import b as g`, relative
+  `from .mod import f`) ends on `b` in `one.py`, and `import pkg.mod as m`
+  then `m.f()` (or `pkg.mod.f()`, `import one` then `one.b()`) ends on `f`
+  in `pkg/mod.py`. An import in a function body binds inside that function
+  only, and a definition of the file still wins over a module-level import
+  of the same name. A name bound by two imports, by an external or
+  unresolved import, or only through a shorter module prefix gives no
+  edge. Each file's imports are resolved once for both the import edges
+  and the calls. Cached extractions are redone (`callEdgesVersion` 5)
+  (#361).
 - **The `graphos research` HTML keeps its graph in the window and inspectable.**
   The page grew with its community list, so on a view with many communities
   the canvas ran past the viewport and nodes below the fold could not be
