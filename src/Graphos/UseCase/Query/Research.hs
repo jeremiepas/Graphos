@@ -48,12 +48,12 @@ import Graphos.Domain.Types
   , relationToText
   , CommunityId, CommunityMap
   )
-import Graphos.Domain.Community (CommunityComposition(..))
+import Graphos.Leiden (CommunityComposition(..))
 import Graphos.Domain.Query.Research
-import Graphos.Domain.Graph.Core (Graph(..), gHash, gNodes, gEdges)
-import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
-import Graphos.Domain.Graph.Query (degree)
-import Graphos.Domain.Graph.Index (GraphIndex(..), communityOfNode, communityMembers)
+import Graphos.Graph.Core (Graph(..), gHash, gNodes, gEdges)
+import Graphos.Graph.Analysis (CachedFGL, toCachedFGL)
+import Graphos.Graph.Query (degree)
+import Graphos.Graph.Index (GraphIndex(..), communityOfNode, communityMembers)
 import Graphos.UseCase.Load (LoadResult(..))
 import Graphos.UseCase.Query
   ( queryGraphWithIndexScoredCached

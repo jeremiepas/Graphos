@@ -44,7 +44,7 @@ import Test.QuickCheck (Gen, choose, elements, frequency, oneof, arbitrary)
 
 import Graphos.Domain.Analysis (surpriseInputs, surpriseScore, surprisingConnectionsWith)
 import Graphos.Domain.Critique
-import Graphos.Domain.Graph (Graph, buildGraph, gEdges, gNodes)
+import Graphos.Graph (Graph, buildGraph, gEdges, gNodes)
 import Graphos.Domain.Types
 
 data CritiqueFixture = CritiqueFixture

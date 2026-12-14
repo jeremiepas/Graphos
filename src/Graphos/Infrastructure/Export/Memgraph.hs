@@ -41,9 +41,9 @@ import Data.List (sortOn)
 import Graphos.Infrastructure.Http (withSecureTempFile)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, gNodes, gEdges, neighbors)
-import Graphos.Domain.Community (selectRepresentatives, filterEdgesByNodeSet)
-import Graphos.Domain.Community.Label (suggestCommunityLabels)
+import Graphos.Graph (Graph, gNodes, gEdges, neighbors)
+import Graphos.Leiden (selectRepresentatives, filterEdgesByNodeSet)
+import Graphos.Leiden.Label (suggestCommunityLabels)
 import Graphos.Infrastructure.FileSystem.AtomicWrite (withAtomicHandle)
 
 -- ───────────────────────────────────────────────

@@ -15,7 +15,7 @@ module Graphos.Infrastructure.Extract.Pdf
 import Control.Exception (SomeException, catch)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
-import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
+import Graphos.Graph.DirHash (directoryHashOfFile)
 import Data.Bits ((.|.))
 import Data.Text.Short (fromText)
 import System.Directory (doesFileExist)

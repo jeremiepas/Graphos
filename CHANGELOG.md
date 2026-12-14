@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Changed
+- **Extracted 6 libraries (extract-haskell-libs).** The core types and graph
+  algebra, Leiden community detection, the Cypher subset, LLM context
+  selection, the LSP extraction client and the Neo4j / GraphML / JSON
+  exporters are now separate packages in their own public repositories:
+  `graphos-types`, `graphos-leiden`, `graphos-cypher`, `graphos-context`,
+  `graphos-lsp-extract` and `graphos-graph-export`. Graphos depends on them
+  through `source-repository-package` pins in `cabal.project` (they are not
+  published to Hackage yet); their modules are renamed (`Graphos.Domain.Types.*`
+  → `Graphos.Types.*`, `Graphos.Domain.Graph.*` → `Graphos.Graph.*`,
+  `Graphos.Domain.Community` → `Graphos.Leiden`, `Graphos.Domain.Query.Cypher.*`
+  → `Graphos.Cypher.*`, `Graphos.Domain.Context` / `UseCase.SelectContext` /
+  `UseCase.FormatContext` → `Graphos.Context.*`, `Graphos.Infrastructure.LSP.*`
+  → `Graphos.LSP.*`, `Graphos.Infrastructure.Export.{Neo4j,GraphML,JSON}` →
+  `Graphos.Export.*`). CLI behaviour and output formats are unchanged. See
+  the README's Libraries section.
+
 ### Added
 - **Viewer navigation (viewer-navigation).** The `graph.html` document now
   has mount points for the history controls, the breadcrumb, the path panel

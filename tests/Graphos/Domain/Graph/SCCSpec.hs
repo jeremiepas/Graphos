@@ -14,7 +14,7 @@ import qualified Data.Text as T
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph
+import Graphos.Graph
 
 -- ───────────────────────────────────────────────
 -- Fixtures

@@ -27,7 +27,7 @@ import Graphos.Domain.Graph.Score
   , enforceByteBudget
   , defaultMaxLabelChars
   )
-import Graphos.Domain.Query.Cypher.Eval (CypherResult(..), MutationResult(..), MutationSummary(..))
+import Graphos.Cypher.Eval (CypherResult(..), MutationResult(..), MutationSummary(..))
 
 mkResult :: CypherResult
 mkResult = CypherResult

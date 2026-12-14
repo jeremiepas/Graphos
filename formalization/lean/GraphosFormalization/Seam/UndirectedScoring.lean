@@ -7,10 +7,10 @@
   | Surface | Location |
   | --- | --- |
   | `partitionQuality` (report score) | `src/Graphos/UseCase/Cluster.hs:273-283` |
-  | `modularity` | `src/Graphos/Domain/Community.hs:296-306` |
-  | `computeCommunityStats` | `src/Graphos/Domain/Community.hs:256-270` |
-  | `neighbors` (forward-only when directed) | `src/Graphos/Domain/Graph/Query.hs:62-66` |
-  | `undirectedView` | `src/Graphos/Domain/Community.hs:239-240` |
+  | `modularity` | `graphos-leiden/src/Graphos/Leiden.hs:296-306` |
+  | `computeCommunityStats` | `graphos-leiden/src/Graphos/Leiden.hs:256-270` |
+  | `neighbors` (forward-only when directed) | `graphos-types/src/Graphos/Graph/Query.hs:62-66` |
+  | `undirectedView` | `graphos-leiden/src/Graphos/Leiden.hs:239-240` |
 
   ## The defect
 

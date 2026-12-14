@@ -38,9 +38,9 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text.Short (toText)
 
-import Graphos.Domain.Graph.Core (Graph (gNodes, gEdges))
-import Graphos.Domain.Types.Node (Node, nodeId, nodeKind, nodeLabel)
-import Graphos.Domain.Types.Edge (Relation, edgeRelation)
+import Graphos.Graph.Core (Graph (gNodes, gEdges))
+import Graphos.Types.Node (Node, nodeId, nodeKind, nodeLabel)
+import Graphos.Types.Edge (Relation, edgeRelation)
 
 -- | A spec pattern. The discriminator lives in @"kind"@; node-kind parameters
 -- use distinct field names to avoid clashing with @covered@'s node kind.

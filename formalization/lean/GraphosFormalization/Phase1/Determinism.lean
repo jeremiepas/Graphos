@@ -7,10 +7,10 @@
   bit-equal), §0.1 (`CommunityMap = Map CommunityId [NodeId]`).
 
   Pinned Haskell surface:
-    * `modularity` fold       — `src/Graphos/Domain/Community.hs:151-167`
+    * `modularity` fold       — `graphos-leiden/src/Graphos/Leiden.hs:151-167`
                                 (`foldl' acc 0.0 (Map.keys cm)`)
-    * `CommunityMap`          — `src/Graphos/Domain/Types/Graph.hs:43`
-    * `computeCommunityStats` — `src/Graphos/Domain/Community.hs:92-107`
+    * `CommunityMap`          — `graphos-types/src/Graphos/Types/Graph.hs:43`
+    * `computeCommunityStats` — `graphos-leiden/src/Graphos/Leiden.hs:92-107`
 
   ## What is proved
 

@@ -14,12 +14,12 @@ import System.FilePath ((</>))
 import Test.Hspec
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph(..), buildGraph, gNodes, gEdges, gEmbeddings, gEmbeddingsPath, gCompositions, gHash)
-import Graphos.Domain.Graph.Core (computeGraphHash)
-import Graphos.Infrastructure.Export.JSON (exportGraphWithLabels, emptyAnalysis)
+import Graphos.Graph (Graph(..), buildGraph, gNodes, gEdges, gEmbeddings, gEmbeddingsPath, gCompositions, gHash)
+import Graphos.Graph.Core (computeGraphHash)
+import Graphos.Export.JSON (exportGraphWithLabels, emptyAnalysis)
 import Data.Aeson (Value(..), eitherDecodeFileStrict)
 import qualified Data.Aeson.KeyMap as KM
-import Graphos.Domain.Community.Composition (CommunityComposition(..))
+import Graphos.Types.Composition (CommunityComposition(..))
 import qualified Data.Vector.Unboxed as VU
 import Graphos.UseCase.Load (LoadResult(..), loadGraphFromFile, loadGraphFromFileStrict)
 import qualified Graphos.Infrastructure.Export.IncrementalJSON as Inc

@@ -41,8 +41,8 @@ import Test.Hspec
 import Text.Read (readMaybe)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (buildGraph, Graph(..), degree)
-import Graphos.Domain.Community
+import Graphos.Graph (buildGraph, Graph(..), degree)
+import Graphos.Leiden
   ( buildReverseIndex, detectCommunities, localMovesFrom, modularity, supportPairs )
 
 -- | The contract's tolerance (§6): @eps = 2⁻²⁴@.

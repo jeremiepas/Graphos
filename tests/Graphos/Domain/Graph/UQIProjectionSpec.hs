@@ -10,7 +10,7 @@ import Test.Hspec
 import Test.QuickCheck
 import Graphos.Domain.Types
 import qualified Graphos.Domain.Types as T
-import Graphos.Domain.Graph (Graph(..), buildGraph, gNodes, gEdges, gDirected, gHash, neighbors, degree)
+import Graphos.Graph (Graph(..), buildGraph, gNodes, gEdges, gDirected, gHash, neighbors, degree)
 import Graphos.Domain.Graph.CollisionSpec ()
 
 reindexGraph :: Graph -> Graph

@@ -20,11 +20,11 @@ import Test.Hspec
 import Test.QuickCheck hiding (Confidence, label, labels)
 
 import Graphos.Domain.Analysis (analyze)
-import Graphos.Domain.Config.Temporal (TemporalConfig(..), defaultTemporalConfig)
-import Graphos.Domain.Context ( ConversationNode(..), SelectedContext(..), QueryComplexity(..)
+import Graphos.Context.TemporalConfig (TemporalConfig(..), defaultTemporalConfig)
+import Graphos.Context ( ConversationNode(..), SelectedContext(..), QueryComplexity(..)
                               , SelectionStrategy(..)
                               , budgetForComplexity, conversationNodeToNode, chatCommunityId )
-import Graphos.Domain.Graph (Graph, buildGraph)
+import Graphos.Graph (Graph, buildGraph)
 import Graphos.Domain.Types ( Node(..), Edge(..), EdgeId(..), FileType(..), Relation(..)
                             , Confidence(..), CommunityMap, extractionFromLists )
 import Graphos.Infrastructure.Server.MCP ( handleSelectContextAt, handleSelectContextWith
@@ -33,7 +33,7 @@ import Graphos.Infrastructure.Server.MCP ( handleSelectContextAt, handleSelectCo
                                          , withTemporal, defaultMcpLimits )
 import Graphos.UseCase.LiveGraph (addConversationLive)
 import Graphos.UseCase.Load (loadGraphFromFile, lrGraph, lrCommunities, lrCohesion)
-import Graphos.UseCase.SelectContext ( Recency(..), selectContextBounded, selectContextBoundedAt
+import Graphos.Context.Select ( Recency(..), selectContextBounded, selectContextBoundedAt
                                      , selectContextWithHistory, selectContextWithHistoryAt
                                      , classifyComplexity )
 

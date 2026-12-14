@@ -58,7 +58,7 @@ import Data.Maybe (fromMaybe)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
-import Graphos.Domain.Graph.DirHash (fnv1a64Hex)
+import Graphos.Graph.DirHash (fnv1a64Hex)
 import qualified Data.Text.Encoding as TE
 import Data.Text.Encoding.Error (lenientDecode)
 import Data.Text.Short (fromText, toText)

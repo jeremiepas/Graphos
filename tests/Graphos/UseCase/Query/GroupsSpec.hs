@@ -11,7 +11,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.Text as T
 
-import Graphos.Domain.Graph (buildGraph)
+import Graphos.Graph (buildGraph)
 import Graphos.Domain.Types
 import Graphos.UseCase.Load (LoadResult(..))
 import Graphos.UseCase.Query.Groups

@@ -60,7 +60,7 @@ prepareEmbed :: EmbeddingConfig -> Text -> Text
 prepareEmbed = prepare
 
 -- | Tokens-per-word factor used to size the truncation budget. Kept in sync
--- with 'Graphos.UseCase.FormatContext.countContextTokens' (~1.33 tokens per
+-- with 'Graphos.Context.Format.countContextTokens' (~1.33 tokens per
 -- whitespace word) so the estimate matches the rest of the codebase; it is
 -- duplicated here (rather than imported) to keep this Infrastructure module
 -- from depending on UseCase.
@@ -169,7 +169,7 @@ generateEmbeddings cfg inputTexts = do
 --
 -- @maxTokens <= 0@ disables truncation (unbounded, the historical behavior).
 -- Otherwise the leading @floor(maxTokens / 1.33)@ whitespace words are kept,
--- mirroring 'Graphos.UseCase.FormatContext.countContextTokens' so the result
+-- mirroring 'Graphos.Context.Format.countContextTokens' so the result
 -- fits that estimate. This is a coarse word-heuristic, not a real subword
 -- tokenizer: dense code or non-Latin text may still count more tokens per
 -- word, so lower @embedding.maxTokens@ if a model rejects inputs at the

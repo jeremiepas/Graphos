@@ -35,7 +35,7 @@ import System.IO (hClose, hFlush)
 import System.IO.Error (isAlreadyExistsError)
 import System.Posix.Files (createLink)
 
-import Graphos.Domain.Context (ConversationNode(..))
+import Graphos.Context (ConversationNode(..))
 import Graphos.Infrastructure.FileSystem.AtomicWrite (writeTextFileAtomic, openAtomicHandle, fsyncDirectory)
 import Graphos.Infrastructure.FileSystem.Fd (hToFd, fdSyncAndClose)
 

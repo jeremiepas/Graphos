@@ -22,16 +22,16 @@ import Test.Hspec
 
 import Graphos.Domain.Types
 import qualified Data.Map.Strict as Map
-import Graphos.Domain.Graph (buildGraph, gCompositions, gNodes)
+import Graphos.Graph (buildGraph, gCompositions, gNodes)
 import Data.Char (isDigit)
 import Data.Maybe (fromMaybe)
-import Graphos.Domain.Community.Composition (CommunityComposition(..))
+import Graphos.Types.Composition (CommunityComposition(..))
 import Graphos.UseCase.Load (LoadResult(..), loadGraphFromFile)
 import Graphos.Domain.Config (defaultOtelConfig)
 import Graphos.Infrastructure.Logging (LogLevel(..))
 import Graphos.Infrastructure.Observability.SDK (initObservability, ObservabilityEnv(..))
 import Graphos.Infrastructure.Wiring (productionAppEnvWithConfig)
-import qualified Graphos.Infrastructure.Export.JSON as ExportJSON
+import qualified Graphos.Export.JSON as ExportJSON
 import Graphos.UseCase.Pipeline (runClusterOnlyPipeline, runPipeline)
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))

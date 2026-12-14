@@ -43,11 +43,11 @@ import System.FilePath (dropExtension, makeRelative, takeDirectory, (</>), takeE
 import System.IO.Unsafe (unsafePerformIO)
 import Data.Bits ((.|.))
 import qualified Data.Text as T
-import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
+import Graphos.Graph.DirHash (directoryHashOfFile)
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (makeStubNode)
+import Graphos.Graph (makeStubNode)
 import Graphos.UseCase.CallResolution (inferredCallConfidence)
 
 -- | Haskell-aware stub extraction

@@ -33,7 +33,7 @@ import qualified Data.Vector.Unboxed as VU
 import Graphos.Domain.Types
 import Graphos.Domain.Analysis (dedupOn)
 import Graphos.Domain.Config (SemanticEdgesConfig(..), defaultSemanticEdgesConfig)
-import Graphos.Domain.Graph
+import Graphos.Graph
   ( Graph, gNodes, gEdges, gEmbeddings, neighbors, degree
   , articulationPoints, biconnectedComponents
   , edgeBetweennessWith

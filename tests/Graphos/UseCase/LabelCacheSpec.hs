@@ -21,7 +21,7 @@ import System.IO.Temp (withSystemTempDirectory)
 
 import Graphos.Domain.Types (CommunityId)
 import Graphos.Domain.Config (LabelingConfig(..), defaultLabelingConfig)
-import Graphos.Domain.Graph (Graph(..))
+import Graphos.Graph (Graph(..))
 import Graphos.Domain.Labeling
   ( LabelCacheFile(..)
   , LabelCacheEntry(..)

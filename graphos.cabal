@@ -131,23 +131,8 @@ library
                     -- Domain - Types sub-modules
                     Graphos.Domain.Types
                     Graphos.Domain.View
-                    Graphos.Domain.Types.Node
-                    Graphos.Domain.Types.Edge
-                    Graphos.Domain.Types.Graph
                     Graphos.Domain.Types.Pipeline
-                    Graphos.Domain.Types.Analysis
-                    Graphos.Domain.Types.Ingest
-                    Graphos.Domain.Types.Writer
-                    Graphos.Domain.Types.GraphFile
                     -- Domain - Graph
-                    Graphos.Domain.CypherHash
-                    Graphos.Domain.Graph
-                    Graphos.Domain.Graph.Core
-                    Graphos.Domain.Graph.DirHash
-                    Graphos.Domain.Graph.Query
-                    Graphos.Domain.Graph.Bounded
-                    Graphos.Domain.Graph.Analysis
-                    Graphos.Domain.Graph.Diff
                     Graphos.Domain.SpecCheck
                     Graphos.Domain.IntentCheck
                     Graphos.Domain.Impact
@@ -163,20 +148,11 @@ library
                     Graphos.UseCase.Impact
                     Graphos.Infrastructure.SpecParse
                     Graphos.Infrastructure.Http
-                    Graphos.Domain.Graph.FGL
-                    Graphos.Domain.Graph.Index
                     Graphos.Domain.HtmlMode
-                     Graphos.Domain.Graph.Mutation
                      Graphos.Domain.Graph.Conflict
                       Graphos.Domain.Graph.Score
                      Graphos.Domain.Query.Research
                      Graphos.Domain.Query.Explorer
-                     Graphos.Domain.Query.Cypher.Mapping
-                     Graphos.Domain.Query.Cypher.AST
-                     Graphos.Domain.Query.Cypher.Parser
-                     Graphos.Domain.Query.Cypher.Eval
-                    Graphos.Domain.Community
-                    Graphos.Domain.Community.Composition
                     Graphos.Domain.Community.MQ
                     Graphos.Domain.Community.Bunch
                     Graphos.Domain.Community.BunchHierarchy
@@ -238,10 +214,7 @@ library
                       -- UseCase - Detect submodules
                       Graphos.UseCase.Detect.Paper
                       -- UseCase - Context optimization
-                      Graphos.UseCase.SelectContext
-                      Graphos.UseCase.Temporal
                       Graphos.UseCase.SemanticSearch
-                      Graphos.UseCase.FormatContext
                       Graphos.UseCase.Conversation
                       Graphos.UseCase.LiveGraph
                       Graphos.UseCase.DifferentialContext
@@ -257,13 +230,6 @@ library
                       -- UseCase - App environment
                       Graphos.UseCase.AppEnv
                      -- Infrastructure - LSP
-                     Graphos.Infrastructure.LSP.Client
-                     Graphos.Infrastructure.LSP.Protocol
-                     Graphos.Infrastructure.LSP.Capabilities
-                     Graphos.Infrastructure.LSP.ServerMap
-                     Graphos.Infrastructure.LSP.Transport
-                     Graphos.Infrastructure.LSP.CapabilityParse
-                       Graphos.Infrastructure.LSP.Extraction
                          -- Infrastructure - Config
                          Graphos.Infrastructure.Config
                          -- Infrastructure - System
@@ -315,13 +281,10 @@ library
                         Graphos.Infrastructure.LLM.Embedding
                        Graphos.Infrastructure.LLM.EmbeddingCache
                     -- Infrastructure - Export
-                     Graphos.Infrastructure.Export.JSON
                      Graphos.Infrastructure.Export.HTML
                      Graphos.Infrastructure.Export.Obsidian
                      Graphos.Infrastructure.Export.Canvas
-                      Graphos.Infrastructure.Export.Neo4j
                        Graphos.Infrastructure.Export.Memgraph
-                       Graphos.Infrastructure.Export.GraphML
                       Graphos.Infrastructure.Export.CommunityGraph
                       Graphos.Infrastructure.Export.SVG
                      Graphos.Infrastructure.Export.Report
@@ -348,13 +311,10 @@ library
                     -- Infrastructure - Logging
                     Graphos.Infrastructure.Logging
                     -- Domain - Community
-                      Graphos.Domain.Community.Label
                      -- Domain - Context optimization
-                     Graphos.Domain.Context
                        -- Domain - PDF structure
                        Graphos.Domain.PdfStructure
                       -- Domain - JGF serialization
-                      Graphos.Domain.Types.JGF
                       -- Domain - Config
                       Graphos.Domain.Config
                       Graphos.Domain.Config.Clustering
@@ -366,7 +326,6 @@ library
                        Graphos.Domain.Config.Ingest
                        Graphos.Domain.Config.Memory
                        Graphos.Domain.Config.MCP
-                       Graphos.Domain.Config.Temporal
                        Graphos.Domain.Config.SemanticSearch
                        Graphos.Domain.Config.Summarization
                        Graphos.Domain.Config.Observability
@@ -526,6 +485,13 @@ library
      , text-short            >= 0.1
      , unix                  >= 2.8
      , openspec-view
+     -- Extracted libraries (openspec change extract-haskell-libs)
+     , graphos-types         >= 0.2 && < 0.3
+     , graphos-leiden        >= 0.1 && < 0.2
+     , graphos-cypher        >= 0.1 && < 0.2
+     , graphos-context       >= 0.1 && < 0.2
+     , graphos-lsp-extract   >= 0.1.1 && < 0.2
+     , graphos-graph-export  >= 0.1 && < 0.2
 
 -- ───────────────────────────────────────────────
 -- openspec-view is an external package (graphos-studio repository)
@@ -549,6 +515,12 @@ executable graphos
   build-depends:
       base
     , graphos
+    , graphos-types
+    , graphos-leiden
+    , graphos-cypher
+    , graphos-context
+    , graphos-lsp-extract
+    , graphos-graph-export
     , optparse-applicative >= 0.17
     , text
     , containers
@@ -772,6 +744,12 @@ test-suite graphos-test
   build-depends:
        base
      , graphos
+     , graphos-types
+     , graphos-leiden
+     , graphos-cypher
+     , graphos-context
+     , graphos-lsp-extract
+     , graphos-graph-export
      , hspec                >= 2.10
     , QuickCheck           >= 2.14
     , aeson
@@ -818,6 +796,12 @@ test-suite graphos-lean-parity
   build-depends:
       base
     , graphos
+    , graphos-types
+    , graphos-leiden
+    , graphos-cypher
+    , graphos-context
+    , graphos-lsp-extract
+    , graphos-graph-export
     , hspec                >= 2.10
     , QuickCheck           >= 2.14
     , containers
@@ -842,6 +826,12 @@ test-suite graphos-test-focus
   build-depends:
       base
     , graphos
+    , graphos-types
+    , graphos-leiden
+    , graphos-cypher
+    , graphos-context
+    , graphos-lsp-extract
+    , graphos-graph-export
     , hspec                >= 2.10
     , hspec-discover       >= 2.10
     , QuickCheck           >= 2.14
@@ -883,6 +873,12 @@ benchmark select-context-timing
       base                 >= 4.17 && < 5
     , containers           >= 0.6
     , graphos
+    , graphos-types
+    , graphos-leiden
+    , graphos-cypher
+    , graphos-context
+    , graphos-lsp-extract
+    , graphos-graph-export
     , text
     , text-short           >= 0.1
     , time                 >= 1.12
@@ -906,3 +902,9 @@ benchmark nway-fold-timing
     , containers           >= 0.6
     , deepseq              >= 1.4
     , graphos
+    , graphos-types
+    , graphos-leiden
+    , graphos-cypher
+    , graphos-context
+    , graphos-lsp-extract
+    , graphos-graph-export

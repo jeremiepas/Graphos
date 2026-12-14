@@ -20,7 +20,7 @@ import Data.Time.Clock (getCurrentTime)
 import Graphos.Infrastructure.Http (runCurl, CurlResult(..), withSecureTempFile)
 
 import Graphos.Domain.Types (CommunityId, CommunityMap, CohesionMap)
-import Graphos.Domain.Graph (Graph)
+import Graphos.Graph (Graph)
 import Graphos.Domain.Config (LabelingConfig(..), Neo4jConfig(..))
 import Graphos.Domain.Labeling
   ( LabelingResult(..)

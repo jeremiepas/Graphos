@@ -15,19 +15,19 @@ import Test.Hspec
 import Test.QuickCheck hiding (Confidence, label)
 
 import Graphos.Domain.Analysis (analyze)
-import Graphos.Domain.Config.Temporal (HistoryBoostConfig(..), defaultHistoryBoostConfig, defaultTemporalConfig)
-import Graphos.Domain.Context (ConversationNode(..), SelectedContext(..), budgetForComplexity)
-import Graphos.Domain.Graph (Graph, buildGraph, degree, gNodes)
-import Graphos.Domain.Graph.Analysis (toCachedFGL)
-import Graphos.Domain.Graph.Index (buildIndexWithLabels)
+import Graphos.Context.TemporalConfig (HistoryBoostConfig(..), defaultHistoryBoostConfig, defaultTemporalConfig)
+import Graphos.Context (ConversationNode(..), SelectedContext(..), budgetForComplexity)
+import Graphos.Graph (Graph, buildGraph, degree, gNodes)
+import Graphos.Graph.Analysis (toCachedFGL)
+import Graphos.Graph.Index (buildIndexWithLabels)
 import Graphos.Domain.Types (Node(..), Edge(..), EdgeId(..), FileType(..), Relation(..), Confidence(..)
                             , CommunityMap, extractionFromLists)
 import Graphos.UseCase.Conversation
 import Graphos.UseCase.LiveGraph
-import Graphos.UseCase.SelectContext
+import Graphos.Context.Select
   ( Recency(..), DiscussedBoost(..), noDiscussedBoost, discussedFactor
   , selectContextClassified, selectContextClassifiedWith )
-import Graphos.UseCase.Temporal (parseCaptureTimestamp)
+import Graphos.Context.Temporal (parseCaptureTimestamp)
 
 -- ───────────────────────────────────────────────
 -- Fixtures

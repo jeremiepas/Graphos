@@ -109,7 +109,7 @@ decomposition (AVI-948) with per-module requirement citations.
 `Phase1/Modularity.lean` also carries the shared objects those theorems build
 on (`SupportGraph`, `Partition`, `sigmaIn`, `sigmaTot`, `modularity`). `Q` is
 computed in `Float` (no Mathlib/Rat dependency) and pins `m = 0` to `0.0`,
-mirroring `Domain/Community.hs:151-167`.
+mirroring `graphos-leiden/src/Graphos/Leiden.hs:151-167`.
 
 `Phase1/LocalMove.lean` proves INV-Q3 at the exact layer: a move of node `i`
 (`k = deg i`) from block `c` to block `d` changes `Qnum` by
@@ -346,7 +346,7 @@ Named results:
 > `(LabeledGraph, Types/Graph.hs:83)`. That line lands in the `Extraction`
 > accessor block (`extNodes`, `Types/Graph.hs:89`); the `LabeledGraph` record is
 > `Types/Graph.hs:106-110` and keys `gEdges` by `EdgeId`. The pipeline uses
-> `Domain/Graph/Core.hs:47-57`, whose `gEdges` is keyed by `(NodeId, NodeId)` —
+> `graphos-types/src/Graphos/Graph/Core.hs:47-57`, whose `gEdges` is keyed by `(NodeId, NodeId)` —
 > that endpoint key is what makes the multi-edge collapse immediate, and it is
 > the record this seam is pinned against.
 >

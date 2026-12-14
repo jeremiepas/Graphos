@@ -36,9 +36,9 @@ import Data.Maybe (fromMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
 
-import Graphos.Domain.Community
+import Graphos.Leiden
   ( Resolution(..), defaultResolution, capCommunitySizes, oversizedCommunities, buildReverseIndex )
-import Graphos.Domain.Graph (Graph, gNodes, gEdges)
+import Graphos.Graph (Graph, gNodes, gEdges)
 import Graphos.Domain.Types (CommunityId, CommunityMap, NodeId)
 
 -- | Parameters of the post-pass.

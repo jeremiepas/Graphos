@@ -39,7 +39,7 @@ import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, gNodes)
+import Graphos.Graph (Graph, gNodes)
 import Graphos.Domain.Analysis (dedupOn)
 
 -- | High confidence for deterministic documents edges. The semantic filter

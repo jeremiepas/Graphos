@@ -7,8 +7,8 @@ import Data.Text.Short (fromText)
 import qualified Data.Map.Strict as Map
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph
-import Graphos.Domain.Graph.Mutation (rebuildAdjacency)
+import Graphos.Graph
+import Graphos.Graph.Mutation (rebuildAdjacency)
 
 node :: Text -> Node
 node nid = Node

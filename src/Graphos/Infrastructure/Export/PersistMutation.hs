@@ -29,9 +29,9 @@ import System.Directory (copyFile, doesFileExist)
 
 import Data.Bits ((.|.))
 import Graphos.Domain.Types (CommunityId, CommunityMap, CohesionMap, Node(..))
-import Graphos.Domain.Types.Node (bitNodeCommunityId)
-import Graphos.Domain.Graph (Graph(..), gNodes, gEdges)
-import Graphos.Domain.Graph.Mutation (rebuildAdjacency)
+import Graphos.Types.Node (bitNodeCommunityId)
+import Graphos.Graph (Graph(..), gNodes, gEdges)
+import Graphos.Graph.Mutation (rebuildAdjacency)
 import Graphos.UseCase.Load (LoadResult(..))
 import Graphos.Infrastructure.Export.IncrementalJSON
   ( openWriter

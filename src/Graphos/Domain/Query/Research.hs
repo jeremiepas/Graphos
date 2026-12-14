@@ -38,7 +38,7 @@ import Graphos.Domain.Types
   , relationToText
   , CommunityId
   )
-import Graphos.Domain.Community (CommunityComposition(..))
+import Graphos.Leiden (CommunityComposition(..))
 
 -- ---------------------------------------------------------------------------
 -- ResearchView

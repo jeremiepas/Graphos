@@ -52,6 +52,12 @@ import Data.Text (Text)
 import GHC.Generics (Generic)
 import System.FilePath (takeExtension)
 import Data.Aeson.Types (Object, Parser, defaultOptions, fieldLabelModifier)
+import Graphos.LSP.Settings
+  ( CallHierarchyMode(..)
+  , callHierarchyModeFromText
+  , defaultLSPTimeoutSeconds
+  , defaultCallHierarchyMaxSymbols
+  )
 
 -- ───────────────────────────────────────────────
 -- Extractor Mode
@@ -376,30 +382,17 @@ data LSPServerConfig = LSPServerConfig
   , lspMaxRestarts             :: Int          -- ^ restarts allowed in one build (>= 0)
   } deriving (Eq, Show, Generic)
 
--- | When call hierarchy requests are sent (see the lsp-edge-extraction spec).
-data CallHierarchyMode
-  = CallHierarchyAuto  -- ^ only when the server advertised @callHierarchyProvider@
-  | CallHierarchyOn    -- ^ regardless of the advertised capability, until MethodNotFound
-  | CallHierarchyOff   -- ^ never
-  deriving (Eq, Show)
-
--- | Parse the @call_hierarchy@ value; 'Nothing' for an unknown value.
-callHierarchyModeFromText :: Text -> Maybe CallHierarchyMode
-callHierarchyModeFromText t = case t of
-  "auto" -> Just CallHierarchyAuto
-  "on"   -> Just CallHierarchyOn
-  "off"  -> Just CallHierarchyOff
-  _      -> Nothing
+-- 'CallHierarchyMode' and 'callHierarchyModeFromText' are defined in
+-- "Graphos.LSP.Settings" (graphos-lsp-extract) and re-exported here.
 
 -- | The parsed mode of an entry; an invalid value (rejected at validation)
 -- falls back to 'CallHierarchyAuto'.
 lspCallHierarchyMode :: LSPServerConfig -> CallHierarchyMode
 lspCallHierarchyMode = maybe CallHierarchyAuto id . callHierarchyModeFromText . lspCallHierarchy
 
--- | Defaults of the session options.
-defaultLSPTimeoutSeconds, defaultCallHierarchyMaxSymbols, defaultLSPMaxRestarts :: Int
-defaultLSPTimeoutSeconds       = 300
-defaultCallHierarchyMaxSymbols = 5
+-- | Defaults of the session options ('defaultLSPTimeoutSeconds' and
+-- 'defaultCallHierarchyMaxSymbols' come from "Graphos.LSP.Settings").
+defaultLSPMaxRestarts :: Int
 defaultLSPMaxRestarts          = 1
 
 -- | An entry with every session option at its default.

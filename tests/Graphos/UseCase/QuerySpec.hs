@@ -7,9 +7,9 @@ import qualified Data.Map.Strict as Map
 
 import Data.Text.Short (fromText)
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (buildGraph)
-import Graphos.Domain.Graph.Analysis (toCachedFGL)
-import Graphos.Domain.Graph.Index (buildIndexWithLabels)
+import Graphos.Graph (buildGraph)
+import Graphos.Graph.Analysis (toCachedFGL)
+import Graphos.Graph.Index (buildIndexWithLabels)
 import Graphos.UseCase.Query (queryGraph, queryGraphWithIndexScored, queryGraphWithIndexScoredScoped, pathQuery, explainNode, QueryResult(..), QueryResponse(..), ScoredNode(..), symbolLookup, neighborhoodExpansion, SymbolResult(..), NeighborsResult(..), resolveNodeArg, NodeResolution(..))
 import Graphos.UseCase.Query.Render (renderPathResultJSON, renderExplainResultJSON, renderQueryResponseJSON)
 import Graphos.Domain.Graph.Score (MatchVerdict(..))

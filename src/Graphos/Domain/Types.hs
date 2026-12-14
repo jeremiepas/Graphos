@@ -30,7 +30,7 @@ module Graphos.Domain.Types
   , graphFileRequiredKeys
 
     -- * JGF document contract
-  , module Graphos.Domain.Types.JGF
+  , module Graphos.Types.JGF
 
     -- * Extraction types
   , Extraction(..)
@@ -132,7 +132,7 @@ module Graphos.Domain.Types
   , IncrementalWriter(..)
   ) where
 
-import Graphos.Domain.Types.Node
+import Graphos.Types.Node
   ( NodeId, Node(..), FileType(..)
   , bitNodeLineStart, bitNodeLineEnd, bitNodeSignature
   , bitNodeCommunityId, bitNodeKind, bitNodeDegree
@@ -140,12 +140,12 @@ import Graphos.Domain.Types.Node
   , computePresentBits
   , isFieldPresent, setFieldPresent, clearFieldPresent
   )
-import Graphos.Domain.Types.Writer (IncrementalWriter(..))
-import Graphos.Domain.Types.Edge (EdgeId(..), Edge(..), Relation(..), relationToText, textToRelation, Confidence(..), alsoRelations, edgeCarries, absorbEdge)
-import Graphos.Domain.Types.GraphFile (graphFileSchemaVersion, graphFileTopLevelKeys, graphFileRequiredKeys)
-import Graphos.Domain.Types.JGF
-import Graphos.Domain.Types.Graph (Extraction(..), ExtractionError(..), PendingCall(..), PendingScope(..), emptyExtraction, extractionFromLists, extNodes, extEdges, LabeledGraph, CommunityId, CommunityMap, CohesionMap, NullModel(..), PushMode(..), GraphDiff(..), Hyperedge(..))
+import Graphos.Types.Writer (IncrementalWriter(..))
+import Graphos.Types.Edge (EdgeId(..), Edge(..), Relation(..), relationToText, textToRelation, Confidence(..), alsoRelations, edgeCarries, absorbEdge)
+import Graphos.Types.GraphFile (graphFileSchemaVersion, graphFileTopLevelKeys, graphFileRequiredKeys)
+import Graphos.Types.JGF
+import Graphos.Types.Graph (Extraction(..), ExtractionError(..), PendingCall(..), PendingScope(..), emptyExtraction, extractionFromLists, extNodes, extEdges, LabeledGraph, CommunityId, CommunityMap, CohesionMap, NullModel(..), PushMode(..), GraphDiff(..), Hyperedge(..))
 import Graphos.Domain.Types.Pipeline (PipelineConfig(..), EdgeDensity(..), defaultConfig, Detection(..), FileClass(..), isSourceClass, ExclusionCounts(..), emptyExclusionCounts, FileCategory(..))
-import Graphos.Domain.Types.Analysis (Analysis(..), ClusterQuality(..), ClusterEvalRow(..), ClusterEvalReport(..), BunchSkip(..), BunchRunInfo(..), HierarchyLevel(..), CommunityHierarchy(..), HierarchyRun(..), GodNode(..), SurprisingConnection(..), SuggestedQuestion(..), CommunityAggregate(..))
-import Graphos.Domain.Types.Ingest (IngestResult(..), IngestEmbedding(..), emptyIngestEmbedding, IngestIndex(..), emptyIngestIndex, addToIndex, lookupEmbedding, mergeIndex, lookupIndex, indexSize, isFileUpToDate)
+import Graphos.Types.Analysis (Analysis(..), ClusterQuality(..), ClusterEvalRow(..), ClusterEvalReport(..), BunchSkip(..), BunchRunInfo(..), HierarchyLevel(..), CommunityHierarchy(..), HierarchyRun(..), GodNode(..), SurprisingConnection(..), SuggestedQuestion(..), CommunityAggregate(..))
+import Graphos.Types.Ingest (IngestResult(..), IngestEmbedding(..), emptyIngestEmbedding, IngestIndex(..), emptyIngestIndex, addToIndex, lookupEmbedding, mergeIndex, lookupIndex, indexSize, isFileUpToDate)
 import Graphos.Domain.Config (GraphosConfig(..), defaultGraphosConfig, CacheConfig(..), Neo4jConfig(..), defaultNeo4jConfig, MemgraphConfig(..), defaultMemgraphConfig, LabelingConfig(..), defaultLabelingConfig, ObservabilityConfig(..), defaultObservabilityConfig, mergeGraphosConfig, mergeObservabilityConfig, ExtractorMode(..), ExtractorConfig(..), defaultExtractors, Granularity(..), defaultGranularity, EmbeddingConfig(..), defaultEmbeddingConfig, VisionConfig(..), defaultVisionConfig, Bytes, MemInfo(..), MemoryBudgetSetting(..), MemoryConfig(..), defaultMemoryConfig, deriveBudget)

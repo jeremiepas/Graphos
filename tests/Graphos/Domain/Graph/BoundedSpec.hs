@@ -13,8 +13,8 @@ import Test.QuickCheck hiding (Confidence)
 import Graphos.Domain.Types (Node(..), FileType(..), Edge(..), EdgeId(..)
                             , Relation(..), Confidence(..), NodeId
                             , extractionFromLists)
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes, neighbors, degree)
-import Graphos.Domain.Graph.Bounded
+import Graphos.Graph (Graph, buildGraph, gNodes, neighbors, degree)
+import Graphos.Graph.Bounded
 
 nid :: Int -> NodeId
 nid i = T.pack ("n" ++ show i)
@@ -61,7 +61,7 @@ reachable g depth seeds = go 0 start start
           in go (d + 1) (visited `Set.union` next) next
 
 spec :: Spec
-spec = describe "Graphos.Domain.Graph.Bounded" $ do
+spec = describe "Graphos.Graph.Bounded" $ do
   describe "capList" $ do
     it "keeps at most the cap and counts the rest" $ property $ \(cap :: Int) (xs :: [Int]) ->
       let c = capList cap xs

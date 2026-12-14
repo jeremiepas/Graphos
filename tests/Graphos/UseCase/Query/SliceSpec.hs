@@ -23,9 +23,9 @@ import qualified Data.Aeson as A
 import qualified Data.Aeson.KeyMap as KM
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes, gEdges)
-import Graphos.Domain.Graph.Index (buildIndexWithLabels)
-import Graphos.Domain.Graph.Analysis (toCachedFGL)
+import Graphos.Graph (Graph, buildGraph, gNodes, gEdges)
+import Graphos.Graph.Index (buildIndexWithLabels)
+import Graphos.Graph.Analysis (toCachedFGL)
 import Graphos.UseCase.Load (LoadResult(..))
 import Graphos.UseCase.Query.Slice
 

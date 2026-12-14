@@ -8,10 +8,10 @@ import Data.Time (UTCTime(..), addUTCTime, fromGregorian, secondsToDiffTime, for
 import Test.Hspec
 import Test.QuickCheck
 
-import Graphos.Domain.Config.Temporal (TemporalConfig(..), defaultTemporalConfig)
-import Graphos.Domain.Context (ConversationNode(..), conversationNodeToNode)
+import Graphos.Context.TemporalConfig (TemporalConfig(..), defaultTemporalConfig)
+import Graphos.Context (ConversationNode(..), conversationNodeToNode)
 import Graphos.Domain.Types (Node(..))
-import Graphos.UseCase.Temporal (recencyBoost, ageHours, parseCaptureTimestamp, nodeRecencyFactor)
+import Graphos.Context.Temporal (recencyBoost, ageHours, parseCaptureTimestamp, nodeRecencyFactor)
 
 -- | 2026-04-17T18:00:00Z
 refTime :: UTCTime
@@ -36,7 +36,7 @@ showIso :: UTCTime -> String
 showIso = formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%SZ"
 
 spec :: Spec
-spec = describe "Graphos.UseCase.Temporal" $ do
+spec = describe "Graphos.Context.Temporal" $ do
   describe "recencyBoost (Decay values at the defaults)" $ do
     let boostAt = recencyBoost defaultTemporalConfig
         close expected actual = abs (actual - expected) `shouldSatisfy` (<= 0.005)

@@ -21,8 +21,8 @@ import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph
-import Graphos.Domain.Community (defaultResolution, detectCommunitiesWithResolution)
+import Graphos.Graph
+import Graphos.Leiden (defaultResolution, detectCommunitiesWithResolution)
 import Graphos.Domain.Config.Vision (defaultSemanticEdgesConfig)
 import Graphos.UseCase.Merge (MergeResult(..), mergeGraphsAndAnalyze)
 

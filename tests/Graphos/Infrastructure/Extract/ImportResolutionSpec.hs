@@ -21,12 +21,12 @@ import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Extraction(..), P
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.ImportResolution
-import Graphos.Domain.Graph (mergeExtractions, gNodes)
+import Graphos.Graph (mergeExtractions, gNodes)
 import qualified Data.Set as Set
 import Graphos.UseCase.Build (buildGraphFromExtractions)
 import Graphos.UseCase.Pipeline.Core (resolveCorpus)
 import Graphos.UseCase.Pipeline.Incremental (incrementalCorpus, createdFiles)
-import Graphos.Domain.Types.Graph (extractionFromLists)
+import Graphos.Types.Graph (extractionFromLists)
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
 import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveImport)
 

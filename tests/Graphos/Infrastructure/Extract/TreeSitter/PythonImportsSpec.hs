@@ -29,7 +29,7 @@ import Graphos.Domain.Config (ResolveConfig(..), ResolveKind(..), SourceConfig(.
 import Graphos.Domain.Community.Bunch (FileMDG, foldToFileMDG, mdgEdgeCount, mdgFileCount)
 import Graphos.Domain.Community.MQ (Weighting(..))
 import Graphos.Domain.Extraction (ImportContext(..), emptyImportContext)
-import Graphos.Domain.Graph (buildGraph, mergeExtractions)
+import Graphos.Graph (buildGraph, mergeExtractions)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (TSNodeInfo, parseWithGrammar, mkSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction, CallBindings(..), ScopedBindings(..))
 import Graphos.Infrastructure.Extract.TreeSitter.Imports

@@ -21,10 +21,10 @@ import Test.Hspec
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.Map.Strict as Map
 
-import Graphos.Domain.Graph (gEdges)
-import Graphos.Domain.Query.Cypher.Parser (parseStatement)
-import Graphos.Domain.Query.Cypher.Eval (evaluateStatement)
-import Graphos.Domain.Graph.Index (buildIndex)
+import Graphos.Graph (gEdges)
+import Graphos.Cypher.Parser (parseStatement)
+import Graphos.Cypher.Eval (evaluateStatement)
+import Graphos.Graph.Index (buildIndex)
 import Graphos.Domain.SpecCheck
 import Graphos.Domain.Types
 import Graphos.Infrastructure.SpecParse (parseSpecFile, parseAdrFile, parseSpecDir)

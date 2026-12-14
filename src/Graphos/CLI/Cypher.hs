@@ -14,9 +14,9 @@ import qualified Data.Text.IO as TIO
 import System.Exit (ExitCode(..))
 import System.IO (Handle)
 
-import Graphos.Domain.Query.Cypher.AST (CypherStatement(..))
-import Graphos.Domain.Query.Cypher.Eval (MutationResult(..), CypherResult(..), evaluateStatement)
-import Graphos.Domain.Query.Cypher.Parser (parseStatement)
+import Graphos.Cypher.AST (CypherStatement(..))
+import Graphos.Cypher.Eval (MutationResult(..), CypherResult(..), evaluateStatement)
+import Graphos.Cypher.Parser (parseStatement)
 import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
 import Graphos.UseCase.Load (loadGraphFromFile, loadGraphFromFileStrict, LoadResult(..))
 import Graphos.UseCase.Query.Render

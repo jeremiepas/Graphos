@@ -42,7 +42,7 @@ so it can be wired into a gating job later if the board wants one.
 * the **recorded §7 shape** (a constant 1000-key view folded `n` times) as a
   control arm, so the recorded numbers can be compared like for like.
 
-The real operator (`mergeExtractions`, `src/Graphos/Domain/Graph/Core.hs:129-136`,
+The real operator (`mergeExtractions`, `graphos-types/src/Graphos/Graph/Core.hs:129-136`,
 first/old-wins `Map.union` on both components) and the real `Extraction` type
 (`Map NodeId Node`, nodes built with the shipped `makeStubNode`) are used.
 Views are built once, outside the timed region; each run folds a family of

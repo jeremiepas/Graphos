@@ -19,8 +19,8 @@ import qualified Data.Text.IO as TIO
 import Data.Text (Text)
 import Data.Text.Short (fromText, toText)
 import Graphos.Domain.Types (FileType(CodeFile), Node(..))
-import Graphos.Domain.Types.Graph (LabeledGraph(..))
-import qualified Graphos.Domain.Graph as DG
+import Graphos.Types.Graph (LabeledGraph(..))
+import qualified Graphos.Graph as DG
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, listDirectory)
 import System.Environment (lookupEnv)

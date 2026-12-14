@@ -31,8 +31,8 @@ import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
 
 import Graphos.Domain.Config (GraphosConfig(..), effectiveOutputDir, defaultTemporalConfig, defaultHistoryBoostConfig, resolveOutputDir)
-import Graphos.Domain.Context (ConversationNode(..), chatCommunityId)
-import Graphos.Domain.Graph (buildGraph, gNodes, gEdges)
+import Graphos.Context (ConversationNode(..), chatCommunityId)
+import Graphos.Graph (buildGraph, gNodes, gEdges)
 import Graphos.Domain.Types (Node(..), FileType(..), Edge(..), EdgeId(..), Relation(..)
                             , Confidence(..), extractionFromLists)
 import Graphos.UseCase.Conversation (ConversationOverlay(..), legacyIdSuffix)

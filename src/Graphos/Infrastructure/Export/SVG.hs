@@ -10,7 +10,7 @@ import qualified Data.Text as T
 import Data.Text.Short (toText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, gNodes, gEdges)
+import Graphos.Graph (Graph, gNodes, gEdges)
 import Graphos.Infrastructure.FileSystem.AtomicWrite (writeStringFileAtomic)
 
 -- | Export graph as SVG

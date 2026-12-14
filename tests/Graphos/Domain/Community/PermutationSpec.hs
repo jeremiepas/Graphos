@@ -12,7 +12,7 @@
 --
 -- Grounding: design.md theorem T3 and INV-DETERMINISTIC-CLUSTER in the
 -- @merge-cluster-determinism-graph-half@ change. The backing implementation
--- ('Graphos.Domain.Community.detectCommunitiesWithResolution') orders nodes,
+-- ('Graphos.Leiden.detectCommunitiesWithResolution') orders nodes,
 -- neighbours and community ids canonically ('Data.Map'\/'Data.Set' keys and
 -- 'IntMap' keys), so every step is a deterministic function of its canonical
 -- inputs and the loop is strictly bounded ('resMaxIterations', early stop on
@@ -28,8 +28,8 @@ import Test.Hspec
 import Test.QuickCheck (forAll, property, choose, sublistOf, Gen)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, gNodes, buildGraph)
-import Graphos.Domain.Community
+import Graphos.Graph (Graph, gNodes, buildGraph)
+import Graphos.Leiden
   ( detectCommunitiesWithResolution
   , buildReverseIndex
   , defaultResolution

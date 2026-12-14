@@ -11,12 +11,12 @@
 
   | Pipeline stage | Surface |
   | --- | --- |
-  | merged extraction `M` | `mergeExtractions` `Domain/Graph/Core.hs:129-136`; build fold `UseCase/Build.hs:11-13` |
-  | `buildGraph gDirected M` | `Domain/Graph/Core.hs:96-122` |
-  | `Graph` record | `Domain/Graph/Core.hs:47-57` (`gEdges :: Map (NodeId, NodeId) Edge`) |
-  | `neighbors` | `Domain/Graph/Query.hs:37-41` |
-  | `degree` | `Domain/Graph/Query.hs:44` |
-  | `Q` on `G_s` | `Domain/Community.hs:92-107,151-167` |
+  | merged extraction `M` | `mergeExtractions` `graphos-types/src/Graphos/Graph/Core.hs:129-136`; build fold `UseCase/Build.hs:11-13` |
+  | `buildGraph gDirected M` | `graphos-types/src/Graphos/Graph/Core.hs:96-122` |
+  | `Graph` record | `graphos-types/src/Graphos/Graph/Core.hs:47-57` (`gEdges :: Map (NodeId, NodeId) Edge`) |
+  | `neighbors` | `graphos-types/src/Graphos/Graph/Query.hs:37-41` |
+  | `degree` | `graphos-types/src/Graphos/Graph/Query.hs:44` |
+  | `Q` on `G_s` | `graphos-leiden/src/Graphos/Leiden.hs:92-107,151-167` |
 
   ## What this module pins, and why it is the seam
 
@@ -88,7 +88,7 @@
      requirements that line reference lands in the `Extraction` accessor block
      (`extNodes`, `Types/Graph.hs:89`). The `LabeledGraph` record — which keys
      `gEdges` by `EdgeId` — is `Types/Graph.hs:106-110`; the pipeline's runtime
-     record is `Domain/Graph/Core.hs:47-57`, and its `gEdges` is keyed by
+     record is `graphos-types/src/Graphos/Graph/Core.hs:47-57`, and its `gEdges` is keyed by
      `(NodeId, NodeId)`. That endpoint key is what makes the multi-edge
      collapse immediate, so the seam is pinned against `Core.hs:47`.
 

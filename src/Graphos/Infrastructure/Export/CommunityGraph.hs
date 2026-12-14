@@ -18,8 +18,8 @@ import Graphos.Domain.Types
   ( NodeId, CommunityId, CommunityMap, Node(..)
   , edgeSource, edgeTarget
   , nodeLabel )
-import Graphos.Domain.Graph (Graph, gNodes, gEdges, neighbors)
-import Graphos.Domain.Community (cohesionScore)
+import Graphos.Graph (Graph, gNodes, gEdges, neighbors)
+import Graphos.Leiden (cohesionScore)
 import Graphos.Infrastructure.FileSystem.AtomicWrite (writeFileAtomic)
 
 -- ───────────────────────────────────────────────

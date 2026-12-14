@@ -8,7 +8,7 @@ import qualified Data.Set as Set
 import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph(..), buildGraph, mergeGraphs, gNodes, gEdges, degree)
+import Graphos.Graph (Graph(..), buildGraph, mergeGraphs, gNodes, gEdges, degree)
 import Data.Text.Short (fromText)
 
 mkNode :: Text -> Node

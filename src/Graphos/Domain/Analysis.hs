@@ -24,8 +24,8 @@ import Graphos.Domain.Types (NodeId, Node(..), Edge(..), Relation(..), Confidenc
                             FileType(..), CommunityId, CommunityMap, CohesionMap,
                             SurprisingConnection(..), SuggestedQuestion(..),
                             Analysis(..), NullModel(..), relationToText)
-import Graphos.Domain.Graph (Graph, godNodes, isFileNode, isConceptNode, isGeneratedOrVendoredNode, gNodes, gEdges, degree)
-import Graphos.Domain.Graph.Analysis (toCachedFGL, connectivityWithCached)
+import Graphos.Graph (Graph, godNodes, isFileNode, isConceptNode, isGeneratedOrVendoredNode, gNodes, gEdges, degree)
+import Graphos.Graph.Analysis (toCachedFGL, connectivityWithCached)
 import Graphos.Domain.Critique (SurpriseInputs(..), SurpriseScoring(..), confidenceX10, scoreSurpriseInputs)
 
 -- | Order-preserving, first-occurrence-wins deduplication by key.

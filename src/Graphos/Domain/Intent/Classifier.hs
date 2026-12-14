@@ -31,7 +31,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Text.Short (toText)
 
-import Graphos.Domain.Types.Node
+import Graphos.Types.Node
   ( Node, nodeLabel, nodeKind, nodeFileType, nodeSourceFile, FileType(..) )
 
 -- | A deterministic intent kind. 'Other' is the total fallback when no rule

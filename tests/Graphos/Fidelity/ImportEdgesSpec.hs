@@ -18,8 +18,8 @@ import qualified Data.Text.IO as TIO
 import Data.Text (Text)
 import Data.Text.Short (fromText, toText)
 import Graphos.Domain.Types (Confidence(..), Edge(..), EdgeId(..), FileType(CodeFile), Node(..), Relation(Imports))
-import Graphos.Domain.Types.Graph (LabeledGraph(..))
-import qualified Graphos.Domain.Graph as DG
+import Graphos.Types.Graph (LabeledGraph(..))
+import qualified Graphos.Graph as DG
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
 import System.Environment (lookupEnv)

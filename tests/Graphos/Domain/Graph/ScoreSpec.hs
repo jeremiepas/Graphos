@@ -9,8 +9,8 @@ import qualified Data.Map.Strict as Map
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (buildGraph)
-import Graphos.Domain.Graph.Index (buildIndexWithLabels)
+import Graphos.Graph (buildGraph)
+import Graphos.Graph.Index (buildIndexWithLabels)
 import Graphos.Domain.Graph.Score
 import Graphos.UseCase.Query (queryGraphWithIndexScored)
 

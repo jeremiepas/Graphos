@@ -38,16 +38,16 @@ import Data.Text (Text)
 import Data.Time (UTCTime)
 
 import Graphos.Domain.Types (NodeId, CommunityId, CommunityMap, CohesionMap, Analysis(..))
-import Graphos.Domain.Graph (Graph, gNodes)
+import Graphos.Graph (Graph, gNodes)
 import Graphos.Domain.Community.Runtime
   ( RuntimeAssignment(..), assignRuntimeNodes, pruneCommunities, stampCommunities )
-import Graphos.Domain.Graph.Index (GraphIndex, buildIndexWithLabels)
-import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
-import Graphos.Domain.Graph.Mutation (MutationSummary(..))
+import Graphos.Graph.Index (GraphIndex, buildIndexWithLabels)
+import Graphos.Graph.Analysis (CachedFGL, toCachedFGL)
+import Graphos.Graph.Mutation (MutationSummary(..))
 import Graphos.Domain.Analysis (analyze, reanalyzeCommunities)
-import Graphos.Domain.Context (ConversationNode(..), chatCommunityId)
-import Graphos.Domain.Config.Temporal (HistoryBoostConfig)
-import Graphos.UseCase.SelectContext
+import Graphos.Context (ConversationNode(..), chatCommunityId)
+import Graphos.Context.TemporalConfig (HistoryBoostConfig)
+import Graphos.Context.Select
   ( SelectionContext, DiscussedBoost(..), analysisBridges, prepareSelection, withSelectionCommunities )
 import Graphos.UseCase.Conversation (ConversationOverlay(..), emptyOverlay, LegacyRemap(..), remapLegacyReferences, addConversationToState, addConversationsToState, historyView, discussedTimes)
 

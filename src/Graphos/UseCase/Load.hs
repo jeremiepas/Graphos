@@ -44,11 +44,11 @@ import System.IO (hPutStrLn, stderr)
 import System.FilePath (takeDirectory, (</>), isAbsolute)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gCompositions, gEmbeddings, gEmbeddingsPath, gNodes)
-import Graphos.Domain.Community (scoreAllCohesion)
-import Graphos.Domain.Community.Composition (CompositionMap)
-import Graphos.Domain.Graph.Index (GraphIndex, buildIndexWithLabels)
-import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
+import Graphos.Graph (Graph, buildGraph, gCompositions, gEmbeddings, gEmbeddingsPath, gNodes)
+import Graphos.Leiden (scoreAllCohesion)
+import Graphos.Types.Composition (CompositionMap)
+import Graphos.Graph.Index (GraphIndex, buildIndexWithLabels)
+import Graphos.Graph.Analysis (CachedFGL, toCachedFGL)
 
 -- | Result of loading a graph from disk
 data LoadResult = LoadResult

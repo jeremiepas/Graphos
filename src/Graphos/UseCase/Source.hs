@@ -32,7 +32,7 @@ import Data.Text.Short (toText)
 import System.FilePath (isAbsolute, normalise, (</>))
 
 import Graphos.Domain.Types (Node(..))
-import Graphos.Domain.Types.Node (nodeBodyHash)
+import Graphos.Types.Node (nodeBodyHash)
 import Graphos.UseCase.Port.SourceReaderPort (SourceReaderPort(..))
 
 -- | The lines of a node, as they will be shown.

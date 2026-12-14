@@ -27,7 +27,7 @@ import Data.Text.Short (toText)
 
 import Graphos.Domain.Types
   ( NodeId, Node(..), Edge(..), CommunityId, Confidence(..), relationToText )
-import Graphos.Domain.Community.Composition (CommunityComposition)
+import Graphos.Types.Composition (CommunityComposition)
 
 -- | One edge incident to the explored neighbourhood, with the node at its
 -- far end and that node's BFS distance from the subject.

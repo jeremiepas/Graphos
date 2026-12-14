@@ -16,8 +16,8 @@ import qualified Data.Text as T
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes, gEdges)
-import Graphos.Domain.Community
+import Graphos.Graph (Graph, buildGraph, gNodes, gEdges)
+import Graphos.Leiden
   ( Resolution(..), defaultResolution, capCommunitySizes, buildReverseIndex, detectCommunitiesSeeded )
 import Graphos.Domain.Community.Shape
 import Graphos.UseCase.Cluster

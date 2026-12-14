@@ -13,8 +13,8 @@ import qualified Data.Map.Strict as Map
 
 import Graphos.Domain.Types
 import Graphos.Domain.Config (SemanticEdgesConfig)
-import Graphos.Domain.Graph (Graph, gNodes, gEdges, mergeGraphs)
-import Graphos.Domain.Community (Resolution(..), detectCommunitiesWithResolution, scoreAllCohesion)
+import Graphos.Graph (Graph, gNodes, gEdges, mergeGraphs)
+import Graphos.Leiden (Resolution(..), detectCommunitiesWithResolution, scoreAllCohesion)
 import Graphos.Domain.Community.Shape (shapeCommunities)
 import Graphos.UseCase.Cluster (defaultShapeSettings, shapeParamsFor, shapeLargeGraph)
 import Graphos.UseCase.Infer (inferEdges)

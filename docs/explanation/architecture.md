@@ -10,6 +10,24 @@ Domain (pure) ← UseCase (orchestration, pure) ← Infrastructure (IO) ← CLI
 
 **Dependency direction**: Infrastructure → UseCase → Domain (never reverse)
 
+**Extracted libraries.** Several modules listed below now live in separate
+packages, each in its own repository (openspec change `extract-haskell-libs`),
+under new names; the tables keep their old paths for orientation:
+
+| Old location in `src/Graphos/` | Package | New modules |
+|---|---|---|
+| `Domain/Types/{Node,Edge,Graph,Analysis,GraphFile,JGF,Writer,Ingest}.hs`, `Domain/Community/Composition.hs` | `graphos-types` | `Graphos.Types.*` |
+| `Domain/Graph.hs`, `Domain/Graph/{Core,Query,Analysis,FGL,Index,Mutation,Diff,DirHash,Bounded}.hs` | `graphos-types` | `Graphos.Graph`, `Graphos.Graph.*` |
+| `Domain/Community.hs`, `Domain/Community/Label.hs` | `graphos-leiden` | `Graphos.Leiden`, `Graphos.Leiden.Label` |
+| `Domain/Query/Cypher/*.hs` | `graphos-cypher` | `Graphos.Cypher.*` |
+| `Domain/Context.hs`, `UseCase/{SelectContext,FormatContext,Temporal}.hs`, `Domain/Config/Temporal.hs` | `graphos-context` | `Graphos.Context`, `Graphos.Context.{Select,Format,Temporal,TemporalConfig}` |
+| `Infrastructure/LSP/*.hs` | `graphos-lsp-extract` | `Graphos.LSP.*` (+ `Graphos.LSP.Settings`) |
+| `Infrastructure/Export/{Neo4j,GraphML,JSON}.hs`, `Domain/CypherHash.hs` | `graphos-graph-export` | `Graphos.Export.*` |
+
+`Domain/Types.hs` (the `Graphos.Domain.Types` facade), `Types/Pipeline.hs`,
+`Graph/{Conflict,Score}.hs`, the other `Community/*` modules and the Obsidian,
+Canvas, HTML and other exporters stay in Graphos.
+
 ### 1.2 Domain Layer (`src/Graphos/Domain/`)
 
 | Module | Purpose |

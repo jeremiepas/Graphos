@@ -41,7 +41,7 @@ import Data.Aeson (FromJSON(..), Value(..), withObject, withText, (.:?), (.!=))
 import qualified Data.Text as T
 import GHC.Generics (Generic)
 
-import Graphos.Domain.Types.Edge (Relation(..), relationToText)
+import Graphos.Types.Edge (Relation(..), relationToText)
 
 -- | The clustering algorithm of the build's cluster stage.
 data ClusteringAlgorithmName = AlgoLeiden | AlgoBunch | AlgoAgglomerative | AlgoAuto

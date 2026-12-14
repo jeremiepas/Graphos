@@ -59,8 +59,8 @@ import Data.Text.Short (toText)
 import Text.Read (readMaybe)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph(..))
-import Graphos.Domain.Graph.Index (GraphIndex(..))
+import Graphos.Graph (Graph(..))
+import Graphos.Graph.Index (GraphIndex(..))
 import Graphos.UseCase.Cluster (colorForCommunity)
 import Graphos.UseCase.Load (LoadResult(..))
 

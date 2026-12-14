@@ -7,10 +7,10 @@ import qualified Data.Text as T
 import Data.Text.Short (fromText)
 import Graphos.Domain.Types (Node(..), FileType(..), Edge(..), EdgeId(..)
                             , Relation(..), Confidence(..))
-import Graphos.Domain.Context (SelectedContext(..), SelectionStrategy(..)
+import Graphos.Context (SelectedContext(..), SelectionStrategy(..)
                               , ContextBudget(..), QueryComplexity(..)
                               , chatCommunityId)
-import Graphos.UseCase.FormatContext
+import Graphos.Context.Format
 
 mkNode :: Int -> T.Text -> Node
 mkNode i label = Node

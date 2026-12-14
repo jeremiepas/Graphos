@@ -38,7 +38,7 @@ import Graphos.Domain.Config.Ingest (IngestConfig(..), defaultIngestConfig, merg
 import Graphos.Domain.Config.Cache (CacheConfig(..), defaultCacheConfig)
 import Graphos.Domain.Config.Memory (MemoryConfig(..), defaultMemoryConfig)
 import Graphos.Domain.Config.MCP (MCPConfig(..), defaultMCPConfig, mergeMCPConfig)
-import Graphos.Domain.Config.Temporal (TemporalConfig(..), defaultTemporalConfig, HistoryBoostConfig(..), defaultHistoryBoostConfig)
+import Graphos.Context.TemporalConfig (TemporalConfig(..), defaultTemporalConfig, HistoryBoostConfig(..), defaultHistoryBoostConfig)
 import Graphos.Domain.Config.SemanticSearch (SemanticSearchConfig(..), defaultSemanticSearchConfig)
 import Graphos.Domain.Config.Summarization (SummarizationConfig(..), defaultSummarizationConfig)
 import Graphos.Domain.Config.Observability (ObservabilityConfig(..), defaultObservabilityConfig, mergeObservabilityConfig)

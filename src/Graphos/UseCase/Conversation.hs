@@ -50,10 +50,10 @@ import Data.Text.Short (toText)
 import qualified Data.Set as Set
 
 import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Confidence(..), FileType(..), CommunityMap, EdgeId(..), NodeId)
-import Graphos.Domain.Graph (Graph, gNodes, gEdges, addEdges)
-import Graphos.Domain.Context (ConversationNode(..), chatCommunityId, chatEdgesForConversation, conversationNodeToNode)
-import Graphos.Domain.Types.Node (nodeExtraCapturedAt)
-import Graphos.UseCase.Temporal (parseCaptureTimestamp)
+import Graphos.Graph (Graph, gNodes, gEdges, addEdges)
+import Graphos.Context (ConversationNode(..), chatCommunityId, chatEdgesForConversation, conversationNodeToNode)
+import Graphos.Types.Node (nodeExtraCapturedAt)
+import Graphos.Context.Temporal (parseCaptureTimestamp)
 
 -- ───────────────────────────────────────────────
 -- Edge creation (pure, one-way)

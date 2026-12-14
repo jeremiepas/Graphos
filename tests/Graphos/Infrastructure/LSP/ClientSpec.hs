@@ -4,8 +4,8 @@ module Graphos.Infrastructure.LSP.ClientSpec where
 import Test.Hspec
 
 import Graphos.Domain.Config (LSPServerConfig(..), defaultLSPServers)
-import Graphos.Infrastructure.LSP.Client (languageServerCommands)
-import Graphos.Infrastructure.LSP.ServerMap (languageIdFromExt)
+import Graphos.LSP.Client (languageServerCommands)
+import Graphos.LSP.ServerMap (languageIdFromExt)
 import qualified Data.Map.Strict as Map
 
 spec :: Spec

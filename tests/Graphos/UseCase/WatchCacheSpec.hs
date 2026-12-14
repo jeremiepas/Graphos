@@ -16,7 +16,7 @@ import System.Directory (listDirectory)
 import Test.Hspec
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (makeStubNode)
+import Graphos.Graph (makeStubNode)
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..))
 import Graphos.Infrastructure.Wiring (productionFileSystemPort)
 

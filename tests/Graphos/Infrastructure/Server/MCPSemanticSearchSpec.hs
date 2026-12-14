@@ -25,7 +25,7 @@ import Test.Hspec
 import Graphos.Domain.Config (EmbeddingConfig(..), defaultEmbeddingConfig, defaultSemanticSearchConfig
                              , SemanticSearchConfig(..))
 import Graphos.Infrastructure.LLM.Embedding (catchProviderErrors)
-import Graphos.Domain.Graph (Graph, buildGraph, gEmbeddings)
+import Graphos.Graph (Graph, buildGraph, gEmbeddings)
 import Graphos.Domain.Types (Node(..), FileType(..), CommunityMap, extractionFromLists)
 import Graphos.Infrastructure.Server.MCP
 import Graphos.Infrastructure.Wiring (productionLLMPort)

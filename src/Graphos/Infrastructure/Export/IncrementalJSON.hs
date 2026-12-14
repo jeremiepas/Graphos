@@ -54,8 +54,8 @@ import Control.Exception (onException)
 import System.IO (Handle, hFlush, hClose, hPutStr)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Community.Composition (CompositionMap)
-import qualified Graphos.Domain.Types.Writer as W
+import Graphos.Types.Composition (CompositionMap)
+import qualified Graphos.Types.Writer as W
 import Graphos.Infrastructure.FileSystem.AtomicWrite
   ( commitAtomicHandle
   , discardAtomicHandle
@@ -102,7 +102,7 @@ openHeader tmpPath h path = do
   pure iw
 
 -- | @graph.type@ value for the streamed envelope (matches
--- 'Graphos.Domain.Types.JGF.jgfGraphType').
+-- 'Graphos.Types.JGF.jgfGraphType').
 jgfTypeText :: Text
 jgfTypeText = "graphos.code-knowledge-graph"
 
@@ -181,7 +181,7 @@ writeGraphosKey iw key = do
       writeKey iw key
 
 -- | @graph.metadata.graphos.schemaVersion@ for the streamed envelope
--- (matches 'Graphos.Domain.Types.JGF.jgfSchemaVersion').
+-- (matches 'Graphos.Types.JGF.jgfSchemaVersion').
 jgfSchemaVersionText :: Text
 jgfSchemaVersionText = "1.0"
 

@@ -56,11 +56,11 @@ import Data.Aeson (toJSON, object, (.=))
 import Graphos.Domain.Types
   ( NodeId, Node(..), Edge(..), Relation(..), CommunityId, CommunityMap
   , FileType(..), Confidence(..), relationToText )
-import Graphos.Domain.Graph.Core (Graph(..), isGeneratedOrVendoredNode)
-import Graphos.Domain.Graph.Analysis (toCachedFGL, articulationPointsWithCached)
-import Graphos.Domain.Graph.Index (GraphIndex, communityOfNode)
+import Graphos.Graph.Core (Graph(..), isGeneratedOrVendoredNode)
+import Graphos.Graph.Analysis (toCachedFGL, articulationPointsWithCached)
+import Graphos.Graph.Index (GraphIndex, communityOfNode)
 import Graphos.Domain.Graph.Score (ScoredNode(..))
-import Graphos.Domain.Community.Composition
+import Graphos.Types.Composition
   ( CommunityComposition(..), CompositionMap, isDocLikeFileType )
 import Graphos.Domain.Query.Explorer
 import Graphos.UseCase.Load (LoadResult(..))

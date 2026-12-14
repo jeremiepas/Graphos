@@ -35,7 +35,7 @@ import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
 import qualified Data.ByteString as BS
 import Data.Text (Text)
 import qualified Data.Text as T
-import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
+import Graphos.Graph.DirHash (directoryHashOfFile)
 import Data.Char (toLower)
 import System.FilePath (takeBaseName, takeExtension, takeFileName)
 import qualified Data.Text.Encoding as TE

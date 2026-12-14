@@ -13,9 +13,9 @@ import Data.Text.Short (fromText, toText)
 import Test.Hspec
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes, gEdges, gCompositions)
-import Graphos.Domain.Community.Composition (CommunityComposition(..))
-import Graphos.Domain.Community (Resolution(..), MergeStrategy(..), modularity, capCommunitySizes, undirectedView)
+import Graphos.Graph (Graph, buildGraph, gNodes, gEdges, gCompositions)
+import Graphos.Types.Composition (CommunityComposition(..))
+import Graphos.Leiden (Resolution(..), MergeStrategy(..), modularity, capCommunitySizes, undirectedView)
 import Graphos.Domain.Community.Bunch (BunchConfig(..), defaultBunchConfig, foldToFileMDG, mdgFileCount, mdgEdgeCount, bunchCluster, BunchResult(..), BunchRun(..))
 import Graphos.Domain.Community.BunchHierarchy (HierarchyConfig(..))
 import Graphos.Domain.Community.MQ (Weighting(..))

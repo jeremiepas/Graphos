@@ -13,8 +13,8 @@ import qualified Data.Text as T
 -- BSL not needed
 import Data.Text.Short (fromText)
 import Graphos.Domain.Types (CommunityId, CommunityMap, Node(..), Edge(..), EdgeId(..), Confidence(..), FileType(..), Relation(..), extractionFromLists)
-import Graphos.Domain.Graph (Graph(..), buildGraph)
-import Graphos.Domain.Community (computeCompositions)
+import Graphos.Graph (Graph(..), buildGraph)
+import Graphos.Leiden (computeCompositions)
 import Graphos.Domain.Config (defaultLabelingConfig, LabelingConfig(..))
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Label (labelCommunities)

@@ -7,8 +7,8 @@ import qualified Data.Map.Strict as Map
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (buildGraph)
-import Graphos.Domain.Community.Label (suggestCommunityLabels, labelFromNodes)
+import Graphos.Graph (buildGraph)
+import Graphos.Leiden.Label (suggestCommunityLabels, labelFromNodes)
 
 -- Helper: create a test node
 testNode :: Text -> Node

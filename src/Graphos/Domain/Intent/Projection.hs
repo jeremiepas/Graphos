@@ -35,15 +35,15 @@ import qualified Data.Text as T
 import Data.Text.Short (fromText, toText)
 import GHC.Generics (Generic)
 
-import Graphos.Domain.Types.Node
+import Graphos.Types.Node
   ( Node(..), NodeId
   , nodeId, nodeLabel, nodeSourceFile, nodeSignature, nodeBodyHash
   , nodeLineStart, nodeLineEnd, nodeKind
   , computePresentBits
   , FileType(..) )
-import Graphos.Domain.Graph.Core (Graph(..), buildGraph)
-import Graphos.Domain.Types.Graph (extractionFromLists)
-import Graphos.Domain.Types.Edge
+import Graphos.Graph.Core (Graph(..), buildGraph)
+import Graphos.Types.Graph (extractionFromLists)
+import Graphos.Types.Edge
   ( Edge(..), EdgeId(..), Confidence(..), Relation
   , edgeSource, edgeTarget, edgeRelation )
 import Graphos.Domain.Intent.Classifier (ClassifierConfig, classifyNode, IntentKind(..))

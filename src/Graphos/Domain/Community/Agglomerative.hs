@@ -38,7 +38,7 @@ import qualified Data.Vector.Unboxed as VU
 import qualified Data.Vector.Unboxed.Mutable as VUM
 
 import Graphos.Domain.Types (Relation)
-import Graphos.Domain.Graph (Graph)
+import Graphos.Graph (Graph)
 import Graphos.Domain.Community.Bunch (FileMDG(..), foldToFileMDGWith, mdgFileCount)
 import Graphos.Domain.Community.MQ (Weighting(..))
 

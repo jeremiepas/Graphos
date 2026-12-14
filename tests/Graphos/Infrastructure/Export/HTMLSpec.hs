@@ -18,14 +18,14 @@ import qualified Data.Text.IO as TIO
 import qualified Data.List as L
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes, gEdges, gCompositions)
-import Graphos.Domain.Community.Composition (CommunityComposition(..))
+import Graphos.Graph (Graph, buildGraph, gNodes, gEdges, gCompositions)
+import Graphos.Types.Composition (CommunityComposition(..))
 import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.HtmlMode
 import System.IO.Temp (withSystemTempDirectory)
 import System.Directory (doesFileExist, getCurrentDirectory)
 import System.FilePath ((</>), takeDirectory)
-import Graphos.Domain.Community (detectCommunities, scoreAllCohesion)
+import Graphos.Leiden (detectCommunities, scoreAllCohesion)
 import Graphos.Infrastructure.Export.HTML
   ( communityAggregatesToJSON
   , computePayload

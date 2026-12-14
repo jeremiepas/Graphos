@@ -13,8 +13,8 @@ import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes)
-import Graphos.Domain.Context (chatCommunityId)
+import Graphos.Graph (Graph, buildGraph, gNodes)
+import Graphos.Context (chatCommunityId)
 import Graphos.Domain.Community.Runtime
 
 node :: Text -> Node

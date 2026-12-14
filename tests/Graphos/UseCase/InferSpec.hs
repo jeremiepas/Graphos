@@ -12,7 +12,7 @@ import Data.Text.Short (fromText)
 import Graphos.Domain.Types
 import Graphos.Domain.Analysis (dedupOn)
 import Graphos.Domain.Config (SemanticEdgesConfig(..), defaultSemanticEdgesConfig)
-import Graphos.Domain.Graph (buildGraph, gEmbeddings)
+import Graphos.Graph (buildGraph, gEmbeddings)
 import qualified Data.Vector.Unboxed as VU
 import Graphos.UseCase.Infer (inferCommunityBridges, inferCodeDocEdges, inferSemanticCodeDocEdges, SemanticMode(..), semanticMode, isSingleCorpus)
 

@@ -19,12 +19,12 @@ import Test.QuickCheck hiding (Confidence)
 
 import Graphos.Domain.Intent.Projection
 import Graphos.Domain.Intent.Classifier (defaultClassifierConfig)
-import Graphos.Domain.Types.Node
+import Graphos.Types.Node
   ( Node(..), NodeId, nodeBodyHash, FileType(..) )
-import Graphos.Domain.Types.Edge
+import Graphos.Types.Edge
   ( Edge(..), EdgeId(..), Relation(..), Confidence(..) )
-import Graphos.Domain.Graph.Core (Graph(..), buildGraph)
-import Graphos.Domain.Types.Graph (extractionFromLists, extractionNodes, extractionEdges)
+import Graphos.Graph.Core (Graph(..), buildGraph)
+import Graphos.Types.Graph (extractionFromLists, extractionNodes, extractionEdges)
 
 -- | Arbitrary NodeId generator
 genNodeId :: Gen Text

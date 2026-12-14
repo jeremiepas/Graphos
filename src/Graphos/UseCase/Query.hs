@@ -61,11 +61,11 @@ import qualified Data.Aeson.KeyMap as KM
 import Data.Graph.Inductive.Query.BFS ()
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, shortestPath, depthFirstSearch, gNodes, gEdges
+import Graphos.Graph (Graph, shortestPath, depthFirstSearch, gNodes, gEdges
                             , articulationPoints, biconnectedComponents, dominators)
-import Graphos.Domain.Graph.Index (GraphIndex(..), buildIndex, findMatchingNodes, bfsFromSet, bfsFrom, giLabelIndex, giAdj, pathGlobFilter)
-import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
-import Graphos.Domain.Graph.Query (shortestPathWithCached, depthFirstSearchWithCached)
+import Graphos.Graph.Index (GraphIndex(..), buildIndex, findMatchingNodes, bfsFromSet, bfsFrom, giLabelIndex, giAdj, pathGlobFilter)
+import Graphos.Graph.Analysis (CachedFGL, toCachedFGL)
+import Graphos.Graph.Query (shortestPathWithCached, depthFirstSearchWithCached)
 import Graphos.Domain.Graph.Score
   ( MatchVerdict(..)
   , ScoredNode(..)
@@ -122,7 +122,7 @@ queryGraphWithIndex g idx query mode budget =
 queryGraph :: Graph -> Text -> Text -> Int -> QueryResult
 queryGraph g query mode budget =
   -- Fall back to index-less query (builds a temporary index)
-  let idx = Graphos.Domain.Graph.Index.buildIndex g Map.empty
+  let idx = Graphos.Graph.Index.buildIndex g Map.empty
   in queryGraphWithIndex g idx query mode budget
 
 fromMaybeLbl :: NodeId -> Map NodeId Text -> Text
@@ -291,13 +291,13 @@ explainNodeWithIndex g idx term =
 -- | Find shortest path between two concepts
 pathQuery :: Graph -> Text -> Text -> Maybe [NodeId]
 pathQuery g fromTerm toTerm =
-  let idx = Graphos.Domain.Graph.Index.buildIndex g Map.empty
+  let idx = Graphos.Graph.Index.buildIndex g Map.empty
   in pathQueryWithIndex g idx fromTerm toTerm
 
 -- | Explain a single node - all its connections
 explainNode :: Graph -> Text -> Maybe Node
 explainNode g term =
-  let idx = Graphos.Domain.Graph.Index.buildIndex g Map.empty
+  let idx = Graphos.Graph.Index.buildIndex g Map.empty
   in explainNodeWithIndex g idx term
 
 -- ───────────────────────────────────────────────

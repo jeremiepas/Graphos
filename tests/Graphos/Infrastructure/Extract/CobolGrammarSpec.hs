@@ -24,7 +24,7 @@ import System.Posix.Signals (signalProcess, sigKILL)
 
 import Graphos.Domain.Cobol (CobolFormat(..), LabelKind(..), ProcedureLabel(..), ProgramStart(..))
 import Graphos.Domain.Extraction (emptyImportContext)
-import Graphos.Domain.Graph.Core (mergeExtractions)
+import Graphos.Graph.Core (mergeExtractions)
 import Graphos.Domain.Types
 import Graphos.Infrastructure.Extract.Cobol
   ( TreeDefinitions(..), cobolExtraction, cobolExtractionWith, cobolModuleId

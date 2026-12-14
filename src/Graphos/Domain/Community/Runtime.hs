@@ -36,9 +36,9 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 
 import Graphos.Domain.Types (NodeId, CommunityId, CommunityMap, Edge(..), Node(..))
-import Graphos.Domain.Types.Node (bitNodeCommunityId)
-import Graphos.Domain.Graph (Graph(..))
-import Graphos.Domain.Context (chatCommunityId)
+import Graphos.Types.Node (bitNodeCommunityId)
+import Graphos.Graph (Graph(..))
+import Graphos.Context (chatCommunityId)
 
 -- | The community map after placing runtime nodes.
 data RuntimeAssignment = RuntimeAssignment

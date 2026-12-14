@@ -5,10 +5,10 @@ import System.Directory (doesFileExist, getFileSize)
 import qualified Data.Text as T
 
 import Graphos.Domain.Analysis (analyze)
-import Graphos.Domain.Context (QueryComplexity(..), budgetForComplexity)
-import Graphos.UseCase.FormatContext (formatContextForLLMBudgeted)
+import Graphos.Context (QueryComplexity(..), budgetForComplexity)
+import Graphos.Context.Format (formatContextForLLMBudgeted)
 import Graphos.UseCase.Load (loadGraphFromFile, lrGraph, lrCommunities, lrCohesion)
-import Graphos.UseCase.SelectContext (selectContext)
+import Graphos.Context.Select (selectContext)
 fixturePath :: FilePath
 fixturePath = "graphos-out/graph.json"
 

@@ -8,8 +8,8 @@ import Test.Hspec
 import Test.QuickCheck
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph
-import Graphos.Domain.Community (Resolution(..), defaultResolution, communityMapFromGraph, buildReverseIndex, scoreAllCohesion, MergeStrategy(..))
+import Graphos.Graph
+import Graphos.Leiden (Resolution(..), defaultResolution, communityMapFromGraph, buildReverseIndex, scoreAllCohesion, MergeStrategy(..))
 import Graphos.Domain.Config (SemanticEdgesConfig(..), defaultSemanticEdgesConfig)
 import Graphos.Domain.Types.Pipeline (EdgeDensity(..))
 import Graphos.UseCase.Pipeline.Incremental

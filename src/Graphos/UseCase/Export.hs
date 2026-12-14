@@ -12,7 +12,7 @@ import Data.Aeson (toJSON)
 import Graphos.UseCase.Report (generateReport)
 import Graphos.Domain.Types hiding (PushMode(..))
 import Graphos.Domain.Types.Pipeline (Neo4jPushMode(..), MemgraphPushMode(..))
-import Graphos.Domain.Graph (Graph, gNodes, gEdges)
+import Graphos.Graph (Graph, gNodes, gEdges)
 import Graphos.Domain.HtmlMode (HtmlDocMode(..), estimatePayloadBytes)
 import Graphos.UseCase.Port.ExportPort (ExportPort(..), ExportResult(..))
 

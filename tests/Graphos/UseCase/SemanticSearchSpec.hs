@@ -10,7 +10,7 @@ import Test.Hspec
 
 import Graphos.Domain.Config (SemanticSearchConfig(..), defaultSemanticSearchConfig
                              , EmbeddingConfig(..), defaultEmbeddingConfig)
-import Graphos.Domain.Graph (Graph, buildGraph, gEmbeddings)
+import Graphos.Graph (Graph, buildGraph, gEmbeddings)
 import Graphos.Domain.Types (Node(..), FileType(..), NodeId, CommunityId, extractionFromLists)
 import Graphos.UseCase.SemanticSearch
 

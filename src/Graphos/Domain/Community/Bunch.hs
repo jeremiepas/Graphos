@@ -83,7 +83,7 @@ import qualified Data.Vector.Unboxed.Mutable as VUM
 import Data.Word (Word64)
 
 import Graphos.Domain.Types (Edge(..), Node(..), Relation(..), FileType(..))
-import Graphos.Domain.Graph (Graph, gNodes, gEdges)
+import Graphos.Graph (Graph, gNodes, gEdges)
 import Graphos.Domain.Community.MQ (Weighting(..), clusterFactor)
 import Graphos.Domain.Random (Gen, mkGen, uniformInt, uniformDouble)
 

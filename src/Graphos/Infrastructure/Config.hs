@@ -49,7 +49,7 @@ import System.IO (hPutStrLn, stderr)
 import qualified Data.Yaml as Yaml
 
 import Graphos.Infrastructure.FileSystem.AtomicWrite (writeStringFileAtomic)
-import qualified Graphos.Infrastructure.LSP.ServerMap as ServerMap
+import qualified Graphos.LSP.ServerMap as ServerMap
 
 import Graphos.Domain.Config ( PdfExtractionMode(..)
                              , GraphosConfig(..)

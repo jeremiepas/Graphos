@@ -10,8 +10,8 @@ import Test.QuickCheck hiding (Confidence)
 import Test.QuickCheck.Gen (unGen)
 import Test.QuickCheck.Random (mkQCGen)
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph(..), buildGraph, gNodes, gDirected, mergeGraphs, neighbors, degree)
-import Graphos.Domain.Community
+import Graphos.Graph (Graph(..), buildGraph, gNodes, gDirected, mergeGraphs, neighbors, degree)
+import Graphos.Leiden
   ( defaultResolution
   , detectCommunitiesWithResolution, modularity
   , scoreAllCohesion

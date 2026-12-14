@@ -24,12 +24,12 @@ import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 
 import Graphos.Domain.Config (Granularity(..))
-import Graphos.Domain.Graph (Graph, gNodes, gEdges)
-import Graphos.Domain.Graph.Core (mergeExtractions, mergeGraphs, buildGraphWithStats, makeStubNode)
+import Graphos.Graph (Graph, gNodes, gEdges)
+import Graphos.Graph.Core (mergeExtractions, mergeGraphs, buildGraphWithStats, makeStubNode)
 import Data.Aeson (Value(..), object, toJSON, (.=))
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
-import Graphos.Domain.Graph.Index (buildIndex)
+import Graphos.Graph.Index (buildIndex)
 import Graphos.Domain.Types
   ( Node(..), Edge(..), EdgeId(..), Relation(..), Confidence(..), Extraction(..), PendingCall(..)
   , NodeId, emptyExtraction, extractionFromLists, alsoRelations, edgeCarries )

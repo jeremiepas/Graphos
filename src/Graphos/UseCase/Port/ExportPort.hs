@@ -14,9 +14,9 @@ import Data.Aeson (Value)
 import Data.Map.Strict (Map)
 import Data.Text (Text)
 import Graphos.Domain.Types (Analysis, CommunityAggregate, CommunityId, PipelineConfig, Detection, ExtractionError, NodeId, CommunityMap, CohesionMap, Node, Edge, GodNode, IncrementalWriter, CommunityHierarchy)
-import Graphos.Domain.Graph (Graph)
+import Graphos.Graph (Graph)
 import Graphos.Domain.HtmlMode (HtmlExportMode, HtmlDocMode)
-import Graphos.Domain.Community.Composition (CompositionMap)
+import Graphos.Types.Composition (CompositionMap)
 
 -- | A checkpoint snapshot loaded from disk for a resumed / cluster-only run.
 -- Carries the reconstructed graph plus minimal provenance (the input path the

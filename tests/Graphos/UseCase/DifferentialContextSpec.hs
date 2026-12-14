@@ -13,15 +13,15 @@ import Test.Hspec
 import Test.QuickCheck hiding (Confidence, label, labels)
 
 import Graphos.Domain.Analysis (analyze)
-import Graphos.Domain.Context (SelectedContext(..), SelectionStrategy(..), budgetForComplexity, QueryComplexity(..))
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes, gEdges)
+import Graphos.Context (SelectedContext(..), SelectionStrategy(..), budgetForComplexity, QueryComplexity(..))
+import Graphos.Graph (Graph, buildGraph, gNodes, gEdges)
 import Graphos.Domain.Types ( Node(..), Edge(..), EdgeId(..), FileType(..), Relation(..)
                             , Confidence(..), CommunityMap, Analysis, extractionFromLists )
 import Graphos.UseCase.DifferentialContext
-import Graphos.UseCase.FormatContext (formatContextForLLM, formatContextForLLMBudgeted
+import Graphos.Context.Format (formatContextForLLM, formatContextForLLMBudgeted
                                      , formatContextForLLMRendered, Rendered(..), differentialReferenceLine
                                      , formatContextWithReference, countContextTokens)
-import Graphos.UseCase.SelectContext (selectContextWithHistory)
+import Graphos.Context.Select (selectContextWithHistory)
 
 -- ───────────────────────────────────────────────
 -- Fixtures

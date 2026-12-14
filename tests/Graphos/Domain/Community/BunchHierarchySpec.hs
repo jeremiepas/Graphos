@@ -26,8 +26,8 @@ import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes)
-import Graphos.Domain.Community (Resolution(..), MergeStrategy(..))
+import Graphos.Graph (Graph, buildGraph, gNodes)
+import Graphos.Leiden (Resolution(..), MergeStrategy(..))
 import Graphos.Domain.Community.Bunch
 import Graphos.Domain.Community.BunchHierarchy
 import Graphos.Domain.Config.Clustering (BunchLevels(..))
@@ -35,7 +35,7 @@ import Graphos.UseCase.Cluster
   ( ClusterAlgorithm(..), BunchSettings(..), AutoSettings(..), defaultBunchSettings
   , defaultAgglomerativeSettings, runClustering, autoHierarchyNote )
 import Graphos.UseCase.Load (LoadResult(..), loadGraphFromFile, loadGraphFromFileStrict)
-import Graphos.Infrastructure.Export.JSON (exportGraph, emptyAnalysis)
+import Graphos.Export.JSON (exportGraph, emptyAnalysis)
 import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
 import Graphos.UseCase.Query (queryGraphWithIndex)
 import qualified Graphos.Infrastructure.Export.IncrementalJSON as Inc

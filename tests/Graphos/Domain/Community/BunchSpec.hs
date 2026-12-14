@@ -15,7 +15,7 @@ import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (buildGraph)
+import Graphos.Graph (buildGraph)
 import Graphos.Domain.Community.MQ (Weighting(..))
 import Graphos.Domain.Community.Bunch
 import Graphos.Domain.Community.Landscape (RandomGraphSpec(..), generateRandomMDG)

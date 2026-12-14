@@ -44,6 +44,9 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
+-- The extension normaliser is defined once, in graphos-lsp-extract, and
+-- re-exported here.
+import Graphos.LSP.ServerMap (normaliseCobolExtension)
 import System.FilePath (splitDirectories, takeBaseName, takeDirectory, takeExtension, takeFileName)
 
 -- ───────────────────────────────────────────────
@@ -405,15 +408,6 @@ data CopyIndex = CopyIndex
 -- | A file of a COBOL extension (@.cob@, @.cbl@, @.cpy@, case-insensitive).
 isCobolPath :: FilePath -> Bool
 isCobolPath f = map toLower (takeExtension f) `elem` [".cob", ".cbl", ".cpy"]
-
--- | The extension that selects a file's extractor, server and settings: a
--- COBOL extension in lower case (@.CBL@ is @.cbl@: mainframe sources are
--- often upper case), any other unchanged.
-normaliseCobolExtension :: String -> String
-normaliseCobolExtension ext
-  | lower `elem` [".cob", ".cbl", ".cpy"] = lower
-  | otherwise = ext
-  where lower = map toLower ext
 
 -- | Index the COBOL files of a corpus.
 copyIndex :: [FilePath] -> CopyIndex

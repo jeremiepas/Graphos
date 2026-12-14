@@ -14,7 +14,7 @@ import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 
 import Graphos.ConsumableFixtures
-import Graphos.Domain.Graph (buildGraph)
+import Graphos.Graph (buildGraph)
 import Graphos.Domain.Types
 import Graphos.Infrastructure.Export.Canvas
 import Graphos.UseCase.Diff (computeDiff, fileStatuses)

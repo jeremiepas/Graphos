@@ -17,7 +17,7 @@ import qualified Data.Text as T
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (buildGraph)
+import Graphos.Graph (buildGraph)
 import Graphos.Domain.Community.Bunch (FileMDG(..), mdgFromPairs, mdgFileCount, defaultMDGRelations)
 import Graphos.Domain.Community.Agglomerative
 

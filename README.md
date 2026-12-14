@@ -148,6 +148,42 @@ renderer) live in the separate `graphos-studio` repository, which owns their Elm
 - The two repositories meet only at the `graph-json-contract` shape and the
   `graphos serve` slice/query API.
 
+## Libraries
+
+Six parts of Graphos are separate Haskell packages, each in its own public
+repository, which Graphos depends on (openspec change `extract-haskell-libs`):
+
+```
+graphos (this repository: CLI, pipeline, config, extractors, MCP, HTML)
+ ├── graphos-graph-export   Neo4j Cypher, GraphML, graph.json / JGF export
+ │    └── graphos-leiden
+ ├── graphos-leiden         Leiden community detection, community labels
+ ├── graphos-cypher         OpenCypher subset: AST, parser, evaluator
+ ├── graphos-context        LLM context selection, token-budgeted formatting
+ ├── graphos-lsp-extract    LSP client for code-structure extraction
+ └── graphos-types          node/edge/graph types, graph.json + JGF contracts,
+                            the Graph value and its algebra (all of the above
+                            depend on it)
+```
+
+| Package | Modules | Repository |
+| --- | --- | --- |
+| `graphos-types` | `Graphos.Types.*`, `Graphos.Graph.*` | [jeremiepas/graphos-types](https://github.com/jeremiepas/graphos-types) |
+| `graphos-leiden` | `Graphos.Leiden`, `Graphos.Leiden.Label` | [jeremiepas/graphos-leiden](https://github.com/jeremiepas/graphos-leiden) |
+| `graphos-cypher` | `Graphos.Cypher.*` | [jeremiepas/graphos-cypher](https://github.com/jeremiepas/graphos-cypher) |
+| `graphos-context` | `Graphos.Context`, `Graphos.Context.*` | [jeremiepas/graphos-context](https://github.com/jeremiepas/graphos-context) |
+| `graphos-lsp-extract` | `Graphos.LSP.*` | [jeremiepas/graphos-lsp-extract](https://github.com/jeremiepas/graphos-lsp-extract) |
+| `graphos-graph-export` | `Graphos.Export.*` | [jeremiepas/graphos-graph-export](https://github.com/jeremiepas/graphos-graph-export) |
+
+They are not on Hackage yet: `cabal.project` fetches each one from GitHub with
+a `source-repository-package` stanza pinned to a commit. To change one, edit it
+in its repository, then bump the pinned commit here. For local work on a
+package, comment out its stanza in `cabal.project` and list a checkout in
+`cabal.project.local` (`packages: ../graphos-leiden`); cabal rejects a package
+that is both pinned and local.
+`Graphos.Domain.Types` stays as Graphos' facade: it re-exports `Graphos.Types`
+together with the Graphos configuration and pipeline types.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the development environment, commit

@@ -16,7 +16,7 @@ import Numeric (showFFloat)
 import Test.Hspec
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes)
+import Graphos.Graph (Graph, buildGraph, gNodes)
 import Graphos.Domain.Community.Partition (mjScore)
 import Graphos.Domain.Community.Bunch (mdgFileCount)
 import Graphos.Domain.Community.Landscape (LandscapeResult(..), RandomGraphSpec(..), Basin(..), RunRecord(..))
