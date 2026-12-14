@@ -56,6 +56,7 @@ import Graphos.Domain.Query.Cypher.Eval (evaluateStatement, MutationResult(..), 
 import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
 import Graphos.UseCase.Load (LoadResult(..))
 import Graphos.Infrastructure.Server.ResearchAPI (handleResearch)
+import Graphos.Infrastructure.Server.PayloadAPI (handleViewerPayload)
 import Graphos.Infrastructure.Server.OriginPolicy
   ( OriginCheck(..), RequestPolicy(..), requestPolicy
   , allowedOriginHeaders, rewriteOriginHeaders, hostGuard, warnRejectedOrigins )
@@ -158,6 +159,7 @@ apiAppRef shared req respond = do
               ["api", "cluster"]  -> handleCluster lr req respondRead
               ["api", "research"]              -> handleResearch lr req respondRead
               ["api", "slice", "overview"]     -> respondRead (handleSliceOverview lr)
+              ["api", "payload"]               -> respondRead (handleViewerPayload lr)
               ["api", "slice", "community"]    -> respondRead (handleSliceCommunity defaultSliceLimits lr req)
               ["api", "slice", "neighborhood"] -> respondRead (handleSliceNeighborhood defaultSliceLimits lr req)
               ["api", "groups", "evaluate"]    -> respondRead (handleGroupEvaluate defaultSliceLimits lr req)

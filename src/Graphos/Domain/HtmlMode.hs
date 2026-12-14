@@ -4,13 +4,14 @@
 --
 --   * 'HtmlEmbedded' — today's document: the interned payload is inlined, so
 --     the file is self-contained for graph data.
---   * 'HtmlRemote' — the same document skeleton with no payload: the viewer
---     boots from the slice API of @graphos serve@ (@/api/slice/overview@) and
---     fetches community and neighbourhood slices on demand.
+--   * 'HtmlRemote' — the same document skeleton with no payload: the static
+--     viewer boots from @graphos serve@'s @/api/payload@ (up to
+--     'defaultPayloadServeCap'); the progressive Studio viewer boots from the
+--     slice API (@/api/slice/overview@) and fetches community and
+--     neighbourhood slices on demand.
 --
--- The default is 'HtmlModeEmbedded' (today's document): the viewer that
--- @graphos serve@ currently ships reads the inline payload at top level and
--- has no remote-mode client yet. 'HtmlModeAuto' (choose by size) and
+-- The default is 'HtmlModeEmbedded' (today's document), which works opened
+-- from @file://@; a remote document needs @graphos serve@. 'HtmlModeAuto' (choose by size) and
 -- 'HtmlModeRemote' are opt-in through @--html-mode@. In auto mode the choice
 -- is made before anything is written, from a payload-size estimate computed
 -- in O(1) from the node and edge counts, so an above-threshold graph never has
@@ -24,6 +25,8 @@ module Graphos.Domain.HtmlMode
   , estimatePayloadBytes
   , selectHtmlDocMode
   , parseHtmlExportMode
+  , defaultPayloadServeCap
+  , payloadServable
   ) where
 
 -- | Requested export mode (@--html-mode@).
@@ -63,6 +66,17 @@ defaultHtmlEmbedThreshold = 32 * 1024 * 1024
 estimatePayloadBytes :: Int -> Int -> Int
 estimatePayloadBytes nNodes nEdges =
   nNodes * payloadBytesPerNode + nEdges * payloadBytesPerEdge
+
+-- | Largest estimated payload @graphos serve@ hands to the static viewer at
+-- @GET /api/payload@ (remote-mode boot): 256 MiB. A browser parses a JSON
+-- document of that size in one piece; above it the graph is for the
+-- progressive Studio viewer, which never asks for the whole graph.
+defaultPayloadServeCap :: Int
+defaultPayloadServeCap = 256 * 1024 * 1024
+
+-- | Whether the payload of a graph with these counts may be served whole.
+payloadServable :: Int -> Int -> Int -> Bool
+payloadServable cap nNodes nEdges = estimatePayloadBytes nNodes nEdges <= cap
 
 -- | Pick the emitted mode. A forced mode wins; 'HtmlModeAuto' embeds when the
 -- estimate is at most the threshold.

@@ -19,7 +19,7 @@ and exports to `graphos-out/`.
 | `--directed` | off | Preserve edge direction |
 | `--deep` | off | Deep extraction mode |
 | `--no-viz` | off | Skip `graph.html` |
-| `--html-mode MODE` | `embedded` | `graph.html` data mode: `embedded` always embeds the payload; opt-in `auto` embeds below `--html-embed-threshold` and otherwise writes a remote document, `remote` never embeds (data from `graphos serve`'s slice API; needs a viewer with remote-mode support) |
+| `--html-mode MODE` | `embedded` | `graph.html` data mode: `embedded` always embeds the payload; opt-in `auto` embeds below `--html-embed-threshold` and otherwise writes a remote document, `remote` never embeds (the document names `graphos serve`'s `api/payload` and slice API; open it through `graphos serve`) |
 | `--html-embed-threshold BYTES` | `33554432` | Estimated payload (200 B/node + 24 B/edge) above which `--html-mode auto` emits a remote-mode document |
 | `--update` | off | Incremental update from the last checkpoint |
 | `--cluster-only` | off | Re-run clustering from a checkpoint without re-extracting |
@@ -413,6 +413,7 @@ totals and explicit `truncated` flags:
 | Route | Returns |
 |-------|---------|
 | `GET /api/slice/overview` | community aggregates + node/edge/community totals; no node or edge objects |
+| `GET /api/payload` | the whole interned viewer payload (the JSON an embedded `graph.html` inlines), not cached; a remote-mode `graph.html` boots the static viewer from it. Above 256 MiB of estimated payload (200 B/node + 24 B/edge) it answers 413 with `estimated_bytes`, `cap_bytes` and a hint: open such a graph in graphos-studio |
 | `GET /api/slice/community?id=C&size=N&cursor=K` | one page of community `C`, hubs first (default 500, cap 2,000), internal edges, bridge counts per target community, `next_cursor` |
 | `GET /api/slice/neighborhood?id=NODE&depth=D&limit=N` | BFS around `NODE` (depth default 1, cap 3; nodes default 200, cap 2,000), per-direction truncation flags; 404 names an unknown id |
 | `GET /api/groups/evaluate?q=QUERY&scope=GLOB&size=N&cursor=K` | members of a query over the whole graph (default 1,000, cap 5,000), total and per-community counts |

@@ -27,6 +27,7 @@ import Graphos.Domain.Community (detectCommunities, scoreAllCohesion)
 import Graphos.Infrastructure.Export.HTML
   ( communityAggregatesToJSON
   , computePayload
+  , computePayloadFor
   , exportHTML
   , exportHTMLWith
   , VisCommunityAggregate(..)
@@ -123,6 +124,21 @@ spec = do
           vcaComposition a `shouldBe` Nothing
           compositionKey a `shouldBe` Just A.Null
         other -> expectationFailure ("expected one aggregate, got " ++ show (length other))
+
+    it "takes a node's community from the community map when the node carries none" $ do
+      -- the pipeline hands the export nodes without community ids: before,
+      -- every payload node said -1 while the aggregates named the communities
+      let nodes = [ (mkNode "a" "A" "a.hs" Nothing) { nodeCommunityId = Nothing }
+                  , (mkNode "b" "B" "b.hs" Nothing) { nodeCommunityId = Nothing }
+                  , (mkNode "c" "C" "c.hs" Nothing) { nodeCommunityId = Just 9 } ]
+          g = buildGraph False (extractionFromLists nodes [])
+          p = computePayloadFor g (Map.fromList [(4, ["a", "b"]), (9, ["c"])]) Nothing []
+          commIds = case A.toJSON p of
+            A.Object o -> [ c | Just (A.Array ns) <- [KM.lookup "nodes" o]
+                              , A.Object n <- toList ns
+                              , Just (A.Number c) <- [KM.lookup "community_id" n] ]
+            _ -> []
+      commIds `shouldBe` [4, 4, 9]
 
     it "attaches the composition to precomputed aggregates in computePayload" $ do
       let g = g0 { gCompositions = Just (Map.fromList [(1, comp)]) }
@@ -399,6 +415,8 @@ spec = do
       T.isInfixOf "label-a" raw `shouldBe` False
       T.isInfixOf "<meta name='graphos-data-mode' content='remote'>" raw `shouldBe` True
       T.isInfixOf "<meta name='graphos-slice-api' content='api/slice/overview'>" raw `shouldBe` True
+      -- viewer-remote-payload: the payload endpoint the static viewer boots from
+      T.isInfixOf "<meta name='graphos-payload-api' content='api/payload'>" raw `shouldBe` True
       T.isInfixOf "requires graphos serve" raw `shouldBe` True
       T.isInfixOf "<script src='viewer.js'></script>" raw `shouldBe` True
       T.isInfixOf "<link rel='stylesheet' href='viewer.css'>" raw `shouldBe` True
