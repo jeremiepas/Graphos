@@ -8,8 +8,10 @@ consumption by Graphos.
 ## ADDED Requirements
 
 ### Requirement: Versioned C ABI
-The OSS library SHALL export a stable C ABI with a version query
-`graphos_lean_critique_version` and a public header `graphos_lean_critique.h`.
+The OSS library SHALL export a stable C ABI with the version queries
+`graphos_lean_critique_abi_version` (ABI version) and
+`graphos_lean_critique_semver` (packed release version) and a public header
+`graphos_lean_critique.h`.
 
 #### Scenario: Consumer checks the linked ABI
 - **WHEN** a consumer includes `graphos_lean_critique.h` and calls the version

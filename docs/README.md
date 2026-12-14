@@ -54,6 +54,9 @@ Information-oriented, authoritative and exhaustive.
 - [graph.json / JGF contract](reference/graph-json.md) — the on-disk envelope.
 - [Release policy](reference/release-policy.md) — versioning, release criteria,
   and cut procedure.
+- [Lean critique backend](reference/lean-critique-backend.md) — the optional
+  Lean 4 surprise-score backend: build flag, configuration, pinned release,
+  parity suite.
 
 ## Explanation
 

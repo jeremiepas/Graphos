@@ -26,7 +26,7 @@
 - [x] 2.3 Freeze determinism/ordering guarantees (contract-inventory.md)
 
 ## 3. Lean implementation
-- [ ] 3.1 Use Mathlib/external Lean where it improves proofs/algorithms
+- [x] 3.1 Use Mathlib/external Lean where it improves proofs/algorithms — evaluated, **not adopted**: every v0 obligation is closed by Lean core (`simp`/`decide`/`split`, ~0.2 s, no `sorry`), Mathlib would pin the toolchain, add a multi-GB dependency and no extracted algorithm; revisit when the ABI covers ordering or reason masks (design.md, "Mathlib / external Lean libraries")
 - [x] 3.2 Keep the extracted ABI surface primitive and serializable (Lean module uses Nat scalars)
 - [x] 3.3 Exclude proof-only definitions from extraction (theorems are proof-only)
 - [x] 3.4 Maintain theorem gates per lean-proof-methodology (confBonus buckets, nonneg, fixtures, ABI version)
@@ -39,24 +39,27 @@
 ## 5. Graphos consumption
 - [x] 5.1 Add Infrastructure FFI adapter (`src/Graphos/Infrastructure/Critique/Lean.hs`, Cabal `lean-critique` flag)
 - [x] 5.2 Keep Haskell implementation as reference/optional fallback (flag defaults to False)
-- [ ] 5.3 Parity tests and version checks
+- [x] 5.3 Parity tests and version checks
   - [x] 5.3a Haskell surpriseScore numeric-arm baseline (fixtures 6/10/1) — AnalysisSpec
-- [ ] 5.4 Rollout via configuration and build flags
+  - [x] 5.3b Default suite `Graphos.Domain.CritiqueSpec`: ABI v0 encoding (`surpriseInputs`, `confidenceX10`) + Haskell ABI model = reference `surpriseScore` (20,000 QuickCheck cases, boundary/NaN/inf confidences), model scorer through the `AbiScoring` path reproduces the golden fixtures
+  - [x] 5.3c Flag-only suite `graphos-lean-parity`: library ABI = header ABI (`capi`) = adapter ABI 0; library SemVer = header SemVer = pin 0.2.1; Lean = model on 131,072 exhaustive + 100,000 random byte inputs; Lean = reference on 50,000 encoded edges
+- [x] 5.4 Rollout via configuration and build flags — Cabal flag `lean-critique` (default off) links the pinned release; `GRAPHOS_CRITIQUE_BACKEND=auto|haskell|lean` selects at run time (`haskell` = kill switch); ABI mismatch or an unknown value falls back to Haskell (logged as a warning), SemVer drift warns; the pipeline logs the selection; only `clusterGraph` (full pipeline, `--cluster-only`) honours the switch, the other analysis paths keep the Haskell reference (`Graphos.Infrastructure.Critique.Backend`, `docs/reference/lean-critique-backend.md`)
 
 ## 6. Parity, performance, cutover
-- [ ] 6.1 Golden fixture parity
-- [ ] 6.2 Memory/leak and performance checks
-- [ ] 6.3 Decide cutover (delete Haskell path or keep fallback)
-- [ ] 6.4 Update docs/PRD/workflow references
+- [x] 6.1 Golden fixture parity — `tests/fixtures/golden/lean-critique/` (88-row score table; `boundary`, `single-source`, `generated` fixtures: per-edge scores + ranked surprises) written only by the Haskell reference; Lean reproduces all four byte for byte and `analyzeWith` Lean = `analyze`; 3 real graphs (86,281 edges) 0 mismatches, identical top-1000 surprises
+- [x] 6.2 Memory/leak and performance checks — 0 B Haskell allocation per call over 2 x 20M calls, RSS flat (+4 KiB), valgrind on the C ABI: 0 errors / 0 leaks; Lean FFI 14 ns/call vs 3 ns inlined Haskell, graph-level surprises unchanged (1.58 s vs 1.52-1.65 s on 82,854 edges) (design.md, evidence table)
+- [ ] 6.3 Decide cutover (delete Haskell path or keep fallback) — **human decision pending**; recommendation with evidence in design.md ("Cutover recommendation"): keep the Haskell path, keep Lean opt-in
+- [x] 6.4 Update docs/PRD/workflow references — new `docs/reference/lean-critique-backend.md` (indexed in `docs/README.md`), Stage 6 of `docs/workflows/01-full-pipeline.md`, spike README, CHANGELOG, contract inventory (Graphos pin); no PRD document exists in the repository for this change, so there was none to update
 
 ## 7. Governance
-- [ ] 7.1 Semantic versioning, ABI compatibility policy
-- [ ] 7.2 Public issue tracker and releases, deprecation process
+- [x] 7.1 Semantic versioning, ABI compatibility policy — verified in the bridge's `docs/governance.md` (SemVer table, `VERSION` single source, ABI policy, never-decreasing ABI version) and enforced by its `check-version-sync.sh`; Graphos pins an exact release + checksum and rejects an ABI mismatch
+- [x] 7.2 Public issue tracker and releases, deprecation process — verified: Issues enabled on the public repo, deprecation process and tag-driven immutable releases in `docs/governance.md` / `docs/releasing.md`; issue forms enforcing the report fields added in jeremiepas/graphos-lean-critique#7
 
 ## Verification
-- [ ] V.1 OSS: `lake build`, zero errors/warnings/sorry, ABI smoke tests
+- [x] V.1 OSS: `lake build`, zero errors/warnings/sorry, ABI smoke tests — at `0c06ac3` (tag v0.2.1) with Lean 4.29.1: `lake build` 0 errors / 0 warnings, `check-no-sorry.sh`, `check-version-sync.sh`, header C99 + C++17, `make test` (ABI smoke), `make test-haskell` (GHC consumer 6/10/1, semver 201), `pkg-config --validate`; valgrind memcheck on `abi_smoke` clean
 - [x] V.2a Graphos: default `cabal build lib:graphos` passes (no Lean toolchain dependency).
 - [x] V.2b Graphos: `cabal build lib:graphos -flean-critique --extra-lib-dirs=...` passes and registers; FFI round-trip verified (spike consumer prints 6/10/1).
-- [ ] V.2c Graphos: parity tests against Haskell `surpriseScore` and fallback selection.
+- [x] V.2c Graphos: parity tests against Haskell `surpriseScore` and fallback selection.
   - [x] V.2c-a Haskell surpriseScore numeric-arm baseline (fixtures 6/10/1) passes.
-- [ ] V.3 Cross-repo: pin OSS version in Graphos integration branch and test
+  - [x] V.2c-b `graphos-lean-parity` (21 examples) green with `-flean-critique`; fallback selection covered in both builds (flag off: every request → Haskell, `lean` logged as fallback; flag on: `auto` → Lean, `haskell` kill switch, ABI mismatch → Haskell)
+- [x] V.3 Cross-repo: pin OSS version in Graphos integration branch and test — `scripts/lean-critique/pin.env` (0.2.1, tag commit, SHA256 of asset, SHA256SUMS, archive, header), `fetch.sh` verifies all of them (tag commit via `git ls-remote`, `SHA256SUMS` entry), `test.sh` builds and runs the parity suite (`devenv shell -- scripts/lean-critique/test.sh`); report-only CI job `.github/workflows/lean-critique.yml`; flag-on `graphos` executable built and run end to end
