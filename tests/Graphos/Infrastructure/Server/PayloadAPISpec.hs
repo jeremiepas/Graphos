@@ -1,10 +1,15 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- | @GET /api/payload@ (openspec change viewer-remote-payload): the interned
 -- viewer payload a remote-mode graph.html boots from, served as a read on the
--- shared API app (origin policy, 405), with a size cap.
+-- shared API app (origin policy, 405), refused before any build to
+-- cross-site and refused-origin requests and above a size estimate, and
+-- built one at a time.
 module Graphos.Infrastructure.Server.PayloadAPISpec (spec) where
 
 import Test.Hspec
+import Control.Concurrent (forkIO)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
+import Control.Exception (bracket)
 import Data.Aeson (Value(..), eitherDecode)
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
@@ -16,15 +21,28 @@ import Data.Foldable (toList)
 import Data.IORef (newIORef, readIORef, writeIORef, modifyIORef)
 import Data.List (sort)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import Network.HTTP.Types
   ( Method, Status, ResponseHeaders, RequestHeaders, methodGet, methodPost
-  , status200, status405, status413, decodePathSegments, parseQuery )
+  , status200, status403, status405, status413, status503, decodePathSegments, parseQuery )
 import Network.Wai
 import Network.Wai.Internal (ResponseReceived(..))
+import System.Directory (makeAbsolute)
+import System.Environment (lookupEnv, setEnv, unsetEnv)
+import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
 
+import Graphos.Domain.Types
+import Graphos.Domain.Config (defaultOtelConfig)
+import Graphos.Infrastructure.Export.HTML (payloadBytesEstimate, convertAggregate)
+import Graphos.Infrastructure.Logging (LogLevel(..))
+import Graphos.Infrastructure.Observability.SDK (initObservability, ObservabilityEnv(..))
 import Graphos.Infrastructure.Server.QueryAPI (apiApp)
-import Graphos.Infrastructure.Server.PayloadAPI (handleViewerPayloadWith)
-import Graphos.UseCase.Load (loadGraphFromFile)
+import Graphos.Infrastructure.Server.PayloadAPI
+  ( PayloadRequest(..), newPayloadGate, handleViewerPayloadWith )
+import Graphos.Infrastructure.Wiring (productionAppEnvWithConfig)
+import Graphos.UseCase.Load (LoadResult(..), loadGraphFromFile)
+import Graphos.UseCase.Pipeline (runPipeline)
 import Graphos.UseCase.Query.SliceSpec (pagingFixture)
 
 runResponse :: Response -> IO (Status, ResponseHeaders, BSL.ByteString)
@@ -51,6 +69,20 @@ runReq app method path hdrs = do
     writeIORef out (Just r)
     pure ResponseReceived
   readIORef out >>= maybe (fail "no response") pure
+
+-- | The estimate the route compares with its cap.
+estimateOf :: LoadResult -> Int
+estimateOf lr = payloadBytesEstimate (lrGraph lr) (lrCommunities lr) (map convertAggregate (lrCommunityAggregates lr))
+
+-- | A same-origin GET as the viewer sends it.
+plainRequest :: PayloadRequest
+plainRequest = PayloadRequest { prOpenReads = False, prOriginRefused = False, prFetchSite = Just "same-origin" }
+
+-- | Call the handler with a fresh gate and collect the response.
+callPayload :: Int -> PayloadRequest -> LoadResult -> IO (Status, ResponseHeaders, BSL.ByteString)
+callPayload cap pr lr = do
+  gate <- newPayloadGate
+  handleViewerPayloadWith gate cap pr lr runResponse
 
 decodeObj :: BSL.ByteString -> KM.KeyMap Value
 decodeObj b = case eitherDecode b of
@@ -82,6 +114,21 @@ jsonCommunityIds raw = case eitherDecode raw of
     nodesOf (Just (Array a)) = [ (i, v) | v@(Object o) <- toList a, Just (String i) <- [KM.lookup "id" o] ]
     nodesOf _ = []
 
+-- | The payload inlined in an embedded graph.html.
+inlinePayload :: T.Text -> Maybe Value
+inlinePayload html =
+  let marker = "const _payloadData = "
+      (_, rest) = T.breakOn marker html
+      (json, _) = T.breakOn ";\n</script>" (T.drop (T.length marker) rest)
+  in if T.null json then Nothing
+     else either (const Nothing) Just (eitherDecode (BSL.fromStrict (TE.encodeUtf8 json)))
+
+withEnv :: String -> Maybe String -> IO a -> IO a
+withEnv k v act = bracket
+  (lookupEnv k <* maybe (unsetEnv k) (setEnv k) v)
+  (maybe (unsetEnv k) (setEnv k))
+  (const act)
+
 spec :: Spec
 spec = describe "GET /api/payload (viewer-remote-payload)" $ do
   it "answers the interned payload of the loaded graph, never cached" $ do
@@ -100,7 +147,7 @@ spec = describe "GET /api/payload (viewer-remote-payload)" $ do
     raw <- BSL.readFile jgfFixture
     loaded <- loadGraphFromFile jgfFixture
     lr <- either (fail . T.unpack) pure loaded
-    (_, _, body) <- runResponse (handleViewerPayloadWith maxBound lr)
+    (_, _, body) <- callPayload maxBound plainRequest lr
     let o = decodeObj body
         ids = [ i | String i <- arr "strings" o ]
         comms = [ round c | Object n <- arr "nodes" o, Just (Number c) <- [KM.lookup "community_id" n] ]
@@ -108,19 +155,106 @@ spec = describe "GET /api/payload (viewer-remote-payload)" $ do
     zip ids comms `shouldBe` expected
     map snd expected `shouldSatisfy` any (>= 0)
 
-  it "answers 413 with the estimate and the cap above the cap" $ do
-    (st, _, body) <- runResponse (handleViewerPayloadWith 100 pagingFixture)
+  it "serves the payload an embedded graph.html of the same build inlines, compositions included" $
+    withSystemTempDirectory "graphos-payload-e2e" $ \tmp -> do
+      input <- makeAbsolute "example/ts-lsp-test"
+      obsEnv <- initObservability LogError defaultOtelConfig Nothing (tmp </> "traces")
+      let appEnv = productionAppEnvWithConfig (otelLogEnv obsEnv) obsEnv defaultGraphosConfig
+          out = tmp </> "out"
+          config = defaultConfig
+            { cfgInputPath = input, cfgOutputDir = out, cfgNoViz = False
+            , cfgFresh = True, cfgMetricsPort = Nothing, cfgNoObservability = True }
+      result <- runPipeline appEnv config
+      either (expectationFailure . T.unpack) (const (pure ())) result
+      html <- TE.decodeUtf8 . BSL.toStrict <$> BSL.readFile (out </> "graph.html")
+      embedded <- maybe (fail "graph.html has no inline payload") pure (inlinePayload html)
+      loaded <- loadGraphFromFile (out </> "graph.json")
+      lr <- either (fail . T.unpack) pure loaded
+      (st, _, body) <- callPayload maxBound plainRequest lr
+      st `shouldBe` status200
+      served <- either fail pure (eitherDecode body) :: IO Value
+      served `shouldBe` embedded
+      -- the comparison covers the composition badges of the aggregates
+      case served of
+        Object o -> [ () | Object a <- arr "aggregates" o, Just (Object _) <- [KM.lookup "composition" a] ]
+                      `shouldSatisfy` (not . null)
+        _ -> expectationFailure "payload is not an object"
+
+  it "answers 413 with the estimate and the cap above the cap, before building" $ do
+    (st, _, body) <- callPayload 100 plainRequest pagingFixture
     st `shouldBe` status413
     let o = decodeObj body
     KM.member "error" o `shouldBe` True
     KM.lookup "cap_bytes" o `shouldBe` Just (Number 100)
-    KM.member "estimated_bytes" o `shouldBe` True
+    KM.lookup "estimated_bytes" o `shouldBe` Just (Number (fromIntegral (estimateOf pagingFixture)))
     KM.member "nodes" o `shouldBe` False
 
-  it "is a read: allowed origins are echoed, others are not, writes are refused" $ do
-    (_, hsOk, _) <- runReq (apiApp pagingFixture) methodGet "/api/payload" [("Origin", "http://localhost:8080")]
-    lookup "Access-Control-Allow-Origin" hsOk `shouldBe` Just "http://localhost:8080"
-    (_, hsBad, _) <- runReq (apiApp pagingFixture) methodGet "/api/payload" [("Origin", "https://evil.example")]
-    lookup "Access-Control-Allow-Origin" hsBad `shouldBe` Nothing
-    (st, _, _) <- runReq (apiApp pagingFixture) methodPost "/api/payload" []
-    st `shouldBe` status405
+  it "estimates from the strings it would carry: at least the served size, not wildly above" $ do
+    loaded <- loadGraphFromFile jgfFixture
+    lr <- either (fail . T.unpack) pure loaded
+    (_, _, small) <- callPayload maxBound plainRequest lr
+    (_, _, big) <- callPayload maxBound plainRequest pagingFixture
+    let check l b = do
+          let est = estimateOf l
+              actual = fromIntegral (BSL.length b) :: Int
+          est `shouldSatisfy` (>= actual)
+          est `shouldSatisfy` (<= 4 * actual + 4096)
+    check lr small
+    check pagingFixture big
+
+  it "refuses a cross-site request and a refused origin with 403 before building" $ do
+    (st1, _, b1) <- callPayload maxBound plainRequest { prFetchSite = Just "cross-site" } pagingFixture
+    st1 `shouldBe` status403
+    KM.member "nodes" (decodeObj b1) `shouldBe` False
+    (st2, _, _) <- callPayload maxBound plainRequest { prOriginRefused = True } pagingFixture
+    st2 `shouldBe` status403
+    -- same-site and a request without the header (curl, older browsers) are served
+    (st3, _, _) <- callPayload maxBound plainRequest { prFetchSite = Just "same-site" } pagingFixture
+    st3 `shouldBe` status200
+    (st4, _, _) <- callPayload maxBound plainRequest { prFetchSite = Nothing } pagingFixture
+    st4 `shouldBe` status200
+    -- the explicit * opt-in opens every read, this one included
+    (st5, _, _) <- callPayload maxBound PayloadRequest { prOpenReads = True, prOriginRefused = True, prFetchSite = Just "cross-site" } pagingFixture
+    st5 `shouldBe` status200
+
+  it "builds one payload at a time: a second request meanwhile gets 503 with Retry-After" $ do
+    gate <- newPayloadGate
+    inFirst <- newEmptyMVar
+    releaseFirst <- newEmptyMVar
+    firstDone <- newEmptyMVar
+    _ <- forkIO $ do
+      r <- handleViewerPayloadWith gate maxBound plainRequest pagingFixture $ \resp -> do
+        putMVar inFirst ()
+        takeMVar releaseFirst
+        runResponse resp
+      putMVar firstDone r
+    takeMVar inFirst
+    (st, hs, _) <- handleViewerPayloadWith gate maxBound plainRequest pagingFixture runResponse
+    st `shouldBe` status503
+    lookup "Retry-After" hs `shouldBe` Just "5"
+    putMVar releaseFirst ()
+    (st1, _, _) <- takeMVar firstDone
+    st1 `shouldBe` status200
+    -- the slot is free again
+    (st2, _, _) <- handleViewerPayloadWith gate maxBound plainRequest pagingFixture runResponse
+    st2 `shouldBe` status200
+
+  it "through the API app: refused origin and cross-site get 403, an allowed origin is echoed, writes 405" $
+    withEnv "GRAPHOS_SERVE_ALLOWED_ORIGINS" Nothing $ do
+      let app = apiApp pagingFixture
+      (stOk, hsOk, _) <- runReq app methodGet "/api/payload" [("Origin", "http://localhost:8080"), ("Sec-Fetch-Site", "same-site")]
+      stOk `shouldBe` status200
+      lookup "Access-Control-Allow-Origin" hsOk `shouldBe` Just "http://localhost:8080"
+      (stBad, hsBad, _) <- runReq app methodGet "/api/payload" [("Origin", "https://evil.example")]
+      stBad `shouldBe` status403
+      lookup "Access-Control-Allow-Origin" hsBad `shouldBe` Nothing
+      (stImg, _, _) <- runReq app methodGet "/api/payload" [("Sec-Fetch-Site", "cross-site")]
+      stImg `shouldBe` status403
+      (stPost, _, _) <- runReq app methodPost "/api/payload" []
+      stPost `shouldBe` status405
+
+  it "under the explicit * opt-in, any origin may read it" $
+    withEnv "GRAPHOS_SERVE_ALLOWED_ORIGINS" (Just "*") $ do
+      (st, hs, _) <- runReq (apiApp pagingFixture) methodGet "/api/payload" [("Origin", "https://elsewhere.example"), ("Sec-Fetch-Site", "cross-site")]
+      st `shouldBe` status200
+      lookup "Access-Control-Allow-Origin" hs `shouldBe` Just "*"

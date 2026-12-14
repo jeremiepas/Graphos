@@ -21,6 +21,7 @@ module Graphos.Infrastructure.Export.HTML
   , communityAggregatesToJSON
   , computePayload
   , computePayloadFor
+  , payloadBytesEstimate
   , viewerPayloadApiPath
   , convertAggregate
   , renderResearchHtml
@@ -37,7 +38,9 @@ import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Text.Encoding (decodeUtf8)
-import Data.Text.Short (toText)
+import Data.Text.Short (ShortText, toText, toShortByteString)
+import qualified Data.ByteString.Short as SBS
+import qualified Data.Text.Unsafe as TU
 import System.IO (hFlush, hPutStr)
 import qualified Data.Set as Set
 
@@ -153,9 +156,14 @@ payloadClose =
 computePayload :: Graph -> Analysis -> Maybe (Map.Map CommunityId Text) -> [VisCommunityAggregate] -> VisPayload
 computePayload g analysis = computePayloadFor g (analysisCommunities analysis)
 
--- | 'computePayload' from the community map alone (what @graphos serve@ holds
--- after loading @graph.json@). Node community ids are read from the nodes
--- themselves, as the exported @graph.json@ carries them (#404).
+-- | The viewer payload of a graph, built from what @graphos serve@ holds
+-- after loading @graph.json@ (no 'Analysis'): the graph, its community map
+-- (used only to synthesise aggregates when none are given), the community
+-- labels and the canonical aggregates. Node records carry the community id
+-- of the node itself (the exported @graph.json@ carries it, #404); a node
+-- without one says @-1@. 'computePayload' is this function applied to the
+-- analysis' community map, so an embedded document and @GET /api/payload@
+-- serialise the same value for the same graph.
 computePayloadFor :: Graph -> CommunityMap -> Maybe (Map.Map CommunityId Text) -> [VisCommunityAggregate] -> VisPayload
 computePayloadFor g commMap mLabels aggregates =
   let
@@ -356,6 +364,44 @@ viewerPathPanel = "      <div class='sidebar-section path-panel' id='pathPanel' 
 -- | Mount point of the keyboard help overlay, hidden until opened.
 viewerHelpOverlay :: Text
 viewerHelpOverlay = "<div class='help-overlay' id='helpOverlay' hidden></div>"
+
+-- | Estimated size in bytes of the payload of a graph, from one O(n) pass
+-- over the string lengths it will carry (no payload is built): per node a
+-- fixed record overhead plus its id, its label (capped like the payload's),
+-- its source file and its source text; per edge an index triple; per
+-- community aggregate a fixed record (with its composition) plus its label
+-- and representative labels (when no aggregates are given, the payload
+-- synthesises one per community of the map, counted at their largest). Files
+-- are counted per node although the payload
+-- interns them, so the estimate errs high. It is an estimate: JSON escaping
+-- can add a little on top.
+payloadBytesEstimate :: Graph -> CommunityMap -> [VisCommunityAggregate] -> Int
+payloadBytesEstimate g commMap aggregates =
+  Map.foldl' (\acc n -> acc + nodeBytes n) 0 (gNodes g)
+    + Map.size (gEdges g) * edgeRecordBytes
+    + (if null aggregates
+         then Map.size commMap * (aggregateRecordBytes + 3 * (labelCapBytes + 3) + labelCapBytes)
+         else sum (map aggregateBytes aggregates))
+  where
+    aggregateBytes a =
+      aggregateRecordBytes + TU.lengthWord8 (vcaLabel a) + TU.lengthWord8 (vcaColor a)
+        + sum (map ((+ 3) . TU.lengthWord8) (vcaRepresentativeLabels a))
+    -- keys and numbers of one aggregate record, composition included
+    aggregateRecordBytes = 512
+    nodeBytes n =
+      nodeRecordBytes
+        + TU.lengthWord8 (nodeId n)
+        + min labelCapBytes (shortBytes (nodeLabel n))
+        + shortBytes (nodeSourceFile n)
+        + maybe 0 shortBytes (nodeSource n)
+    shortBytes :: ShortText -> Int
+    shortBytes = SBS.length . toShortByteString
+    -- keys and numbers of one node record, and of its strings-table entry
+    nodeRecordBytes = 140
+    -- an @[i,j,k],@ triple with six-digit indices
+    edgeRecordBytes = 24
+    -- 80 characters of at most 4 bytes, plus the ellipsis
+    labelCapBytes = 80 * 4 + 3
 
 -- | Node data for JSON export
 data VisNode = VisNode

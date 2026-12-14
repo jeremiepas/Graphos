@@ -5,10 +5,11 @@
 
 ## 2. Endpoint
 
-- [x] 2.1 `defaultPayloadServeCap` (256 MiB) and `payloadServable` in `Graphos.Domain.HtmlMode`
-- [x] 2.2 `Graphos.Infrastructure.Server.PayloadAPI.handleViewerPayload`: 200 + `no-store`, or 413 with estimate, cap and hint before building
+- [x] 2.1 `defaultPayloadServeCap` (256 MiB), `payloadServable` and `payloadBytesEstimate` (O(n) string-length tally)
+- [x] 2.2 `Graphos.Infrastructure.Server.PayloadAPI.handleViewerPayload`: 403 for cross-site / refused origin (unless `*`), 413 with estimate, cap and hint, 503 + `Retry-After` while another build runs, else 200 + `no-store`; all decided before building
 - [x] 2.3 Route `GET /api/payload` in `QueryAPI` with `respondRead` (origin policy, Host guard, 405)
-- [x] 2.4 `PayloadAPISpec`: payload keys and counts, community ids == graph.json, 413, origin echo and 405
+- [x] 2.4 `PayloadAPISpec`: payload keys and counts, community ids == graph.json, embedded `graph.html` payload == `/api/payload` for the same build (compositions included), 413 before building, estimate bounds, 403s, 503 while busy, `*` opt-in, 405
+- [x] 2.5 Measure memory with 8 concurrent requests on the 300,000-node graph (numbers in the PR)
 
 ## 3. Document and docs
 

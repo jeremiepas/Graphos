@@ -416,7 +416,7 @@ totals and explicit `truncated` flags:
 | Route | Returns |
 |-------|---------|
 | `GET /api/slice/overview` | community aggregates + node/edge/community totals; no node or edge objects |
-| `GET /api/payload` | the whole interned viewer payload (the JSON an embedded `graph.html` inlines), not cached; a remote-mode `graph.html` boots the static viewer from it. Above 256 MiB of estimated payload (200 B/node + 24 B/edge) it answers 413 with `estimated_bytes`, `cap_bytes` and a hint: open such a graph in graphos-studio |
+| `GET /api/payload` | the whole interned viewer payload (the JSON an embedded `graph.html` inlines), not cached; a remote-mode `graph.html` boots the static viewer from it. One payload is built at a time (a request meanwhile gets 503 with `Retry-After`); a `Sec-Fetch-Site: cross-site` request or a refused `Origin` gets 403 (unless `GRAPHOS_SERVE_ALLOWED_ORIGINS=*`); above 256 MiB of estimated payload (a tally of the ids, labels, paths and sources it would carry) it answers 413 with `estimated_bytes`, `cap_bytes` and a hint: open such a graph in graphos-studio. All three are decided before anything is built |
 | `GET /api/slice/community?id=C&size=N&cursor=K` | one page of community `C`, hubs first (default 500, cap 2,000), internal edges, bridge counts per target community, `next_cursor` |
 | `GET /api/slice/neighborhood?id=NODE&depth=D&limit=N` | BFS around `NODE` (depth default 1, cap 3; nodes default 200, cap 2,000), per-direction truncation flags; 404 names an unknown id |
 | `GET /api/groups/evaluate?q=QUERY&scope=GLOB&size=N&cursor=K` | members of a query over the whole graph (default 1,000, cap 5,000), total and per-community counts |

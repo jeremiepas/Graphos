@@ -22,13 +22,25 @@ The alternative that keeps `progressive-graph-viewer`'s "never request the full 
 
 The spec delta therefore narrows the prohibition to the progressive viewer and bounds the static viewer by the cap, instead of extending slice loading to it.
 
-### D2 — A cap, decided before building
+### D2 — A cap on an estimate, decided before building
 
-`payloadServable cap nodes edges` compares the O(1) estimate (`estimatePayloadBytes`, 200 B/node + 24 B/edge) with `defaultPayloadServeCap` (256 MiB). Above it, the 413 body carries `error`, `estimated_bytes`, `cap_bytes` and `hint`, and no payload is built. Measured on a 300,000-node / 637,869-edge synthetic graph: 75 MB estimated, 59.5 MB served in 2.8 s, and the browser heap after boot is 102 MiB.
+`payloadBytesEstimate` is one O(n) pass over the strings the payload would carry. It adds, per node, a fixed record overhead (140 B), the id, the label (capped as the payload caps it), the source file and the source text, then 24 B per edge. Files are counted per node although the payload interns them, so the figure errs high; JSON escaping can still add a little. The spec checks that it is at least the served size and at most about four times it on the fixtures.
 
-### D3 — Same policy as every read
+Unlike the count-only `estimatePayloadBytes` the export threshold uses, it sees long ids, paths and embedded sources. `payloadServable cap estimate` compares it with `defaultPayloadServeCap` (256 MiB). Above it, the 413 body carries `error`, `estimated_bytes`, `cap_bytes` and `hint`, and no payload is built.
 
-The route sits in `QueryAPI`'s GET dispatch with `respondRead`, so it shares the allowed-origin echo, the Host guard (the serve middleware) and the 405 for other methods. It sends `Cache-Control: no-store`, because mutations and watch replace the graph.
+Measured on a 300,000-node / 637,869-edge synthetic graph: 59.5 MB served in 2.8 s, and the browser heap after boot is 102 MiB.
+
+### D3 — Same policy as every read, plus refusals before building
+
+The route sits in `QueryAPI`'s GET dispatch with `respondRead`: allowed-origin echo, Host guard (the serve middleware), 405 for other methods.
+
+A payload is the one read whose cost grows with the whole graph, and CORS only stops a foreign page from *reading* the answer, not the server from *building* it. So, before building:
+- A request marked `Sec-Fetch-Site: cross-site` is refused with 403. An `<img>` or no-cors fetch sends no `Origin`, but modern browsers still send this header.
+- A request whose `Origin` the allow-list refuses is refused with 403.
+- Both checks are skipped under the explicit `GRAPHOS_SERVE_ALLOWED_ORIGINS=*` opt-in, which already opens every read.
+- One build at a time: a process-wide slot (`payloadGate`) is held while a payload is built and sent. A request arriving meanwhile gets 503 with `Retry-After: 5`, so N concurrent requests cost one payload's memory, not N.
+
+The response is `Cache-Control: no-store`. `graphos serve` loads `graph.json` once at startup, and only `/api/cypher/mutate` replaces the graph it serves; there is no reload on file change. Mutations are rare enough that each request rebuilds the payload rather than caching it (see Risks).
 
 ### D4 — Node communities: one mechanism, from the nodes
 
@@ -41,4 +53,5 @@ A first version of this change also filled missing ids from the community map. #
 ## Risks / Trade-offs
 
 - [A payload just under the cap is large for a browser] → 256 MiB sits well below a browser's JSON string limit. The Studio remains the answer above it.
-- [Each request rebuilds the payload] → The server builds it only when a page boots. Caching across graph replacements would need invalidation, which no other route has.
+- [Each request rebuilds the payload] → A page builds it once, at boot, and the build slot serialises concurrent boots. Caching the encoded payload would keep a 60 MB buffer alive for the life of the server and would need invalidation on mutation; it can be added later behind the same route if boots become frequent.
+- [Legitimate parallel boots, e.g. two tabs opened together, get 503] → The second page shows the server's message, and a reload after `Retry-After` succeeds. One slot is the conservative default.

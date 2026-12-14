@@ -68,15 +68,17 @@ estimatePayloadBytes nNodes nEdges =
   nNodes * payloadBytesPerNode + nEdges * payloadBytesPerEdge
 
 -- | Largest estimated payload @graphos serve@ hands to the static viewer at
--- @GET /api/payload@ (remote-mode boot): 256 MiB. A browser parses a JSON
+-- @GET /api/payload@ (remote-mode boot): 256 MiB. The estimate is the
+-- string-length tally of the served graph (the HTML export's
+-- @payloadBytesEstimate@), not the count-based 'estimatePayloadBytes'. A browser parses a JSON
 -- document of that size in one piece; above it the graph is for the
 -- progressive Studio viewer, which never asks for the whole graph.
 defaultPayloadServeCap :: Int
 defaultPayloadServeCap = 256 * 1024 * 1024
 
--- | Whether the payload of a graph with these counts may be served whole.
-payloadServable :: Int -> Int -> Int -> Bool
-payloadServable cap nNodes nEdges = estimatePayloadBytes nNodes nEdges <= cap
+-- | Whether a payload of this estimated size (bytes) may be served whole.
+payloadServable :: Int -> Int -> Bool
+payloadServable cap estimate = estimate <= cap
 
 -- | Pick the emitted mode. A forced mode wins; 'HtmlModeAuto' embeds when the
 -- estimate is at most the threshold.
