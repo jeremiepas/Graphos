@@ -12,9 +12,9 @@ import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (buildGraph)
-import Graphos.Domain.Graph.Analysis (biconnectedComponents, biconnectedComponentCount, articulationPoints, godNodes)
-import Graphos.Domain.Community (detectCommunities, scoreAllCohesion)
+import Graphos.Graph (buildGraph)
+import Graphos.Graph.Analysis (biconnectedComponents, biconnectedComponentCount, articulationPoints, godNodes)
+import Graphos.Leiden (detectCommunities, scoreAllCohesion)
 import Graphos.Domain.Analysis (analyze, selectTopNOn, suggestQuestions, surprisingConnections, surpriseScore)
 
 spec :: Spec

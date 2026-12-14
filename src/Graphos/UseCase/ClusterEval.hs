@@ -66,8 +66,8 @@ import Graphos.Domain.Types
   ( Node(..), NodeId, CommunityMap, ClusterQuality(..)
   , ClusterEvalRow(..), ClusterEvalReport(..)
   )
-import Graphos.Domain.Graph (Graph, gNodes)
-import Graphos.Domain.Community (Resolution(..), defaultResolution)
+import Graphos.Graph (Graph, gNodes)
+import Graphos.Leiden (Resolution(..), defaultResolution)
 import Graphos.Domain.Community.Partition
   ( Partition
   , fromAssignment

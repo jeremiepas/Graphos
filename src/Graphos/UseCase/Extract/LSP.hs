@@ -23,7 +23,7 @@ import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.ExtractionPort
   ( ExtractionPort(..), LSPHandle(..), LSPSessionOptions(..), SymbolResult(..), sessionOptionsFor )
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
-import Graphos.Domain.Graph (makeStubNode)
+import Graphos.Graph (makeStubNode)
 import Graphos.Domain.Cobol (normaliseCobolExtension)
 
 -- | A group of files sharing the same LSP server command

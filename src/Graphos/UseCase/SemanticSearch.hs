@@ -43,8 +43,8 @@ import qualified Data.Text.Short as TS
 import qualified Data.Vector.Unboxed as VU
 
 import Graphos.Domain.Config (EmbeddingConfig(..), SemanticSearchConfig(..))
-import Graphos.Domain.Context (chatCommunityId)
-import Graphos.Domain.Graph (Graph, gNodes, gEmbeddings)
+import Graphos.Context (chatCommunityId)
+import Graphos.Graph (Graph, gNodes, gEmbeddings)
 import Graphos.Domain.Types (Node(..), NodeId, CommunityId)
 
 -- ───────────────────────────────────────────────

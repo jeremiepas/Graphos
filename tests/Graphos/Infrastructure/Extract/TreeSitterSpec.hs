@@ -10,7 +10,7 @@ import qualified Data.Text as T
 import Data.Aeson (object, (.=), toJSON)
 import Graphos.Domain.Config (Granularity(..))
 import Graphos.Domain.Types (Edge(..), Node(..), Relation(..))
-import Graphos.Domain.Types.Graph (extractionNodes, extractionEdges)
+import Graphos.Types.Graph (extractionNodes, extractionEdges)
 import Graphos.Infrastructure.Extract.TreeSitter.Core
 import Graphos.Infrastructure.Extract.TreeSitter.Convert
 import Graphos.Infrastructure.Extract.TreeSitter.Resolver (resolveImport)

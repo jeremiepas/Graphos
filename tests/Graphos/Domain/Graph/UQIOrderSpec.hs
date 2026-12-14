@@ -9,7 +9,7 @@ import qualified Data.Set as Set
 import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph(..), buildGraph, mergeGraphs, gNodes, gEdges, gAdjFwd, gAdjBack, gHash, degree)
+import Graphos.Graph (Graph(..), buildGraph, mergeGraphs, gNodes, gEdges, gAdjFwd, gAdjBack, gHash, degree)
 import Data.Text.Short (fromText)
 import Graphos.Domain.Graph.CollisionSpec ()
 

@@ -30,9 +30,9 @@ import Numeric (showHex)
 import Data.Word (Word8)
 
 import Graphos.Domain.Types (CommunityId, Node(..), CommunityMap, FileType(..))
-import Graphos.Domain.Types.Node (NodeId)
-import Graphos.Domain.Graph (Graph, gNodes, degree, gCompositions)
-import Graphos.Domain.Community.Composition (CommunityComposition(..), CompositionMap, isDocLikeFileType)
+import Graphos.Types.Node (NodeId)
+import Graphos.Graph (Graph, gNodes, degree, gCompositions)
+import Graphos.Types.Composition (CommunityComposition(..), CompositionMap, isDocLikeFileType)
 
 -- | Result of LLM community labeling.
 data LabelingResult = LabelingResult

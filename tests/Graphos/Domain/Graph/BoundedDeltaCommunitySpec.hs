@@ -16,8 +16,8 @@ import qualified Data.Text as T
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph
-import Graphos.Domain.Community (Resolution(..), MergeStrategy(..))
+import Graphos.Graph
+import Graphos.Leiden (Resolution(..), MergeStrategy(..))
 import Graphos.UseCase.Cluster (clusterGraphWithResolution)
 import Graphos.UseCase.Pipeline.Incremental
   ( affectedCommunities

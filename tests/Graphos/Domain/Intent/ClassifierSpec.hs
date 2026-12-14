@@ -10,7 +10,7 @@ import Data.Text.Short (fromText)
 import Test.Hspec
 
 import Graphos.Domain.Intent.Classifier
-import Graphos.Domain.Types.Node (Node(..), FileType(..))
+import Graphos.Types.Node (Node(..), FileType(..))
 
 -- | Build a node exposing only the fields the classifier reads.
 mkNode :: Text -> Text -> FileType -> Text -> Maybe Text -> Node

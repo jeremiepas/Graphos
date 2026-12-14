@@ -15,7 +15,7 @@ import qualified Data.Vector as V
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 
-import Graphos.Domain.Graph (Graph, buildGraph)
+import Graphos.Graph (Graph, buildGraph)
 import Graphos.Domain.Types ( Node(..), Edge(..), EdgeId(..), FileType(..), Relation(..)
                             , Confidence(..), CommunityMap, extractionFromLists )
 import Graphos.Infrastructure.Server.MCP

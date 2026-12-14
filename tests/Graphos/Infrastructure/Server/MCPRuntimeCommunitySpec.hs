@@ -29,9 +29,9 @@ import Test.Hspec
 
 import Graphos.Domain.Types (Node(..), FileType(..), Edge(..), EdgeId(..), Relation(..), Confidence(..)
                             , CommunityMap, extractionFromLists)
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes)
+import Graphos.Graph (Graph, buildGraph, gNodes)
 import Graphos.Domain.Config (defaultTemporalConfig, defaultHistoryBoostConfig)
-import Graphos.Domain.Context (chatCommunityId)
+import Graphos.Context (chatCommunityId)
 import Graphos.UseCase.LiveGraph (LiveGraph(..))
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
 import Graphos.Infrastructure.Server.MCP

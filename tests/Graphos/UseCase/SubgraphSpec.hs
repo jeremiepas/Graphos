@@ -11,7 +11,7 @@ import Test.Hspec
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Graphos.Domain.Types
-import Graphos.Domain.Types.Graph (LabeledGraph(..))
+import Graphos.Types.Graph (LabeledGraph(..))
 import Graphos.UseCase.Subgraph
 
 spec :: Spec

@@ -18,7 +18,7 @@
 -- Pure and deterministic: edges are visited in ascending @gEdges@ key order
 -- and cluster factors are summed in ascending 'CommunityId' order, so the
 -- @Double@ result is a function of @(weighting, g, cm)@ alone (the same rule
--- as 'Graphos.Domain.Community.modularity', INV-Q4). Every edge record counts
+-- as 'Graphos.Leiden.modularity', INV-Q4). Every edge record counts
 -- once, in whichever direction it is stored; the directed flag is irrelevant
 -- because @ε_ij + ε_ji@ only ever appears as a sum. An edge whose endpoint is
 -- not covered by the partition is not part of the scored MDG and is skipped;
@@ -36,8 +36,8 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 
 import Graphos.Domain.Types (CommunityId, CommunityMap, Edge(..))
-import Graphos.Domain.Graph (Graph, gEdges)
-import Graphos.Domain.Community (buildReverseIndex)
+import Graphos.Graph (Graph, gEdges)
+import Graphos.Leiden (buildReverseIndex)
 
 -- | How much an edge record weighs. The paper's default is one per edge;
 -- 'EdgeWeights' uses the record's 'edgeWeight' instead.

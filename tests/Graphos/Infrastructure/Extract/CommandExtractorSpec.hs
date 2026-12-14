@@ -41,7 +41,7 @@ import Graphos.Domain.Types
   , extEdges
   , extNodes
   )
-import Graphos.Domain.Graph (mergeExtractions)
+import Graphos.Graph (mergeExtractions)
 import Graphos.Domain.Extraction (CommandOutcome(..))
 import Graphos.Infrastructure.Extract.Command
 import Graphos.Infrastructure.FileSystem.Ignore

@@ -7,9 +7,9 @@ import Data.Map.Strict (Map)
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (buildGraph)
-import Graphos.Domain.Graph.Index (buildIndexWithLabels)
-import Graphos.Domain.Community (CommunityComposition(..))
+import Graphos.Graph (buildGraph)
+import Graphos.Graph.Index (buildIndexWithLabels)
+import Graphos.Leiden (CommunityComposition(..))
 import Graphos.UseCase.Query.Research (buildResearchView)
 import Graphos.UseCase.Query.Refine (EdgeMode (Semantic))
 import Graphos.Infrastructure.Export.HTML (renderResearchHtml, renderResearchHtmlTitled)

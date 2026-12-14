@@ -15,13 +15,13 @@ import Graphos.Domain.Types
   , Confidence(..)
   , extractionFromLists
   )
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes, gEdges)
-import Graphos.Domain.Graph.Index (GraphIndex(..))
-import Graphos.Domain.Graph.Mutation (nodeExtraLabels, MutationSummary(..))
-import Graphos.Domain.Query.Cypher.Mapping (nodeProperty, nodeCypherLabel)
-import Graphos.Domain.Query.Cypher.Parser (parseQuery, parseStatement)
-import Graphos.Domain.Query.Cypher.Eval (evaluate, evaluateStatement, CypherResult(..), MutationResult(..), idAnchor)
-import Graphos.Domain.Query.Cypher.AST (CypherStatement(..))
+import Graphos.Graph (Graph, buildGraph, gNodes, gEdges)
+import Graphos.Graph.Index (GraphIndex(..))
+import Graphos.Graph.Mutation (nodeExtraLabels, MutationSummary(..))
+import Graphos.Cypher.Mapping (nodeProperty, nodeCypherLabel)
+import Graphos.Cypher.Parser (parseQuery, parseStatement)
+import Graphos.Cypher.Eval (evaluate, evaluateStatement, CypherResult(..), MutationResult(..), idAnchor)
+import Graphos.Cypher.AST (CypherStatement(..))
 
 -- ───────────────────────────────────────────────
 -- Fixture

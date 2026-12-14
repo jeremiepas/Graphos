@@ -22,11 +22,11 @@ import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes)
-import Graphos.Domain.Graph.Index (buildIndex)
+import Graphos.Graph (Graph, buildGraph, gNodes)
+import Graphos.Graph.Index (buildIndex)
 import Graphos.Domain.Graph.Score (ScoredNode(..), QueryResponse(..), MatchVerdict(..), resultHash)
-import Graphos.Domain.Community (computeCompositions)
-import Graphos.Domain.Community.Composition (CommunityComposition(..), CompositionMap)
+import Graphos.Leiden (computeCompositions)
+import Graphos.Types.Composition (CommunityComposition(..), CompositionMap)
 import Graphos.Domain.Query.Explorer
 import Graphos.UseCase.Load (loadGraphFromFile)
 import Graphos.UseCase.Query (NeighborsResult(..), SymbolResult(..), neighborhoodExpansion)

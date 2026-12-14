@@ -26,7 +26,7 @@ import System.IO.Temp (withSystemTempDirectory)
 import Graphos.Domain.Config (Granularity(..), defaultOtelConfig)
 import Graphos.Domain.Logging (LogLevel(..))
 import Graphos.Domain.Extraction (ImportContext(..), emptyImportContext)
-import Graphos.Domain.Graph (gNodes, gEdges, mergeExtractions)
+import Graphos.Graph (gNodes, gEdges, mergeExtractions)
 import Graphos.Domain.Types
   ( Node(..), Edge(..), Relation(..), Confidence(..), Extraction(..), PendingCall(..)
   , PendingScope(..), NodeId, emptyExtraction )
@@ -44,7 +44,7 @@ import Graphos.UseCase.Load (LoadResult(..), loadGraphFromFile)
 import Graphos.UseCase.Pipeline (runPipeline)
 import Graphos.UseCase.Pipeline.Core (resolveCorpusWithLinks, callResolutionLogLine)
 import Graphos.UseCase.Pipeline.Incremental (incrementalCorpus)
-import Graphos.Domain.Graph.Index (buildIndex)
+import Graphos.Graph.Index (buildIndex)
 import Graphos.UseCase.Query
   ( CallDirection(..), CallRow(..), CallQueryResult(..), callQuery
   , NodeResolution(..), resolveNodeArg )

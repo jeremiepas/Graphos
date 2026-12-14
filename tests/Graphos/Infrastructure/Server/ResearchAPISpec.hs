@@ -17,9 +17,9 @@ import Network.Wai
 import Network.Wai.Internal (ResponseReceived(..))
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph)
-import Graphos.Domain.Graph.Index (buildIndexWithLabels)
-import Graphos.Domain.Graph.Analysis (toCachedFGL)
+import Graphos.Graph (Graph, buildGraph)
+import Graphos.Graph.Index (buildIndexWithLabels)
+import Graphos.Graph.Analysis (toCachedFGL)
 import Graphos.UseCase.Load (LoadResult(..))
 import Graphos.UseCase.Query.Refine (EdgeMode(..))
 import Graphos.UseCase.Query.Research (ResearchOptions(..), defaultResearchOptions, researchFromLoad)

@@ -45,8 +45,8 @@ import System.IO (hFlush, hPutStr)
 import qualified Data.Set as Set
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, gNodes, gEdges, articulationPoints, gCompositions)
-import Graphos.Domain.Community (cohesionScore, CommunityComposition(..))
+import Graphos.Graph (Graph, gNodes, gEdges, articulationPoints, gCompositions)
+import Graphos.Leiden (cohesionScore, CommunityComposition(..))
 import Graphos.Domain.HtmlMode
   ( HtmlExportMode(..), HtmlDocMode(..), defaultHtmlEmbedThreshold, selectHtmlDocMode )
 import Graphos.Domain.HexColor (assignTermColors, unHexColor)

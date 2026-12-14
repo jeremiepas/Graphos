@@ -13,8 +13,8 @@ import qualified Data.Set as Set
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes, shortestPath)
-import qualified Graphos.Domain.Graph.Analysis as Analysis
+import Graphos.Graph (Graph, buildGraph, gNodes, shortestPath)
+import qualified Graphos.Graph.Analysis as Analysis
 
 -- ───────────────────────────────────────────────
 -- Collision pair

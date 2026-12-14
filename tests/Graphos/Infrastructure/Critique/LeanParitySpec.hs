@@ -32,7 +32,7 @@ import Test.QuickCheck
 import Graphos.CritiqueFixtures
 import Graphos.Domain.Analysis (analyze, analyzeWith, surpriseInputs, surpriseScore, surprisingConnectionsWith)
 import Graphos.Domain.Critique
-import Graphos.Domain.Graph (gEdges, gNodes)
+import Graphos.Graph (gEdges, gNodes)
 import Graphos.Domain.Types
 import Graphos.Infrastructure.Critique.Backend
   ( leanCritiqueAdapterAbi, linkedLeanCritique, pinnedLeanCritiqueSemver

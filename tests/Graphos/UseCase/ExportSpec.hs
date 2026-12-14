@@ -8,11 +8,11 @@ import System.IO.Temp (withSystemTempDirectory)
 import Data.List (isInfixOf)
 
 import Graphos.Domain.Types hiding (PushMode(..))
-import Graphos.Domain.Graph (buildGraph)
+import Graphos.Graph (buildGraph)
 import Graphos.Domain.HtmlMode (HtmlExportMode(..), HtmlDocMode(..))
 import Graphos.UseCase.Port.ExportPort
 import Graphos.UseCase.Export (exportAll)
-import Graphos.Infrastructure.Export.JSON (exportGraph)
+import Graphos.Export.JSON (exportGraph)
 
 spec :: Spec
 spec = describe "exportAll" $ do

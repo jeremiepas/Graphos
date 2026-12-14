@@ -15,8 +15,8 @@ import Data.Text.Short (fromText)
 import Graphos.Domain.Types (Node(..), FileType(..), Edge(..), EdgeId(..)
                             , Relation(..), Confidence(..)
                             , extractionFromLists)
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes)
-import Graphos.Domain.Graph.Index (buildIndex)
+import Graphos.Graph (Graph, buildGraph, gNodes)
+import Graphos.Graph.Index (buildIndex)
 import Graphos.Infrastructure.Server.MCP
 
 mkNode :: Int -> T.Text -> Node

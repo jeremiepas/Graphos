@@ -38,12 +38,12 @@ import System.FilePath (takeDirectory, replaceExtension, normalise)
 import System.IO (Handle, stdin)
 
 import Graphos.CLI.Parser (SubgraphArgs(..), DiffArgs(..))
-import Graphos.Domain.Graph.Core (Graph(..))
-import qualified Graphos.Domain.Types.Graph as LG
+import Graphos.Graph.Core (Graph(..))
+import qualified Graphos.Types.Graph as LG
 import Graphos.Domain.Types (Edge(..))
 import Graphos.Infrastructure.Export.Canvas (subgraphCanvas, diffCanvas, writeCanvas)
-import Graphos.Infrastructure.Export.GraphML (exportGraphML)
-import Graphos.Infrastructure.Export.JSON (exportSubgraphJSON)
+import Graphos.Export.GraphML (exportGraphML)
+import Graphos.Export.JSON (exportSubgraphJSON)
 import Graphos.UseCase.Diff
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
 import Graphos.UseCase.Subgraph

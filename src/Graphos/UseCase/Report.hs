@@ -15,7 +15,7 @@ import Data.Text.Short (toText)
 import Numeric (showFFloat)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, gNodes, gEdges, neighbors)
+import Graphos.Graph (Graph, gNodes, gEdges, neighbors)
 import Graphos.UseCase.Extract.Core (partitionByExtractor, stubCoverage, StubCoverage(..), summariseExtractionErrors)
 
 -- | Generate a markdown report.

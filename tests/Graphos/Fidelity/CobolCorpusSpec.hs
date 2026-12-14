@@ -44,7 +44,7 @@ import System.FilePath ((</>), makeRelative, normalise, takeBaseName, takeExtens
 import Test.Hspec
 import Text.Printf (printf)
 
-import Graphos.Domain.Graph (Graph, gEdges, gNodes)
+import Graphos.Graph (Graph, gEdges, gNodes)
 import Graphos.Domain.Types (Edge(..), Node(..), Relation(..))
 import Graphos.UseCase.Load (LoadResult(..), loadGraphFromFile)
 

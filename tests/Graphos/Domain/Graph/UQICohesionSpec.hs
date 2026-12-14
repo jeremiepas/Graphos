@@ -8,9 +8,9 @@ import Data.Text (Text, pack)
 import qualified Data.Map.Strict as Map
 import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
-import Graphos.Domain.Community (cohesionScore)
+import Graphos.Leiden (cohesionScore)
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph(..), buildGraph, mergeGraphs, degree)
+import Graphos.Graph (Graph(..), buildGraph, mergeGraphs, degree)
 import Data.Text.Short (fromText)
 
 mkNode :: Text -> Node

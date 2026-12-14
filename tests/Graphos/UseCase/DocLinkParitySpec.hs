@@ -22,7 +22,7 @@ import Data.Text.Short (fromText)
 import Test.Hspec
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph)
+import Graphos.Graph (Graph, buildGraph)
 import Graphos.UseCase.Infer.Document
 
 -- ── The Lean toy fixture G (DocLink.lean, section 5) ─────────────────────────

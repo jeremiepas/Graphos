@@ -20,7 +20,7 @@ import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph.Core (Graph(..))
+import Graphos.Graph.Core (Graph(..))
 import Graphos.UseCase.Pipeline.Core
   ( generateGraphEmbeddings
   , generateGraphEmbeddingsGuarded
@@ -30,7 +30,7 @@ import Graphos.UseCase.Pipeline.Core
   )
 import Graphos.UseCase.Port.LLMPort (LLMPort(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
-import Graphos.Infrastructure.Export.JSON (saveCheckpoint, loadCheckpointInputSource)
+import Graphos.Export.JSON (saveCheckpoint, loadCheckpointInputSource)
 
 spec :: Spec
 spec = do

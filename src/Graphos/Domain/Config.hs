@@ -161,7 +161,7 @@ import Graphos.Domain.Config.Output
 import Graphos.Domain.Config.Resolve
 import Graphos.Domain.Config.Validation
 import Graphos.Domain.Config.Source
-import Graphos.Domain.Config.Temporal
+import Graphos.Context.TemporalConfig
 import Graphos.Domain.Config.SemanticSearch
 import Graphos.Domain.Config.Summarization
 import Graphos.Domain.Config.Vision

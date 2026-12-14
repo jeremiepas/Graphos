@@ -44,11 +44,11 @@ import Data.Text.Short (fromText, toText)
 import GHC.Generics (Generic)
 import System.FilePath (takeDirectory, takeExtension, dropExtension, normalise, (</>))
 
-import Graphos.Domain.Graph.Index (matchGlob)
-import qualified Graphos.Domain.Graph.Core as GC
-import Graphos.Domain.Graph.Query (subgraph)
+import Graphos.Graph.Index (matchGlob)
+import qualified Graphos.Graph.Core as GC
+import Graphos.Graph.Query (subgraph)
 import Graphos.Domain.Types
-import Graphos.Domain.Types.Graph (LabeledGraph(..))
+import Graphos.Types.Graph (LabeledGraph(..))
 
 -- | Tier classification for nodes in a subgraph.
 data SubgraphTier = CoreTier | BoundaryTier | ExternalTier

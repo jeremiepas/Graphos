@@ -25,14 +25,14 @@ import Graphos.Domain.Config
   ( Granularity(..), ExtractorConfig(..), ExtractorMode(..), defaultExtractors
   , FileExtensionConfig(..), defaultFileExtensions, builtInExtractorGrammars )
 import Graphos.Domain.Types (Node(..), Edge(..), Relation(..), Extraction)
-import Graphos.Domain.Types.Graph (extractionNodes, extractionEdges, extractionFromLists)
+import Graphos.Types.Graph (extractionNodes, extractionEdges, extractionFromLists)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Kotlin (kotlinParseInput, normalizeKotlinRoot)
 import qualified Data.ByteString.Char8 as BC
 import Graphos.Infrastructure.Extract.TreeSitter.Grammar (LanguageInfo(..), languageForExt)
 import Graphos.Infrastructure.Wiring (getGrammarPtr, hasLinkedGrammar)
-import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
+import Graphos.Graph.DirHash (directoryHashOfFile)
 
 -- | Parse @src@ with @grammar@ and return the (kind, label) of every node.
 extract :: String -> Granularity -> FilePath -> ByteString -> IO [(Text, Text)]

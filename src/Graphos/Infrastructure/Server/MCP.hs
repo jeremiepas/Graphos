@@ -102,10 +102,10 @@ import Graphos.Domain.Config (defaultOutputDirName, MCPConfig(..), defaultMCPCon
                              , SummarizationConfig(..), defaultSummarizationConfig, summarizationEnabled)
 import Graphos.Domain.Config.Clustering (ClusteringConfig, defaultClusteringConfig)
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, gNodes, gEdges, godNodes, degree)
-import Graphos.Domain.Graph.Bounded (Capped(..), cappedTruncated, boundedNeighbors, boundedCommunityMembers)
+import Graphos.Graph (Graph, gNodes, gEdges, godNodes, degree)
+import Graphos.Graph.Bounded (Capped(..), cappedTruncated, boundedNeighbors, boundedCommunityMembers)
 import Graphos.Domain.Analysis (analyze)
-import Graphos.Domain.Context (QueryComplexity(..), ConversationNode(..), budgetForComplexity, SelectedContext(..)
+import Graphos.Context (QueryComplexity(..), ConversationNode(..), budgetForComplexity, SelectedContext(..)
                                , chatCommunityId)
 import Graphos.UseCase.LiveGraph (LiveGraph(..), mkLiveGraph, refreshDerived, addConversationLive, isStructuralMutation
                                  , restoreConversations, RestoreSummary(..), discussedBoost, applyPartition)
@@ -113,12 +113,12 @@ import Graphos.UseCase.Cluster (reclusterGraph)
 import Graphos.UseCase.Query (queryGraphWithIndexScoredScoped, pathQueryWithIndexCached, QueryResponse(..))
 import Graphos.UseCase.Query.Budget (BudgetCtl(..), defaultBudgetCtl, boundedNodes, boundedEdges, nodeJsonBytes, capLabel)
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult(..))
-import Graphos.UseCase.SelectContext
+import Graphos.Context.Select
   ( Recency(..), SelectionContext, prepareSelection, selectContextClassifiedWith
   , DiscussedBoost, noDiscussedBoost, selectionGraph, selectionNodeCommunity )
 import Graphos.UseCase.DifferentialContext (SentContext, emptySent, recordSent, pruneSent, Differential(..)
                                           , differentialContext)
-import Graphos.UseCase.FormatContext (formatContextForLLMRendered, Rendered(..), differentialReferenceLine
+import Graphos.Context.Format (formatContextForLLMRendered, Rendered(..), differentialReferenceLine
                                       , formatContextWithReference
                                       , countContextTokens
                                       , EdgeMode(..), filterAndRankEdges
@@ -132,11 +132,11 @@ import Graphos.UseCase.SemanticSearch
   ( SearchMode(..), parseSearchMode, searchModeName, fallbackReasonName, QueryEmbedding(..)
   , needsQueryEmbedding, queryEmbeddingInput, semanticSearch, SearchHit(..), SearchResult(..) )
 import qualified Data.Text.Short as TS
-import Graphos.Domain.Graph.Index (GraphIndex, buildIndex)
-import Graphos.Domain.Graph.Analysis (CachedFGL, toCachedFGL)
-import Graphos.Domain.Query.Cypher.Parser (parseStatement)
-import Graphos.Domain.Query.Cypher.AST (CypherStatement(..), CypherQuery(..), ReturnClause(..))
-import Graphos.Domain.Query.Cypher.Eval (evaluate, evaluateStatement, CypherResult(..), MutationResult(..), MutationSummary(..))
+import Graphos.Graph.Index (GraphIndex, buildIndex)
+import Graphos.Graph.Analysis (CachedFGL, toCachedFGL)
+import Graphos.Cypher.Parser (parseStatement)
+import Graphos.Cypher.AST (CypherStatement(..), CypherQuery(..), ReturnClause(..))
+import Graphos.Cypher.Eval (evaluate, evaluateStatement, CypherResult(..), MutationResult(..), MutationSummary(..))
 import Graphos.Infrastructure.FileSystem.Conversation (saveNewConversation, loadConversationsFromDir
                                                       , LoadedConversations(..))
 import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraphWith, LiveCommunities(..))

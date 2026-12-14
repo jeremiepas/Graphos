@@ -31,7 +31,7 @@ import Graphos.Infrastructure.Extract.TreeSitter.Shell (sourcePath, shellParseIn
 import Graphos.Infrastructure.Wiring (getGrammarPtr)
 import Graphos.UseCase.Extract.Core (includeAwareFingerprint, includeContextDigest, pruneMissingIncludes)
 import Graphos.UseCase.CallResolution (resolvePendingCalls)
-import Graphos.Domain.Graph (mergeExtractions)
+import Graphos.Graph (mergeExtractions)
 
 -- | Write @files@ (relative path, content) under @root@.
 writeTree :: FilePath -> [(FilePath, Text)] -> IO ()

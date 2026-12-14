@@ -13,7 +13,7 @@ import Data.Text.Short (fromText)
 import Test.Hspec
 
 import Graphos.ConsumableFixtures
-import Graphos.Domain.Graph.Diff
+import Graphos.Graph.Diff
 import Graphos.Domain.Types
 import Graphos.UseCase.Diff
 

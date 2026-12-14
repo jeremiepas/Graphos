@@ -25,9 +25,9 @@ import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes, gEdges, gEmbeddingsPath)
+import Graphos.Graph (Graph, buildGraph, gNodes, gEdges, gEmbeddingsPath)
 import Graphos.UseCase.Load (LoadResult(..), loadGraphFromFile, loadGraphFromFileStrict)
-import Graphos.Infrastructure.Export.JSON (exportGraphWithLabels)
+import Graphos.Export.JSON (exportGraphWithLabels)
 import Graphos.Infrastructure.Export.IncrementalJSON
   ( openWriter, closeWriter, writeNodes, writeEdges, writeCommunities, writeCohesion
   , writeGodNodes, writeAnalysisTail, writeCommunityAggregates, writeCompositions

@@ -72,9 +72,9 @@ import Graphos.Domain.Config.Clustering
   , LinkageName(..)
   , DistanceName(..)
   )
-import Graphos.Domain.Graph (Graph(..), buildGraph)
-import Graphos.Domain.Graph.Query (breadthFirstSearch, subgraph)
-import Graphos.Domain.Community (detectCommunitiesWithResolution, detectCommunitiesSeeded, Resolution(..), defaultResolution, scoreAllCohesion, undirectedView, modularity, capCommunitySizes)
+import Graphos.Graph (Graph(..), buildGraph)
+import Graphos.Graph.Query (breadthFirstSearch, subgraph)
+import Graphos.Leiden (detectCommunitiesWithResolution, detectCommunitiesSeeded, Resolution(..), defaultResolution, scoreAllCohesion, undirectedView, modularity, capCommunitySizes)
 import Graphos.Domain.Community.Shape
   ( ShapeParams(..)
   , ShapeReport
@@ -86,7 +86,7 @@ import Graphos.Domain.Community.Shape
   , feasibleCountTarget
   , resolveResolution
   )
-import Graphos.Domain.Community.Composition (CommunityComposition(..))
+import Graphos.Types.Composition (CommunityComposition(..))
 import Graphos.Domain.Community.MQ (Weighting(..), modularizationQuality, mqValue, mqIntraFraction)
 import Graphos.Domain.Community.Agglomerative
   ( Distance(..)

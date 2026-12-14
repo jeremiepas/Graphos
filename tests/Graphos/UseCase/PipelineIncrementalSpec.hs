@@ -11,9 +11,9 @@ import Data.Text.Short (fromText)
 import Test.Hspec
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph
+import Graphos.Graph
 import Graphos.Domain.Config (SemanticEdgesConfig(..), defaultSemanticEdgesConfig)
-import Graphos.Domain.Community (Resolution(..), defaultResolution)
+import Graphos.Leiden (Resolution(..), defaultResolution)
 import Graphos.Domain.Types.Pipeline (EdgeDensity(..))
 import Graphos.UseCase.Pipeline.Incremental (clusterAndInfer, cleanInferred)
 

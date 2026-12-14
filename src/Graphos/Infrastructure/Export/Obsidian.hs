@@ -13,7 +13,7 @@ import Data.Text.Short (toText, fromString)
 import System.Directory (createDirectoryIfMissing)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, gNodes, neighbors, degree)
+import Graphos.Graph (Graph, gNodes, neighbors, degree)
 import Graphos.Infrastructure.FileSystem.AtomicWrite (writeStringFileAtomic)
 import Graphos.Infrastructure.Export.Canvas (writeVaultCanvas)
 

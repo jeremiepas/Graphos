@@ -16,11 +16,11 @@ import qualified Data.Text.Encoding as TE
 import Data.Text.Short (toText)
 
 import Graphos.Domain.Config (Granularity(..))
-import Graphos.Domain.Graph.Core (mergeExtractions)
-import Graphos.Domain.Graph (gNodes)
+import Graphos.Graph.Core (mergeExtractions)
+import Graphos.Graph (gNodes)
 import Graphos.Domain.Types
   ( Node(..), Edge(..), EdgeId(..), Extraction(..), Relation(..), Confidence(..) )
-import Graphos.Domain.Types.Graph (emptyExtraction)
+import Graphos.Types.Graph (emptyExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Terraform (tfReferencesKey)

@@ -2,7 +2,7 @@ module Graphos.UseCase.ConversationSpec where
 
 import Test.Hspec
 
-import Graphos.Domain.Context
+import Graphos.Context
 
 spec :: Spec
 spec = describe "Conversation" $ do

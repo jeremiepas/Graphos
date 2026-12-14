@@ -11,7 +11,7 @@ import Data.Text.Short (fromText)
 import qualified Data.Set as Set
 import Data.Set (Set)
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (buildGraph, gCompositions)
+import Graphos.Graph (buildGraph, gCompositions)
 
 import Graphos.Domain.Labeling
   ( labelPrompt
@@ -21,7 +21,7 @@ import Graphos.Domain.Labeling
   , fingerprintOf
   , matchCommunity
   )
-import Graphos.Domain.Community (CommunityComposition(..))
+import Graphos.Leiden (CommunityComposition(..))
 
 testNode :: Text -> Node
 testNode nid = Node

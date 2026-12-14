@@ -11,7 +11,7 @@ import qualified Data.Set as Set
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph
+import Graphos.Graph
 
 -- Helper: create a test node
 testNode :: Text -> Node

@@ -7,7 +7,7 @@ import Data.Text (Text)
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph
+import Graphos.Graph
 import Graphos.UseCase.Infer (classifyBridgeNodes, classifyBridgeNodesWith, BridgeClassification(..))
 
 wireNode :: Text -> Node

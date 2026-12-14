@@ -7,7 +7,7 @@ import Data.Aeson (Value(..), object, (.=))
 import qualified Data.Text as T
 import Test.Hspec
 
-import Graphos.Domain.Query.Cypher.Eval (CypherResult(..))
+import Graphos.Cypher.Eval (CypherResult(..))
 import Graphos.UseCase.Query.Render
 
 spec :: Spec

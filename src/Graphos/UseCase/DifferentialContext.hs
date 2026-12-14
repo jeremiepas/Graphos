@@ -41,10 +41,10 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
 
-import Graphos.Domain.Context (ContextBudget, SelectedContext(..), SelectionStrategy(..))
-import Graphos.Domain.Graph (Graph, gNodes, gEdges)
+import Graphos.Context (ContextBudget, SelectedContext(..), SelectionStrategy(..))
+import Graphos.Graph (Graph, gNodes, gEdges)
 import Graphos.Domain.Types (NodeId, CommunityId, CommunityMap, Node, Edge(..), Analysis)
-import Graphos.UseCase.SelectContext (selectContextWithHistory, prepareSelection, selectionNodeCommunity)
+import Graphos.Context.Select (selectContextWithHistory, prepareSelection, selectionNodeCommunity)
 
 -- ───────────────────────────────────────────────
 -- Sent context

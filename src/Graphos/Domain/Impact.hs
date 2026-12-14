@@ -7,7 +7,7 @@
 -- A change is a before/after pair of projections; the node correspondence μ is
 -- the identity on NodeId (the stable id supplied by GraphOS). The touched set is
 -- removed ∪ added ∪ changed (attributes or outgoing edges) and extends the
--- baseline "Graphos.Domain.Graph.Diff" diff with the changed clause; the impact
+-- baseline "Graphos.Graph.Diff" diff with the changed clause; the impact
 -- set is the reflexive-transitive closure of the touched set under reverse
 -- dependency edges ('depLabels' — notably not @tests@); the frontier is impact
 -- minus touched, and every frontier node is an obligation that must be
@@ -37,13 +37,13 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.List (nub)
 
-import Graphos.Domain.Graph.Core (Graph (gNodes, gEdges))
-import Graphos.Domain.Graph.Diff (graphDiff)
-import Graphos.Domain.Types.Graph (GraphDiff (..))
-import Graphos.Domain.Types.Node
+import Graphos.Graph.Core (Graph (gNodes, gEdges))
+import Graphos.Graph.Diff (graphDiff)
+import Graphos.Types.Graph (GraphDiff (..))
+import Graphos.Types.Node
   ( Node, nodeKind, nodeLabel, nodeSignature
   , nodeSourceFile, nodeLineStart, nodeLineEnd, nodeBodyHash )
-import Graphos.Domain.Types.Edge
+import Graphos.Types.Edge
   ( Edge, edgeRelation, Relation (Calls, Implements, References, Maps, DependsOn) )
 import Graphos.Domain.IntentCheck
   ( SpecDocument, Verdict, docSpecs, evaluateSpec, holds, witnesses )

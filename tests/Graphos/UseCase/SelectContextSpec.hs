@@ -5,9 +5,9 @@ import Test.Hspec
 import qualified Data.Map.Strict as Map
 
 import Graphos.Domain.Types (emptyExtraction)
-import Graphos.Domain.Graph (buildGraph)
-import Graphos.Domain.Context (QueryComplexity(..), cbGraphRatio, cbTotalTokens, chatCommunityId)
-import Graphos.UseCase.SelectContext (classifyComplexity, computeBudget, filterChatCommunity)
+import Graphos.Graph (buildGraph)
+import Graphos.Context (QueryComplexity(..), cbGraphRatio, cbTotalTokens, chatCommunityId)
+import Graphos.Context.Select (classifyComplexity, computeBudget, filterChatCommunity)
 
 spec :: Spec
 spec = describe "SelectContext" $ do

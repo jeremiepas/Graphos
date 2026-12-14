@@ -17,8 +17,8 @@ import Data.Aeson ( (.=), eitherDecode, encode, object, toJSON, Value(..) )
 import Data.Aeson.Key (Key)
 import qualified Data.Aeson.KeyMap as KeyMap
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (buildGraph, gCompositions, Graph(..), degree)
-import Graphos.Domain.Community (detectCommunities, detectCommunitiesWithResolution, cohesionScore, cohesionWeighted, weightedModularity, bestCommunityWeighted, CommunityStatsWeighted(..), computeCommunityStatsWeighted, buildReverseIndex, communityOf, countMoves, modularity, localMovesFrom, CommunityComposition(..), computeCompositions, Resolution(..), defaultResolution, resolutionEcho, capCommunitySizes, oversizedCommunities, undirectedView, supportPairs)
+import Graphos.Graph (buildGraph, gCompositions, Graph(..), degree)
+import Graphos.Leiden (detectCommunities, detectCommunitiesWithResolution, cohesionScore, cohesionWeighted, weightedModularity, bestCommunityWeighted, CommunityStatsWeighted(..), computeCommunityStatsWeighted, buildReverseIndex, communityOf, countMoves, modularity, localMovesFrom, CommunityComposition(..), computeCompositions, Resolution(..), defaultResolution, resolutionEcho, capCommunitySizes, oversizedCommunities, undirectedView, supportPairs)
 -- | A random record graph for modularity-undirected-view: 2–8 nodes, any
 -- subset of ordered pairs (both orientations of a pair may be stored), a
 -- random 'gDirected' flag, and a random partition of the nodes.

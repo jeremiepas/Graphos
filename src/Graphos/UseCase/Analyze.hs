@@ -5,7 +5,7 @@ module Graphos.UseCase.Analyze
   ) where
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph)
+import Graphos.Graph (Graph)
 import Graphos.Domain.Analysis (analyze, analyzeWith)
 import Graphos.Domain.Critique (SurpriseScoring)
 

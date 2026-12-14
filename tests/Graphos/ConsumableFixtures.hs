@@ -27,7 +27,7 @@ import System.Environment (lookupEnv)
 import System.FilePath (takeDirectory)
 import Test.Hspec
 
-import Graphos.Domain.Graph (Graph, buildGraph)
+import Graphos.Graph (Graph, buildGraph)
 import Graphos.Domain.Types
 
 -- | A node: id, label, kind, source file, signature, line start.

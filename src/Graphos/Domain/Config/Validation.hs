@@ -35,7 +35,7 @@ import qualified Data.Text as T
 import Graphos.Domain.Cobol (parseFormatSetting)
 import Graphos.Domain.Config.Extraction
 import Graphos.Domain.Config.Resolve
-import Graphos.Domain.Config.Temporal (TemporalConfig, validateTemporalConfig, HistoryBoostConfig, validateHistoryBoostConfig)
+import Graphos.Context.TemporalConfig (TemporalConfig, validateTemporalConfig, HistoryBoostConfig, validateHistoryBoostConfig)
 import Graphos.Domain.Config.SemanticSearch (SemanticSearchConfig, validateSemanticSearchConfig)
 import Graphos.Domain.Config.MCP (MCPConfig, validateMCPConfig)
 import Graphos.Domain.Config.Summarization (SummarizationConfig, validateSummarizationConfig)

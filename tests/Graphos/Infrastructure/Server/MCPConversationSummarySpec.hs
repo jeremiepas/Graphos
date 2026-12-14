@@ -23,8 +23,8 @@ import Test.Hspec
 
 import Graphos.Domain.Config (SummarizationConfig(..), defaultSummarizationConfig
                              , defaultTemporalConfig, defaultHistoryBoostConfig)
-import Graphos.Domain.Context (ConversationNode(..))
-import Graphos.Domain.Graph (Graph, buildGraph)
+import Graphos.Context (ConversationNode(..))
+import Graphos.Graph (Graph, buildGraph)
 import Graphos.Domain.Types (Node(..), FileType(..), extractionFromLists)
 import Graphos.Infrastructure.FileSystem.Conversation (LoadedConversations(..), loadConversationsFromDir)
 import Graphos.Infrastructure.Server.MCP

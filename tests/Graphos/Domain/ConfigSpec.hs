@@ -9,8 +9,8 @@ import qualified Data.Map.Strict as Map
 
 import Graphos.Domain.Config
 import Graphos.Domain.Config.Clustering
-import Graphos.Domain.Types.Edge (Relation(..))
-import Graphos.Domain.Types.Graph (Extraction(..), ExtractionError(..), emptyExtraction)
+import Graphos.Types.Edge (Relation(..))
+import Graphos.Types.Graph (Extraction(..), ExtractionError(..), emptyExtraction)
 
 spec :: Spec
 spec = do

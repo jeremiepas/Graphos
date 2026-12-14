@@ -6,8 +6,7 @@ import Data.Aeson (decode, encode)
 import qualified Data.Map.Strict as Map
 import qualified Data.Vector.Unboxed as VU
 
-import Graphos.Domain.Config.Ingest (FileEntry(..))
-import Graphos.Domain.Types.Ingest
+import Graphos.Types.Ingest
 
 spec :: Spec
 spec = do

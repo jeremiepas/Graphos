@@ -17,8 +17,8 @@ import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 
 import Graphos.Domain.Config (defaultTemporalConfig, defaultHistoryBoostConfig)
-import Graphos.Domain.Context (ConversationNode(..))
-import Graphos.Domain.Graph (degree, gNodes)
+import Graphos.Context (ConversationNode(..))
+import Graphos.Graph (degree, gNodes)
 import Graphos.Domain.Types (Node(..), FileType(..), Edge(..), EdgeId(..), Relation(..), Confidence(..))
 import Graphos.Infrastructure.FileSystem.Conversation (saveConversationToFile)
 import Graphos.Infrastructure.Server.MCP

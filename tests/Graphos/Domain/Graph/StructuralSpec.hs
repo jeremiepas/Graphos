@@ -23,8 +23,8 @@ import qualified Data.Text as T
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph
-import Graphos.Domain.Graph.Analysis (edgeBetweennessWithCached, toCachedFGL)
+import Graphos.Graph
+import Graphos.Graph.Analysis (edgeBetweennessWithCached, toCachedFGL)
 import Control.DeepSeq (force)
 
 -- ───────────────────────────────────────────────

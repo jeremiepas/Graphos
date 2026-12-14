@@ -28,10 +28,10 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Short as TS
 
-import Graphos.Domain.CypherHash (nodeIdHash, textSha1Hex)
+import Graphos.Export.CypherHash (nodeIdHash, textSha1Hex)
 import Graphos.Domain.Types
-import Graphos.Domain.Graph
-import Graphos.Infrastructure.Export.Neo4j
+import Graphos.Graph
+import Graphos.Export.Neo4j
 
 -- ────────────────────────────────────────────────────────────────
 -- Fixtures
@@ -114,7 +114,7 @@ spec = do
 -- 1.1 — sha1 lowercase-hex hash helper --------------------------------------
 
 hashSpecs :: Spec
-hashSpecs = describe "Graphos.Domain.CypherHash" $ do
+hashSpecs = describe "Graphos.Export.CypherHash" $ do
 
   it "hashes known parity vectors (also what backfill Cypher sha1() produces)" $ do
     textSha1Hex "abc" `shouldBe` "a9993e364706816aba3e25717850c26c9cd0d89d"

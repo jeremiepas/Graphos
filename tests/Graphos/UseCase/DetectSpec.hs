@@ -33,7 +33,7 @@ import Graphos.Domain.Types
   , Detection(..), FileCategory(..), FileClass(..), PipelineConfig(..), defaultConfig
   , Edge(..), EdgeId(..), Relation(..), Confidence(..)
   , NodeId, Node(..), extractionFromLists, extNodes, extEdges, nodeToJGF )
-import Graphos.Domain.Graph (makeStubNode)
+import Graphos.Graph (makeStubNode)
 import Graphos.Domain.Config.Source (SourceConfig(..))
 import Graphos.Domain.Config.Detection (defaultDetectionConfig)
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..))

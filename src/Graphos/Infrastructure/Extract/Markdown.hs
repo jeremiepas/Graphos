@@ -22,12 +22,12 @@ import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.Key as Key
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
-import Graphos.Domain.Graph.DirHash (directoryHashOfFile)
+import Graphos.Graph.DirHash (directoryHashOfFile)
 import Data.Text.Short (fromText)
 import System.IO (withFile, IOMode(ReadMode), hGetContents')
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (makeStubNode)
+import Graphos.Graph (makeStubNode)
 import Graphos.Infrastructure.Logging (LogEnv, logDebug)
 
 -- | Extract concepts and relationships from a document file.

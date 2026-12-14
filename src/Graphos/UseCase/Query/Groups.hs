@@ -45,7 +45,7 @@ import qualified Data.Text as T
 import Data.Text.Short (toText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph(..))
+import Graphos.Graph (Graph(..))
 import Graphos.Domain.Graph.Score (normalizeScore, fullLabelBoostForTerms)
 import Graphos.UseCase.Load (LoadResult(..))
 import Graphos.UseCase.Query (queryTerms, scopedMatches)

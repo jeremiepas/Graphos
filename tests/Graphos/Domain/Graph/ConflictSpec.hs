@@ -35,9 +35,9 @@ import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph
+import Graphos.Graph
 import Graphos.Domain.Graph.Conflict
-import Graphos.Domain.Community
+import Graphos.Leiden
   ( Resolution
   , defaultResolution
   , detectCommunitiesWithResolution

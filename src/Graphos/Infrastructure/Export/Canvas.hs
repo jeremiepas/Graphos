@@ -46,7 +46,7 @@ import Data.Text.Short (toText)
 import System.FilePath (takeExtension, takeFileName, takeDirectory)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, gNodes, gEdges)
+import Graphos.Graph (Graph, gNodes, gEdges)
 import Graphos.Infrastructure.FileSystem.AtomicWrite (writeStringFileAtomic, writeFileAtomic)
 import Graphos.UseCase.Diff (FileStatus(..), fileStatusName)
 import qualified Data.ByteString.Lazy as BL

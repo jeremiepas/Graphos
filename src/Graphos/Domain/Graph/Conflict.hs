@@ -22,7 +22,7 @@
 --   * Given a fixed order the merges (and hence @δ@ / @Δ_cluster@) are reproducible.
 --
 -- The metrics compare two already-merged graphs ('Graph' inputs); the merge
--- itself is 'Graphos.Domain.Graph.Core.mergeGraphs', so callers fold each view
+-- itself is 'Graphos.Graph.Core.mergeGraphs', so callers fold each view
 -- order first and hand the two results here. This keeps the quantifier pure and
 -- independent of how the views were produced.
 module Graphos.Domain.Graph.Conflict
@@ -46,8 +46,8 @@ import Data.Set (Set)
 import Data.List (nub)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph(..))
-import Graphos.Domain.Community
+import Graphos.Graph (Graph(..))
+import Graphos.Leiden
   ( Resolution
   , detectCommunitiesWithResolution
   , buildReverseIndex

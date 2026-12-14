@@ -13,7 +13,7 @@ import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph)
+import Graphos.Graph (Graph, buildGraph)
 import Graphos.Domain.Community.MQ
 
 spec :: Spec

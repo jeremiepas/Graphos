@@ -25,13 +25,12 @@ module Graphos.Domain.Config.Ingest
   , mergeIngestCategoryConfig
   ) where
 
-import Control.DeepSeq (NFData)
-import Data.Aeson (ToJSON(..), FromJSON(..), genericToJSON, genericParseJSON, withObject, (.:?), (.!=), object, (.=))
+import Data.Aeson (ToJSON(..), FromJSON(..), genericToJSON, withObject, (.:?), (.!=), object, (.=))
 import Data.Aeson.Types (defaultOptions, fieldLabelModifier)
-import Data.Text (Text)
 import GHC.Generics (Generic)
 
 import Graphos.Domain.Config.Extraction (Granularity(..), lowerFirst)
+import Graphos.Types.Ingest (FileEntry(..))
 
 -- ───────────────────────────────────────────────
 -- Per-category configuration
@@ -121,19 +120,8 @@ defaultIngestUrlConfig = IngestUrlConfig
 -- File entry for deduplication index
 -- ───────────────────────────────────────────────
 
--- | Record of a previously ingested file for SHA256-based deduplication.
-data FileEntry = FileEntry
-  { feHash       :: !Text -- ^ SHA256 of source file content
-  , feIngestedAt :: !Text -- ^ ISO 8601 timestamp
-  } deriving (Eq, Show, Generic)
-
-instance NFData FileEntry
-
-instance ToJSON FileEntry where
-  toJSON = genericToJSON defaultOptions { fieldLabelModifier = lowerFirst . drop 2 }
-
-instance FromJSON FileEntry where
-  parseJSON = genericParseJSON defaultOptions { fieldLabelModifier = lowerFirst . drop 2 }
+-- 'FileEntry' is defined in "Graphos.Types.Ingest" (graphos-types) and
+-- re-exported here.
 
 -- ───────────────────────────────────────────────
 -- Top-level ingest configuration

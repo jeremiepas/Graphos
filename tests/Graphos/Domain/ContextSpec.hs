@@ -6,8 +6,8 @@ import Data.Aeson (object, (.=))
 import qualified Data.Map.Strict as Map
 
 import Graphos.Domain.Types
-import Graphos.Domain.Context
-import Graphos.Domain.Types.Node (nodeExtraCapturedAt, setNodeExtraCapturedAt)
+import Graphos.Context
+import Graphos.Types.Node (nodeExtraCapturedAt, setNodeExtraCapturedAt)
 
 spec :: Spec
 spec = describe "Context domain types" $ do

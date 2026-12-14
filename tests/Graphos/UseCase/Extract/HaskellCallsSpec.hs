@@ -30,8 +30,8 @@ import System.FilePath ((</>))
 
 import qualified Data.Text.Encoding as TE
 
-import Graphos.Domain.Graph (gNodes, gEdges)
-import Graphos.Domain.Graph.Core (mergeExtractions)
+import Graphos.Graph (gNodes, gEdges)
+import Graphos.Graph.Core (mergeExtractions)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, mkSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Wiring (getGrammarPtr)

@@ -27,7 +27,7 @@ import System.FilePath ((</>), isAbsolute, takeDirectory, takeFileName)
 import System.IO.Temp (withSystemTempDirectory, withTempDirectory)
 
 import Graphos.Domain.Config (SourceConfig(..), defaultOtelConfig)
-import Graphos.Domain.Graph (Graph, gEdges, gNodes)
+import Graphos.Graph (Graph, gEdges, gNodes)
 import Graphos.Domain.Logging (LogLevel(..))
 import Graphos.Domain.Types (Edge(..), GraphosConfig(..), Node(..), Relation(..))
 import Graphos.Domain.Types.Pipeline (PipelineConfig(..), defaultConfig)

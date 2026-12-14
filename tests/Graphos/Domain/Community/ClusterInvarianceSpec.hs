@@ -40,8 +40,8 @@ import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph
-import Graphos.Domain.Community
+import Graphos.Graph
+import Graphos.Leiden
 
 -- ── builders ───────────────────────────────────────────────────────────
 

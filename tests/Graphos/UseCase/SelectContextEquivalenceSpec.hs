@@ -18,18 +18,18 @@ import Test.Hspec
 import Test.QuickCheck hiding (Confidence, label, labels)
 
 import Graphos.Domain.Analysis (analyze)
-import Graphos.Domain.Config.Temporal (TemporalConfig(..), defaultTemporalConfig)
-import Graphos.Domain.Context ( ConversationNode(..), QueryComplexity(..), SelectedContext(..)
+import Graphos.Context.TemporalConfig (TemporalConfig(..), defaultTemporalConfig)
+import Graphos.Context ( ConversationNode(..), QueryComplexity(..), SelectedContext(..)
                               , SelectionStrategy(..), budgetForComplexity, chatCommunityId )
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes, shortestPath)
-import Graphos.Domain.Graph.Analysis (toCachedFGL)
+import Graphos.Graph (Graph, buildGraph, gNodes, shortestPath)
+import Graphos.Graph.Analysis (toCachedFGL)
 import Graphos.Domain.Types ( Analysis(..), CommunityMap, Confidence(..), Edge(..), EdgeId(..)
                             , FileType(..), Node(..), Relation(..), extractionFromLists )
-import Graphos.Domain.Types.Node (setNodeExtraCapturedAt)
+import Graphos.Types.Node (setNodeExtraCapturedAt)
 import Graphos.UseCase.LiveGraph (LiveGraph(..), addConversationLive, mkLiveGraph, refreshDerived, restoreConversations)
-import Graphos.Domain.Graph.Index (buildIndexWithLabels)
+import Graphos.Graph.Index (buildIndexWithLabels)
 import Graphos.UseCase.Load (loadGraphFromFile, lrCohesion, lrCommunities, lrGraph)
-import Graphos.UseCase.SelectContext
+import Graphos.Context.Select
   ( Recency(..), SelectionContext, classifyComplexity, classifyComplexityPrepared
   , prepareSelection, relevanceScore, selectArchitectural
   , selectCommunityAware, selectContextBoundedAt, selectContextClassified

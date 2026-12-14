@@ -38,8 +38,8 @@ import qualified Data.Text.Lazy as TL
 import qualified Data.Text.Lazy.Encoding as TLE
 import Data.Text.Short (toText)
 
-import Graphos.Domain.Graph.Core (Graph(..))
-import Graphos.Domain.Graph.Diff (FullDiff(..), NodeChange(..), changedFieldName, graphDiffWithChanges)
+import Graphos.Graph.Core (Graph(..))
+import Graphos.Graph.Diff (FullDiff(..), NodeChange(..), changedFieldName, graphDiffWithChanges)
 import Graphos.Domain.Types
 import Graphos.UseCase.Subgraph (matchSeedPattern)
 

@@ -6,7 +6,7 @@ import qualified Data.Map.Strict as Map
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types (Node(..), Edge(..), EdgeId(..), FileType(CodeFile), Relation(Calls), Confidence(..))
-import Graphos.Domain.Query.Cypher.Mapping
+import Graphos.Cypher.Mapping
 
 mkNode :: Node
 mkNode = Node

@@ -8,9 +8,9 @@ import qualified Data.Set as Set
 import Test.Hspec
 
 import Graphos.ConsumableFixtures
-import Graphos.Domain.Graph (gNodes, gEdges)
+import Graphos.Graph (gNodes, gEdges)
 import Graphos.UseCase.Subgraph
-import qualified Graphos.Domain.Types.Graph as LG
+import qualified Graphos.Types.Graph as LG
 
 spec :: Spec
 spec = do

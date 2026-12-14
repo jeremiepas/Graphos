@@ -45,17 +45,17 @@ import System.Mem (performGC)
 import Text.Printf (printf)
 
 import Graphos.Domain.Analysis (analyze)
-import Graphos.Domain.Config.Temporal (defaultTemporalConfig)
+import Graphos.Context.TemporalConfig (defaultTemporalConfig)
 import Graphos.Domain.Config.SemanticSearch (defaultSemanticSearchConfig)
-import Graphos.Domain.Context (ContextBudget, QueryComplexity (..), SelectedContext (..), budgetForComplexity)
-import Graphos.Domain.Graph (Graph, buildGraph, gAdjFwd, gEdges, gEmbeddings, gNodes)
+import Graphos.Context (ContextBudget, QueryComplexity (..), SelectedContext (..), budgetForComplexity)
+import Graphos.Graph (Graph, buildGraph, gAdjFwd, gEdges, gEmbeddings, gNodes)
 import Graphos.Domain.Types
   ( Analysis, CommunityMap, Confidence (..), Edge (..), EdgeId (..), FileType (..), Node (..)
   , Relation (..), extractionFromLists )
-import Graphos.Domain.Types.Node (setNodeExtraCapturedAt)
+import Graphos.Types.Node (setNodeExtraCapturedAt)
 import Graphos.UseCase.Load (lrCohesion, lrCommunities, lrGraph, loadGraphFromFile)
 import Graphos.UseCase.Port.LLMPort (cosineSimilarity)
-import Graphos.UseCase.SelectContext
+import Graphos.Context.Select
   ( Recency (..), SelectionContext, classifyComplexity, prepareSelection, selectContextBoundedAt
   , selectContextClassified )
 import qualified Graphos.UseCase.SelectContextReference as Ref

@@ -17,10 +17,10 @@ import Data.Graph.Inductive.Graph (mkGraph)
 import Data.Graph.Inductive.Query.BFS (bfs)
 import Data.Graph.Inductive.PatriciaTree (Gr)
 
-import Graphos.Domain.Graph.Core (Graph, buildGraph)
-import Graphos.Domain.Types.Node (Node (..), computePresentBits, FileType (..))
-import Graphos.Domain.Types.Edge (Edge (..), Relation (..), EdgeId (..), Confidence (..), relationToText)
-import Graphos.Domain.Types.Graph (extractionFromLists)
+import Graphos.Graph.Core (Graph, buildGraph)
+import Graphos.Types.Node (Node (..), computePresentBits, FileType (..))
+import Graphos.Types.Edge (Edge (..), Relation (..), EdgeId (..), Confidence (..), relationToText)
+import Graphos.Types.Graph (extractionFromLists)
 import qualified Graphos.Domain.IntentCheck as IC
 import qualified Graphos.Domain.Impact as IM
 

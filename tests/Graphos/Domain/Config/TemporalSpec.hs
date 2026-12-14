@@ -25,7 +25,7 @@ loadYaml doc = withSystemTempDirectory "temporal-config" $ \dir -> do
   loadConfigFrom path
 
 spec :: Spec
-spec = describe "Graphos.Domain.Config.Temporal" $ do
+spec = describe "Graphos.Context.TemporalConfig" $ do
   it "defaults to a 7-day half-life, max_boost 2.0 and min_boost 0.1" $
     defaultTemporalConfig `shouldBe` TemporalConfig 7 2.0 0.1
 

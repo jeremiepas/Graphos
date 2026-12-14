@@ -5,8 +5,8 @@ import Data.IORef (newIORef, readIORef)
 import System.Process (ProcessHandle, createProcess, proc, terminateProcess, StdStream(CreatePipe), std_in, std_out, std_err)
 import Test.Hspec
 
-import Graphos.Infrastructure.LSP.Protocol (ServerCapabilities(..), lspShutdown)
-import Graphos.Infrastructure.LSP.Transport
+import Graphos.LSP.Protocol (ServerCapabilities(..), lspShutdown)
+import Graphos.LSP.Transport
   ( LSPClient(..)
   , LSPClientConfig(..)
   , defaultLSPConfig

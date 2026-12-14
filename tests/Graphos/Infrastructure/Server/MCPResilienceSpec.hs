@@ -25,10 +25,10 @@ import Test.Hspec
 import Graphos.Domain.Types (Node(..), FileType(..), Edge(..), EdgeId(..)
                             , Relation(..), Confidence(..), CommunityMap
                             , extractionFromLists)
-import Graphos.Domain.Graph (Graph, buildGraph)
+import Graphos.Graph (Graph, buildGraph)
 import Graphos.Domain.Analysis (analyze)
-import Graphos.Domain.Context (SelectedContext(..), budgetForComplexity)
-import Graphos.UseCase.SelectContext (selectContextBounded, selectContextWithHistory, classifyComplexity)
+import Graphos.Context (SelectedContext(..), budgetForComplexity)
+import Graphos.Context.Select (selectContextBounded, selectContextWithHistory, classifyComplexity)
 import Graphos.Infrastructure.Server.MCP
 
 mkNode :: Int -> Node

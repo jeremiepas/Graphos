@@ -35,14 +35,14 @@ import Graphos.Domain.Types
   ( NodeId, Node(..), Edge(..), Confidence(..)
   , CommunityId, CommunityMap, FileType(..), Analysis(..), GodNode(..)
   )
-import Graphos.Domain.Graph
+import Graphos.Graph
   ( Graph, gNodes, gEdges, neighbors, degree, shortestPath
   , isGeneratedOrVendoredNode
   )
-import Graphos.Domain.Graph.Bounded (Capped(..), capList, boundedExpand)
-import Graphos.UseCase.Temporal (nodeRecencyFactor)
-import Graphos.UseCase.SelectContext (Recency(..))
-import Graphos.Domain.Context
+import Graphos.Graph.Bounded (Capped(..), capList, boundedExpand)
+import Graphos.Context.Temporal (nodeRecencyFactor)
+import Graphos.Context.Select (Recency(..))
+import Graphos.Context
   ( QueryComplexity(..), ContextBudget(..), SelectedContext(..)
   , SelectionStrategy(..), emptySelectedContext
   , chatCommunityId
@@ -147,7 +147,7 @@ classifyComplexity query g =
 -- | The bridge (articulation) nodes, in ascending id order, read from the
 -- precomputed 'analysisArticulation' instead of a per-call Tarjan pass over
 -- the whole graph (mcp-request-resilience). Generated/vendored nodes are
--- left out, as 'Graphos.Domain.Graph.articulationPoints' does.
+-- left out, as 'Graphos.Graph.articulationPoints' does.
 analysisBridges :: Graph -> Analysis -> [NodeId]
 analysisBridges g analysis =
   [ b | b <- Set.toAscList (Set.fromList (analysisArticulation analysis))

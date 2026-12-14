@@ -18,7 +18,7 @@ import Data.Aeson (ToJSON(..), object, (.=))
 import Data.Text (Text)
 import qualified Data.Text as T
 
-import Graphos.Domain.Graph.Core (Graph)
+import Graphos.Graph.Core (Graph)
 import Graphos.Domain.Impact
 import Graphos.Domain.IntentCheck (SpecDocument)
 

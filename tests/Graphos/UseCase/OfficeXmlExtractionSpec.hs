@@ -17,7 +17,7 @@ import Graphos.Domain.Config (defaultOtelConfig)
 import Graphos.Domain.Config.Extraction
   ( FileExtensionConfig(..), defaultFileExtensions, defaultExtractors
   , fileLevelExtensions, isFileLevelFile, exceedsDataFileCap, maxDataFileBytes )
-import Graphos.Domain.Graph (gNodes, makeFileLevelNode)
+import Graphos.Graph (gNodes, makeFileLevelNode)
 import Graphos.Domain.Logging (LogLevel(..))
 import Graphos.Domain.Types (FileCategory(..), Node(..))
 import Graphos.Domain.Types.Pipeline (PipelineConfig(..), defaultConfig)

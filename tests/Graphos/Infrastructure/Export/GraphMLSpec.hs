@@ -8,9 +8,9 @@ import qualified Data.Text.Lazy as TL
 import Test.Hspec
 
 import Graphos.ConsumableFixtures
-import Graphos.Domain.Graph (buildGraph)
+import Graphos.Graph (buildGraph)
 import Graphos.Domain.Types
-import Graphos.Infrastructure.Export.GraphML (generateGraphML)
+import Graphos.Export.GraphML (generateGraphML)
 
 -- | Minimal well-formedness check: every '<' opens a tag whose name is
 -- balanced by a matching close (or self-closes), and no raw '&' outside an

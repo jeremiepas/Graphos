@@ -19,7 +19,7 @@ import Graphos.Domain.Types (PipelineConfig(..), Extraction(..), ExtractionError
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
-import Graphos.Domain.Graph (makeStubNode)
+import Graphos.Graph (makeStubNode)
 import Graphos.Domain.Extraction (ImportContext)
 import Graphos.Domain.Cobol (normaliseCobolExtension)
 

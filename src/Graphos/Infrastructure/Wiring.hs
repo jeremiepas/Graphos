@@ -33,7 +33,7 @@ import System.IO (hPutStrLn, stderr)
 
 
 import Graphos.Domain.Types (Extraction(..), extractionFromLists)
-import Graphos.Domain.Graph (makeStubNode)
+import Graphos.Graph (makeStubNode)
 import Graphos.Domain.Types.Pipeline (PipelineConfig(..), Neo4jStreamingConfig(..))
 import Graphos.Domain.Config (GraphosConfig(..), Granularity(..), defaultGraphosConfig)
 import Graphos.Domain.Config (ResolveConfig(..), ResolveKind(..), SourceConfig(..))
@@ -56,22 +56,22 @@ import Graphos.UseCase.Port.LLMPort (LLMPort(..), ImageAnalysis(..), ImageKind(.
 
 -- Infrastructure imports (only Wiring imports Infrastructure directly)
 import qualified Graphos.Infrastructure.Config as Cfg
-import qualified Graphos.Infrastructure.LSP.Client as LSP
-import qualified Graphos.Infrastructure.LSP.Protocol as LSPProtocol
+import qualified Graphos.LSP.Client as LSP
+import qualified Graphos.LSP.Protocol as LSPProtocol
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction, tsNodesToExtractionWith)
 import Graphos.Infrastructure.Extract.TreeSitter.Reshape (reshapeFor, isForeignDotM)
 import Graphos.Infrastructure.Extract.TreeSitter.Imports (importsFor, discoverPythonContext, pythonContext, includeContext, cFamilyExtensions)
 import qualified Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar as RG
 import qualified Graphos.Infrastructure.Extract.Command as Cmd
-import qualified Graphos.Infrastructure.Export.Neo4j as Neo4j
+import qualified Graphos.Export.Neo4j as Neo4j
 import qualified Graphos.Infrastructure.Export.HTML as ExportHTML
 import qualified Graphos.Infrastructure.Export.Obsidian as ExportObsidian
 import qualified Graphos.Infrastructure.Export.Report as ExportReport
 import qualified Graphos.Infrastructure.Export.Memgraph as ExportMemgraph
 import qualified Graphos.Infrastructure.Export.IncrementalJSON as Inc
 import qualified Graphos.Infrastructure.Export.CommunityGraph as CommunityGraph
-import qualified Graphos.Infrastructure.Export.JSON as ExportJSON
+import qualified Graphos.Export.JSON as ExportJSON
 import Graphos.Infrastructure.FileSystem.AtomicWrite (writeFileAtomic)
 import Data.Aeson (encode)
 import Graphos.Infrastructure.FileSystem.Cache

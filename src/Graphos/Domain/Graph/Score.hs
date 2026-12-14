@@ -51,7 +51,7 @@ import Data.Bits (xor, shiftR, (.&.))
 import Data.List (sortOn)
 
 import Graphos.Domain.Types (NodeId)
-import Graphos.Domain.Graph.Index (GraphIndex(..), lookupTerm)
+import Graphos.Graph.Index (GraphIndex(..), lookupTerm)
 
 -- | Match verdict — self-reports query quality.
 --

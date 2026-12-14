@@ -5,7 +5,7 @@ import qualified Data.Text as T
 
 import Data.Text.Short (fromText)
 import Graphos.Domain.Types (Node(..), FileType(..), Edge(..), EdgeId(..), Relation(..), Confidence(..))
-import Graphos.UseCase.FormatContext
+import Graphos.Context.Format
 
 mkTestEdge :: T.Text -> Relation -> Double -> Edge
 mkTestEdge tgt rel conf =

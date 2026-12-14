@@ -5,8 +5,8 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import Test.Hspec
 
-import Graphos.Domain.Query.Cypher.AST
-import Graphos.Domain.Query.Cypher.Parser (parseQuery, parseStatement)
+import Graphos.Cypher.AST
+import Graphos.Cypher.Parser (parseQuery, parseStatement)
 
 spec :: Spec
 spec = describe "Cypher Parser" $ do

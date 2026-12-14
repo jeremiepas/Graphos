@@ -10,11 +10,11 @@ import Graphos.Domain.Types (Node(..), FileType(..), Edge(..), EdgeId(..)
                             , Relation(..), Confidence(..), Analysis(..)
                             , NullModel(..), GodNode(..), extractionFromLists)
 
-import Graphos.Domain.Graph (Graph, buildGraph)
-import Graphos.Domain.Context (QueryComplexity(..), ContextBudget(..)
+import Graphos.Graph (Graph, buildGraph)
+import Graphos.Context (QueryComplexity(..), ContextBudget(..)
                               , budgetForComplexity, SelectedContext(..), scNodes
                               , scGodNodes)
-import Graphos.UseCase.SelectContext (selectCommunityAware, selectRelevanceWeighted
+import Graphos.Context.Select (selectCommunityAware, selectRelevanceWeighted
                                      , selectPathBased, selectArchitectural)
 
 mkNode :: Int -> T.Text -> Node

@@ -26,6 +26,14 @@ context: |
   Observability: hs-opentelemetry-sdk + custom IORef MetricsStore + Prometheus endpoint
   LLM Integration: OpenAI-compatible client for labeling/ingest/extraction
   MCP Protocol: 2024-11-05 stdio JSON-RPC 2.0
+  Extracted libraries (own public repos, fetched by cabal.project source-repository-package pins until published on Hackage):
+    - graphos-types (Graphos.Types.*, Graphos.Graph.*): Node/Edge/Relation/Confidence types, graph.json + JGF contracts, the Graph value and its algebra
+    - graphos-leiden (Graphos.Leiden, Graphos.Leiden.Label): Leiden community detection, cohesion, community labels
+    - graphos-cypher (Graphos.Cypher.*): OpenCypher subset AST, parser, evaluator
+    - graphos-context (Graphos.Context, Graphos.Context.*): LLM context selection, token-budgeted formatting, temporal boost
+    - graphos-lsp-extract (Graphos.LSP.*): LSP client for code-structure extraction
+    - graphos-graph-export (Graphos.Export.*): Neo4j Cypher, GraphML, graph.json/JGF export
+    Graphos.Domain.Types remains a Graphos facade re-exporting Graphos.Types plus Graphos config and pipeline types.
 
   ## Architecture
   Pattern: Clean Architecture (Domain ← UseCase ← Infrastructure)

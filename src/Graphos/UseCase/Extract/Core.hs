@@ -82,7 +82,7 @@ import System.Posix.Files (FileStatus, getFileStatus, fileSize, modificationTime
 
 import Graphos.Domain.Config (PdfExtractionMode(..), ResolveConfig(..))
 import Graphos.Domain.Types (PipelineConfig(..), Extraction(..), ExtractionError(..), emptyExtraction, extractionFromLists, Detection(..), FileCategory(..), FileClass(..), isSourceClass, ExtractorMode(..), ExtractorConfig(..), ecMode, GraphosConfig(..), gcExtractors, gcGranularity, gcVision, gcPdfExtraction, gcResolve, Granularity(..), VisionConfig(..)  , NodeId, Node(..), Edge(..), EdgeId(..), FileType(..)  , bitNodeKind, bitNodeExtra, bitNodeSource, relationToText, setFieldPresent)
-import Graphos.Domain.Graph (mergeExtractions)
+import Graphos.Graph (mergeExtractions)
 import Graphos.Domain.Extraction (CommandOutcome(..), ImportContext(..))
 import Graphos.Domain.Cobol (isCobolPath)
 import Graphos.Domain.Config.Source (SourceConfig(..))
@@ -90,7 +90,7 @@ import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..), AnnotatedPattern)
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..), CommandGate(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
-import Graphos.Domain.Graph (makeStubNode, makeFileLevelNode)
+import Graphos.Graph (makeStubNode, makeFileLevelNode)
 import Graphos.Domain.Config.Extraction (isFileLevelFile, exceedsDataFileCap, maxDataFileBytes, builtInExtractorGrammars)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId)
 import Graphos.Infrastructure.Extract.Resolve

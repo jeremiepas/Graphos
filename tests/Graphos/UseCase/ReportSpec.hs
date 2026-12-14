@@ -10,7 +10,7 @@ import Data.Text.Short (fromText)
 import Test.Hspec
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (buildGraph, Graph)
+import Graphos.Graph (buildGraph, Graph)
 import Graphos.UseCase.Report (generateReport, bridgeNodesSection, bridgeTableCap)
 
 spec :: Spec

@@ -14,8 +14,8 @@ import qualified Data.Set as Set
 import Data.Text.Short (fromText)
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (buildGraph, gNodes)
-import Graphos.Domain.Graph.Index
+import Graphos.Graph (buildGraph, gNodes)
+import Graphos.Graph.Index
 import Control.Exception (evaluate)
 import System.Timeout (timeout)
 

@@ -12,7 +12,7 @@ import Data.Time (UTCTime(..), fromGregorian)
 import qualified Data.Vector as V
 
 import Graphos.Domain.Types
-import Graphos.Domain.Community (CommunityComposition(..))
+import Graphos.Leiden (CommunityComposition(..))
 import Graphos.Domain.HexColor (assignTermColors, unHexColor, d3Palette)
 import Graphos.Domain.Query.Research
 

@@ -35,14 +35,14 @@ import Test.Hspec
 import Graphos.Domain.Config.Extraction hiding (lspCommand, lspArgs)
 import Graphos.Domain.Config.Validation (validateLSPServerEntry, configSectionErrors)
 import Graphos.Domain.Types (Edge(..), Extraction(..), ExtractionError(..), Relation(..), extractionFromLists)
-import Graphos.Infrastructure.LSP.CapabilityParse (parseServerCapabilities)
-import Graphos.Infrastructure.LSP.Extraction
+import Graphos.LSP.CapabilityParse (parseServerCapabilities)
+import Graphos.LSP.Extraction
   ( callHierarchyGate, capSymbols, isMethodNotFound, callerNodePath
   , incomingCallToEdge, makeNodeId, extractCallHierarchy )
-import Graphos.Infrastructure.LSP.Protocol
+import Graphos.LSP.Protocol
   ( JSONRPCRequest(..), DocumentSymbolResult(..), Range(..), Position(..)
   , ServerCapabilities(..), lspInitialize, fileUri, uriToFilePath )
-import Graphos.Infrastructure.LSP.Transport
+import Graphos.LSP.Transport
   ( LSPClient(..), LSPClientConfig(..), defaultLSPConfig, serverExitStatus
   , capabilityLogLine, readLSPMessage, sendLSPMessage, connectToLSP
   , isServerConnected, disconnectLSP )

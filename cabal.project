@@ -8,3 +8,39 @@ source-repository-package
   location: https://github.com/jeremiepas/graphos-studio.git
   tag: 23c232cdae66b6760a004f9414f33a042279f7cb
   subdir: openspec-view
+
+-- The six libraries extracted from Graphos (openspec change
+-- extract-haskell-libs) live in their own repositories and are not on
+-- Hackage yet: fetch each one pinned to a commit. To work on one locally,
+-- comment out its stanza below and list its checkout in cabal.project.local
+-- (`packages: ../graphos-leiden`); cabal rejects a package that is both.
+
+source-repository-package
+  type: git
+  location: https://github.com/jeremiepas/graphos-types.git
+  tag: 7d76c25db8a16160c5e3c7abc2b11b0d3dee4c2c
+
+source-repository-package
+  type: git
+  location: https://github.com/jeremiepas/graphos-leiden.git
+  tag: 41e108171ba8f9d8ee21e1c340cd6d4c4295b5fb
+
+source-repository-package
+  type: git
+  location: https://github.com/jeremiepas/graphos-cypher.git
+  tag: b4269b92dadba8c623aa6bbcf8f4e51ad425127c
+
+source-repository-package
+  type: git
+  location: https://github.com/jeremiepas/graphos-context.git
+  tag: b006edd681e11f7535697e9af8a43c1d89afe2fe
+
+source-repository-package
+  type: git
+  location: https://github.com/jeremiepas/graphos-lsp-extract.git
+  tag: 62aebce93a88db670c301ee05c9647650b6b814e
+
+source-repository-package
+  type: git
+  location: https://github.com/jeremiepas/graphos-graph-export.git
+  tag: 5f217eb9e0cea4dda7ac8cba679b96f565607bba

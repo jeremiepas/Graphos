@@ -9,7 +9,7 @@ import Data.Text.Short (fromText)
 import Test.Hspec
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (buildGraph, Graph)
+import Graphos.Graph (buildGraph, Graph)
 import Graphos.UseCase.Infer.Document
 import Graphos.UseCase.Infer (inferNonSemanticEdgesWith)
 import Graphos.Domain.Config (defaultSemanticEdgesConfig)

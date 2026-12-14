@@ -13,8 +13,8 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 
-import Graphos.Domain.Graph.Core (makeStubNode, makeFileLevelNode, mergeExtractions)
-import Graphos.Domain.Graph.DirHash (directoryHash, directoryHashOfFile, directoryOfFile, fnv1a64Hex)
+import Graphos.Graph.Core (makeStubNode, makeFileLevelNode, mergeExtractions)
+import Graphos.Graph.DirHash (directoryHash, directoryHashOfFile, directoryOfFile, fnv1a64Hex)
 import Graphos.Domain.Types (Node(..), Extraction(..), emptyExtraction)
 import Graphos.Domain.Config (Granularity(..))
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction)

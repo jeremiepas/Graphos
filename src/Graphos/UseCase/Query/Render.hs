@@ -49,8 +49,8 @@ import qualified Data.Text.Lazy as TL
 import qualified Data.Text.Lazy.Encoding as TL (decodeUtf8)
 
 import Graphos.Domain.Graph.Score (ScoredNode(..), QueryResponse(..), showVerdict, truncateLabel, enforceByteBudget)
-import Graphos.Domain.Query.Cypher.Eval (CypherResult(..), MutationResult(..), MutationSummary(..))
-import Graphos.Domain.Types.Node (Node(..), NodeId)
+import Graphos.Cypher.Eval (CypherResult(..), MutationResult(..), MutationSummary(..))
+import Graphos.Types.Node (Node(..), NodeId)
 import Graphos.UseCase.Query (SymbolResult(..), NeighborsResult(..), CallDirection(..), CallRow(..), CallQueryResult(..))
 import Graphos.UseCase.Query.Refine (EdgeMode(..))
 

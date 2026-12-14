@@ -154,3 +154,120 @@ versioning deliberate.
 - Hackage: `cabal sdist` produces a clean tarball; `cabal upload --publish`
   succeeds; a fresh `cabal install graphos-leiden` in a clean shell builds
   without Graphos present.
+## Implementation decisions (2026-12, owner-approved scope)
+
+The owner approved a reduced scope for this change: create the six public
+GitHub repositories and push the packages, wire Graphos onto them, but **do
+not publish to Hackage** and **do not touch the homelab repository** (no
+template, no scaffolding script, no runner deployments, no secrets). The
+decisions below record how the implementation departs from the plan above
+and why. They supersede D4, D5 and D8 where they conflict.
+
+### D9: No homelab template; scaffold written per repository
+
+Each repository carries the scaffold directly: Cabal 3.0 library +
+hspec-discover test suite, `cabal.project`, `devenv.nix` / `devenv.yaml` /
+`devenv.lock` / `.envrc` (the same GHC 9.10 toolchain and nixpkgs pin as
+Graphos), MIT `LICENSE` (same copyright holder as Graphos), `README.md`,
+`CHANGELOG.md`, `.gitignore`.
+
+### D10: CI on GitHub-hosted runners, no Hackage workflow
+
+`.github/workflows/ci.yml` runs on `ubuntu-latest` (no self-hosted runners
+were approved), with every action pinned to the same full commit SHAs as
+Graphos' workflows and `permissions: contents: read`. It bootstraps devenv
+from `devenv.lock`'s nixpkgs revision, then runs `cabal build all --flag dev`,
+`cabal test all --flag dev`, `cabal check` and `cabal sdist`. No Hackage
+workflow is shipped: every README documents the manual `cabal upload` steps,
+and no secret is stored anywhere.
+
+### D11: The graph algebra lives in `graphos-types`
+
+Since this change was written, `Graphos.Domain.Community`, the Cypher
+evaluator and context selection all came to depend on the in-memory `Graph`
+value and its algebra (`Graphos.Domain.Graph.{Core,Query,Analysis,FGL,
+Index,Mutation,Diff,DirHash,Bounded}`), and `Graph.Core` carries the
+per-community `CompositionMap`. These modules depend only on the type
+modules, so they move into `graphos-types` as `Graphos.Graph.*`, with
+`Graphos.Domain.Community.Composition` as `Graphos.Types.Composition`
+(task 4.3 allowed moving the graph interface there). The alternative, a
+minimal local `Graph` record per package, would duplicate the algebra and
+force conversions in Graphos.
+
+`Graphos.Domain.Graph.Conflict` (imports the Leiden module) and
+`Graphos.Domain.Graph.Score` stay in Graphos.
+
+### D12: `Graphos.Domain.Types` stays as a Graphos facade
+
+`Graphos.Domain.Types` re-exported the type modules together with Graphos'
+configuration (`Graphos.Domain.Config`) and pipeline types
+(`Graphos.Domain.Types.Pipeline`, which depends on configuration, the HTML
+mode and the ignore-file reader). Configuration and pipeline types are
+Graphos-specific and stay in Graphos. `graphos-types` ships its own hub,
+`Graphos.Types`, without them; in Graphos, `Graphos.Domain.Types` remains a
+re-export facade over `Graphos.Types` plus the configuration and pipeline
+types, so the ~150 modules that import it are unchanged.
+`Graphos.Domain.Types.Pipeline` stays in Graphos under its name.
+
+`FileEntry` (the ingest-index record) moves from `Graphos.Domain.Config.Ingest`
+to `Graphos.Types.Ingest`, which needs it; `Config.Ingest` re-exports it.
+
+### D13: `graphos-lsp-extract` depends on `graphos-types`
+
+The extraction half of the LSP client turns symbols into Graphos nodes and
+edges, so it needs the node and edge types. Rather than local copies of
+those types (and conversions at the boundary), `graphos-lsp-extract`
+depends on `graphos-types`; the spec's "zero graphos-* dependencies" is
+amended accordingly. The session settings it needs from Graphos'
+configuration (`CallHierarchyMode`, `callHierarchyModeFromText`,
+`defaultLSPTimeoutSeconds`, `defaultCallHierarchyMaxSymbols`) move to
+`Graphos.LSP.Settings`; `Graphos.Domain.Config.Extraction` re-exports them.
+The four-line COBOL extension normaliser is copied privately rather than
+importing Graphos' COBOL module.
+
+### D14: `graphos-context` carries the temporal boost
+
+Context selection depends on the recency boost
+(`Graphos.UseCase.Temporal`) and its configuration
+(`Graphos.Domain.Config.Temporal`); both are small and self-contained, so
+they move into `graphos-context` as `Graphos.Context.Temporal` and
+`Graphos.Context.TemporalConfig`. Graphos' configuration imports the latter.
+
+### D15: `graphos-graph-export` without Obsidian
+
+`Infrastructure/Export/Obsidian.hs` writes a vault canvas through
+`Infrastructure/Export/Canvas.hs`, which uses the diff use case
+(`Graphos.UseCase.Diff`, itself built on `Graphos.UseCase.Subgraph`). Pulling
+that chain into an export library would drag pipeline use cases with it, so
+the Obsidian exporter stays in Graphos and `graphos-graph-export` ships the
+Neo4j, GraphML and JSON/JGF exporters. The Neo4j-only content hash
+(`Graphos.Domain.CypherHash`) moves with it as `Graphos.Export.CypherHash`.
+The atomic-write helpers the exporters use are copied as private modules
+(`Graphos.Export.Internal.*`), since Graphos uses its own copy for all of
+its other file writes.
+
+### D16: Version numbers
+
+The `graphos-types` repository already had an unpublished `v0.1.0.0` tag on
+an older, different module set (and an open pull request extending it).
+Tags are never moved, so the re-extracted package is `graphos-types-0.2.0.0`;
+the five new packages start at `0.1.0.0` and depend on
+`graphos-types >= 0.2 && < 0.3`.
+
+### D17: Dependencies before Hackage: `source-repository-package`
+
+Nothing is on Hackage, so the dependent repositories and Graphos fetch the
+packages from GitHub with `source-repository-package` stanzas pinned to
+commits, the mechanism Graphos already uses for `openspec-view`. Each repo
+builds from a fresh clone with no sibling checkout. When the packages are
+published, the stanzas are dropped and the PVP bounds in the `.cabal` files
+take over.
+
+### D18: Tests
+
+Each package carries the Graphos specs that exercise only its modules (and
+its dependencies), renamed to the package's module names. Specs that need
+Graphos internals (Lean cross-check fixtures, the tree-sitter extractors,
+the MCP server, the loader) stay in Graphos only. Graphos keeps all of its
+specs, imports rewritten, so the Graphos suite also exercises the packages
+end to end.

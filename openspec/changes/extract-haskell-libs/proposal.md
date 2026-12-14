@@ -87,3 +87,14 @@ clean interface boundaries that improve the main project's architecture.
 - **Migration risk:** mitigated by extracting in dependency order
   (types → dependents) and verifying `cabal build --flag dev && cabal test`
   after each wiring step.
+## Scope update (owner decision, 2026-12)
+
+The owner narrowed the scope before implementation: create the six public
+repositories and push the packages, wire Graphos onto them, but do not
+publish to Hackage and do not touch the homelab repository (no template, no
+scaffolding script, no runner deployments, no secrets). Each repository
+therefore carries its own scaffold and a GitHub-hosted CI workflow, and
+Graphos fetches the packages through `source-repository-package` pins until
+they are published. `graphos-types` also carries the graph algebra,
+`graphos-lsp-extract` depends on `graphos-types`, and the Obsidian exporter
+stays in Graphos; see design.md decisions D9–D18.

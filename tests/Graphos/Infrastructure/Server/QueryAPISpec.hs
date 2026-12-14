@@ -22,9 +22,9 @@ import qualified Data.ByteString.Lazy as BSL
 
 import Data.Text.Short (fromText)
 import Graphos.Domain.Types
-import Graphos.Domain.Graph (Graph, buildGraph, gNodes)
-import Graphos.Domain.Graph.Index (buildIndexWithLabels)
-import Graphos.Domain.Graph.Analysis (toCachedFGL)
+import Graphos.Graph (Graph, buildGraph, gNodes)
+import Graphos.Graph.Index (buildIndexWithLabels)
+import Graphos.Graph.Analysis (toCachedFGL)
 import Graphos.UseCase.Load (LoadResult(..))
 import Graphos.UseCase.Query
   ( queryGraphWithIndexScored

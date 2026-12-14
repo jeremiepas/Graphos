@@ -24,7 +24,7 @@ import Test.Hspec
 
 import Graphos.Domain.Types
 import Graphos.Domain.Config (defaultOtelConfig)
-import Graphos.Domain.Graph (buildGraph, makeStubNode)
+import Graphos.Graph (buildGraph, makeStubNode)
 import Graphos.Infrastructure.Logging (LogLevel(..))
 import Graphos.Infrastructure.Observability.SDK (initObservability, ObservabilityEnv(..))
 import Graphos.Infrastructure.Wiring (productionAppEnvWithConfig)

@@ -68,7 +68,7 @@ import System.Mem (performGC)
 import System.Info (arch, compilerName, compilerVersion, os)
 import Text.Printf (printf)
 
-import Graphos.Domain.Graph.Core (makeStubNode, mergeExtractions)
+import Graphos.Graph.Core (makeStubNode, mergeExtractions)
 import Graphos.Domain.Types (Extraction (..), Node, emptyExtraction, nodeId)
 
 -- ───────────────────────────────────────────────

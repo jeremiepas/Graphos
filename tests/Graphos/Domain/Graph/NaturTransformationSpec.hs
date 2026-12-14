@@ -34,15 +34,15 @@ import qualified Data.Graph.Inductive.Query.BCC as BCC
 import qualified Data.Text as T
 import Data.Text.Short (fromText)
 
-import Graphos.Domain.Graph.Core (computeGraphHash)
-import Graphos.Domain.Graph (Graph(..), buildGraph, mergeGraphs, articulationPoints, dominators)
-import Graphos.Domain.Types.Graph (LabeledGraph(LabeledGraph), extractionFromLists)
-import Graphos.Domain.Types.Node (NodeId, Node(..), FileType(..))
-import Graphos.Domain.Types.Edge (Edge(..), EdgeId(..), Relation(..), Confidence(..), relationToText)
-import Graphos.Domain.Graph.FGL (FGLGraph)
-import Graphos.Domain.Graph.Analysis (toCachedFGL, cfgGraph, CachedFGL(..))
-import Graphos.Domain.Community (detectCommunities, selectRepresentatives, buildReverseIndex, communityOf)
-import Graphos.Infrastructure.Export.Neo4j (generateParameterizedStatements)
+import Graphos.Graph.Core (computeGraphHash)
+import Graphos.Graph (Graph(..), buildGraph, mergeGraphs, articulationPoints, dominators)
+import Graphos.Types.Graph (LabeledGraph(LabeledGraph), extractionFromLists)
+import Graphos.Types.Node (NodeId, Node(..), FileType(..))
+import Graphos.Types.Edge (Edge(..), EdgeId(..), Relation(..), Confidence(..), relationToText)
+import Graphos.Graph.FGL (FGLGraph)
+import Graphos.Graph.Analysis (toCachedFGL, cfgGraph, CachedFGL(..))
+import Graphos.Leiden (detectCommunities, selectRepresentatives, buildReverseIndex, communityOf)
+import Graphos.Export.Neo4j (generateParameterizedStatements)
 -- | Reuse the canonical 'Arbitrary Graph' instance declared in CollisionSpec.
 -- The empty export list pulls in only that instance; our own fixtures live
 -- locally in this module.

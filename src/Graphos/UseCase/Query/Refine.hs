@@ -42,8 +42,8 @@ import Data.Text.Short (toText)
 
 import Graphos.Domain.Types (NodeId, Node(..), FileType(..))
 import Graphos.Domain.Graph.Score (ScoredNode(..), QueryResponse(..), resultHash)
-import Graphos.Domain.Graph.Index (GraphIndex, communityOfNode)
-import Graphos.Domain.Community.Composition (CommunityComposition(..), CompositionMap)
+import Graphos.Graph.Index (GraphIndex, communityOfNode)
+import Graphos.Types.Composition (CommunityComposition(..), CompositionMap)
 
 data EdgeMode = Semantic | All
   deriving (Eq, Show, Read)
