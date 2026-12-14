@@ -254,7 +254,7 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
   let algo = clusterAlgorithmFromConfig (gcClustering (cfgGraphosConfig configWithStreaming))
       labels = carriedLabels retainedOldP retainedLabels finalCommMap
       clusterOut = tickClusterOutput algo labels enrichedGraph0 finalCommMap
-      enrichedGraph = coEnrichedGraph clusterOut
+      enrichedGraph = coGraph clusterOut
       analysis = coAnalysis clusterOut
       outDir = cfgOutputDir configWithStreaming
       embeddingsPath = if cfgEmbed configWithStreaming then Just "embeddings.json" else Nothing
@@ -330,7 +330,7 @@ tickClusterOutput :: ClusterAlgorithm -> Maybe (Map.Map CommunityId Text) -> Gra
 tickClusterOutput algo labels graph0 commMap
   | Map.null commMap =
       ClusterOutput
-        { coEnrichedGraph = graph, coGraphToWrite = graph, coCommunities = Map.empty
+        { coGraph = graph, coCommunities = Map.empty
         , coCohesion = Map.empty, coAnalysis = analyzeGraph graph Map.empty Map.empty
         , coLabels = Nothing, coAggregates = [] }
   | otherwise =
@@ -340,7 +340,7 @@ tickClusterOutput algo labels graph0 commMap
                        { analysisPartitionQuality = Just (scorePartitionAs algo withComps commMap) }
           joined = joinCommunitiesToNodes withComps commMap
       in ClusterOutput
-           { coEnrichedGraph = withComps, coGraphToWrite = joined, coCommunities = commMap
+           { coGraph = joined, coCommunities = commMap
            , coCohesion = cohesion, coAnalysis = analysis, coLabels = labels
            , coAggregates = computeCommunityAggregates joined commMap cohesion (analysisArticulation analysis) labels }
   where graph = joinCommunitiesToNodes graph0 Map.empty
@@ -518,7 +518,9 @@ runSingleFilePipeline appEnv config filePath = catch (do
 
       -- Per-community composition (cluster-composition): feeds the
       -- composition-aware labeling prompt and the exported graph.json.
-      let enrichedGraph = withCompositions enrichedGraph0 finalCommMap
+      -- Nodes carry their community, as in a full build's graph.json, so
+      -- graph.html reads the same assignment (GH #404).
+      let enrichedGraph = joinCommunitiesToNodes (withCompositions enrichedGraph0 finalCommMap) finalCommMap
 
       llmLabels <- if cfgLabel config
         then do

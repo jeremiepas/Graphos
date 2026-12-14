@@ -16,6 +16,13 @@
   `docs/reference/lean-critique-backend.md`.
 
 ### Fixed
+- **`graph.html` community ids (#404).** The `graph.html` a build writes
+  now carries each node's community: every node was `community_id: -1`
+  while `graph.json` from the same run had the real ids, so drill-down in
+  the static viewer never found a community. The clustering stage handed
+  the exporters a graph without the community join it streamed to
+  `graph.json`; it now returns one graph, shared by `graph.json` and every
+  export (full build, `--cluster-only`, watch ticks and single-file ingest).
 - **`.m` detection and Nix directory imports (#394).** A MATLAB, Octave or
   Mercury `.m` file is now recognised when it starts with a UTF-8 byte-order
   mark or an Octave `#` comment, and an Objective-C marker counts only at
