@@ -6,13 +6,17 @@ script (`viewer.js`, `viewer.css` and the vendored renderer) comes from the
 those files beside the document. This page lists how the viewer is navigated:
 the address in the URL, Back and Forward, the breadcrumb, the keyboard and
 the path between two nodes. Everything here works the same on `graphos serve`
-and on `file://`; none of it sends a request.
+and on `file://`; apart from the one payload request of a remote-mode
+document, none of it sends a request.
 
 > **Large graphs.** Above the embed threshold (`--html-embed-threshold`,
 > 32 MiB of estimated payload by default) `--html-mode auto` writes a
-> remote-mode `graph.html` with no embedded graph. The static viewer does not
-> boot such a document yet (jeremiepas/graphos-studio#42), so none of the
-> navigation below is available there; use the Studio for those graphs.
+> remote-mode `graph.html` with no embedded graph. Opened through
+> `graphos serve`, the viewer fetches the graph once from `api/payload` and
+> then works as described here. Opened from `file://`, it says to use
+> `graphos serve` instead. Above 256 MiB of estimated payload, `graphos serve`
+> refuses `api/payload` and the page points to graphos-studio, which loads
+> such graphs slice by slice.
 
 The navigation bar and the path panel are emitted hidden: a viewer bundle
 older than this navigation shows nothing in their place, and the current one

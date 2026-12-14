@@ -11,7 +11,16 @@ See proposal.md (Why). `graphos serve` holds a `LoadResult`: the graph, the comm
 *Alternatives:*
 - **A sidecar `graph-payload.json` written by the export.** Remote mode was introduced so that an above-threshold export never builds the payload, and a sidecar would give that up.
 - **Make the static viewer fetch `graph.json` and convert it.** About four times larger, with no aggregates.
-- **Slice-backed static viewer.** A rewrite of search, Full depth, N-hop expansion and paths. The Studio already does this.
+
+### D1b — Rejected: a slice-backed static viewer
+
+The alternative that keeps `progressive-graph-viewer`'s "never request the full graph" rule for every viewer is to make the static viewer a second progressive client. It would boot from `/api/slice/overview`, page communities from `/api/slice/community`, and expand from `/api/slice/neighborhood`. It was rejected for the following reasons:
+
+- **Search fallback, Full depth, Custom N-hop expansion, facet counts and the viewer-navigation shortest path all read the whole graph in memory.** Each would need a slice-backed rewrite with partial-data states (loaded fractions, eviction, hash-mismatch recovery). That is the entire `progressive-graph-viewer` surface, which the graphos-studio Studio viewer already implements.
+- **Two progressive clients would duplicate that behaviour and drift apart.**
+- **The static viewer's use case is graphs a browser can hold.** The serve cap (D2) makes that boundary explicit: up to the cap, the static viewer boots from the whole payload; above it, the server refuses with 413 and the page points to the Studio.
+
+The spec delta therefore narrows the prohibition to the progressive viewer and bounds the static viewer by the cap, instead of extending slice loading to it.
 
 ### D2 — A cap, decided before building
 
@@ -21,9 +30,13 @@ See proposal.md (Why). `graphos serve` holds a `LoadResult`: the graph, the comm
 
 The route sits in `QueryAPI`'s GET dispatch with `respondRead`, so it shares the allowed-origin echo, the Host guard (the serve middleware) and the 405 for other methods. It sends `Cache-Control: no-store`, because mutations and watch replace the graph.
 
-### D4 — Node communities from the community map
+### D4 — Node communities: one mechanism, from the nodes
 
-`computePayloadFor` builds a member → community map from the community map and uses it when `nodeCommunityId` is `Nothing`. Nodes that carry an id keep it. This also fixes embedded exports, whose payload nodes were all `-1`.
+The payload reads `nodeCommunityId` from the graph's nodes, with `-1` when there is none.
+- **Pipeline path:** since #406 the clustering stage hands the export the joined graph, so its nodes already carry their community.
+- **Serve path:** the loaded `graph.json` carries the ids on its nodes, and the loader derives the community map from them.
+
+A first version of this change also filled missing ids from the community map. #406 made that redundant on both paths, so it was removed. `PayloadAPISpec` pins `/api/payload` ids against the `graph.json` the server loaded, node for node.
 
 ## Risks / Trade-offs
 

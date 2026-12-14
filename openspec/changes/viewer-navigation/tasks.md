@@ -5,9 +5,10 @@
 > tests land there (jeremiepas/graphos-studio#41); this repository carries the
 > `graph.html` mount points, the HTMLSpec checks, the Lean model and the docs.
 >
-> Known limit: a remote-mode `graph.html` (payload above the 32 MiB embed
-> threshold) is not booted by the static viewer at all, so the navigation is
-> unavailable there until jeremiepas/graphos-studio#42 is fixed.
+> Remote mode: a remote-mode `graph.html` (payload above the 32 MiB embed
+> threshold) boots under `graphos serve` from `api/payload` (change
+> `viewer-remote-payload`, jeremiepas/graphos-studio#44), so the navigation
+> works there too; opened from `file://` it says to use `graphos serve`.
 
 ## 1. Hash codec + restore precedence (foundation)
 

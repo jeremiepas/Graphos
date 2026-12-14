@@ -15,7 +15,6 @@ import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.IORef (newIORef, readIORef, writeIORef, modifyIORef)
 import Data.List (sort)
-import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import Network.HTTP.Types
   ( Method, Status, ResponseHeaders, RequestHeaders, methodGet, methodPost
@@ -23,12 +22,10 @@ import Network.HTTP.Types
 import Network.Wai
 import Network.Wai.Internal (ResponseReceived(..))
 
-import Graphos.Domain.Graph (buildGraph)
-import Graphos.Domain.Types (extractionFromLists)
 import Graphos.Infrastructure.Server.QueryAPI (apiApp)
 import Graphos.Infrastructure.Server.PayloadAPI (handleViewerPayloadWith)
-import Graphos.UseCase.Load (LoadResult)
-import Graphos.UseCase.Query.SliceSpec (sliceNode, sliceEdge, loadResultFrom, pagingFixture)
+import Graphos.UseCase.Load (loadGraphFromFile)
+import Graphos.UseCase.Query.SliceSpec (pagingFixture)
 
 runResponse :: Response -> IO (Status, ResponseHeaders, BSL.ByteString)
 runResponse resp = do
@@ -65,13 +62,25 @@ arr k o = case KM.lookup (Key.fromText k) o of
   Just (Array a) -> toList a
   other -> error ("no array " ++ show k ++ ": " ++ show other)
 
--- | Nodes that carry no community id of their own: what the pipeline hands
--- the export. The community map alone says where they belong.
-unannotated :: LoadResult
-unannotated =
-  let nodes = map (sliceNode Nothing) ["a", "b", "c", "d"]
-      g = buildGraph False (extractionFromLists nodes [sliceEdge "a" "b", sliceEdge "c" "d"])
-  in loadResultFrom g (Map.fromList [(1, ["a", "b"]), (2, ["c", "d"])])
+-- | A graph.json whose nodes carry their community only in their metadata.
+jgfFixture :: FilePath
+jgfFixture = "tests/fixtures/jgf/community-metadata-only.json"
+
+-- | Per-node community ids written in a graph.json, in node-id order (the
+-- order of the payload's strings table); -1 for a node without one.
+jsonCommunityIds :: BSL.ByteString -> [(T.Text, Int)]
+jsonCommunityIds raw = case eitherDecode raw of
+  Right (Object top) | Just (Object g) <- KM.lookup "graph" top ->
+    sort [ (nid, comm) | (nid, n) <- nodesOf (KM.lookup "nodes" g)
+                       , let comm = case n of
+                               Object o | Just (Object md) <- KM.lookup "metadata" o
+                                        , Just (Number c) <- KM.lookup "community_id" md -> round c
+                               _ -> -1 ]
+  other -> error ("not a graph.json: " ++ show other)
+  where
+    nodesOf (Just (Object m)) = [ (Key.toText k, v) | (k, v) <- KM.toList m ]
+    nodesOf (Just (Array a)) = [ (i, v) | v@(Object o) <- toList a, Just (String i) <- [KM.lookup "id" o] ]
+    nodesOf _ = []
 
 spec :: Spec
 spec = describe "GET /api/payload (viewer-remote-payload)" $ do
@@ -87,12 +96,17 @@ spec = describe "GET /api/payload (viewer-remote-payload)" $ do
     length (arr "strings" o) `shouldBe` 1220
     length (arr "aggregates" o) `shouldBe` 2
 
-  it "gives each node the community the community map assigns when it carries none" $ do
-    (_, _, body) <- runResponse (handleViewerPayloadWith maxBound unannotated)
+  it "carries, node for node, the community ids of the graph.json it serves (#404)" $ do
+    raw <- BSL.readFile jgfFixture
+    loaded <- loadGraphFromFile jgfFixture
+    lr <- either (fail . T.unpack) pure loaded
+    (_, _, body) <- runResponse (handleViewerPayloadWith maxBound lr)
     let o = decodeObj body
-        comms = [ c | Object n <- arr "nodes" o, Just (Number c) <- [KM.lookup "community_id" n] ]
-    -- strings are sorted: a, b, c, d
-    comms `shouldBe` [1, 1, 2, 2]
+        ids = [ i | String i <- arr "strings" o ]
+        comms = [ round c | Object n <- arr "nodes" o, Just (Number c) <- [KM.lookup "community_id" n] ]
+        expected = jsonCommunityIds raw
+    zip ids comms `shouldBe` expected
+    map snd expected `shouldSatisfy` any (>= 0)
 
   it "answers 413 with the estimate and the cap above the cap" $ do
     (st, _, body) <- runResponse (handleViewerPayloadWith 100 pagingFixture)

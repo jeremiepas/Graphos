@@ -154,18 +154,12 @@ computePayload :: Graph -> Analysis -> Maybe (Map.Map CommunityId Text) -> [VisC
 computePayload g analysis = computePayloadFor g (analysisCommunities analysis)
 
 -- | 'computePayload' from the community map alone (what @graphos serve@ holds
--- after loading @graph.json@). A node that carries no community id of its own
--- takes the one the community map gives it, so node and aggregate records
--- always agree (the pipeline hands the export a graph whose nodes are not
--- annotated yet).
+-- after loading @graph.json@). Node community ids are read from the nodes
+-- themselves, as the exported @graph.json@ carries them (#404).
 computePayloadFor :: Graph -> CommunityMap -> Maybe (Map.Map CommunityId Text) -> [VisCommunityAggregate] -> VisPayload
 computePayloadFor g commMap mLabels aggregates =
   let
     nodeMap = gNodes g
-    memberOf = Map.fromList [ (m, cid) | (cid, members) <- Map.toList commMap, m <- members ]
-    communityOfNode n = case nodeCommunityId n of
-      Just c  -> c
-      Nothing -> Map.findWithDefault (-1) (nodeId n) memberOf
     edgeMap = gEdges g
 
     -- 1. Collect strings for interning (deterministic order)
@@ -189,7 +183,7 @@ computePayloadFor g commMap mLabels aggregates =
                { vnLabel      = truncateLabel (sanitize (toText (nodeLabel n)))
                , vnFileIdx    = Map.findWithDefault 0 (toText (nodeSourceFile n)) fileToIdx
                , vnLine       = maybe 0 id (nodeLineStart n)
-               , vnCommId     = communityOfNode n
+               , vnCommId     = maybe (-1) id (nodeCommunityId n)
                , vnDegree     = maybe 0 id (nodeDegree n)
                , vnIsBridge   = maybe False id (nodeIsBridge n)
                , vnKindIdx    = maybe 0 (\k -> Map.findWithDefault 0 (toText k) kindToIdx) (nodeKind n)
