@@ -410,6 +410,8 @@ spec = do
       T.isInfixOf "label-a" raw `shouldBe` False
       T.isInfixOf "<meta name='graphos-data-mode' content='remote'>" raw `shouldBe` True
       T.isInfixOf "<meta name='graphos-slice-api' content='api/slice/overview'>" raw `shouldBe` True
+      -- viewer-remote-payload: the payload endpoint the static viewer boots from
+      T.isInfixOf "<meta name='graphos-payload-api' content='api/payload'>" raw `shouldBe` True
       T.isInfixOf "requires graphos serve" raw `shouldBe` True
       T.isInfixOf "<script src='viewer.js'></script>" raw `shouldBe` True
       T.isInfixOf "<link rel='stylesheet' href='viewer.css'>" raw `shouldBe` True

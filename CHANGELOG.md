@@ -13,10 +13,18 @@
   community ▸ node; `/`, `Esc`, `f` and `?` focus the search, walk back up,
   fit the view and list the shortcuts; and two marked nodes get a shortest
   path, highlighted across communities. The navigation bar and path panel
-  are emitted hidden for older viewer bundles. Not yet available on a
-  remote-mode `graph.html` (above the 32 MiB embed threshold), which the
-  static viewer does not boot (jeremiepas/graphos-studio#42). See
+  are emitted hidden for older viewer bundles. See
   [HTML viewer navigation](docs/reference/html-viewer.md).
+- **Remote-mode `graph.html` boots under `graphos serve` (viewer-remote-payload).**
+  `graphos serve` answers `GET /api/payload` with the interned viewer
+  payload of the graph it holds (the JSON an embedded document inlines),
+  through the same origin and Host policy as the other reads and never
+  cached; a remote-mode `graph.html` names it in
+  `<meta name="graphos-payload-api">`, and the graphos-studio viewer boots
+  from it (jeremiepas/graphos-studio#42). Above 256 MiB of estimated payload
+  the endpoint answers 413 and points to graphos-studio. A 300,000-node graph
+  (59.5 MB payload) is served in under 3 s and boots in the browser in under
+  5 s.
 - **Optional Lean 4 surprise-score backend (AVI-1677).** A build with the
   `lean-critique` Cabal flag links the pinned `graphos-lean-critique` 0.2.1
   release (`scripts/lean-critique/pin.env`: exact version and SHA256) and can

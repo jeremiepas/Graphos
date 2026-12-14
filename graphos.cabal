@@ -335,6 +335,7 @@ library
                       Graphos.Infrastructure.Server.QueryAPI
                       Graphos.Infrastructure.Server.ResearchAPI
                       Graphos.Infrastructure.Server.SliceAPI
+                      Graphos.Infrastructure.Server.PayloadAPI
                       Graphos.Infrastructure.Server.ViewAPI
                      -- Infrastructure - Tracking
                       Graphos.Infrastructure.Tracking.Cost
@@ -704,6 +705,7 @@ test-suite graphos-test
     Graphos.Infrastructure.Server.MCPDifferentialContextSpec
     Graphos.Infrastructure.Server.QueryAPISpec
     Graphos.Infrastructure.Server.SliceAPISpec
+    Graphos.Infrastructure.Server.PayloadAPISpec
     Graphos.UseCase.Query.SliceSpec
     Graphos.UseCase.Query.GroupsSpec
     Graphos.Infrastructure.Server.StaticSpec

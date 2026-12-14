@@ -141,6 +141,7 @@ import qualified Graphos.Infrastructure.Server.MCPRuntimeCommunitySpec
 import qualified Graphos.Infrastructure.Server.MCPDifferentialContextSpec
 import qualified Graphos.Infrastructure.Server.QueryAPISpec
 import qualified Graphos.Infrastructure.Server.SliceAPISpec
+import qualified Graphos.Infrastructure.Server.PayloadAPISpec
 import qualified Graphos.UseCase.Query.SliceSpec
 import qualified Graphos.UseCase.Query.GroupsSpec
 import qualified Graphos.Infrastructure.Server.StaticSpec
@@ -335,6 +336,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Infrastructure.Server.MCPDifferentialContextSpec.spec
   Graphos.Infrastructure.Server.QueryAPISpec.spec
   Graphos.Infrastructure.Server.SliceAPISpec.spec
+  Graphos.Infrastructure.Server.PayloadAPISpec.spec
   Graphos.UseCase.Query.SliceSpec.spec
   Graphos.UseCase.Query.GroupsSpec.spec
   Graphos.Infrastructure.Server.StaticSpec.spec

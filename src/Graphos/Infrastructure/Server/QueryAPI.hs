@@ -24,6 +24,7 @@ import Network.Wai.Handler.Warp (runSettings, setPort, setHost, defaultSettings)
 import qualified Data.ByteString.Lazy as BSL
 import Network.HTTP.Types
   ( Status
+  , Header
   , status200
   , status400
   , status401
@@ -57,6 +58,7 @@ import Graphos.Domain.Query.Cypher.Eval (evaluateStatement, MutationResult(..), 
 import Graphos.Infrastructure.Export.PersistMutation (persistMutatedGraph)
 import Graphos.UseCase.Load (LoadResult(..))
 import Graphos.Infrastructure.Server.ResearchAPI (handleResearch)
+import Graphos.Infrastructure.Server.PayloadAPI (handleViewerPayload, PayloadRequest(..))
 import Graphos.Infrastructure.Server.OriginPolicy
   ( OriginCheck(..), RequestPolicy(..), requestPolicy
   , allowedOriginHeaders, rewriteOriginHeaders, hostGuard, warnRejectedOrigins )
@@ -159,6 +161,7 @@ apiAppRef shared req respond = do
               ["api", "cluster"]  -> handleCluster lr req respondRead
               ["api", "research"]              -> handleResearch lr req respondRead
               ["api", "slice", "overview"]     -> respondRead (handleSliceOverview lr)
+              ["api", "payload"]               -> handleViewerPayload (payloadRequest origin readHeaders req) lr respondRead
               ["api", "slice", "community"]    -> respondRead (handleSliceCommunity defaultSliceLimits lr req)
               ["api", "slice", "neighborhood"] -> respondRead (handleSliceNeighborhood defaultSliceLimits lr req)
               ["api", "groups", "evaluate"]    -> respondRead (handleGroupEvaluate defaultSliceLimits lr req)
@@ -166,6 +169,18 @@ apiAppRef shared req respond = do
               ["api", "groups"]                -> handleGroupsGet (sharedGraphPath shared) False >>= respondRead
               ["api", "groups", "export"]      -> handleGroupsGet (sharedGraphPath shared) True >>= respondRead
               _ -> respondRead $ corsResponse status404 "Not found"
+
+-- | What @GET /api/payload@ checks before building: the explicit @*@ read
+-- opt-in (its read headers answer @*@), a refused @Origin@, and the
+-- browser's @Sec-Fetch-Site@.
+payloadRequest :: OriginCheck -> [Header] -> Request -> PayloadRequest
+payloadRequest origin readHeaders req = PayloadRequest
+  { prOpenReads     = lookup "Access-Control-Allow-Origin" readHeaders == Just "*"
+  , prOriginRefused = case origin of
+      OriginRefused _ -> True
+      _               -> False
+  , prFetchSite     = lookup "Sec-Fetch-Site" (requestHeaders req)
+  }
 
 -- | GET /api/query?q=<question>&mode=bfs|dfs&budget=<n>
 handleQuery :: LoadResult -> Application
