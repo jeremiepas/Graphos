@@ -16,6 +16,7 @@ module Graphos.Infrastructure.Server.QueryAPI
   , apiAppRef
   , SharedLoad(..)
   , startQueryServer
+  , preflightResponse
   ) where
 
 import Network.Wai

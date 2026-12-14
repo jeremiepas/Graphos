@@ -23,6 +23,7 @@ import Graphos.Infrastructure.Server.OriginPolicy
   ( OriginCheck(..), classifyOrigin, hostAllowed, hostGuard, isLoopbackOrigin
   , parseAllowedOrigins, rewriteOriginHeaders )
 import Graphos.Infrastructure.Server.Static (staticApp, serveAppGuarded)
+import Graphos.Infrastructure.Server.ViewAPI (newViewCatalog)
 import Graphos.UseCase.Query.SliceSpec (pagingFixture)
 
 runReq :: Application -> Method -> ByteString -> Maybe ByteString -> RequestHeaders
@@ -142,7 +143,8 @@ spec = describe "serve origin policy (#383)" $ do
     let withServe k = withSystemTempDirectory "graphos-serve-guard" $ \dir -> do
           writeFile (dir </> "graph.json") "{}"
           ref <- newIORef pagingFixture
-          k (serveAppGuarded "127.0.0.1" dir Nothing (dir </> "graph.json") ref False False)
+          catalog <- newViewCatalog (dir </> "views")
+          k (serveAppGuarded "127.0.0.1" dir Nothing (dir </> "graph.json") ref catalog False False)
     it "refuses a rebinding Host on API routes and static files" $ withServe $ \app ->
       forM_ ["/api/slice/overview", "/graph.json"] $ \p -> do
         (st, _, _) <- runReq app methodGet p (Just "attacker.example:8080") []

@@ -463,6 +463,29 @@ example to call the API from a `graph.html` opened from `file://`.
 A community page that reaches the 20,000-edge cap ends at that member and its
 `next_cursor` resumes there, so walking the cursors still yields every internal edge.
 
+View files (see [19 — View files](../workflows/19-view-files.md)): the API also serves the
+graph-description JSON files dropped in the `views/` sub-directory of `--dir`
+(`graphos-out/views/` by default). Both routes are reads under the origin and `Host` policy
+above, are served by default and with `--api-only`, and answer 404 with `--no-api`; any
+method other than `GET`/`OPTIONS` gets 405. Graphos never writes into `views/`.
+
+| Route | Returns |
+|-------|---------|
+| `GET /api/views` | `{"views":[{"id","title","source","bytes","valid","nodes","edges"}…],"truncated","limit":200}`, sorted by id; an invalid file is listed with `valid: false` and its `error` instead of counts; no `views/` directory gives an empty list |
+| `GET /api/view?id=ID` | the view normalized to `{"id","title","nodes":[{"id","label",…}],"edges":[{"from","to","relation",…}]}` (a Cytoscape.js file is converted); 400 for a missing or invalid id, 404 for an unknown id, 413 over 8 MiB, 422 with a positioned message for a malformed file |
+
+A view id is the file name without `.json`: 1 to 128 characters of `A-Z a-z 0-9 . _ -`, starting
+with a letter or digit, without `..`. Only regular files directly inside `views/` are views:
+symbolic links (whatever their target), sub-directories and other names are ignored by the
+catalog and answered 404 by `/api/view`, so no request can read outside `views/`; a file is opened
+without following links and checked on the opened descriptor, so swapping an entry for a link or
+a FIFO is refused too. Node ids and edge endpoints must be JSON strings: numeric ids are refused
+(422), not converted. A view file is
+at most 8 MiB, nests arrays/objects at most 64 levels deep, and holds at most 20,000 nodes and
+50,000 edges (ids up to 1,024 characters, labels up to 4,096). The catalog decodes a file again
+only when its size, modification or status-change time, or inode changes. `graph.html` lists the views in its **View**
+selector when served (graphos-studio `view-selector.js`); opened from `file://` it stays as before.
+
 ### `init`
 
 `graphos init` — scaffold a documented `graphos.yaml`.
