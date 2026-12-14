@@ -179,7 +179,17 @@ Graphos' workflows and `permissions: contents: read`. It bootstraps devenv
 from `devenv.lock`'s nixpkgs revision, then runs `cabal build all --flag dev`,
 `cabal test all --flag dev`, `cabal check` and `cabal sdist`. No Hackage
 workflow is shipped: every README documents the manual `cabal upload` steps,
-and no secret is stored anywhere.
+and this change adds no secret anywhere. The `graphos-types` CI runs for
+`master` (its default branch) only.
+
+The `graphos-types` repository predates this change and still carries
+Hackage publishing that contradicts this decision: a repository Actions
+secret `HACKAGE_API_KEY`, a stale `main` branch whose `publish.yml` uploads
+with it, and older feature branches plus open pull request #3 that carry a
+`hackage.yml`. They belong to the owner and were left in place (nothing was
+deleted or closed); removing the secret and retiring those branches and the
+pull request is an owner action, tracked as task 9.5. The five new
+repositories have none of these.
 
 ### D11: The graph algebra lives in `graphos-types`
 
@@ -222,8 +232,10 @@ amended accordingly. The session settings it needs from Graphos'
 configuration (`CallHierarchyMode`, `callHierarchyModeFromText`,
 `defaultLSPTimeoutSeconds`, `defaultCallHierarchyMaxSymbols`) move to
 `Graphos.LSP.Settings`; `Graphos.Domain.Config.Extraction` re-exports them.
-The four-line COBOL extension normaliser is copied privately rather than
-importing Graphos' COBOL module.
+The four-line COBOL extension normaliser (`normaliseCobolExtension`) now
+lives once, in `Graphos.LSP.ServerMap` (graphos-lsp-extract 0.1.1.0);
+`Graphos.Domain.Cobol` re-exports it instead of keeping its own copy, so
+the two cannot drift.
 
 ### D14: `graphos-context` carries the temporal boost
 

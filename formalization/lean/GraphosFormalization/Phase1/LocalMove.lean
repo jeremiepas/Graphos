@@ -7,10 +7,10 @@
   §2 INV-Q3 (`theorem modularity_localMoveNonDecreasing`), §5 fixture 4.
 
   Pinned Haskell surface:
-    * `localMovingPass`   — `src/Graphos/Domain/Community.hs:494`
-    * `localMovingLoop`   — `src/Graphos/Domain/Community.hs:502` (σ_tot update 527-530)
-    * `bestCommunityFor`  — `src/Graphos/Domain/Community.hs:551` (gain rule 558-566)
-    * `localMovesFrom`    — `src/Graphos/Domain/Community.hs:374` (seeded single pass)
+    * `localMovingPass`   — `graphos-leiden/src/Graphos/Leiden.hs:494`
+    * `localMovingLoop`   — `graphos-leiden/src/Graphos/Leiden.hs:502` (σ_tot update 527-530)
+    * `bestCommunityFor`  — `graphos-leiden/src/Graphos/Leiden.hs:551` (gain rule 558-566)
+    * `localMovesFrom`    — `graphos-leiden/src/Graphos/Leiden.hs:374` (seeded single pass)
 
   ## What is proved
 

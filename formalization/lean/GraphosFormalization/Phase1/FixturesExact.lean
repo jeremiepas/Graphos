@@ -7,9 +7,9 @@
   functional `(Q)`), §6 (cross-check contract).
 
   Pinned Haskell surface:
-    * `modularity`            — `src/Graphos/Domain/Community.hs:151-167`
-    * `computeCommunityStats` — `src/Graphos/Domain/Community.hs:92-107`
-    * `degree`                — `src/Graphos/Domain/Graph/Query.hs:44`
+    * `modularity`            — `graphos-leiden/src/Graphos/Leiden.hs:151-167`
+    * `computeCommunityStats` — `graphos-leiden/src/Graphos/Leiden.hs:92-107`
+    * `degree`                — `graphos-types/src/Graphos/Graph/Query.hs:44`
 
   ## What is proved
 

@@ -20,7 +20,7 @@
 --   (`UseCase/Build.hs:12`),
 --
 -- over the real `Extraction` values (`Map NodeId Node`), using the real
--- `mergeExtractions` (`Domain/Graph/Core.hs:129-136`, first/old-wins
+-- `mergeExtractions` (`graphos-types/src/Graphos/Graph/Core.hs:129-136`, first/old-wins
 -- `Map.union` on both components). Views are built once, outside the timed
 -- region, and each run folds a family of /pairwise-disjoint/ views of
 -- `viewSize = 1000` node keys — the AC-3 fixture. The fold result is forced to

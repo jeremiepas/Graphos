@@ -6,7 +6,7 @@
   `Ext`), §1.2 (diagrams), §1.3 (cocones), §2 (`mergedExtraction_isColimit`).
 
   Pinned Haskell surface:
-    * `mergeExtractions` — `src/Graphos/Domain/Graph/Core.hs:129-136`
+    * `mergeExtractions` — `graphos-types/src/Graphos/Graph/Core.hs:129-136`
     * `emptyExtraction`   — `src/Graphos/UseCase/Build.hs:12`
     * build-path fold      — `src/Graphos/UseCase/Build.hs:12` (`foldr`)
     * streaming fold sites — `src/Graphos/UseCase/Extract/Core.hs:124,466,506` (`foldl'`)
@@ -217,7 +217,7 @@ end ExtView
 /-! ## §1.1 The objects of `Ext`: extraction views -/
 
 /-- An extraction view (§0.2): the node map and the edge map of one
-`Extraction` (`Domain/Graph/Core.hs:100`). Node keys and edge keys are kept
+`Extraction` (`graphos-types/src/Graphos/Graph/Core.hs:100`). Node keys and edge keys are kept
 separate because `EdgeId` is its own key space (`EdgeId Text`, `Convert.hs:165`),
 and the merge acts independently on the two maps. -/
 structure Extraction (NodeKey EdgeKey Node Edge : Type) where
@@ -257,7 +257,7 @@ def emptyExtraction {NK EK N E : Type} : Extraction NK EK N E :=
   ⟨ExtView.empty, ExtView.empty⟩
 
 /-- `mergeExtractions`: key-wise `Map.union` on both maps, **first operand wins**
-(`Domain/Graph/Core.hs:129-136`; head-rnd correction M-5). -/
+(`graphos-types/src/Graphos/Graph/Core.hs:129-136`; head-rnd correction M-5). -/
 def mergeExtractions {NK EK N E : Type} (A B : Extraction NK EK N E) : Extraction NK EK N E :=
   ⟨ExtView.union A.extNodes B.extNodes, ExtView.union A.extEdges B.extEdges⟩
 

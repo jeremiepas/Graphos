@@ -43,10 +43,10 @@ import Network.HTTP.Client
   )
 import Network.HTTP.Types.Status (statusCode)
 
-import Graphos.Domain.CypherHash (nodeIdHash)
+import Graphos.Export.CypherHash (nodeIdHash)
 import Graphos.Domain.Types
-import Graphos.Domain.Graph
-import Graphos.Infrastructure.Export.Neo4j
+import Graphos.Graph
+import Graphos.Export.Neo4j
 
 uri, user :: Text
 uri      = "http://localhost:17474"

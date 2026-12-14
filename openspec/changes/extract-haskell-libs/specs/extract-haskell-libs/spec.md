@@ -21,14 +21,22 @@ Graphos, `README.md` (including the manual Hackage release steps),
 Each library repository SHALL have a `.github/workflows/ci.yml` that runs on
 every push and pull request on a GitHub-hosted runner, builds and tests the
 package with the toolchain from `devenv.nix`, pins every action to a full
-commit SHA and declares `permissions: contents: read`. No workflow SHALL
-upload to Hackage or require a secret.
+commit SHA and declares `permissions: contents: read`. No workflow on a
+repository's default branch SHALL upload to Hackage or require a secret, and
+this change SHALL NOT add secrets. Pre-existing Hackage publishing in the
+`graphos-types` repository (an Actions secret, a stale `main` branch with a
+publish workflow, older branches and an open pull request with a Hackage
+workflow) is outside this change; removing it is the owner's decision.
 
 #### Scenario: CI builds and tests the package
 - **WHEN** a push triggers the CI workflow
 - **THEN** the job runs `cabal build`, `cabal test`, `cabal check` and
   `cabal sdist`
 - **AND** every `uses:` reference is pinned to a 40-character commit SHA
+
+#### Scenario: graphos-types CI runs for its default branch only
+- **WHEN** a commit is pushed to the stale `main` branch of `graphos-types`
+- **THEN** the CI workflow of `master` does not run for it
 
 ### Requirement: graphos-types package
 

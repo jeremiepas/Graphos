@@ -21,8 +21,8 @@ import System.Environment (lookupEnv)
 import Prelude
 
 import Graphos.Domain.Types
-import Graphos.Domain.Graph
-import Graphos.Infrastructure.Export.Neo4j
+import Graphos.Graph
+import Graphos.Export.Neo4j
 
 uri, user :: Text
 uri      = "http://localhost:17474"
