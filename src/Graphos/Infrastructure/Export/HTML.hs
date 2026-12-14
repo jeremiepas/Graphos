@@ -266,6 +266,7 @@ htmlBodySkeletonWith loadingText g analysis =
     , "    </div>"
     , "  </div>"
     , "</header>"
+    , viewerNavBar
     , "<div class='layout'>"
     , "  <div id='graph'><div id='loading'>" <> loadingText <> "</div></div>"
     , "  <div id='sidebar'>"
@@ -294,6 +295,7 @@ htmlBodySkeletonWith loadingText g analysis =
     , "          <div class='neighbors' id='selectedNeighbors'></div>"
     , "        </div>"
     , "      </div>"
+    , viewerPathPanel
     , "      <div class='sidebar-section' id='communitiesSection'>"
     , "        <h3>Depth</h3>"
     , "        <p id='phaseHint'>Click a community dot to explore.</p>"
@@ -305,6 +307,7 @@ htmlBodySkeletonWith loadingText g analysis =
     , "    </div>"
     , "  </div>"
     , "</div>"
+    , viewerHelpOverlay
     , "<script>"
     , "  // Graphos inline payload (no data fetch; viewer assets are served beside this file)"
     , "  const _payloadData = "
@@ -313,6 +316,30 @@ htmlBodySkeletonWith loadingText g analysis =
     statsText = T.pack $ show (Map.size $ gNodes g) ++ " nodes, "
               ++ show (Map.size $ gEdges g) ++ " edges, "
                ++ show (length $ analysisCommunities analysis) ++ " communities"
+
+-- | Mount points of the viewer navigation (openspec change
+-- @viewer-navigation@): the history controls and the breadcrumb above the
+-- canvas. The runtime-served viewer fills and wires them; the markup here is
+-- static and carries no behaviour.
+viewerNavBar :: Text
+viewerNavBar =
+  T.intercalate "\n"
+    [ "<nav class='nav-bar' id='navBar' aria-label='Viewer navigation'>"
+    , "  <button type='button' class='nav-history-btn' id='navHistoryBack' title='Back to the previous viewer position' aria-label='Back' disabled>&#8592;</button>"
+    , "  <button type='button' class='nav-history-btn' id='navHistoryForward' title='Forward to the next viewer position' aria-label='Forward' disabled>&#8594;</button>"
+    , "  <div class='breadcrumb' id='breadcrumb' aria-label='Position'></div>"
+    , "  <button type='button' class='nav-help-btn' id='navHelp' title='Keyboard shortcuts (?)' aria-label='Keyboard shortcuts'>?</button>"
+    , "</nav>"
+    ]
+
+-- | Mount point of the path endpoints and summary (sidebar, under the node
+-- detail panel), hidden until a node is selected or an endpoint is marked.
+viewerPathPanel :: Text
+viewerPathPanel = "      <div class='sidebar-section path-panel' id='pathPanel'></div>"
+
+-- | Mount point of the keyboard help overlay, hidden until opened.
+viewerHelpOverlay :: Text
+viewerHelpOverlay = "<div class='help-overlay' id='helpOverlay' hidden></div>"
 
 -- | Node data for JSON export
 data VisNode = VisNode
