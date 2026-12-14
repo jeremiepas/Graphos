@@ -3,6 +3,20 @@
 ## Unreleased
 
 ### Added
+- **Viewer navigation (viewer-navigation).** The `graph.html` document now
+  has mount points for the history controls, the breadcrumb, the path panel
+  and the keyboard help overlay; the graphos-studio viewer fills them. With
+  that viewer, the position (depth, community, node, hop radius, facets)
+  lives in the address fragment, so links restore it on `graphos serve` and
+  on `file://`; browser Back and Forward step through positions (facet and
+  hop changes rewrite the current entry); a breadcrumb shows Overview ▸
+  community ▸ node; `/`, `Esc`, `f` and `?` focus the search, walk back up,
+  fit the view and list the shortcuts; and two marked nodes get a shortest
+  path, highlighted across communities. The navigation bar and path panel
+  are emitted hidden for older viewer bundles. Not yet available on a
+  remote-mode `graph.html` (above the 32 MiB embed threshold), which the
+  static viewer does not boot (jeremiepas/graphos-studio#42). See
+  [HTML viewer navigation](docs/reference/html-viewer.md).
 - **Optional Lean 4 surprise-score backend (AVI-1677).** A build with the
   `lean-critique` Cabal flag links the pinned `graphos-lean-critique` 0.2.1
   release (`scripts/lean-critique/pin.env`: exact version and SHA256) and can

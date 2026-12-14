@@ -126,6 +126,16 @@ example :
     keyAction .escapeKey { pos := deepState.pos, helpOpen := true }
       = { pos := deepState.pos, helpOpen := false } := by decide
 
+/-- Escape in a search field holding text clears it first (position kept);
+the second Escape closes the panel. -/
+example :
+    (keyAction .escapeKey { pos := deepState.pos, inputHasText := true }).pos
+      = deepState.pos := by decide
+example :
+    (keyAction .escapeKey (keyAction .escapeKey
+        { pos := deepState.pos, inputHasText := true })).pos
+      = .community 483 := by decide
+
 -- Requirement: In-viewer shortest path between two nodes -----------------------
 
 /-- Scenario "Path found and highlighted": the exact shortest path... -/
