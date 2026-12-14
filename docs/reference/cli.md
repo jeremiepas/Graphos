@@ -473,7 +473,10 @@ method other than `GET`/`OPTIONS` gets 405. Graphos never writes into `views/`.
 A view id is the file name without `.json`: 1 to 128 characters of `A-Z a-z 0-9 . _ -`, starting
 with a letter or digit, without `..`. Only regular files directly inside `views/` are views:
 symbolic links (whatever their target), sub-directories and other names are ignored by the
-catalog and answered 404 by `/api/view`, so no request can read outside `views/`. A view file is
+catalog and answered 404 by `/api/view`, so no request can read outside `views/`; a file is opened
+without following links and checked on the opened descriptor, so swapping an entry for a link or
+a FIFO is refused too. Node ids and edge endpoints must be JSON strings: numeric ids are refused
+(422), not converted. A view file is
 at most 8 MiB, nests arrays/objects at most 64 levels deep, and holds at most 20,000 nodes and
 50,000 edges (ids up to 1,024 characters, labels up to 4,096). The catalog decodes a file again
 only when its size or modification time changes. `graph.html` lists the views in its **View**

@@ -58,7 +58,8 @@ cp auth-hypothesis.json graphos-out/views/
 | node `title`, `group`, `kind`, `source_file`; edge `label` | kept when present; a number or boolean is kept as text |
 | any other field | ignored |
 
-In Cytoscape.js files, `data.parent` (or the element's `classes`) becomes the node's `group`.
+In Cytoscape.js files, `data.parent` (or the element's `classes`, an array being joined with
+spaces) becomes the node's `group`, and `data.name` is the label when `data.label` is absent.
 The viewer shows `group` as the node kind and renders a view flat (no community overview).
 
 ## 3. Serve and open

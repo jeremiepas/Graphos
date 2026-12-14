@@ -28,7 +28,7 @@ spec = describe "Graphos.UseCase.IngestView" $ do
   it "summarizes a valid view with title and counts" $ do
     let s = summarizeViewBytes defaultViewLimits (mkId "a")
               "{\"title\":\"Alpha\",\"nodes\":[{\"id\":\"x\"},{\"id\":\"y\"},{\"id\":\"z\"}],\"edges\":[{\"from\":\"x\",\"to\":\"y\"},{\"from\":\"y\",\"to\":\"z\"}]}"
-    [e] <- pure (entries (catalogJSON [s]))
+    [e] <- pure (entries (catalogJSON False [s]))
     field "id" e `shouldBe` Just (String "a")
     field "title" e `shouldBe` Just (String "Alpha")
     field "valid" e `shouldBe` Just (Bool True)
@@ -39,7 +39,7 @@ spec = describe "Graphos.UseCase.IngestView" $ do
 
   it "lists a malformed view as invalid with its error and no counts" $ do
     let s = summarizeViewBytes defaultViewLimits (mkId "broken") "{\"nodes\": ["
-    [e] <- pure (entries (catalogJSON [s]))
+    [e] <- pure (entries (catalogJSON False [s]))
     field "valid" e `shouldBe` Just (Bool False)
     field "title" e `shouldBe` Just (String "broken")
     field "nodes" e `shouldBe` Nothing
@@ -50,11 +50,14 @@ spec = describe "Graphos.UseCase.IngestView" $ do
   it "sorts by id and truncates at the catalog limit" $ do
     let mk i = summarizeViewBytes defaultViewLimits (mkId (T.pack ("v" <> pad i))) "{\"nodes\":[{\"id\":\"a\"}]}"
         pad i = let s = show i in replicate (4 - length s) '0' <> s
-        cat = catalogJSON (map mk (reverse [1 .. catalogLimit + 1 :: Int]))
+        cat = catalogJSON False (map mk (reverse [1 .. catalogLimit + 1 :: Int]))
     length (entries cat) `shouldBe` catalogLimit
     field "truncated" cat `shouldBe` Just (Bool True)
     take 1 (map (field "id") (entries cat)) `shouldBe` [Just (String "v0001")]
-    field "truncated" (catalogJSON [mk (1 :: Int)]) `shouldBe` Just (Bool False)
+    field "truncated" (catalogJSON False [mk (1 :: Int)]) `shouldBe` Just (Bool False)
+
+  it "reports truncated when the listing stopped early" $
+    field "truncated" (catalogJSON True []) `shouldBe` Just (Bool True)
 
   it "never puts an absolute path in source" $
     viewSourcePath (mkId "x") `shouldBe` "views/x.json"

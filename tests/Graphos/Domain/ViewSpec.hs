@@ -122,6 +122,14 @@ spec = describe "Graphos.Domain.View" $ do
       g <- ok "{\"elements\":[{\"data\":{\"id\":\"a\",\"label\":\"A\"}},{\"data\":{\"id\":\"b\"}},{\"data\":{\"source\":\"a\",\"target\":\"b\"}}]}"
       g' <- ok (BSL.toStrict (encode g))
       g' `shouldBe` g
+    it "joins a classes array and maps data.name to label when label is absent" $ do
+      g <- ok "{\"elements\":[{\"classes\":[\"svc\",\"hot\"],\"data\":{\"id\":\"a\",\"name\":\"Alpha\"}},{\"data\":{\"id\":\"b\",\"name\":\"Beta\",\"label\":\"B\"}}]}"
+      map viewNodeGroup (viewGraphNodes g) `shouldBe` [Just "svc hot", Nothing]
+      map viewNodeLabel (viewGraphNodes g) `shouldBe` ["Alpha", "B"]
+    it "names the classes field in its error" $
+      errOf "{\"elements\":[{\"classes\":[1],\"data\":{\"id\":\"a\"}}]}" `shouldMention` ["elements[0].classes[0]"]
+    it "names data.parent in its error" $
+      errOf "{\"elements\":[{\"data\":{\"id\":\"a\",\"parent\":{}}}]}" `shouldMention` ["elements[0].data.parent"]
     it "refuses a document with both shapes" $
       errOf "{\"nodes\":[{\"id\":\"a\"}],\"elements\":[]}" `shouldMention` ["either nodes/edges or elements"]
     it "names the element position of a bad endpoint" $
@@ -132,6 +140,10 @@ spec = describe "Graphos.Domain.View" $ do
 
   describe "malformed views" $ do
     it "not JSON" $ errOf "{\"nodes\": [" `shouldMention` ["not valid JSON"]
+    it "does not echo the bytes of a non-JSON file" $ do
+      let msg = errOf "root:x:0:0:root:/root:/bin/bash"
+      msg `shouldMention` ["not valid JSON"]
+      ("root:" `T.isInfixOf` msg) `shouldBe` False
     it "top level not an object" $ errOf "[1,2]" `shouldMention` ["top level", "object"]
     it "neither shape present" $ errOf "{\"vertices\":[]}" `shouldMention` ["\"nodes\" array", "\"elements\" key"]
     it "empty nodes" $ errOf "{\"nodes\":[]}" `shouldMention` ["at least one node"]

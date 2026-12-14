@@ -4,6 +4,7 @@
 -- into the catalog document.
 module Graphos.UseCase.IngestView
   ( ViewSummary(..)
+  , SummaryResult(..)
   , summarizeView
   , summarizeViewBytes
   , viewSourcePath
@@ -16,23 +17,33 @@ import Data.Aeson (Value, object, (.=))
 import qualified Data.ByteString as BS
 import Data.List (sortOn)
 import Data.Text (Text)
+import qualified Data.Text as T
 
 import Graphos.Domain.View
 
 -- | One catalog entry. A valid entry carries its counts; an invalid one its
--- error message.
+-- error message. Every field is strict, so evaluating a summary to weak head
+-- normal form evaluates it fully and drops the decoded view it came from
+-- (the catalog caches summaries, never graphs).
 data ViewSummary = ViewSummary
   { vsId     :: !ViewId
   , vsBytes  :: !Integer
-  , vsResult :: !(Either ViewError (Text, Int, Int))  -- ^ title, nodes, edges
+  , vsResult :: !SummaryResult
   } deriving (Eq, Show)
+
+data SummaryResult
+  = SummaryValid !Text !Int !Int   -- ^ title, nodes, edges
+  | SummaryInvalid !Text           -- ^ error message
+  deriving (Eq, Show)
 
 -- | Summarize a normalization result for a file of the given size.
 summarizeView :: ViewId -> Integer -> Either ViewError ViewGraph -> ViewSummary
 summarizeView vid size result = ViewSummary
   { vsId = vid
   , vsBytes = size
-  , vsResult = fmap (\g -> (viewGraphTitle g, length (viewGraphNodes g), length (viewGraphEdges g))) result
+  , vsResult = case result of
+      Right g  -> SummaryValid (T.copy (viewGraphTitle g)) (length (viewGraphNodes g)) (length (viewGraphEdges g))
+      Left err -> SummaryInvalid (viewErrorMessage err)
   }
 
 -- | Normalize the bytes of a view file and summarize the result.
@@ -50,14 +61,15 @@ catalogLimit :: Int
 catalogLimit = 200
 
 -- | The catalog document: entries sorted by identifier, at most
--- 'catalogLimit' of them, @truncated@ when more exist.
-catalogJSON :: [ViewSummary] -> Value
-catalogJSON summaries =
+-- 'catalogLimit' of them, @truncated@ when more exist (@moreExist@ says that
+-- entries beyond the given ones were not even considered).
+catalogJSON :: Bool -> [ViewSummary] -> Value
+catalogJSON moreExist summaries =
   let sorted = sortOn vsId summaries
       shown = take catalogLimit sorted
   in object
        [ "views"     .= map entryJSON shown
-       , "truncated" .= (length sorted > catalogLimit)
+       , "truncated" .= (moreExist || length sorted > catalogLimit)
        , "limit"     .= catalogLimit
        ]
 
@@ -69,10 +81,10 @@ entryJSON s =
         , "bytes"  .= vsBytes s
         ]
   in object $ common ++ case vsResult s of
-       Right (title, n, e) ->
+       SummaryValid title n e ->
          [ "title" .= title, "valid" .= True, "nodes" .= n, "edges" .= e ]
-       Left err ->
-         [ "title" .= viewIdText (vsId s), "valid" .= False, "error" .= viewErrorMessage err ]
+       SummaryInvalid msg ->
+         [ "title" .= viewIdText (vsId s), "valid" .= False, "error" .= msg ]
 
 -- | Error body of @GET /api/view@: the message and the requested id.
 viewErrorJSON :: Text -> Maybe Text -> Value

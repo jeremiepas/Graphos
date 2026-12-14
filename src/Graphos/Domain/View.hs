@@ -39,6 +39,7 @@ import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString as BS
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
+import Control.Applicative ((<|>))
 import Control.Monad (foldM, unless, when)
 import qualified Data.Set as Set
 import Data.Maybe (catMaybes)
@@ -208,7 +209,9 @@ normalizeView lim vid bytes
   | BS.length bytes > vlMaxBytes lim = Left (ViewTooLarge (BS.length bytes) (vlMaxBytes lim))
   | jsonNestingDepth bytes > vlMaxDepth lim = Left (ViewTooDeep (vlMaxDepth lim))
   | otherwise = case eitherDecodeStrict' bytes of
-      Left err -> Left (ViewMalformed ("the file is not valid JSON: " <> T.pack err))
+      -- The decoder's message quotes the offending bytes; keep only the
+      -- kind of failure so no file content is echoed (design D5).
+      Left _ -> Left (ViewMalformed "the file is not valid JSON")
       Right v  -> normalizeViewValue lim vid v
 
 -- ───────────────────────────────────────────────
@@ -255,7 +258,9 @@ visShape lim nsV mEsV = do
 
 visNode :: ViewLimits -> Text -> Value -> Check (Located ViewNode)
 visNode lim path = \case
-  Object o -> Located path <$> nodeFrom lim path o (KM.lookup "group" o)
+  Object o -> do
+    grp <- optText lim (path <> ".group") (KM.lookup "group" o)
+    Located path <$> nodeFrom lim path o grp Nothing
   _ -> bad (path <> " must be an object")
 
 visEdge :: ViewLimits -> Text -> Value -> Check (Located ViewEdge)
@@ -312,26 +317,27 @@ cyElement lim path forced = \case
       if isEdge
         then Right . Located path <$> edgeFrom lim dataPath "source" "target" d
         else do
-          let parentOrClasses = case KM.lookup "parent" d of
-                Just v | v /= Null -> Just v
-                _ -> KM.lookup "classes" el
-          Left . Located path <$> nodeFrom lim dataPath d parentOrClasses
+          parent <- optText lim (dataPath <> ".parent") (KM.lookup "parent" d)
+          classes <- classesText (path <> ".classes") (KM.lookup "classes" el)
+          name <- optText lim (dataPath <> ".name") (KM.lookup "name" d)
+          Left . Located path <$> nodeFrom lim dataPath d (nonEmpty parent <|> classes) name
     _ -> bad (path <> ".data must be an object")
   _ -> bad (path <> " must be an object")
 
 -- Shared field readers ----------------------------------------------------
 
-nodeFrom :: ViewLimits -> Text -> KM.KeyMap Value -> Maybe Value -> Check ViewNode
-nodeFrom lim path o groupV = do
+-- | A node from its field object, the already-read group, and a fallback
+-- label (Cytoscape.js @data.name@) used when @label@ is absent or empty.
+nodeFrom :: ViewLimits -> Text -> KM.KeyMap Value -> Maybe Text -> Maybe Text -> Check ViewNode
+nodeFrom lim path o grp fallbackLabel = do
   nid <- reqId lim (path <> ".id") (KM.lookup "id" o)
   label <- optText lim (path <> ".label") (KM.lookup "label" o)
   title <- optText lim (path <> ".title") (KM.lookup "title" o)
-  grp <- optText lim (path <> ".group") groupV
   kind <- optText lim (path <> ".kind") (KM.lookup "kind" o)
   src <- optText lim (path <> ".source_file") (KM.lookup "source_file" o)
   pure ViewNode
     { viewNodeId = nid
-    , viewNodeLabel = maybe nid id (nonEmpty label)
+    , viewNodeLabel = maybe nid id (nonEmpty label <|> nonEmpty fallbackLabel)
     , viewNodeTitle = nonEmpty title
     , viewNodeGroup = nonEmpty grp
     , viewNodeKind = nonEmpty kind
@@ -350,6 +356,20 @@ edgeFrom lim path fromK toK o = do
     , viewEdgeRelation = maybe defaultRelation id (nonEmpty rel)
     , viewEdgeLabel = nonEmpty label
     }
+
+-- | Cytoscape.js @classes@: a string, or an array of strings joined with a
+-- space; anything else is refused.
+classesText :: Text -> Maybe Value -> Check (Maybe Text)
+classesText path = \case
+  Nothing -> pure Nothing
+  Just Null -> pure Nothing
+  Just (String t) -> pure (nonEmpty (Just (T.strip t)))
+  Just (Array a) -> do
+    parts <- mapM (\(i, v) -> case v of
+                      String t -> pure t
+                      _ -> bad (indexed path i <> " must be a string")) (V.toList (V.indexed a))
+    pure (nonEmpty (Just (T.unwords (filter (not . T.null) (map T.strip parts)))))
+  Just _ -> bad (path <> " must be a string or an array of strings")
 
 -- | A required identifier: a non-empty string within the id bound.
 reqId :: ViewLimits -> Text -> Maybe Value -> Check Text

@@ -67,6 +67,14 @@ agree on what a view is.
 and allows sub-paths); allow symlinks that resolve inside `views/` (rejected as the conservative
 choice — no use case requires them, and refusing them removes a TOCTOU class).
 
+Content is read only through one function that opens `<views>/<id>.json` with
+`O_NOFOLLOW | O_NONBLOCK`, runs `fstat` on the opened descriptor (regular file, size within the
+limit) and reads at most limit+1 bytes from that descriptor. The listing's `lstat` only filters
+candidates and keys the cache; it never decides what is read, so swapping an entry for a symbolic
+link or a FIFO between listing and reading cannot leak or block (no check-then-open race). Error
+bodies use fixed messages (no exception text, no path), and the not-JSON error never quotes the
+decoder's message, which would echo the file's bytes.
+
 ### D3 — Bounds before work
 
 | Bound | Value | Where enforced |
@@ -89,10 +97,12 @@ load, confusing).
 
 ### D4 — Catalog cache keyed by (size, mtime)
 
-`ViewCatalog` holds an `IORef (Map FilePath (Integer, UTCTime, ViewSummary))`. Each `/api/views`
-lists the directory, `lstat`s each candidate, and re-normalizes only entries whose size or mtime
-changed; vanished entries are dropped. The cache stores only summaries (counts, title, error),
-never graphs, so its memory is O(entries). `/api/view` always reads and normalizes the file
+`ViewCatalog` holds an `IORef (Map ViewId (FileMeta, ViewSummary))`. Each `/api/views` lists the
+directory, filters valid names and keeps the first 201 before any per-entry system call, `lstat`s
+those, and re-normalizes only entries whose size or mtime changed; vanished entries are dropped.
+`ViewSummary` has only strict fields (title copied, counts evaluated) and is `evaluate`d before it
+is cached, so no decoded graph survives a scan and the cache is O(entries). Cold scans are
+serialized by an `MVar`, so concurrent catalog requests cannot decode many 8 MiB files at once. `/api/view` always reads and normalizes the file
 (bounded by D3) so it never serves a stale body.
 
 ### D5 — Status codes

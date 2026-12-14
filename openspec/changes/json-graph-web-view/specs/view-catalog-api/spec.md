@@ -52,7 +52,11 @@ made for it); 404 with `{"error": …, "id": <id>}` when no view of that identif
 (including symbolic links and entries resolving outside `views/`); 413 with `{"error": …,
 "id": <id>, "limit_bytes": 8388608}` when the file exceeds 8 MiB; and 422 with
 `{"error": <normalization message>, "id": <id>}` when the file is malformed or exceeds a
-content bound. A Cytoscape.js file SHALL be returned in the canonical shape.
+content bound. A Cytoscape.js file SHALL be returned in the canonical shape. A view file SHALL be opened without following a symbolic link and without blocking, and SHALL be
+checked as a regular file within the byte limit on the opened file itself before it is read, so
+an entry replaced by a symbolic link or a FIFO between listing and reading is refused (404) and
+never read. Error bodies of both routes SHALL carry fixed messages, never an exception text or a
+file system path. Every JSON response SHALL carry `X-Content-Type-Options: nosniff`.
 
 #### Scenario: Fetch returns the normalized view
 
@@ -68,6 +72,16 @@ content bound. A Cytoscape.js file SHALL be returned in the canonical shape.
 
 - **WHEN** `views/leak.json` is a symbolic link to a JSON file outside `views/` and `GET /api/view?id=leak` is called
 - **THEN** the response is 404 and the link target's content is not returned
+
+#### Scenario: Entry swapped for a symbolic link is never followed
+
+- **WHEN** `views/race.json` is repeatedly replaced, by rename, with either a regular view file or a symbolic link to a JSON file outside `views/` while `GET /api/view?id=race` and `GET /api/views` are called
+- **THEN** no response contains the content of the link target
+
+#### Scenario: FIFO does not block
+
+- **WHEN** `views/fifo.json` is a named pipe and `GET /api/view?id=fifo` is called
+- **THEN** the response is 404 without waiting for a writer
 
 #### Scenario: Oversize file refused
 

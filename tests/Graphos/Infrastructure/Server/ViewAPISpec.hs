@@ -26,11 +26,16 @@ import System.Directory (createDirectoryIfMissing)
 import System.Environment (lookupEnv, unsetEnv, setEnv)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
-import System.Posix.Files (createSymbolicLink)
+import System.Posix.Files (createSymbolicLink, createNamedPipe, rename, setFileMode)
+import System.Timeout (timeout)
+import Control.Concurrent (forkIO)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
+import Data.IORef (atomicWriteIORef)
 
-import Graphos.Domain.View (ViewLimits(..), defaultViewLimits)
+import Graphos.Domain.View (ViewLimits(..), defaultViewLimits, mkViewId)
 import Graphos.Infrastructure.Server.Static (serveAppGuarded)
-import Graphos.Infrastructure.Server.ViewAPI (newViewCatalog, newViewCatalogWith, viewApp)
+import Graphos.Infrastructure.Server.ViewAPI
+  ( newViewCatalog, newViewCatalogWith, viewApp, readViewFile, ReadFailure(..) )
 import Graphos.UseCase.Query.SliceSpec (pagingFixture)
 
 runReq :: Application -> Method -> ByteString -> Maybe ByteString -> RequestHeaders
@@ -185,6 +190,57 @@ spec = around_ (withEnvUnset "GRAPHOS_SERVE_ALLOWED_ORIGINS") $ describe "view c
       withViews (\v -> writeFile (v </> "real.json") visA >> createSymbolicLink (v </> "real.json") (v </> "alias.json")) $ \_ app -> do
         (st, _, _) <- get app "/api/view?id=alias"
         st `shouldBe` status404
+
+    it "refuses, on the descriptor itself, a symbolic link present at open time" $
+      withViews (const (pure ())) $ \dir _ -> do
+        writeFile (dir </> "secret.json") visA
+        createSymbolicLink (dir </> "secret.json") (dir </> "views" </> "leak.json")
+        Just vid <- pure (mkViewId "leak")
+        r <- readViewFile (8 * 1024 * 1024) (dir </> "views") vid
+        fmap snd r `shouldBe` Left NotAView
+
+    it "refuses a FIFO without blocking" $
+      withViews (\v -> createNamedPipe (v </> "fifo.json") 0o600) $ \_ app -> do
+        r <- timeout 5000000 (get app "/api/view?id=fifo")
+        fmap (\(st, _, _) -> st) r `shouldBe` Just status404
+        c <- timeout 5000000 (get app "/api/views")
+        fmap (\(_, _, b) -> ids (decodeV b)) c `shouldBe` Just []
+
+    it "never serves a symlink target while the entry is swapped under it" $
+      withViews (const (pure ())) $ \dir app -> do
+        let views = dir </> "views"
+            secret = "{\"title\":\"SECRET-TARGET\",\"nodes\":[{\"id\":\"s\"}]}"
+        writeFile (dir </> "secret.json") secret
+        writeFile (views </> "race.json") visA
+        stop <- newIORef False
+        done <- newEmptyMVar
+        _ <- forkIO $ do
+          let loop i = do
+                halt <- readIORef stop
+                if halt then putMVar done () else do
+                  if even (i :: Int)
+                    then writeFile (views </> "reg.tmp") visA >> rename (views </> "reg.tmp") (views </> "race.json")
+                    else createSymbolicLink (dir </> "secret.json") (views </> "lnk.tmp") >> rename (views </> "lnk.tmp") (views </> "race.json")
+                  loop (i + 1)
+          loop 0
+        bodies <- mapM (const (get app "/api/view?id=race")) [1 .. 2000 :: Int]
+        catBodies <- mapM (const (get app "/api/views")) [1 .. 50 :: Int]
+        atomicWriteIORef stop True
+        takeMVar done
+        let leaked = [ () | (_, _, b) <- bodies ++ catBodies, "SECRET-TARGET" `BS8.isInfixOf` BSL.toStrict b ]
+        length leaked `shouldBe` 0
+
+    it "reports an unreadable file with a fixed message, no path" $
+      withViews (\v -> writeFile (v </> "locked.json") visA >> setFileMode (v </> "locked.json") 0) $ \dir app -> do
+        (_, _, body) <- get app "/api/views"
+        let txt = BS8.unpack (BSL.toStrict body)
+        txt `shouldNotContain` dir
+        txt `shouldNotContain` "permission"
+
+    it "sets nosniff on JSON responses" $
+      withViews (const (pure ())) $ \_ app -> do
+        (_, hs, _) <- get app "/api/views"
+        lookup "X-Content-Type-Options" hs `shouldBe` Just "nosniff"
 
     it "answers 404 for an unknown id" $
       withViews (const (pure ())) $ \_ app -> do

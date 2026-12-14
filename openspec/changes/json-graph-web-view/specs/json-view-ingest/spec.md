@@ -95,8 +95,9 @@ being either an array of elements or an object with `nodes` and `edges` arrays. 
 SHALL carry its fields in a `data` object. An element SHALL be an edge when its `group` is
 `"edges"`, or, without `group`, when its `data` has both `source` and `target`; otherwise it SHALL
 be a node. A node's `data.id` SHALL become `id` and `data.label`, `data.title`, `data.kind`,
-`data.source_file` SHALL be kept, with `data.parent` (or the element's `classes` string when
-`data.parent` is absent) becoming `group`. An edge's `data.source`/`data.target` SHALL become
+`data.source_file` SHALL be kept, `data.name` SHALL be the label when `data.label` is absent or
+empty, and `data.parent` (or, when it is absent, the element's `classes` — a string, or an array
+of strings joined with a space) SHALL become `group`. An edge's `data.source`/`data.target` SHALL become
 `from`/`to` and `data.relation`, `data.label` SHALL be kept. The result SHALL be exactly the
 canonical shape, so a client never sees the Cytoscape.js form. A document with both `nodes` and
 `elements` SHALL be refused as ambiguous.
@@ -142,13 +143,13 @@ Normalization SHALL fail, never render a partial view, when: the bytes are not J
 level is not an object; neither `nodes` nor `elements` is present; `nodes` is empty; a node or
 element is not an object; a node `id` or edge endpoint is missing, empty or not a string; two
 nodes share an `id`; or an edge endpoint names no node of the view. The error SHALL be one
-human-readable message naming the offending element by position (for example `nodes[3]`,
+human-readable message that never quotes the bytes of a file that is not JSON, naming the offending element by position (for example `nodes[3]`,
 `edges[0].to`, `elements[5]`) and, where it exists, the offending identifier.
 
 #### Scenario: Not JSON
 
-- **WHEN** the bytes `{"nodes": [` are normalized
-- **THEN** normalization fails with an error stating the file is not valid JSON
+- **WHEN** the bytes `{"nodes": [` or `root:x:0:0:root:/root:/bin/bash` are normalized
+- **THEN** normalization fails with an error stating the file is not valid JSON, and the error contains none of those bytes
 
 #### Scenario: Numeric id refused with position
 

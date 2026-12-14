@@ -4,11 +4,17 @@
 -- * @GET /api/view?id=<id>@ — one view, normalized to the canonical shape.
 --
 -- Safety (design D2, D3, D5): an identifier is validated by
--- 'Graphos.Domain.View.mkViewId' before any path is built; a view must be a
--- regular file (@lstat@, so symbolic links are refused whatever their target)
--- whose canonical path lies inside the canonical views directory; files are
--- size-checked before they are read and read at most one byte past the
--- limit. Both routes are reads: they follow the read origin policy of
+-- 'Graphos.Domain.View.mkViewId' before any path is built, so the file name
+-- has no separator and the file is directly inside the views directory.
+-- Content is only ever read through 'readViewFile', which opens the file with
+-- @O_NOFOLLOW | O_NONBLOCK@ and checks the opened descriptor ('getFdStatus'):
+-- a symbolic link swapped in after a listing is refused by the kernel, a FIFO
+-- cannot block the open and is refused as not regular, and the size is
+-- checked on the descriptor before at most @limit + 1@ bytes are read from
+-- it. No check-then-open race remains. Error bodies carry fixed messages,
+-- never an exception text or a file system path.
+--
+-- Both routes are reads: they follow the read origin policy of
 -- "Graphos.Infrastructure.Server.OriginPolicy" and sit behind the Host guard
 -- of 'Graphos.Infrastructure.Server.Static.serveAppGuarded'.
 module Graphos.Infrastructure.Server.ViewAPI
@@ -19,42 +25,50 @@ module Graphos.Infrastructure.Server.ViewAPI
   , isViewRoute
   , viewApp
   , listViewFiles
-  , resolveViewFile
-  , ViewFile(..)
+  , readViewFile
+  , ReadFailure(..)
+  , FileMeta(..)
   ) where
 
-import Control.Exception (IOException, try)
+import Control.Concurrent.MVar (MVar, newMVar, withMVar)
+import Control.Exception (IOException, bracket, evaluate, try)
 import Data.Aeson (Value, ToJSON(..), encode, object, (.=))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BSL
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (catMaybes)
+import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time.Clock.POSIX (POSIXTime)
 import Network.HTTP.Types
-  ( Status, status200, status400, status404, status405, status413, status422
+  ( Status, Header, status200, status400, status404, status405, status413, status422
   , hContentType, methodGet, methodOptions )
 import Network.Wai
-import System.Directory (canonicalizePath, doesDirectoryExist, listDirectory)
-import System.FilePath ((</>), isAbsolute, makeRelative, splitDirectories, takeExtension, dropExtension)
-import System.IO (IOMode(ReadMode), withBinaryFile)
-import System.Posix.Files (FileStatus, getSymbolicLinkStatus, isRegularFile, fileSize, modificationTimeHiRes)
+import System.Directory (doesDirectoryExist, listDirectory)
+import System.FilePath ((</>), takeExtension, dropExtension)
+import System.IO (hClose, hSetBinaryMode)
+import System.Posix.Files
+  ( FileStatus, getFdStatus, getSymbolicLinkStatus, isRegularFile, fileSize, modificationTimeHiRes )
+import System.Posix.IO
+  ( OpenMode(ReadOnly), OpenFileFlags(..), defaultFileFlags, openFd, fdToHandle, closeFd )
+import System.Posix.Types (Fd)
 
 import Graphos.Domain.View
 import Graphos.UseCase.IngestView
 import Graphos.Infrastructure.Server.OriginPolicy (RequestPolicy(..), requestPolicy, rewriteOriginHeaders)
 import Graphos.Infrastructure.Server.QueryAPI (preflightResponse)
 
--- | The views directory, its bounds and the catalog summary cache keyed by
--- file name, invalidated when the size or modification time changes.
+-- | The views directory, its bounds, the catalog summary cache keyed by
+-- identifier (invalidated when the size or modification time changes), and
+-- a lock so concurrent catalog requests never decode files concurrently.
 data ViewCatalog = ViewCatalog
   { vcDir    :: FilePath
   , vcLimits :: ViewLimits
-  , vcCache  :: IORef (Map.Map ViewId (Integer, POSIXTime, ViewSummary))
+  , vcCache  :: IORef (Map.Map ViewId (FileMeta, ViewSummary))
+  , vcScan   :: MVar ()
   }
 
 -- | The views directory of a served output directory.
@@ -62,10 +76,10 @@ viewsDirFor :: FilePath -> FilePath
 viewsDirFor dir = dir </> "views"
 
 newViewCatalog :: FilePath -> IO ViewCatalog
-newViewCatalog dir = newViewCatalogWith defaultViewLimits dir
+newViewCatalog = newViewCatalogWith defaultViewLimits
 
 newViewCatalogWith :: ViewLimits -> FilePath -> IO ViewCatalog
-newViewCatalogWith lim dir = ViewCatalog dir lim <$> newIORef Map.empty
+newViewCatalogWith lim dir = ViewCatalog dir lim <$> newIORef Map.empty <*> newMVar ()
 
 -- | Whether a request path belongs to this module.
 isViewRoute :: [Text] -> Bool
@@ -74,61 +88,77 @@ isViewRoute = \case
   ["api", "view"]  -> True
   _                -> False
 
--- | A resolved view file: canonical path, size in bytes, modification time.
-data ViewFile = ViewFile
-  { vfPath  :: FilePath
-  , vfSize  :: Integer
-  , vfMTime :: POSIXTime
+-- ───────────────────────────────────────────────
+-- File access
+-- ───────────────────────────────────────────────
+
+-- | Size and modification time of a view file.
+data FileMeta = FileMeta
+  { fmSize  :: !Integer
+  , fmMTime :: !POSIXTime
   } deriving (Eq, Show)
 
--- | Resolve an identifier to a view file. 'Nothing' when the entry is
--- absent, is not a regular file (symbolic links included), or resolves
--- outside the views directory.
-resolveViewFile :: FilePath -> ViewId -> IO (Maybe ViewFile)
-resolveViewFile dir vid = do
-  let path = dir </> (T.unpack (viewIdText vid) <> ".json")
-  stE <- try (getSymbolicLinkStatus path) :: IO (Either IOException FileStatus)
-  case stE of
-    Left _ -> pure Nothing
-    Right st
-      | not (isRegularFile st) -> pure Nothing
-      | otherwise -> do
-          canon <- try ((,) <$> canonicalizePath dir <*> canonicalizePath path) :: IO (Either IOException (FilePath, FilePath))
-          pure $ case canon of
-            Right (cDir, cPath) | inside cDir cPath ->
-              Just (ViewFile cPath (fromIntegral (fileSize st)) (modificationTimeHiRes st))
-            _ -> Nothing
-  where
-    inside root p =
-      let rel = makeRelative root p
-      in not (isAbsolute rel) && case splitDirectories rel of
-           [_] -> True     -- directly inside, no sub-directory
-           _   -> False
+-- | Why a view file could not be read. 'NotAView' covers absence, symbolic
+-- links, FIFOs, directories and any other non-regular file alike, so the
+-- API cannot be used to probe the file system.
+data ReadFailure
+  = NotAView
+  | FileTooLarge !Int
+  deriving (Eq, Show)
 
--- | The views of a directory, sorted by identifier: entries named
--- @<valid id>.json@ that resolve to regular files inside the directory.
-listViewFiles :: FilePath -> IO [(ViewId, ViewFile)]
-listViewFiles dir = do
+viewPath :: FilePath -> ViewId -> FilePath
+viewPath dir vid = dir </> (T.unpack (viewIdText vid) <> ".json")
+
+-- | Open a view file without following a symbolic link and without blocking,
+-- check the opened descriptor, and read at most @limit + 1@ bytes from it.
+readViewFile :: Int -> FilePath -> ViewId -> IO (Either ReadFailure (FileMeta, BS.ByteString))
+readViewFile limit dir vid = do
+  opened <- try (openFd (viewPath dir vid) ReadOnly defaultFileFlags { nofollow = True, nonBlock = True })
+              :: IO (Either IOException Fd)
+  case opened of
+    Left _ -> pure (Left NotAView)
+    Right fd -> do
+      stE <- try (getFdStatus fd) :: IO (Either IOException FileStatus)
+      case stE of
+        Left _ -> closeFd fd >> pure (Left NotAView)
+        Right st
+          | not (isRegularFile st) -> closeFd fd >> pure (Left NotAView)
+          | fromIntegral (fileSize st) > limit -> closeFd fd >> pure (Left (FileTooLarge (fromIntegral (fileSize st))))
+          | otherwise -> do
+              let meta = FileMeta (fromIntegral (fileSize st)) (modificationTimeHiRes st)
+              r <- try (bracket (fdToHandle fd) hClose $ \h -> do
+                     hSetBinaryMode h True
+                     BS.hGet h (limit + 1)) :: IO (Either IOException BS.ByteString)
+              pure $ case r of
+                Left _ -> Left NotAView
+                Right bytes
+                  | BS.length bytes > limit -> Left (FileTooLarge (BS.length bytes))
+                  | otherwise -> Right (meta, bytes)
+
+-- | The candidate views of a directory, sorted by identifier, at most
+-- @cap@ of them, and whether more valid names exist. Names are filtered and
+-- capped before any per-entry system call; each kept entry is then
+-- @lstat@'ed (no content read) and kept only when it is a regular file.
+listViewFiles :: Int -> FilePath -> IO ([(ViewId, FileMeta)], Bool)
+listViewFiles cap dir = do
   exists <- doesDirectoryExist dir
-  if not exists then pure [] else do
+  if not exists then pure ([], False) else do
     namesE <- try (listDirectory dir) :: IO (Either IOException [FilePath])
-    let names = either (const []) sort namesE
-        ids = catMaybes
-          [ mkViewId (T.pack stem)
-          | name <- names
-          , takeExtension name == ".json"
-          , let stem = dropExtension name
-          , stem <> ".json" == name
-          ]
-    resolved <- mapM (\vid -> fmap ((,) vid) <$> resolveViewFile dir vid) (sort ids)
-    pure (catMaybes resolved)
-
--- | Read at most @limit + 1@ bytes: 'Left' the observed size when the file
--- is larger than the limit (it may have grown since it was stat'ed).
-readBounded :: Int -> FilePath -> IO (Either Int BS.ByteString)
-readBounded limit path = withBinaryFile path ReadMode $ \h -> do
-  bytes <- BS.hGet h (limit + 1)
-  pure (if BS.length bytes > limit then Left (BS.length bytes) else Right bytes)
+    let ids = sort $ mapMaybe idOf (either (const []) id namesE)
+        (kept, rest) = splitAt cap ids
+    metas <- mapM (\vid -> fmap ((,) vid) <$> lstatMeta vid) kept
+    pure ([ m | Just m <- metas ], not (null rest))
+  where
+    idOf name
+      | takeExtension name == ".json"
+      , let stem = dropExtension name
+      , stem <> ".json" == name = mkViewId (T.pack stem)
+      | otherwise = Nothing
+    lstatMeta vid = do
+      stE <- try (getSymbolicLinkStatus (viewPath dir vid)) :: IO (Either IOException FileStatus)
+      pure $ case stE of
+        Right st | isRegularFile st -> Just (FileMeta (fromIntegral (fileSize st)) (modificationTimeHiRes st))
+        _ -> Nothing
 
 -- ───────────────────────────────────────────────
 -- Application
@@ -148,34 +178,28 @@ viewApp cat req respond = do
         ["api", "view"]  -> handleView cat req >>= respondRead
         _                -> respondRead (textResponse status404 "Not found")
 
--- | @GET /api/views@. At most 'catalogLimit' + 1 files are summarized (the
--- extra one only tells @truncated@); unchanged files come from the cache.
+-- | @GET /api/views@. At most 'catalogLimit' + 1 files are considered;
+-- unchanged files come from the cache. Summaries are forced before they are
+-- cached, so no decoded view outlives its summary, and cold scans run one at
+-- a time.
 handleCatalog :: ViewCatalog -> IO Response
-handleCatalog cat = do
-  files <- listViewFiles (vcDir cat)
+handleCatalog cat = withMVar (vcScan cat) $ \() -> do
+  (files, more) <- listViewFiles (catalogLimit + 1) (vcDir cat)
   cache <- readIORef (vcCache cat)
-  let considered = take (catalogLimit + 1) files
-  entries <- mapM (summarize cache) considered
-  writeIORef (vcCache cat) (Map.fromList [ (vid, e) | (vid, e) <- entries ])
-  -- 'catalogJSON' sees at most limit + 1 summaries, enough to report
-  -- @truncated@ without decoding the rest.
-  pure $ jsonResponse status200 (catalogJSON [ s | (_, (_, _, s)) <- entries ])
+  entries <- mapM (summarize cache) files
+  writeIORef (vcCache cat) (Map.fromList entries)
+  pure $ jsonResponse status200 (catalogJSON more [ s | (_, (_, s)) <- entries ])
   where
     lim = vcLimits cat
-    summarize cache (vid, vf) = case Map.lookup vid cache of
-      Just hit@(size, mtime, _) | size == vfSize vf && mtime == vfMTime vf -> pure (vid, hit)
+    summarize cache (vid, meta) = case Map.lookup vid cache of
+      Just hit@(m, _) | m == meta -> pure (vid, hit)
       _ -> do
-        summary <- summarizeFile vid vf
-        pure (vid, (vfSize vf, vfMTime vf, summary))
-    summarizeFile vid vf
-      | vfSize vf > fromIntegral (vlMaxBytes lim) =
-          pure (summarizeView vid (vfSize vf) (Left (ViewTooLarge (fromIntegral (vfSize vf)) (vlMaxBytes lim))))
-      | otherwise = do
-          r <- try (readBounded (vlMaxBytes lim) (vfPath vf)) :: IO (Either IOException (Either Int BS.ByteString))
-          pure $ case r of
-            Left e -> summarizeView vid (vfSize vf) (Left (ViewMalformed ("the view file cannot be read: " <> T.pack (show e))))
-            Right (Left n) -> summarizeView vid (fromIntegral n) (Left (ViewTooLarge n (vlMaxBytes lim)))
-            Right (Right bytes) -> summarizeViewBytes lim vid bytes
+        r <- readViewFile (vlMaxBytes lim) (vcDir cat) vid
+        summary <- evaluate $ case r of
+          Left NotAView -> summarizeView vid (fmSize meta) (Left (ViewMalformed "the view file cannot be read as a regular file"))
+          Left (FileTooLarge n) -> summarizeView vid (fromIntegral n) (Left (ViewTooLarge n (vlMaxBytes lim)))
+          Right (_, bytes) -> summarizeViewBytes lim vid bytes
+        pure (vid, (meta, summary))
 
 -- | @GET /api/view?id=<id>@.
 handleView :: ViewCatalog -> Request -> IO Response
@@ -194,29 +218,25 @@ handleView cat req =
       (T.take 200 <$> mt)
     fetch vid = do
       let idText = viewIdText vid
-      mFile <- resolveViewFile (vcDir cat) vid
-      case mFile of
-        Nothing -> pure $ jsonResponse status404 (viewErrorJSON "no view with this id" (Just idText))
-        Just vf
-          | vfSize vf > fromIntegral (vlMaxBytes lim) ->
-              pure (tooLarge idText (fromIntegral (vfSize vf)))
-          | otherwise -> do
-              r <- try (readBounded (vlMaxBytes lim) (vfPath vf)) :: IO (Either IOException (Either Int BS.ByteString))
-              pure $ case r of
-                Left _ -> jsonResponse status404 (viewErrorJSON "no view with this id" (Just idText))
-                Right (Left n) -> tooLarge idText n
-                Right (Right bytes) -> case normalizeView lim vid bytes of
-                  Right g -> jsonResponse status200 (toJSON g)
-                  Left (ViewTooLarge n _) -> tooLarge idText n
-                  Left err -> jsonResponse status422 (viewErrorJSON (viewErrorMessage err) (Just idText))
+      r <- readViewFile (vlMaxBytes lim) (vcDir cat) vid
+      pure $ case r of
+        Left NotAView -> jsonResponse status404 (viewErrorJSON "no view with this id" (Just idText))
+        Left (FileTooLarge n) -> tooLarge idText n
+        Right (_, bytes) -> case normalizeView lim vid bytes of
+          Right g -> jsonResponse status200 (toJSON g)
+          Left (ViewTooLarge n _) -> tooLarge idText n
+          Left err -> jsonResponse status422 (viewErrorJSON (viewErrorMessage err) (Just idText))
     tooLarge idText n = jsonResponse status413 $ object
       [ "error" .= viewErrorMessage (ViewTooLarge n (vlMaxBytes lim))
       , "id" .= idText
       , "limit_bytes" .= vlMaxBytes lim
       ]
 
+noSniff :: Header
+noSniff = ("X-Content-Type-Options", "nosniff")
+
 jsonResponse :: Status -> Value -> Response
-jsonResponse st v = responseLBS st [(hContentType, "application/json; charset=utf-8")] (encode v)
+jsonResponse st v = responseLBS st [(hContentType, "application/json; charset=utf-8"), noSniff] (encode v)
 
 textResponse :: Status -> BSL.ByteString -> Response
-textResponse st = responseLBS st [(hContentType, "text/plain; charset=utf-8")]
+textResponse st = responseLBS st [(hContentType, "text/plain; charset=utf-8"), noSniff]
