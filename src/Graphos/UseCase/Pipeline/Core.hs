@@ -508,8 +508,9 @@ data PipelineResult = PipelineResult
 -- | Result of the shared clustering / analysis stage. Both the full pipeline
 -- and the cluster-only entry point use this to avoid duplicating Steps 4-5.
 data ClusterOutput = ClusterOutput
-  { coEnrichedGraph :: Graph  -- ^ Graph ready for report + export (communities/analysis baked in)
-  , coGraphToWrite  :: Graph  -- ^ Graph whose nodes+edges are written incrementally to graph.json
+  { coGraph         :: Graph  -- ^ The clustered graph: each node carries its community
+                              --   ('nodeCommunityId'). The one graph both graph.json and
+                              --   every export read, so they share one assignment (GH #404).
   , coCommunities   :: CommunityMap
   , coCohesion      :: CohesionMap
   , coAnalysis      :: Analysis
@@ -811,7 +812,7 @@ runPipelineStages appEnv config = do
         -- detaches the vector table (bounded-embedding-memory), so clustering
         -- and export do not retain it; the sidecar pointer stays.
         clusterOut <- clusterGraph appEnv graph configWithStreaming embeddingsPath
-        let enrichedGraph     = coEnrichedGraph clusterOut
+        let enrichedGraph     = coGraph clusterOut
             finalCommMap      = coCommunities clusterOut
             analysis          = coAnalysis clusterOut
             llmLabelsResult   = coLabels clusterOut
@@ -906,8 +907,7 @@ clusterGraph appEnv graph config _embeddingsPath = do
       -- D4): report/export must only render precomputed values.
       withHeapGuard lp mBudget "analyze" (noAnalysis `deepseq` pure ())
       pure ClusterOutput
-        { coEnrichedGraph = graph
-        , coGraphToWrite = graph
+        { coGraph = graph
         , coCommunities = emptyCommMap
         , coCohesion = emptyCohesion
         , coAnalysis = noAnalysis
@@ -1062,8 +1062,7 @@ clusterGraph appEnv graph config _embeddingsPath = do
       _ <- evaluate (length aggregates)
 
       pure ClusterOutput
-        { coEnrichedGraph = graphWithComps
-        , coGraphToWrite = joinedGraph
+        { coGraph = joinedGraph
         , coCommunities = finalComm
         , coCohesion = finalCohes
         , coAnalysis = anal
@@ -1091,13 +1090,13 @@ logShapeReport lp stage frac rep = do
 -- compositions, the embeddings pointer, and the analysis tail.
 writeClusterOutput :: ExportPort -> IncrementalWriter -> ClusterOutput -> Maybe FilePath -> IO ()
 writeClusterOutput ep iw clusterOut embeddingsPath = do
-  epWriteNodes ep iw (Map.elems (gNodes (coGraphToWrite clusterOut)))
-  epWriteEdges ep iw (Map.elems (gEdges (coGraphToWrite clusterOut)))
+  epWriteNodes ep iw (Map.elems (gNodes (coGraph clusterOut)))
+  epWriteEdges ep iw (Map.elems (gEdges (coGraph clusterOut)))
   epWriteCommunities ep iw (coCommunities clusterOut)
   epWriteCohesion ep iw (coCohesion clusterOut)
   epWriteGodNodes ep iw (analysisGodNodes (coAnalysis clusterOut))
   epWriteCommunityAggregates ep iw (coAggregates clusterOut)
-  epWriteCompositions ep iw (gCompositions (coEnrichedGraph clusterOut))
+  epWriteCompositions ep iw (gCompositions (coGraph clusterOut))
   epWriteCommunityHierarchy ep iw (analysisPartitionQuality (coAnalysis clusterOut) >>= cqHierarchy >>= hrSection)
   epWriteEmbeddingsPath ep iw (fmap T.pack embeddingsPath)
   epWriteAnalysisTail ep iw (coLabels clusterOut)
@@ -1123,7 +1122,7 @@ exportCommunityGraphIfRequested lp ep config clusterOut =
   when (cfgCommunityGraph config && not (cfgNoCluster config)) $ do
     let path = cfgOutputDir config ++ "/community_graph.json"
     lpLogInfo lp "Step 7b: Exporting community-level graph..."
-    epExportCommunityGraph ep (coEnrichedGraph clusterOut) (coCommunities clusterOut) path
+    epExportCommunityGraph ep (coGraph clusterOut) (coCommunities clusterOut) path
     lpLogInfo lp $ T.pack $ "  Community graph: " ++ path
 
 -- | Cluster-only entry point: load the last checkpoint, reconstruct the graph,
@@ -1169,7 +1168,7 @@ runClusterOnlyPipeline appEnv config = catch (do
       writeGraphJson ep graphPath clusterOut embeddingsPath
       lpLogInfo lp "Exporting outputs (--cluster-only)..."
       _ <- withHeapGuard lp (cfgActiveBudgetBytes config) "export" $
-        UEP.epExportAll ep (coEnrichedGraph clusterOut) outDir (coAnalysis clusterOut)
+        UEP.epExportAll ep (coGraph clusterOut) outDir (coAnalysis clusterOut)
           -- A cluster-only run resumes from a checkpoint: extraction errors
           -- belong to the run that produced it and are not replayed here.
           config (checkpointDetection graph) [] (coLabels clusterOut) (coAggregates clusterOut)
