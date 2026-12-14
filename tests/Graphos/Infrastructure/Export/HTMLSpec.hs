@@ -293,6 +293,15 @@ spec = do
       T.isInfixOf ".legend-item" raw `shouldBe` False
       T.isInfixOf "<style>" raw `shouldBe` False
 
+    it "carries the hidden view-selector mount and loads the selector after the viewer (html-view-selector)" $ do
+      raw <- exportFixture g analysis
+      T.isInfixOf "<div class='view-selector' id='viewSelector' hidden>" raw `shouldBe` True
+      T.isInfixOf "<select id='viewSelect'" raw `shouldBe` True
+      T.isInfixOf "<script src='viewer.js'></script>\n<script src='view-selector.js'></script>" raw `shouldBe` True
+      -- the selector's code is served by the bundle, never inlined
+      T.isInfixOf "viewToPayload" raw `shouldBe` False
+      T.isInfixOf "api/views" raw `shouldBe` False
+
     it "contains no back-button element or handler" $ do
       raw <- exportFixture g analysis
       T.isInfixOf "btnBack" raw `shouldBe` False

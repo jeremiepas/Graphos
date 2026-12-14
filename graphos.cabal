@@ -130,6 +130,7 @@ library
                     Graphos.Prelude
                     -- Domain - Types sub-modules
                     Graphos.Domain.Types
+                    Graphos.Domain.View
                     Graphos.Domain.Types.Node
                     Graphos.Domain.Types.Edge
                     Graphos.Domain.Types.Graph
@@ -220,6 +221,7 @@ library
                      Graphos.UseCase.Merge
                       Graphos.UseCase.Ingest
                       Graphos.UseCase.IngestIndex
+                      Graphos.UseCase.IngestView
                       Graphos.UseCase.Benchmark
                       -- UseCase - Scaffold
                       Graphos.UseCase.Scaffold
@@ -331,6 +333,7 @@ library
                       Graphos.Infrastructure.Server.QueryAPI
                       Graphos.Infrastructure.Server.ResearchAPI
                       Graphos.Infrastructure.Server.SliceAPI
+                      Graphos.Infrastructure.Server.ViewAPI
                      -- Infrastructure - Tracking
                       Graphos.Infrastructure.Tracking.Cost
                       -- Infrastructure - Observability
@@ -561,6 +564,7 @@ test-suite graphos-test
     Paths_graphos
     DocsSpec
     Graphos.Domain.TypesSpec
+    Graphos.Domain.ViewSpec
     Graphos.Domain.SpecCheckSpec
     Graphos.Domain.IntentGraphVerificationSpec
     Graphos.Domain.ConfigSpec
@@ -695,6 +699,7 @@ test-suite graphos-test
     Graphos.UseCase.Query.GroupsSpec
     Graphos.Infrastructure.Server.StaticSpec
     Graphos.Infrastructure.Server.OriginPolicySpec
+    Graphos.Infrastructure.Server.ViewAPISpec
     Graphos.Infrastructure.FileSystem.OfficeConvertSpec
     Graphos.Infrastructure.Extract.OfficeSpec
     Graphos.UseCase.OfficeXmlExtractionSpec
@@ -739,6 +744,7 @@ test-suite graphos-test
     Graphos.UseCase.ExportSpec
     Graphos.UseCase.PipelineIncrementalSpec
     Graphos.UseCase.InferBetweennessWiringSpec
+    Graphos.UseCase.IngestViewSpec
     Graphos.UseCase.IngestSpec
     Graphos.Infrastructure.FileSystem.CacheSpec
     Graphos.UseCase.LabelCacheSpec

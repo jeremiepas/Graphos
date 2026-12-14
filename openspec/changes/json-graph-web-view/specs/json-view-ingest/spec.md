@@ -73,7 +73,8 @@ A JSON object with a `nodes` array and an optional `edges` array (absent means n
 accepted as a view. Each node SHALL be an object with a non-empty string `id`; an optional string
 `label`, `title`, `group`, `kind` and `source_file` SHALL be kept. Each edge SHALL be an object
 with non-empty string `from` and `to`; an optional string `relation` and `label` SHALL be kept.
-An optional top-level string `title` SHALL be the view title. Other fields SHALL be ignored.
+An optional top-level string `title` SHALL be the view title. Other fields SHALL be ignored. An optional field that is `null` SHALL count as absent, a number or boolean SHALL be kept
+as its JSON text, and an object or array SHALL be refused with an error naming the field.
 Identifiers are names: any non-empty string is accepted, and JSON numbers are not accepted as
 identifiers.
 

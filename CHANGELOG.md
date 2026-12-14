@@ -320,6 +320,22 @@
   `office-and-xml-extraction`, #163).
 
 ### Added
+- **View files in `graph.html` (json-graph-web-view).** `graphos serve` now
+  serves the graph-description JSON files dropped in `<dir>/views/`:
+  `GET /api/views` lists them (id, title, node/edge counts, or the error of
+  an invalid file) and `GET /api/view?id=<id>` returns one normalized to the
+  vis-network `{nodes, edges}` shape; a Cytoscape.js `{elements}` file is
+  converted server-side, a missing `label` takes the `id` and a missing
+  `relation` is `related`. A malformed file is refused with a message naming
+  the element (`edges[0].to names the unknown node "ghost"`). View ids are
+  file stems (no `/`, `..` or leading dot), symbolic links are never
+  followed, files are capped at 8 MiB, 64 nesting levels, 20,000 nodes and
+  50,000 edges, and both routes follow the serve origin policy and `Host`
+  guard (#387). `graph.html` gains a hidden **View** selector and loads
+  `view-selector.js` from the graphos-studio bundle, which lists the views
+  and renders the chosen one flat on the same viewer; opened from `file://`
+  or served without views the page is unchanged. See
+  `docs/workflows/19-view-files.md`.
 - **Nix, Lua, Zig, Julia, Swift, Dart, Objective-C and PowerShell grammars
   (#158, remaining-language-grammars).** `.nix` no longer logs `No grammar
   for nix` per file, and `.lua`, `.zig`, `.jl`, `.swift`, `.dart`, `.m`,

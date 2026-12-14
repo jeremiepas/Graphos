@@ -176,5 +176,9 @@ Additive. No flag, no data migration. Rollback is reverting the PRs; an output d
   specs (the selector already works without it).
 - Should numeric ids be coerced to strings to accept more LLM output? Refused for now (D8); a
   later change can relax it without breaking any accepted file.
+- graphos-studio's scope export (`Studio.Scope.encodeCanonical`) already writes this canonical
+  shape plus `color` and `community_id` per node; both are accepted and ignored here. Keeping
+  them (colour per node, aggregates built from `community_id` so a view regains an overview) is
+  an additive follow-up that changes no accepted file.
 - A write path (`graphos view add`, MCP tool) is the deferred hypothesis-flow change; it should
   reuse `normalizeView` and write the normalized form atomically.
