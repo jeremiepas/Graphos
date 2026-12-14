@@ -25,6 +25,8 @@ Extract `studio/` and `assets/viewer/` into `graphos-studio` using `git filter-r
 
 - **Alternatives considered**: (a) fresh `git init` + copy — loses history, rejected; (b) `git subtree` keep-in-sync — keeps coupling, rejected; (c) `git mv` within the same repo — doesn't create a separate repo, rejected.
 
+**Outcome (deviation):** the split was done as alternative (a) after all. `graphos-studio`'s root commit `3e323a1` is a plain copy of `graphos@1202894f`, and `main` there has since grown to 35 commits, so a history-preserving split now means rewriting and force-pushing a live repository; that is not done. What exists instead: the root tree is byte-identical to `1202894f:studio/` and `1202894f:assets/viewer/` (only `README.md` was rewritten), the root commit names its source commit, and the full pre-split history stays readable in this repository (`git log a2ea1d44^ -- studio assets/viewer`). The goal the history was meant to serve — a frontend repository that builds and tests on its own — holds: a fresh clone builds and passes `elm-test`/`elm-review` with no Haskell checkout.
+
 ### D2 — Serve the viewer at runtime; remove `file-embed`
 
 The `Graphos.Infrastructure.Export.HTML` module stops calling `embedFile` for `viewer.css`/`viewer.js`/`vis-network.min.js`. The `Graphos.Infrastructure.Server.Static` server gains the ability to serve a frontend bundle directory (the Studio's `public/` output and the viewer assets) resolved from a configurable location (a `--frontend-dir` flag defaulting to a published `graphos-studio` bundle). Viewer assets move out of `extra-source-files` and out of the binary.
@@ -42,6 +44,13 @@ The `Graphos.Infrastructure.Export.HTML` module stops calling `embedFile` for `v
 The `graph-json-contract` spec and its `graph.json` fixtures become the shared contract. The Haskell repo keeps a job that emits a fixture; `graphos-studio` consumes that fixture through its decoders (the existing `generate-contract-fixtures.sh` + `elm-test` path) in its own CI. The in-repo `studio-contract` job in `haskell.yml` is removed in favor of the frontend repo's own contract gate.
 
 - **Alternatives considered**: (a) duplicate the contract in both repos with no check — drift risk, rejected; (b) publish the contract as a generated schema artifact — more machinery than needed now, deferred.
+
+**Wiring (tasks 5.2/5.3):** both repositories are public, so the check needs no secret and no `repository_dispatch` in either direction:
+
+- **Graphos to frontend.** Graphos' `fixture` job uploads `graphos-fixture` on every run. `graphos-studio`'s `contract.yml` downloads the newest unexpired one built on `main` with its own `GITHUB_TOKEN`, embeds it with `generate-contract-fixtures.sh`, and runs `elm-test tests/ContractTest.elm`. It runs on frontend PRs and pushes that touch the decoders or the tests, and daily. If it can't get a real fixture, it fails instead of decoding the empty placeholder.
+- **Frontend decoders in Graphos CI.** After uploading the artifact, the same `fixture` job checks out `graphos-studio@main` and runs `ContractTest.elm` over the fixtures it has just produced, using the same Elm 0.19.2 nixpkgs pin through `nix shell`. A Graphos PR that breaks the frontend decoders fails Graphos CI before it merges. This is only the contract suite, not the studio CI, so D5's rejection of "run studio CI from the Haskell repo" still stands, and `devenv.nix` stays free of Elm.
+
+`contract.yml` still accepts a `graph-json-contract` dispatch and an optional `GRAPHOS_CONTRACT_TOKEN`, but nothing needs either. The trade-off: Graphos CI follows `graphos-studio@main` rather than a pinned commit, so a frontend decoder change that rejects current Graphos output turns both repositories red until one side is fixed. That is the intended drift signal.
 
 ### D5 — Split CI and the dev shell
 
