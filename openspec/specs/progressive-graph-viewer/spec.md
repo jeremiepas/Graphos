@@ -7,10 +7,14 @@ Describe how a viewer boots from slice aggregates, loads communities page by pag
 
 ### Requirement: Aggregates-first load
 
-In remote mode the viewer SHALL boot from the overview aggregates endpoint alone — rendering
-the community-dot overview without fetching any individual nodes or edges — and SHALL fetch
-community slices only when the user drills down, neighborhood slices only on
-expansion/selection. The viewer SHALL never request the full graph in any mode.
+In remote mode the progressive (slice-based) viewer SHALL boot from the overview aggregates
+endpoint alone — rendering the community-dot overview without fetching any individual nodes
+or edges — and SHALL fetch community slices only when the user drills down, neighborhood
+slices only on expansion/selection. The progressive viewer SHALL never request the full graph
+in any mode. The static `graph.html` viewer, which needs the whole graph in memory, MAY
+request the full interned payload from `GET /api/payload`; `graphos serve` SHALL refuse that
+request above its payload cap (`query-http-port`), so graphs beyond it are reachable only
+through the progressive viewer.
 
 - **Plan**: The overview phase already renders purely from aggregates; remote mode makes
   that the *only* boot dependency.
@@ -39,6 +43,12 @@ expansion/selection. The viewer SHALL never request the full graph in any mode.
 - **THEN** the viewer fetches the aggregates, then the community-483 slice (and the node's
   neighborhood if the node is outside the first pages), and restores the addressed position
   without loading any other community
+
+#### Scenario: Static viewer on a graph above the serve cap
+
+- **WHEN** the static viewer opens a remote-mode `graph.html` whose graph exceeds the serve cap
+- **THEN** `graphos serve` answers 413 without building the payload, and the page names
+  graphos-studio as the way to open the graph
 
 ### Requirement: Client memory budget with eviction
 
@@ -91,7 +101,8 @@ Embedded-mode behavior remains exactly as specified by `html-lod-viewer`.
   `embedded`; `--html-embed-threshold`, default 32 MiB of estimated payload at 200 B/node +
   24 B/edge, used by `auto`);
   remote documents carry the serve origin relative-path convention already used by the query
-  navigator (`graphos-slice-api` = `api/slice/overview`).
+  navigator (`graphos-slice-api` = `api/slice/overview`) and name the static viewer's payload
+  endpoint (`graphos-payload-api` = `api/payload`).
 - **Check**: Scenarios below.
 - **Act**: Record the chosen default threshold in the design doc after measuring parse-time
   on reference hardware; revisit if browsers move.
@@ -107,9 +118,10 @@ Embedded-mode behavior remains exactly as specified by `html-lod-viewer`.
 
 - **WHEN** the pipeline exports with `--html-mode auto` a graph whose payload exceeds the
   threshold
-- **THEN** the emitted document contains no embedded payload, boots from the aggregates
-  endpoint under `graphos serve`, and shows an explicit "needs graphos serve" message when
-  opened from `file://`
+- **THEN** the emitted document contains no embedded payload, names both the aggregates
+  endpoint and the payload endpoint, boots under `graphos serve` (the static viewer from the
+  payload endpoint, the progressive viewer from the aggregates endpoint), and shows an
+  explicit "needs graphos serve" message when opened from `file://`
 
 ### Requirement: Load-state visibility
 

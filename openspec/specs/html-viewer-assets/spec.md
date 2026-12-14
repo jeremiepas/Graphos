@@ -7,69 +7,27 @@ string literals inside a 983-line module (`HTML.hs:60–173` for `<head>` and CS
 loaded from an unpinned CDN URL (`HTML.hs:68`). The consequences are visible in the file: three
 near-identical vis-network `options` blocks (`:352–384`, `:429–470`, `:713–754`), options placed
 in the wrong section, and emitted CSS classes with no matching rules.
+
 ## Requirements
-### Requirement: Viewer CSS and JavaScript are source files embedded at compile time
-
-Viewer CSS and JavaScript SHALL live in dedicated `.css` and `.js` source files under an
-`assets/viewer/` directory and SHALL be embedded into the binary at compile time. The Haskell
-exporter SHALL NOT contain viewer CSS or JavaScript as string literals.
-
-- **Plan**: String-literal JS cannot be linted, formatted, diffed usefully, or covered by any
-  tooling; `file-embed` is already an accepted mechanism in this repository.
-- **Do**: Move the assets out, embed them, assemble the document from header + payload + assets.
-- **Check**: Scenarios below; a grep-based test asserts no `<script>`/`<style>` body text remains
-  in the Haskell module.
-- **Act**: If embedding inflates build time noticeably, split assets so only the viewer bundle is
-  embedded and measure again.
-
-#### Scenario: No viewer code in the Haskell module
-
-- **WHEN** the exporter module is searched for JavaScript statements or CSS rules
-- **THEN** none are found; the module contains only document assembly and payload projection
-
-#### Scenario: Rebuild picks up asset edits
-
-- **WHEN** `assets/viewer/viewer.js` is modified and the project is rebuilt
-- **THEN** the emitted `graph.html` contains the modified script
-
-#### Scenario: Emitted assets are byte-identical to their sources
-
-- **WHEN** `graph.html` is generated
-- **THEN** the embedded CSS and JS are byte-identical to the corresponding asset files, apart
-  from the surrounding `<style>`/`<script>` tags
 
 ### Requirement: The renderer is vendored, not fetched from a CDN
 
-The rendering library SHALL be vendored into the repository at a pinned version and embedded in
-the emitted document. The document SHALL NOT reference any external origin, and opening it from
-`file://` SHALL issue zero network requests. The vendored library's license SHALL be recorded
-alongside it.
-
-- **Plan**: `HTML.hs:68` loads `https://unpkg.com/vis-network/standalone/umd/vis-network.min.js`
-  unpinned, with a `window._visLoadFailed` fallback that only prints an error — so the artifact
-  the spec calls "self-contained" (`html-lod-viewer/spec.md:72–74`) is unusable offline or when
-  unpkg changes its bundle.
-- **Do**: Vendor a pinned bundle, embed it, delete the CDN tag and the load-failure path.
-- **Check**: Scenarios below.
-- **Act**: If the embedded renderer pushes small graphs over an acceptable floor size, add an
-  opt-in `--external-renderer` flag rather than reinstating the CDN by default.
+The rendering library SHALL be vendored at a pinned version in the `graphos-studio` repository and served from the local `graphos serve` origin. The served document SHALL NOT reference any external CDN origin, and the vendored library's license SHALL be recorded alongside it. The renderer is no longer embedded into the emitted document; it is served at runtime.
 
 #### Scenario: No external references
 
-- **WHEN** the emitted document is searched for `http://` or `https://` in `src`/`href`
-  attributes
-- **THEN** none are found
+- **WHEN** the served document is searched for `http://` or `https://` in `src`/`href` attributes pointing at a CDN
+- **THEN** none are found; the only network origin is the local `graphos serve` server
 
 #### Scenario: Offline open works
 
-- **WHEN** the document is opened from `file://` with networking disabled
-- **THEN** the graph renders and no request is attempted
+- **WHEN** the document is served by the local `graphos serve` origin with no external network available
+- **THEN** the graph renders and no request beyond the local origin is attempted
 
 #### Scenario: Renderer version is pinned and recorded
 
 - **WHEN** the vendored renderer is inspected
-- **THEN** its version is recorded in the repository along with its license file, and the
-  emitted document reports that version in a comment or meta tag
+- **THEN** its version is recorded in the repository along with its license file, and the served document reports that version in a comment or meta tag
 
 ### Requirement: Renderer options are defined once
 
@@ -143,3 +101,16 @@ graph, covering payload shape, budget conformance and JavaScript syntax validity
 - **WHEN** the payload projection changes in a way that alters emitted keys
 - **THEN** the golden test fails, requiring the change to be acknowledged explicitly
 
+### Requirement: Viewer CSS and JavaScript are served at runtime from the frontend repository
+
+Viewer CSS and JavaScript SHALL live in source files owned by the `graphos-studio` repository and SHALL be served by `graphos serve` at runtime. The Haskell exporter SHALL NOT contain viewer CSS or JavaScript as string literals and SHALL NOT embed viewer assets into the binary at compile time.
+
+#### Scenario: No viewer code in the Haskell module
+
+- **WHEN** the Haskell exporter module is searched for JavaScript statements or CSS rules
+- **THEN** none are found; the module contains only document assembly and payload projection
+
+#### Scenario: Viewer edits take effect on serve
+
+- **WHEN** the viewer source is modified in the `graphos-studio` repository and `graphos serve` is run against the published bundle
+- **THEN** the served document uses the modified viewer without rebuilding the Haskell binary
