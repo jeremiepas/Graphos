@@ -479,7 +479,7 @@ a FIFO is refused too. Node ids and edge endpoints must be JSON strings: numeric
 (422), not converted. A view file is
 at most 8 MiB, nests arrays/objects at most 64 levels deep, and holds at most 20,000 nodes and
 50,000 edges (ids up to 1,024 characters, labels up to 4,096). The catalog decodes a file again
-only when its size or modification time changes. `graph.html` lists the views in its **View**
+only when its size, modification or status-change time, or inode changes. `graph.html` lists the views in its **View**
 selector when served (graphos-studio `view-selector.js`); opened from `file://` it stays as before.
 
 ### `init`

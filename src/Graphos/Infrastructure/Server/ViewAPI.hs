@@ -31,7 +31,8 @@ module Graphos.Infrastructure.Server.ViewAPI
   ) where
 
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
-import Control.Exception (IOException, bracket, evaluate, try)
+import Control.Concurrent.QSem (QSem, newQSem, waitQSem, signalQSem)
+import Control.Exception (IOException, bracket, bracket_, evaluate, try)
 import Data.Aeson (Value, ToJSON(..), encode, object, (.=))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BSL
@@ -51,7 +52,8 @@ import System.Directory (doesDirectoryExist, listDirectory)
 import System.FilePath ((</>), takeExtension, dropExtension)
 import System.IO (hClose, hSetBinaryMode)
 import System.Posix.Files
-  ( FileStatus, getFdStatus, getSymbolicLinkStatus, isRegularFile, fileSize, modificationTimeHiRes )
+  ( FileStatus, getFdStatus, getSymbolicLinkStatus, isRegularFile, fileSize, fileID
+  , modificationTimeHiRes, statusChangeTimeHiRes )
 import System.Posix.IO
   ( OpenMode(ReadOnly), OpenFileFlags(..), defaultFileFlags, openFd, fdToHandle, closeFd )
 import System.Posix.Types (Fd)
@@ -69,7 +71,12 @@ data ViewCatalog = ViewCatalog
   , vcLimits :: ViewLimits
   , vcCache  :: IORef (Map.Map ViewId (FileMeta, ViewSummary))
   , vcScan   :: MVar ()
+  , vcReads  :: QSem      -- ^ at most 'maxConcurrentReads' @/api/view@ reads at once
   }
+
+-- | Concurrent @/api/view@ reads (each holds up to one file of the limit).
+maxConcurrentReads :: Int
+maxConcurrentReads = 4
 
 -- | The views directory of a served output directory.
 viewsDirFor :: FilePath -> FilePath
@@ -79,7 +86,8 @@ newViewCatalog :: FilePath -> IO ViewCatalog
 newViewCatalog = newViewCatalogWith defaultViewLimits
 
 newViewCatalogWith :: ViewLimits -> FilePath -> IO ViewCatalog
-newViewCatalogWith lim dir = ViewCatalog dir lim <$> newIORef Map.empty <*> newMVar ()
+newViewCatalogWith lim dir =
+  ViewCatalog dir lim <$> newIORef Map.empty <*> newMVar () <*> newQSem maxConcurrentReads
 
 -- | Whether a request path belongs to this module.
 isViewRoute :: [Text] -> Bool
@@ -96,7 +104,13 @@ isViewRoute = \case
 data FileMeta = FileMeta
   { fmSize  :: !Integer
   , fmMTime :: !POSIXTime
+  , fmCTime :: !POSIXTime   -- ^ status change: a chmod or chown invalidates the entry
+  , fmInode :: !Integer     -- ^ a replacement by rename invalidates it too
   } deriving (Eq, Show)
+
+metaOf :: FileStatus -> FileMeta
+metaOf st = FileMeta (fromIntegral (fileSize st)) (modificationTimeHiRes st)
+                     (statusChangeTimeHiRes st) (fromIntegral (fileID st))
 
 -- | Why a view file could not be read. 'NotAView' covers absence, symbolic
 -- links, FIFOs, directories and any other non-regular file alike, so the
@@ -125,10 +139,13 @@ readViewFile limit dir vid = do
           | not (isRegularFile st) -> closeFd fd >> pure (Left NotAView)
           | fromIntegral (fileSize st) > limit -> closeFd fd >> pure (Left (FileTooLarge (fromIntegral (fileSize st))))
           | otherwise -> do
-              let meta = FileMeta (fromIntegral (fileSize st)) (modificationTimeHiRes st)
+              let meta = metaOf st
+                  -- Read the stat'ed size plus one byte: a file that grew
+                  -- meanwhile shows as longer, and is refused past the limit.
+                  want = min limit (fromIntegral (fileSize st)) + 1
               r <- try (bracket (fdToHandle fd) hClose $ \h -> do
                      hSetBinaryMode h True
-                     BS.hGet h (limit + 1)) :: IO (Either IOException BS.ByteString)
+                     BS.hGet h want) :: IO (Either IOException BS.ByteString)
               pure $ case r of
                 Left _ -> Left NotAView
                 Right bytes
@@ -138,7 +155,8 @@ readViewFile limit dir vid = do
 -- | The candidate views of a directory, sorted by identifier, at most
 -- @cap@ of them, and whether more valid names exist. Names are filtered and
 -- capped before any per-entry system call; each kept entry is then
--- @lstat@'ed (no content read) and kept only when it is a regular file.
+-- @lstat@'ed (no content read) and kept only when it is a regular file, so
+-- non-regular entries are dropped after the cap (design D4).
 listViewFiles :: Int -> FilePath -> IO ([(ViewId, FileMeta)], Bool)
 listViewFiles cap dir = do
   exists <- doesDirectoryExist dir
@@ -157,7 +175,7 @@ listViewFiles cap dir = do
     lstatMeta vid = do
       stE <- try (getSymbolicLinkStatus (viewPath dir vid)) :: IO (Either IOException FileStatus)
       pure $ case stE of
-        Right st | isRegularFile st -> Just (FileMeta (fromIntegral (fileSize st)) (modificationTimeHiRes st))
+        Right st | isRegularFile st -> Just (metaOf st)
         _ -> Nothing
 
 -- ───────────────────────────────────────────────
@@ -218,11 +236,16 @@ handleView cat req =
       (T.take 200 <$> mt)
     fetch vid = do
       let idText = viewIdText vid
-      r <- readViewFile (vlMaxBytes lim) (vcDir cat) vid
+      r <- bracket_ (waitQSem (vcReads cat)) (signalQSem (vcReads cat)) $ do
+        res <- readViewFile (vlMaxBytes lim) (vcDir cat) vid
+        -- normalize inside the slot so decoding is bounded by it too
+        case res of
+          Left failure -> pure (Left failure)
+          Right (_, bytes) -> Right <$> evaluate (normalizeView lim vid bytes)
       pure $ case r of
         Left NotAView -> jsonResponse status404 (viewErrorJSON "no view with this id" (Just idText))
         Left (FileTooLarge n) -> tooLarge idText n
-        Right (_, bytes) -> case normalizeView lim vid bytes of
+        Right normalized -> case normalized of
           Right g -> jsonResponse status200 (toJSON g)
           Left (ViewTooLarge n _) -> tooLarge idText n
           Left err -> jsonResponse status422 (viewErrorJSON (viewErrorMessage err) (Just idText))

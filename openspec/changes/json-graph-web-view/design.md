@@ -46,7 +46,7 @@ See proposal.md (Why). Three facts about the current code shape the approach:
 - `Graphos.UseCase.IngestView`: catalog entry construction (`ViewSummary` from an id, a byte
   count and a normalization result) and the catalog JSON/ordering/truncation; pure.
 - `Graphos.Infrastructure.Server.ViewAPI`: directory listing, safe resolution, bounded reads,
-  the (size, mtime) cache and the two WAI handlers.
+  the (size, mtime, ctime, inode) cache and the two WAI handlers.
 
 *Alternatives:* everything in the server module (rejected: the normalization must be unit-tested
 without IO and reused by a future ingest CLI/MCP tool); a `FromJSON ViewGraph` instance via
@@ -56,12 +56,21 @@ whole-document checks anyway).
 
 ### D2 — View id is validated before any path is built
 
-`mkViewId` accepts only `[A-Za-z0-9][A-Za-z0-9._-]{0,127}` without `..`. The handler resolves
-`<views>/<id>.json` only from a `ViewId`, then: `lstat` (via `getSymbolicLinkStatus`) must show a
-regular file (symbolic links refused whatever their target), and the canonicalized path must be
-inside the canonicalized `views/` directory (defence in depth against a `views` that is itself a
-link or a bind-mount oddity). Listing applies the same filters, so the catalog and the fetch
-agree on what a view is.
+`mkViewId` accepts only `[A-Za-z0-9][A-Za-z0-9._-]{0,127}` without `..`, so `<views>/<id>.json`
+built from a `ViewId` names an entry directly inside `views/`: there is no separator to climb out
+with. That entry is then opened with `O_NOFOLLOW` (see below), so a symbolic link in that last
+component is refused whatever its target. There is no separate canonical-path check:
+
+- The `views/` directory itself (and its parents) are resolved as the operator configured them.
+  A `views` that is a symbolic link or a bind mount is followed on purpose: it is chosen by
+  whoever starts `graphos serve`, like `--dir`, not by the content of the directory.
+- Hard links are out of scope. A hard link inside `views/` is a regular file on the same
+  filesystem; creating one to a file needs that file to be accessible to its creator (and
+  `fs.protected_hardlinks` requires ownership or read/write access), so whoever can plant it could
+  already read the target. Graphos serves it like any other view file.
+
+Listing applies the same name filter and an `lstat` (regular files only), so the catalog and the
+fetch agree on what a view is; the fetch re-checks everything on the opened descriptor.
 
 *Alternatives:* reuse `firstExisting` (rejected: it follows symlinks that stay inside the root
 and allows sub-paths); allow symlinks that resolve inside `views/` (rejected as the conservative
@@ -69,7 +78,8 @@ choice — no use case requires them, and refusing them removes a TOCTOU class).
 
 Content is read only through one function that opens `<views>/<id>.json` with
 `O_NOFOLLOW | O_NONBLOCK`, runs `fstat` on the opened descriptor (regular file, size within the
-limit) and reads at most limit+1 bytes from that descriptor. The listing's `lstat` only filters
+limit) and reads at most the `fstat` size plus one byte from that descriptor (a file that grew past
+the limit meanwhile is refused). At most four `/api/view` reads run at once. The listing's `lstat` only filters
 candidates and keys the cache; it never decides what is read, so swapping an entry for a symbolic
 link or a FIFO between listing and reading cannot leak or block (no check-then-open race). Error
 bodies use fixed messages (no exception text, no path), and the not-JSON error never quotes the
@@ -95,11 +105,15 @@ fully-valid catalog (200 × 8 MiB) is only ever decoded once thanks to the cache
 total-bytes budget for the catalog instead of a cache (rejected: makes counts disappear under
 load, confusing).
 
-### D4 — Catalog cache keyed by (size, mtime)
+### D4 — Catalog cache keyed by (size, mtime, ctime, inode)
 
 `ViewCatalog` holds an `IORef (Map ViewId (FileMeta, ViewSummary))`. Each `/api/views` lists the
 directory, filters valid names and keeps the first 201 before any per-entry system call, `lstat`s
-those, and re-normalizes only entries whose size or mtime changed; vanished entries are dropped.
+those, and re-normalizes only entries whose size, mtime, ctime or inode changed (so a `chmod` or a
+replacement by rename invalidates the entry); vanished entries are dropped. Non-regular entries
+are dropped after the cap, so a directory holding more than 200 valid names of which some are
+links or FIFOs may list fewer than 200 views while reporting `truncated`; filtering them first would
+cost one `lstat` per name in the directory, which the cap exists to bound.
 `ViewSummary` has only strict fields (title copied, counts evaluated) and is `evaluate`d before it
 is cached, so no decoded graph survives a scan and the cache is O(entries). Cold scans are
 serialized by an `MVar`, so concurrent catalog requests cannot decode many 8 MiB files at once. `/api/view` always reads and normalizes the file
@@ -168,8 +182,8 @@ The proposal requires reusing the existing renderer with no per-view HTML. In gr
 - [Concurrent `viewer-navigation` edits to `viewer.js`] → changes confined to the payload block
   and an appended block; the selector lives in its own file; whoever merges second resolves.
 - [Catalog of many large valid files costs up to 200 × 8 MiB of decoding on first listing] →
-  decoded once per (size, mtime); counts are cached, graphs are not.
-- [mtime granularity: a file rewritten within the same second with the same size keeps a stale
+  decoded once per (size, mtime, ctime, inode); counts are cached, graphs are not.
+- [Timestamp granularity: a file rewritten in place within the same clock tick with the same size
   summary] → only the catalog summary can be stale; `/api/view` always re-reads.
 - [View titles and labels are user-controlled] → the selector inserts text only; the viewer
   already escapes labels in its detail and search panels.

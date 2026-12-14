@@ -19,7 +19,8 @@ the `error` message instead of counts, and its `title` SHALL be its identifier. 
 `views/` directory does not exist or holds no view, the response SHALL be `{"views": [],
 "truncated": false, "limit": 200}` with status 200. Files that are not views (symbolic links,
 invalid names, non-`.json` files, sub-directories) SHALL NOT appear. A view file SHALL be
-decoded again only when its size or modification time changed since it was last catalogued.
+decoded again only when its size, modification time, status-change time or inode changed since it
+was last catalogued.
 
 #### Scenario: Catalog lists views with counts
 

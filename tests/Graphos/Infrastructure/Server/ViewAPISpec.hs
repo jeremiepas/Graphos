@@ -237,6 +237,16 @@ spec = around_ (withEnvUnset "GRAPHOS_SERVE_ALLOWED_ORIGINS") $ describe "view c
         txt `shouldNotContain` dir
         txt `shouldNotContain` "permission"
 
+    it "re-reads a catalogued file after a chmod (ctime in the cache key)" $
+      withViews (\v -> writeFile (v </> "a.json") visA) $ \dir app -> do
+        (_, _, b1) <- get app "/api/views"
+        Just (Array a1) <- pure (field "views" (decodeV b1))
+        map (field "valid") (V.toList a1) `shouldBe` [Just (Bool True)]
+        setFileMode (dir </> "views" </> "a.json") 0
+        (_, _, b2) <- get app "/api/views"
+        Just (Array a2) <- pure (field "views" (decodeV b2))
+        map (field "valid") (V.toList a2) `shouldBe` [Just (Bool False)]
+
     it "sets nosniff on JSON responses" $
       withViews (const (pure ())) $ \_ app -> do
         (_, hs, _) <- get app "/api/views"
