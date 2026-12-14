@@ -40,6 +40,11 @@ A payload is the one read whose cost grows with the whole graph, and CORS only s
 - Both checks are skipped under the explicit `GRAPHOS_SERVE_ALLOWED_ORIGINS=*` opt-in, which already opens every read.
 - One build at a time: a process-wide slot (`payloadGate`) is held while a payload is built and sent. A request arriving meanwhile gets 503 with `Retry-After: 5`, so N concurrent requests cost one payload's memory, not N.
 
+Remaining limits, accepted:
+- Browsers that send no `Sec-Fetch-Site` (Safari before 16.4, Firefox before 90, Chrome before 76) make a cross-site `<img>`/no-cors GET with neither header, which is served. The single slot keeps memory flat, so the exposure is CPU: a foreign page can keep the slot busy, and legitimate boots then get 503 (the static viewer retries them).
+- The slot is held while the answer is sent, so one slow reader holds back every other boot until it finishes.
+- An origin listed in `GRAPHOS_SERVE_ALLOWED_ORIGINS` (not `*`) is still cross-site, so this one route refuses it with 403 while other reads echo it. This is deliberate: the payload is served to same-site pages (graphos serve's own viewer) only.
+
 The response is `Cache-Control: no-store`. `graphos serve` loads `graph.json` once at startup, and only `/api/cypher/mutate` replaces the graph it serves; there is no reload on file change. Mutations are rare enough that each request rebuilds the payload rather than caching it (see Risks).
 
 ### D4 — Node communities: one mechanism, from the nodes

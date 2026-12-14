@@ -47,7 +47,7 @@ The `graphos serve` HTTP server SHALL expose the full query family over HTTP wit
 - **THEN** the response body parses as JSON with `center_node`, `nodes`, `edges`, and `max_depth` fields matching `graphos neighbors <id> --depth 2 --json`
 
 ### Requirement: In-memory graph loaded once at startup
-The `graphos serve` HTTP server SHALL load `graph.json` and build the `GraphIndex` exactly once at startup, hold them in memory for the lifetime of the server, and serve all `/api/*` requests from that single loaded state without per-request file reads (PRD §16.1 query < 500ms). If the configured `graph.json` cannot be loaded, the server SHALL exit with a non-zero status and a clear error message before binding the port.
+The `graphos serve` HTTP server SHALL load `graph.json` and build the `GraphIndex` exactly once at startup, hold them in memory for the lifetime of the server, and serve all `/api/*` requests that read the graph from that single loaded state without per-request file reads (PRD §16.1 query < 500ms). The view routes `/api/views` and `/api/view` (capability `view-catalog-api`) are the only `/api/*` routes that read files per request: they read only the regular files directly inside the served directory's `views/` sub-directory, each bounded to 8 MiB, and never read or reload `graph.json`. If the configured `graph.json` cannot be loaded, the server SHALL exit with a non-zero status and a clear error message before binding the port; the absence of a `views/` directory SHALL NOT prevent startup.
 
 #### Scenario: Repeated requests do not reload the file
 - **WHEN** two consecutive `GET /api/query?q=auth` requests are made to a running server
@@ -57,20 +57,28 @@ The `graphos serve` HTTP server SHALL load `graph.json` and build the `GraphInde
 - **WHEN** `graphos serve --graph nonexistent/graph.json --port 8090` is started
 - **THEN** the process exits with a non-zero exit code and prints an error mentioning the missing file, and no port is bound
 
+#### Scenario: View routes do not touch graph.json
+- **WHEN** `GET /api/views` and `GET /api/view?id=a` are called on a running server
+- **THEN** only `views/` entries are read, `graph.json` is not read again, and the in-memory graph served by `/api/query` is unchanged
+
+#### Scenario: Missing views directory does not block startup
+- **WHEN** `graphos serve --dir graphos-out` is started with `graphos-out/graph.json` present and no `graphos-out/views/`
+- **THEN** the server starts and `GET /api/views` answers an empty catalog
+
 ### Requirement: Serve CLI flags control the API port
-The `graphos serve` command SHALL accept `--graph <path>` (default `graphos-out/graph.json`) to select the graph the API serves, `--api-only` to serve only `/api/*` (no static files), and `--no-api` to serve only static files with no `/api/*` (reproducing the pre-change behavior) (PRD §13.1 `graphos serve`, §13.2 flags). The default behavior (no flag) SHALL serve both static files and the `/api/*` endpoints on the same port.
+The `graphos serve` command SHALL accept `--graph <path>` (default `graphos-out/graph.json`) to select the graph the API serves, `--api-only` to serve only `/api/*` (no static files), and `--no-api` to serve only static files with no `/api/*` (reproducing the pre-change behavior) (PRD §13.1 `graphos serve`, §13.2 flags). The default behavior (no flag) SHALL serve both static files and the `/api/*` endpoints on the same port. The view routes `/api/views` and `/api/view` SHALL be part of `/api/*` for these flags: served by default and with `--api-only`, answered 404 with `--no-api`. They SHALL read views from the `views/` sub-directory of `--dir` (default `graphos-out/views/`) in every mode.
 
 #### Scenario: Default serves both static and API
 - **WHEN** `graphos serve --dir graphos-out --port 8080` is run with `graphos-out/graph.json` present
-- **THEN** `GET /graph.html` returns the HTML and `GET /api/query?q=auth` returns the query JSON
+- **THEN** `GET /graph.html` returns the HTML, `GET /api/query?q=auth` returns the query JSON and `GET /api/views` returns the view catalog JSON
 
 #### Scenario: No-api disables API
 - **WHEN** `graphos serve --dir graphos-out --port 8080 --no-api` is run
-- **THEN** `GET /api/query?q=auth` returns HTTP 404 and `GET /graph.html` still returns the HTML
+- **THEN** `GET /api/query?q=auth` and `GET /api/views` return HTTP 404 and `GET /graph.html` still returns the HTML
 
 #### Scenario: Api-only disables static files
 - **WHEN** `graphos serve --api-only --graph graphos-out/graph.json --port 8081` is run
-- **THEN** `GET /api/query?q=auth` returns the query JSON and `GET /graph.html` returns HTTP 404
+- **THEN** `GET /api/query?q=auth` returns the query JSON, `GET /api/views` returns the view catalog JSON and `GET /graph.html` returns HTTP 404
 
 ### Requirement: CORS and content type for API responses
 Every `/api/*` response SHALL have `Content-Type: application/json; charset=utf-8`, except the plain-text `OPTIONS`, 404 and 405 answers. The server SHALL NOT answer `Access-Control-Allow-Origin: *` on any response — `/api/*` reads, writes, preflights, or the static files (`graph.json`, `graph.html`, the frontend bundle) of `graphos serve` — unless the operator opts in as described below. An origin is allowed when it is a loopback origin (`http://` or `https://` followed by `localhost`, `127.0.0.1` or `[::1]`, case-insensitive, with an optional numeric port) or when it appears in the comma-separated `GRAPHOS_SERVE_ALLOWED_ORIGINS` environment variable (scheme and host compared case-insensitively, trailing `/` ignored). An entry of that variable that is `null` or lacks `scheme://` SHALL be ignored with a warning at startup, since `null` is the origin of every sandboxed iframe. A response to a request whose `Origin` is allowed SHALL echo that origin in `Access-Control-Allow-Origin` and carry `Vary: Origin`; a response to a request with no `Origin` or a refused `Origin` SHALL carry `Vary: Origin` and no `Access-Control-Allow-Origin`, so a browser withholds it from a page on a refused origin. `OPTIONS` requests to `/api/*` SHALL return HTTP 200 with an empty body, `Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS` and `Access-Control-Allow-Headers: Content-Type, X-API-Key, X-Api-Token, Authorization` when the origin is allowed or absent, and HTTP 403 without any `Access-Control-Allow-*` header when the origin is refused. Requests with a method a route does not accept (other than `OPTIONS`) SHALL return HTTP 405. Without a configured API token, the public `graphos-dev` token SHALL be refused (HTTP 403) on a write whose `Origin` is refused.
@@ -169,3 +177,37 @@ timestamped backup, following capability `cypher-mutation`'s persistence rules.
 
 - **WHEN** after a successful mutation `GET /api/neighbors?id=m9` is called
 - **THEN** the response reflects the post-mutation in-memory graph state
+
+### Requirement: Viewer payload endpoint
+
+`graphos serve` SHALL answer `GET /api/payload` with the interned viewer payload of the graph it holds. This is the JSON document an embedded `graph.html` inlines, with keys `nodes`, `edges`, `strings`, `files`, `kinds`, `relations` and `aggregates`.
+- The response SHALL carry `Content-Type: application/json` and `Cache-Control: no-store`.
+- The route SHALL follow the read policy of the other API routes: allowed-origin echo, Host guard, 405 for other methods.
+- Before building, the server SHALL refuse with 403 a request marked `Sec-Fetch-Site: cross-site` and a request whose `Origin` the allow-list refuses, unless reads are opened with `GRAPHOS_SERVE_ALLOWED_ORIGINS=*`.
+- When the payload size estimated from the strings it would carry (ids, labels, source files, sources, and a fixed amount per node and per edge) exceeds the serve cap (256 MiB by default), the server SHALL answer 413 with a JSON body carrying `error`, `estimated_bytes`, `cap_bytes` and `hint`, without building the payload.
+- The server SHALL build at most one payload at a time. A request arriving while one is being built and sent SHALL get 503 with `Retry-After`.
+
+#### Scenario: Payload of the loaded graph
+
+- **WHEN** a client requests `GET /api/payload` from `graphos serve` holding a 1,220-node graph in two communities
+- **THEN** the response is 200 with the seven payload keys, 1,220 nodes and 2 aggregates, and is marked `no-store`
+
+#### Scenario: Graph above the cap
+
+- **WHEN** the estimated payload of the loaded graph exceeds the cap
+- **THEN** the response is 413 with the estimate, the cap and a hint naming graphos-studio, and carries no payload
+
+#### Scenario: Read policy
+
+- **WHEN** the endpoint is requested with an allowed `Origin`, with another `Origin`, with `Sec-Fetch-Site: cross-site` and no `Origin`, and with `POST`
+- **THEN** the allowed origin is echoed, the other origin and the cross-site request get 403 with no payload built, and `POST` answers 405
+
+#### Scenario: One build at a time
+
+- **WHEN** a second request arrives while a payload is being built and sent
+- **THEN** it gets 503 with `Retry-After`, and a request after the first has finished is served
+
+#### Scenario: Same payload as the embedded document
+
+- **WHEN** a build writes an embedded `graph.html`, and `graphos serve` loads the `graph.json` of that build
+- **THEN** `GET /api/payload` returns the same JSON value as the payload inlined in that `graph.html`, community compositions included

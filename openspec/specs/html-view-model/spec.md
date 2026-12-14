@@ -5,7 +5,9 @@ Define the payload embedded in `graph.html` as an explicit, interned, style-free
 Today the payload is 99.8% of a 101.2 MB artifact (42.6 MB nodes at 409 B/node, 53.9 MB edges at
 441 B/edge) and most of those bytes are constants repeated per item, endpoint ids repeated as
 long strings, and fields duplicating other fields (`HTML.hs:824–856`).
+
 ## Requirements
+
 ### Requirement: Payload string tables intern repeated values
 
 The embedded payload SHALL intern node ids, `source_file` values, `kind` values and edge
@@ -162,3 +164,15 @@ ordering of nodes, edges, aggregates and string-table entries.
 - **THEN** the emitted node, edge, string-table and aggregate sections are byte-identical between
   the two runs
 
+### Requirement: Node community ids come from the run's partition
+
+The `community_id` of each node record in the `graph.html` payload SHALL be the community the
+run's clustering assigned to that node, the same id `graph.json` of the same run carries for it.
+A node outside every community SHALL be emitted as `-1`. The pipeline SHALL hand the exporters
+the graph whose nodes carry that assignment, the same graph it streams to `graph.json`.
+
+#### Scenario: graph.html carries the same community ids as graph.json
+
+- **WHEN** a clustered build (full build or `--cluster-only`) writes `graph.json` and `graph.html`
+- **THEN** for every node, the `community_id` in the `graph.html` payload equals that node's
+  community id in `graph.json`, and no clustered node is emitted as `-1`
