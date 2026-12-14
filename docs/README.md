@@ -47,6 +47,9 @@ complete map.
 Information-oriented, authoritative and exhaustive.
 
 - [CLI reference](reference/cli.md) — every command and its flags.
+- [HTML viewer navigation](reference/html-viewer.md) — deep links, Back and
+  Forward, breadcrumb, keyboard shortcuts and the path between two nodes in
+  `graph.html`.
 - [MCP tools](reference/mcp-tools.md) — every tool exposed by the MCP server.
 - [Supported file types](reference/supported-file-types.md) — what each
   extension actually extracts.

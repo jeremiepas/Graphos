@@ -6,6 +6,10 @@ inert-while-typing guard. Proves:
   * handleKey_inert_while_typing — bound keys typed into an input do nothing
   * handleKey_escape_active      — Escape stays active while typing
   * escape_closes_overlay_first  — Escape closes only the overlay when open
+  * escape_clears_input_first    — with text in the focused field, Escape
+                                   clears the field and moves nothing (the
+                                   implementation's migration of the former
+                                   Escape-in-search binding into the table)
   * overlay_complete             — the help overlay lists every binding
                                    (generated from the same table, cannot drift)
 -/
@@ -28,14 +32,18 @@ structure UIState where
   pos : Position := .overview
   searchFocused : Bool := false
   helpOpen : Bool := false
+  /-- The focused text field holds text (viewer.js `escapeAction`). -/
+  inputHasText : Bool := false
 deriving Repr, DecidableEq
 
 /-- What each key does. Escape is hierarchical dismissal: overlay first, then
-the position hierarchy (panel → level up → stay, via `escape`). -/
+the text of the focused field, then the position hierarchy (panel → level up
+→ stay, via `escape`). -/
 def keyAction (k : Key) (u : UIState) : UIState :=
   match k with
   | .escapeKey =>
       if u.helpOpen then { u with helpOpen := false }
+      else if u.inputHasText then { u with inputHasText := false }
       else { u with pos := escape u.pos }
   | .search => { u with searchFocused := true }
   | .fit => u
@@ -64,6 +72,21 @@ theorem escape_closes_overlay_first (u : UIState) (h : u.helpOpen = true) :
     (keyAction Key.escapeKey u).pos = u.pos ∧
     (keyAction Key.escapeKey u).helpOpen = false := by
   simp [keyAction, h]
+
+/-- The former Escape-in-search binding, now a row of the table: with text in
+the focused field (and no overlay), Escape clears the field and leaves the
+position alone; the next Escape walks the hierarchy. -/
+theorem escape_clears_input_first (u : UIState) (ho : u.helpOpen = false)
+    (ht : u.inputHasText = true) :
+    (keyAction Key.escapeKey u).pos = u.pos ∧
+    (keyAction Key.escapeKey u).inputHasText = false := by
+  simp [keyAction, ho, ht]
+
+/-- With nothing to dismiss before it, Escape is exactly the hierarchical step. -/
+theorem escape_hierarchy (u : UIState) (ho : u.helpOpen = false)
+    (ht : u.inputHasText = false) :
+    (keyAction Key.escapeKey u).pos = escape u.pos := by
+  simp [keyAction, ho, ht]
 
 -- ---------------------------------------------------------------------------
 -- Declarative shortcut table (design Decision 4)

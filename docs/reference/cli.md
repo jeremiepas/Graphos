@@ -405,6 +405,9 @@ the viewer assets; auto-detected from `graphos-studio/public` or
 `../graphos-studio/public` when omitted), `--graph FILE`, `--port N`,
 `--api-only`, `--no-api`.
 
+How the served viewer is navigated (deep links, Back and Forward, breadcrumb,
+keyboard, paths) is described in [HTML viewer navigation](html-viewer.md).
+
 Besides the query family (`/api/query`, `/api/path`, `/api/explain`, `/api/symbols`,
 `/api/neighbors`, `POST /api/cypher/mutate`), the API serves bounded slices for large
 graphs and query groups. Every slice response is hard-capped and carries `graph_hash`,

@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Added
+- **Viewer navigation (viewer-navigation).** The `graph.html` document now
+  has mount points for the history controls, the breadcrumb, the path panel
+  and the keyboard help overlay; the graphos-studio viewer fills them. With
+  that viewer, the position (depth, community, node, hop radius, facets)
+  lives in the address fragment, so links restore it on `graphos serve` and
+  on `file://`; browser Back and Forward step through positions (facet and
+  hop changes rewrite the current entry); a breadcrumb shows Overview ▸
+  community ▸ node; `/`, `Esc`, `f` and `?` focus the search, walk back up,
+  fit the view and list the shortcuts; and two marked nodes get a shortest
+  path, highlighted across communities. The navigation bar and path panel
+  are emitted hidden for older viewer bundles. See
+  [HTML viewer navigation](docs/reference/html-viewer.md).
 - **Remote-mode `graph.html` boots under `graphos serve` (viewer-remote-payload).**
   `graphos serve` answers `GET /api/payload` with the interned viewer
   payload of the graph it holds (the JSON an embedded document inlines),
@@ -26,10 +38,13 @@
   `docs/reference/lean-critique-backend.md`.
 
 ### Fixed
-- **Payload node communities.** Every node of an exported `graph.html`
-  payload said `community_id: -1`: the pipeline hands the export nodes that
-  carry no community id yet. The payload now takes it from the community
-  map, so drill-down finds the community's members.
+- **`graph.html` community ids (#404).** The `graph.html` a build writes
+  now carries each node's community: every node was `community_id: -1`
+  while `graph.json` from the same run had the real ids, so drill-down in
+  the static viewer never found a community. The clustering stage handed
+  the exporters a graph without the community join it streamed to
+  `graph.json`; it now returns one graph, shared by `graph.json` and every
+  export (full build, `--cluster-only`, watch ticks and single-file ingest).
 - **`.m` detection and Nix directory imports (#394).** A MATLAB, Octave or
   Mercury `.m` file is now recognised when it starts with a UTF-8 byte-order
   mark or an Octave `#` comment, and an Objective-C marker counts only at
