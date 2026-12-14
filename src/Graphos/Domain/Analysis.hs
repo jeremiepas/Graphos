@@ -1,10 +1,13 @@
 {-# LANGUAGE BangPatterns #-}
 module Graphos.Domain.Analysis
   ( analyze
+  , analyzeWith
   , reanalyzeCommunities
   , surprisingConnections
+  , surprisingConnectionsWith
   , suggestQuestions
   , surpriseScore
+  , surpriseInputs
   , dedupOn
   , selectTopNOn
   ) where
@@ -23,6 +26,7 @@ import Graphos.Domain.Types (NodeId, Node(..), Edge(..), Relation(..), Confidenc
                             Analysis(..), NullModel(..), relationToText)
 import Graphos.Domain.Graph (Graph, godNodes, isFileNode, isConceptNode, isGeneratedOrVendoredNode, gNodes, gEdges, degree)
 import Graphos.Domain.Graph.Analysis (toCachedFGL, connectivityWithCached)
+import Graphos.Domain.Critique (SurpriseInputs(..), SurpriseScoring(..), confidenceX10, scoreSurpriseInputs)
 
 -- | Order-preserving, first-occurrence-wins deduplication by key.
 -- O(k log k) replacement for @nubBy (\\a b -> key a == key b)@, which is
@@ -57,10 +61,17 @@ selectTopNOn n key xs
 -- on the result so report/export consume them without recomputation
 -- (bounded-report-export D1/D2).
 analyze :: Graph -> CommunityMap -> CohesionMap -> Analysis
-analyze g commMap cohesionMap =
+analyze = analyzeWith ReferenceScoring
+
+-- | 'analyze' with an explicit surprise-scoring backend (AVI-1677). With
+-- 'ReferenceScoring' it is 'analyze'; with an 'AbiScoring' scorer only the
+-- numeric surprise score comes from the scorer — reasons, candidate
+-- filtering and ordering stay in Haskell (AVI-1677-D5/D6).
+analyzeWith :: SurpriseScoring -> Graph -> CommunityMap -> CohesionMap -> Analysis
+analyzeWith scoring g commMap cohesionMap =
   let (artPoints, bccCount) = connectivityWithCached (toCachedFGL g)
       gods = godNodes g 10
-      surprises = surprisingConnections g commMap 5
+      surprises = surprisingConnectionsWith scoring g commMap 5
       labels = Map.fromList [(cid, T.pack ("Community " ++ show cid)) | cid <- Map.keys commMap]
       questions = suggestQuestions g commMap cohesionMap labels
   in Analysis
@@ -93,12 +104,18 @@ reanalyzeCommunities g commMap cohesionMap a =
        }
 
 surprisingConnections :: Graph -> CommunityMap -> Int -> [SurprisingConnection]
-surprisingConnections g commMap topN =
+surprisingConnections = surprisingConnectionsWith ReferenceScoring
+
+-- | 'surprisingConnections' with an explicit scoring backend. Only the
+-- cross-file path scores edges; the cross-community path ranks by
+-- confidence and is backend-independent.
+surprisingConnectionsWith :: SurpriseScoring -> Graph -> CommunityMap -> Int -> [SurprisingConnection]
+surprisingConnectionsWith scoring g commMap topN =
   let nodeComm = nodeCommunityMap commMap
       sourceFiles = Set.fromList [toText (nodeSourceFile n) | n <- Map.elems (gNodes g), not (T.null (toText (nodeSourceFile n)))]
       isMultiSource = Set.size sourceFiles > 1
   in if isMultiSource
-     then crossFileSurprises g nodeComm topN
+     then crossFileSurprises scoring g nodeComm topN
      else crossCommunitySurprises g nodeComm topN
 
 -- | Suggested questions. Cohesion is read from the provided map (the values
@@ -122,8 +139,8 @@ suggestQuestions g commMap cohesionMap labels =
 nodeCommunityMap :: CommunityMap -> Map NodeId CommunityId
 nodeCommunityMap commMap = Map.fromList [(nid, cid) | (cid, nids) <- Map.toList commMap, nid <- nids]
 
-crossFileSurprises :: Graph -> Map NodeId CommunityId -> Int -> [SurprisingConnection]
-crossFileSurprises g nodeComm topN =
+crossFileSurprises :: SurpriseScoring -> Graph -> Map NodeId CommunityId -> Int -> [SurprisingConnection]
+crossFileSurprises scoring g nodeComm topN =
   let candidates = [(u, v, d, score, reasons)
                     | (u, v, d) <- allEdges g
                     , let uSrc = toText (nodeSourceFile (nodeData g u))
@@ -134,7 +151,11 @@ crossFileSurprises g nodeComm topN =
                    , edgeRelation d `notElem` [Imports, Contains]
                    , not (isConceptNode (nodeData g u))
                    , not (isConceptNode (nodeData g v))
-                   , let (score, reasons) = surpriseScore g d nodeComm uSrc vSrc u v
+                   , let (refScore, reasons) = surpriseScore g d nodeComm uSrc vSrc u v
+                   , let score = case scoring of
+                           ReferenceScoring -> refScore
+                           AbiScoring scorer -> fromIntegral (scoreSurpriseInputs scorer
+                                                  (surpriseInputs d nodeComm uSrc vSrc u v))
                    ]
       -- Bounded selection: only topN candidates are ever resident, instead
       -- of sorting the full O(E) list (bounded-report-export D3).
@@ -199,6 +220,23 @@ surpriseScore _g edge nodeComm uSrc vSrc u v =
                  else (0, [])
   in (confBonus + fst crossFiletype + fst crossComm + fst semBonus
      , snd crossFiletype ++ snd crossComm ++ snd semBonus)
+
+-- | The ABI v0 encoding of the arguments 'surpriseScore' reads
+-- (contract-inventory.md, "Argument encoding"). Every field mirrors one
+-- branch of 'surpriseScore', including the community rule: the flag is set
+-- only when both endpoints have a community and they differ.
+surpriseInputs :: Edge -> Map NodeId CommunityId -> Text -> Text -> NodeId -> NodeId -> SurpriseInputs
+surpriseInputs edge nodeComm uSrc vSrc u v =
+  let Confidence c = edgeConfidence edge
+      flag b = if b then 1 else 0
+  in SurpriseInputs
+       { siConfX10       = confidenceX10 c
+       , siCrossFiletype = flag (fileCategory uSrc /= fileCategory vSrc)
+       , siCrossComm     = flag (case (Map.lookup u nodeComm, Map.lookup v nodeComm) of
+                                   (Just cu, Just cv) -> cu /= cv
+                                   _                  -> False)
+       , siInferred      = flag (edgeRelation edge == Inferred)
+       }
 
 bridgeNodeQuestions :: Graph -> Map NodeId CommunityId -> Map CommunityId Text -> [SuggestedQuestion]
 bridgeNodeQuestions g _nodeComm _labels =

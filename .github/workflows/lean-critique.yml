@@ -1,0 +1,90 @@
+# AVI-1521: actions are pinned to full commit SHAs and perms are least-privilege; see scripts/check-workflow-pinning.sh.
+
+name: Lean critique parity (report-only)
+
+# AVI-1677: builds Graphos with `-flean-critique` against the pinned
+# graphos-lean-critique release (scripts/lean-critique/pin.env: exact version
+# + SHA256, no Lean toolchain needed) and runs the `graphos-lean-parity`
+# suite. Report-only by design, like the Lean formalization workflow: the job
+# is `continue-on-error`, so a red result is a signal, never a merge gate.
+# The default build and test jobs (haskell.yml) never link the library.
+#
+# Path-filtered because it re-builds the library with a second flag set.
+# Same suite locally: devenv shell -- scripts/lean-critique/test.sh
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "src/Graphos/Domain/Analysis.hs"
+      - "src/Graphos/Domain/Critique.hs"
+      - "src/Graphos/Infrastructure/Critique/**"
+      - "tests/Graphos/CritiqueFixtures.hs"
+      - "tests/Graphos/Infrastructure/Critique/**"
+      - "tests/LeanParityMain.hs"
+      - "tests/fixtures/golden/lean-critique/**"
+      - "scripts/lean-critique/**"
+      - "graphos.cabal"
+      - ".github/workflows/lean-critique.yml"
+  pull_request:
+    paths:
+      - "src/Graphos/Domain/Analysis.hs"
+      - "src/Graphos/Domain/Critique.hs"
+      - "src/Graphos/Infrastructure/Critique/**"
+      - "tests/Graphos/CritiqueFixtures.hs"
+      - "tests/Graphos/Infrastructure/Critique/**"
+      - "tests/LeanParityMain.hs"
+      - "tests/fixtures/golden/lean-critique/**"
+      - "scripts/lean-critique/**"
+      - "graphos.cabal"
+      - ".github/workflows/lean-critique.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: lean-critique-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    name: Lean critique parity (report-only, non-blocking)
+    if: github.actor == 'jeremiepas'
+    runs-on: ubuntu-latest
+    # Non-gating by design: the workflow run stays green even if this job fails.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+
+      - uses: cachix/cachix-action@3ba601ff5bbb07c7220846facfa2cd81eeee15a1 # v16
+        with:
+          name: devenv
+
+      - name: Install devenv.sh (nixpkgs rev from devenv.lock)
+        run: |
+          rev=$(jq -r '.nodes.nixpkgs.locked.rev' devenv.lock)
+          echo "Bootstrapping devenv from nixpkgs@${rev}"
+          nix profile add "github:NixOS/nixpkgs/${rev}#devenv"
+
+      - name: Restore cabal store cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.local/state/cabal/store
+            ~/.cabal/store
+            ~/.local/state/cabal/packages
+            ~/.cabal/packages
+            ~/.cache/cabal/packages
+          key: cabal-${{ runner.os }}-ghc910-${{ hashFiles('graphos.cabal', 'cabal.project', 'devenv.nix') }}
+          restore-keys: |
+            cabal-${{ runner.os }}-ghc910-${{ hashFiles('graphos.cabal', 'cabal.project', 'devenv.nix') }}-
+            cabal-${{ runner.os }}-ghc910-
+
+      - name: Download and verify the pinned release (SHA256)
+        run: scripts/lean-critique/fetch.sh
+
+      - name: Build with -flean-critique and run the parity suite
+        run: devenv shell -- scripts/lean-critique/test.sh

@@ -1,0 +1,12 @@
+# critique parity fixture single-source (AVI-1677)
+# edges: 5
+## edge scores: source, target, relation, confidence, confX10, crossFiletype, crossComm, inferred, score
+a1	b1	calls	0.4	4	0	1	0	3
+a1	c1	references	0.6	6	0	1	0	3
+a2	b1	inferred	0.9	9	0	1	1	4
+b1	c2	inferred	0.1	1	0	1	1	8
+c1	c2	calls	0.2	2	0	0	0	3
+## surprising connections (top 25)
+a2 -> b1 | inferred | 0.9 | Bridges community 0 → community 1
+a1 -> c1 | references | 0.6 | Bridges community 0 → community 2
+b1 -> c2 | inferred | 0.1 | Bridges community 1 → community 2

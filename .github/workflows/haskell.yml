@@ -138,16 +138,23 @@ jobs:
         run: devenv tasks run ci:test-only
 
   fixture:
-    # graphos-fixture (AVI-1071): run the binary built by `build` over the
-    # test corpus and upload the resulting graph.json files, 
-    # contract test can validate its decoders against real binary output
-    # (not the hand-written fixture). No build happens here — the binary
-    # comes from the build-products artifact.
+    # graphos-fixture (AVI-1071, openspec change split-graphos-studio D4):
+    # run the binary built by `build` over the test corpus and upload the
+    # resulting graph.json files as the `graphos-fixture` artifact, the shared
+    # graph-json-contract fixture. jeremiepas/graphos-studio's `contract.yml`
+    # downloads the newest one built on main and decodes it through the studio
+    # decoders (daily and on its own PRs). The `studio-contract` job below
+    # runs the other direction over the fixtures produced here. No secret is
+    # needed either way: both repos are public.
+    # No build happens here — the binary comes from the build-products
+    # artifact.
     if: github.actor == 'jeremiepas'
     needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
 
@@ -213,7 +220,7 @@ jobs:
 
       - name: Generate graph.json fixtures from the test corpus
         # One staged input dir + one output dir per corpus input, so each
-        # graph.json is generated from exactly one file. graphos analyzes a
+        # graph.json is generated from exactly one corpus input. graphos analyzes a
         # directory (not a single file), and `--detect-mode off` is required:
         # generated.rs / minified.js are detection corpus files that the
         # default exclude mode would filter out ("No supported files found").
@@ -221,9 +228,16 @@ jobs:
           set -euo pipefail
           BIN="$BIN_PATH"
           mkdir -p graphos-fixture
-          for input in generated.rs minified.js source.js; do
+          # Single files are staged alone; ts-sample and haskell-calls are
+          # whole directories, so the fixture carries edges, several
+          # communities and a synthetic External node, not only one Module.
+          for input in generated.rs minified.js source.js ts-sample haskell-calls; do
             mkdir -p "fixture-corpus/$input" "fixture-out/$input"
-            cp "test-corpus/$input" "fixture-corpus/$input/"
+            if [ -d "test-corpus/$input" ]; then
+              cp -R "test-corpus/$input/." "fixture-corpus/$input/"
+            else
+              cp "test-corpus/$input" "fixture-corpus/$input/"
+            fi
             "$BIN" "fixture-corpus/$input" \
               --output "fixture-out/$input" \
               --no-viz --no-observability --detect-mode off
@@ -238,6 +252,64 @@ jobs:
           name: graphos-fixture
           path: graphos-fixture/
           retention-days: 14
+
+  studio-contract:
+    # The other direction of the graph-json-contract check (openspec change
+    # split-graphos-studio D4): decode the fixtures `fixture` has just
+    # produced through graphos-studio's own decoders, so a change here that
+    # breaks the frontend fails this run. Trust assumption: it runs
+    # jeremiepas/graphos-studio at an unpinned `main` (same owner as this
+    # repository), with a read-only token and no credentials persisted. It is
+    # a signal, not a gate, unless branch protection lists it as required.
+    # No Graphos checkout, cabal cache or devenv: only the artifact, the
+    # studio checkout and Elm 0.19.2 from the studio's nixpkgs pin.
+    if: github.actor == 'jeremiepas'
+    needs: fixture
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Download graphos fixtures
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: graphos-fixture
+          path: graphos-fixture
+
+      - name: Check out graphos-studio (frontend decoders)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: jeremiepas/graphos-studio
+          ref: main
+          path: graphos-studio
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+
+      - name: Restore elm package cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.elm
+          key: elm-${{ runner.os }}-${{ hashFiles('graphos-studio/elm.json') }}
+
+      - name: Contract test (graphos-studio decoders over this run's fixtures)
+        # Same codegen pre-step and Elm 0.19.2 nixpkgs pin as graphos-studio's
+        # own contract.yml. Only ContractTest.elm runs: the rest of the studio
+        # suite is graphos-studio's business, not this repository's.
+        working-directory: graphos-studio
+        env:
+          GRAPHOS_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          STUDIO_SHA=$(git rev-parse HEAD)
+          echo "Graphos@${GRAPHOS_SHA} fixtures against graphos-studio@${STUDIO_SHA}"
+          tests/generate-contract-fixtures.sh ../graphos-fixture
+          if ! nix shell \
+            github:NixOS/nixpkgs/319e4cebef10cbb636c6ea392137b52ad105336a#elmPackages.elm \
+            github:NixOS/nixpkgs/319e4cebef10cbb636c6ea392137b52ad105336a#elmPackages.elm-test \
+            -c elm-test tests/ContractTest.elm; then
+            echo "::error::graph-json-contract check failed: Graphos@${GRAPHOS_SHA} output against graphos-studio@${STUDIO_SHA} decoders. This may be a studio-side break (graphos-studio main moved) rather than a change in this repository."
+            exit 1
+          fi
 
   cobolcraft:
     # cobol-language-support (cobol-corpus-validation "CI job on the reference

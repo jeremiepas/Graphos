@@ -14,6 +14,17 @@
   fit the view and list the shortcuts; and two marked nodes get a shortest
   path, highlighted across communities. See
   [HTML viewer navigation](docs/reference/html-viewer.md).
+- **Optional Lean 4 surprise-score backend (AVI-1677).** A build with the
+  `lean-critique` Cabal flag links the pinned `graphos-lean-critique` 0.2.1
+  release (`scripts/lean-critique/pin.env`: exact version and SHA256) and can
+  score surprising connections with it; `GRAPHOS_CRITIQUE_BACKEND`
+  (`auto` / `haskell` / `lean`) selects the backend at run time, falls back
+  to the Haskell reference on an ABI mismatch, and the choice is logged. The
+  default build is unchanged and needs no Lean toolchain. Parity with the
+  Haskell reference is checked by the new `graphos-lean-parity` suite
+  (`scripts/lean-critique/test.sh`, report-only CI job) against golden
+  fixtures under `tests/fixtures/golden/lean-critique/`. See
+  `docs/reference/lean-critique-backend.md`.
 
 ### Fixed
 - **`.m` detection and Nix directory imports (#394).** A MATLAB, Octave or
