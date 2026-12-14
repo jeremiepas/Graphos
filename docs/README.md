@@ -41,6 +41,7 @@ complete map.
 - [16 — Agent scaffolding](workflows/16-agent-scaffolding.md)
 - [17 — Cypher](workflows/17-cypher.md)
 - [18 — Cypher write](workflows/18-cypher-write.md)
+- [19 — View files](workflows/19-view-files.md)
 
 ## Reference
 

@@ -13,6 +13,7 @@ module Main where
 import qualified Test.Hspec
 import qualified DocsSpec
 import qualified Graphos.Domain.TypesSpec
+import qualified Graphos.Domain.ViewSpec
 import qualified Graphos.Domain.SpecCheckSpec
 import qualified Graphos.Domain.IntentGraphVerificationSpec
 import qualified Graphos.Domain.ConfigSpec
@@ -144,6 +145,7 @@ import qualified Graphos.UseCase.Query.SliceSpec
 import qualified Graphos.UseCase.Query.GroupsSpec
 import qualified Graphos.Infrastructure.Server.StaticSpec
 import qualified Graphos.Infrastructure.Server.OriginPolicySpec
+import qualified Graphos.Infrastructure.Server.ViewAPISpec
 import qualified Graphos.Infrastructure.FileSystem.OfficeConvertSpec
 import qualified Graphos.Infrastructure.Extract.OfficeSpec
 import qualified Graphos.UseCase.OfficeXmlExtractionSpec
@@ -190,6 +192,7 @@ import qualified Graphos.UseCase.ExportSpec
 import qualified Graphos.UseCase.PipelineIncrementalSpec
 import qualified Graphos.UseCase.InferBetweennessWiringSpec
 import qualified Graphos.UseCase.IngestSpec
+import qualified Graphos.UseCase.IngestViewSpec
 import qualified Graphos.Infrastructure.FileSystem.CacheSpec
 import qualified Graphos.UseCase.LabelCacheSpec
 import qualified Graphos.UseCase.UpdateConfluenceSpec
@@ -204,6 +207,7 @@ import qualified Graphos.Infrastructure.FileSystem.WatcherSpec
 main :: IO ()
 main = Test.Hspec.hspec $ do
   Graphos.Domain.TypesSpec.spec
+  Graphos.Domain.ViewSpec.spec
   Graphos.Domain.SpecCheckSpec.spec
   Graphos.Domain.IntentGraphVerificationSpec.spec
   Graphos.Domain.ConfigSpec.spec
@@ -335,6 +339,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.Query.GroupsSpec.spec
   Graphos.Infrastructure.Server.StaticSpec.spec
   Graphos.Infrastructure.Server.OriginPolicySpec.spec
+  Graphos.Infrastructure.Server.ViewAPISpec.spec
   Graphos.Infrastructure.FileSystem.OfficeConvertSpec.spec
   Graphos.Infrastructure.Extract.OfficeSpec.spec
   Graphos.UseCase.OfficeXmlExtractionSpec.spec
@@ -381,6 +386,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.PipelineIncrementalSpec.spec
   Graphos.UseCase.InferBetweennessWiringSpec.spec
   Graphos.UseCase.IngestSpec.spec
+  Graphos.UseCase.IngestViewSpec.spec
   Graphos.Infrastructure.FileSystem.CacheSpec.spec
   Graphos.UseCase.LabelCacheSpec.spec
   Graphos.UseCase.UpdateConfluenceSpec.spec

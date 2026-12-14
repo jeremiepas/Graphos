@@ -131,12 +131,15 @@ remoteNotice g =
   <> "and open the served graph.html."
 
 -- | Everything after the inline payload: close the payload script, then load
--- the vendored renderer followed by the viewer application from the bundle.
+-- the vendored renderer, the viewer application and the view selector
+-- (html-view-selector) from the bundle. A bundle without the selector
+-- answers 404 for it and the document behaves as before.
 payloadClose :: String
 payloadClose =
   ";\n</script>\n"
   ++ "<script src='vendor/vis-network.min.js'></script>\n"
   ++ "<script src='viewer.js'></script>\n"
+  ++ "<script src='view-selector.js'></script>\n"
   ++ "</body></html>\n"
 
 -- | Compute the interned, style-free payload for the viewer.
@@ -263,6 +266,13 @@ htmlBodySkeletonWith loadingText g analysis =
     , "        <option value='custom'>Custom</option>"
     , "      </select>"
     , "      <input type='number' class='neighborhood-input' id='neighborhoodHops' min='1' max='6' step='1' value='2' title='N-hop radius for Custom depth' />"
+    , "    </div>"
+    -- View selector mount (html-view-selector): hidden until the
+    -- runtime-served view-selector.js finds a view catalog on the server.
+    , "    <div class='view-selector' id='viewSelector' hidden>"
+    , "      <label for='viewSelect' title='Graph or view file to display'>View</label>"
+    , "      <select id='viewSelect' title='Graph or view file to display'></select>"
+    , "      <span class='view-selector-error' id='viewSelectError' role='status'></span>"
     , "    </div>"
     , "  </div>"
     , "</header>"

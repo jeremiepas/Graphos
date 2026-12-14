@@ -32,6 +32,7 @@ import Data.IORef (IORef, newIORef)
 import Graphos.Infrastructure.Logging (LogLevel(..), defaultLogEnv, logInfo)
 import Graphos.UseCase.Load (loadGraphFromFile, LoadResult)
 import Graphos.Infrastructure.Server.QueryAPI (apiAppRef, SharedLoad(..))
+import Graphos.Infrastructure.Server.ViewAPI (ViewCatalog, newViewCatalog, viewsDirFor, isViewRoute, viewApp)
 import Graphos.Infrastructure.Server.OriginPolicy
   ( RequestPolicy(..), requestPolicy, rewriteOriginHeaders, allowedOriginHeaders
   , hostGuard, warnRejectedOrigins )
@@ -192,8 +193,9 @@ startServeServer dir requestedFrontendDir graphPath port apiOnly noApi bindHost 
       exitWith (ExitFailure 1)
     Right lr -> do
       ref <- newIORef lr
+      catalog <- newViewCatalog (viewsDirFor dir)
       warnRejectedOrigins
-      let app = serveAppGuarded bindHost dir mFrontendDir graphPath ref apiOnly noApi
+      let app = serveAppGuarded bindHost dir mFrontendDir graphPath ref catalog apiOnly noApi
           warpSettings = setPort port
                        $ setHost (fromString bindHost)
                        $ setBeforeMainLoop (logInfo env $ T.pack $ "Serving " ++ dir ++ " + API on http://" ++ bindHost ++ ":" ++ show port)
@@ -201,19 +203,24 @@ startServeServer dir requestedFrontendDir graphPath port apiOnly noApi bindHost 
       runSettings warpSettings app
 
 -- | The application 'startServeServer' runs: 'serveApp' behind the Host
--- guard for the bind host.
-serveAppGuarded :: String -> FilePath -> Maybe FilePath -> FilePath -> IORef LoadResult -> Bool -> Bool -> Application
-serveAppGuarded bindHost dir mFrontendDir graphPath ref apiOnly noApi =
-  hostGuard bindHost (serveApp dir mFrontendDir graphPath ref apiOnly noApi)
+-- guard for the bind host. The view catalog serves @/api/views@ and
+-- @/api/view@ from @<dir>/views/@ (view-catalog-api).
+serveAppGuarded :: String -> FilePath -> Maybe FilePath -> FilePath -> IORef LoadResult -> ViewCatalog -> Bool -> Bool -> Application
+serveAppGuarded bindHost dir mFrontendDir graphPath ref catalog apiOnly noApi =
+  hostGuard bindHost (serveApp dir mFrontendDir graphPath ref catalog apiOnly noApi)
 
-serveApp :: FilePath -> Maybe FilePath -> FilePath -> IORef LoadResult -> Bool -> Bool -> Application
-serveApp dir mFrontendDir graphPath ref apiOnly noApi req respond
-  | apiOnly   = apiAppHandler graphPath ref req respond
+serveApp :: FilePath -> Maybe FilePath -> FilePath -> IORef LoadResult -> ViewCatalog -> Bool -> Bool -> Application
+serveApp dir mFrontendDir graphPath ref catalog apiOnly noApi req respond
+  | apiOnly   = apiOrViews
   | noApi     = staticApp dir mFrontendDir req respond
   | otherwise =
       case pathInfo req of
-        ("api":_) -> apiAppHandler graphPath ref req respond
+        ("api":_) -> apiOrViews
         _         -> staticApp dir mFrontendDir req respond
+  where
+    apiOrViews
+      | isViewRoute (pathInfo req) = viewApp catalog req respond
+      | otherwise                  = apiAppHandler graphPath ref req respond
 
 -- | The API surface over the shared mutable load state: reads serve the
 -- live graph; /api/cypher/mutate replaces it in memory (and persists back
