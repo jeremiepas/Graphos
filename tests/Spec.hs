@@ -46,6 +46,7 @@ import qualified Graphos.Domain.Community.LandscapeSpec
 import qualified Graphos.Domain.RandomSpec
 import qualified Graphos.Domain.LabelingSpec
 import qualified Graphos.Domain.AnalysisSpec
+import qualified Graphos.Domain.CritiqueSpec
 import qualified Graphos.Infrastructure.Critique.LeanSpec
 import qualified Graphos.Domain.ContextSpec
 import qualified Graphos.UseCase.PipelineSpec
@@ -236,6 +237,7 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.RandomSpec.spec
   Graphos.Domain.LabelingSpec.spec
   Graphos.Domain.AnalysisSpec.spec
+  Graphos.Domain.CritiqueSpec.spec
   Graphos.Infrastructure.Critique.LeanSpec.spec
   Graphos.Domain.ContextSpec.spec
   Graphos.UseCase.PipelineSpec.spec
