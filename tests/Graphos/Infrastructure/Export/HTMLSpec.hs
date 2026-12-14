@@ -23,6 +23,8 @@ import Graphos.Domain.Community.Composition (CommunityComposition(..))
 import Graphos.Domain.Analysis (analyze)
 import Graphos.Domain.HtmlMode
 import System.IO.Temp (withSystemTempDirectory)
+import System.Directory (doesFileExist, getCurrentDirectory)
+import System.FilePath ((</>), takeDirectory)
 import Graphos.Domain.Community (detectCommunities, scoreAllCohesion)
 import Graphos.Infrastructure.Export.HTML
   ( communityAggregatesToJSON
@@ -446,11 +448,15 @@ spec = do
       offsetOf "id='navBar'" `shouldSatisfy` (< offsetOf "id='graph'")
       offsetOf "id='breadcrumb'" `shouldSatisfy` (< offsetOf "id='graph'")
 
-    it "starts with both history controls disabled and the help overlay hidden" $ do
+    it "starts with the controls disabled and the bar, path panel and overlay hidden" $ do
+      -- hidden until the viewer reveals them: an older viewer bundle without
+      -- navigation shows no dead controls
       raw <- exportFixture g analysis
       let line needle = filter (T.isInfixOf needle) (T.lines raw)
       map (T.isInfixOf " disabled>") (line "id='navHistoryBack'") `shouldBe` [True]
       map (T.isInfixOf " disabled>") (line "id='navHistoryForward'") `shouldBe` [True]
+      map (T.isInfixOf " hidden>") (line "id='navBar'") `shouldBe` [True]
+      map (T.isInfixOf " hidden>") (line "id='pathPanel'") `shouldBe` [True]
       map (T.isInfixOf " hidden>") (line "id='helpOverlay'") `shouldBe` [True]
 
     it "keeps the path panel in the sidebar, after the node detail panel" $ do
@@ -470,7 +476,7 @@ spec = do
                T.isInfixOf "<style" t `shouldBe` False
                T.isInfixOf "http" t `shouldBe` False) navLines
       -- the shortcut table and its handler belong to viewer.js, not the shell
-      hsSource <- TIO.readFile "src/Graphos/Infrastructure/Export/HTML.hs"
+      hsSource <- readHtmlModuleSource
       T.isInfixOf "SHORTCUTS" hsSource `shouldBe` False
       T.isInfixOf "keydown" hsSource `shouldBe` False
 
@@ -482,7 +488,7 @@ spec = do
   -- runtime-served bundle.
   describe "viewer asset boundary (sources live in graphos-studio)" $ do
     it "does not duplicate viewer code as string literals in the Haskell module" $ do
-      hsSource <- TIO.readFile "src/Graphos/Infrastructure/Export/HTML.hs"
+      hsSource <- readHtmlModuleSource
       -- distinctive JS/CSS tokens that would only appear in the module as
       -- duplicated string literals (the viewer lives in graphos-studio now)
       mapM_
@@ -502,6 +508,20 @@ spec = do
       T.isInfixOf "vendor/vis-network.min.js" hsSource `shouldBe` True
       T.isInfixOf "viewer.js" hsSource `shouldBe` True
 
+
+-- | The source of "Graphos.Infrastructure.Export.HTML", found from the
+-- working directory or any parent holding @graphos.cabal@, so the boundary
+-- checks do not depend on where the test binary is started.
+readHtmlModuleSource :: IO Text
+readHtmlModuleSource = getCurrentDirectory >>= go
+  where
+    rel = "src" </> "Graphos" </> "Infrastructure" </> "Export" </> "HTML.hs"
+    go dir = do
+      isRoot <- doesFileExist (dir </> "graphos.cabal")
+      let parent = takeDirectory dir
+      if isRoot then TIO.readFile (dir </> rel)
+      else if parent == dir then expectationFailure ("graphos.cabal not found above the working directory") >> pure ""
+      else go parent
 
 -- | Export the small conformance fixture and return its text.
 exportFixture :: Graph -> Analysis -> IO Text

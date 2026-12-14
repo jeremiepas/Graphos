@@ -8,6 +8,16 @@ the address in the URL, Back and Forward, the breadcrumb, the keyboard and
 the path between two nodes. Everything here works the same on `graphos serve`
 and on `file://`; none of it sends a request.
 
+> **Large graphs.** Above the embed threshold (`--html-embed-threshold`,
+> 32 MiB of estimated payload by default) `--html-mode auto` writes a
+> remote-mode `graph.html` with no embedded graph. The static viewer does not
+> boot such a document yet (jeremiepas/graphos-studio#42), so none of the
+> navigation below is available there; use the Studio for those graphs.
+
+The navigation bar and the path panel are emitted hidden: a viewer bundle
+older than this navigation shows nothing in their place, and the current one
+reveals them.
+
 ## Positions
 
 A position is one of:
@@ -20,7 +30,9 @@ A position is one of:
 | Full | every node | Overview ▸ All nodes (▸ *node*) |
 | Custom | the N-hop neighbourhood of a node | Overview ▸ *N-hop neighbourhood of node* |
 
-Clicking a community dot opens that community. Clicking a node, a neighbour in
+Clicking a community dot opens that community. Choosing *Community* in the
+depth selector with no community selected opens the selected node's
+community, or the largest community when no node is selected. Clicking a node, a neighbour in
 the detail panel or a search result opens that node's panel; from the
 Overview it also opens the node's community. A neighbour in another community
 moves the drill-down to that community.
@@ -49,8 +61,9 @@ facets are left out and the rest is kept.
 Opening a document restores, in this order: the address fragment, then the
 position saved for the tab (sessionStorage), then the Overview. A fragment
 naming a community or node the graph does not have opens the Overview, with
-no error, and the address is rewritten to it. A fragment that does not parse
-is ignored.
+no error, and the address is rewritten to it. A facet naming a value the graph
+does not have (a kind, relation, file type or community) is dropped. A
+fragment that does not parse is ignored.
 
 ## Back and Forward
 
@@ -99,6 +112,7 @@ rest of the view is dimmed. A path node that the current view does not show
 panel lists the hops (`3 hops: A → B → C → D`).
 
 When the two nodes are not connected, the panel says so and the view is left
-as it was. **Clear path** removes the highlight and the drawn extras and
+as it was; if an earlier path is still drawn, the panel names it ("Still
+shown: the path from A to B"). **Clear path** removes the highlight and the drawn extras and
 forgets both ends; the position, facets and hop radius are the ones shown
 before. Marking ends and clearing the path add no history entry.

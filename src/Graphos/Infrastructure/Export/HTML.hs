@@ -319,12 +319,13 @@ htmlBodySkeletonWith loadingText g analysis =
 
 -- | Mount points of the viewer navigation (openspec change
 -- @viewer-navigation@): the history controls and the breadcrumb above the
--- canvas. The runtime-served viewer fills and wires them; the markup here is
--- static and carries no behaviour.
+-- canvas. The runtime-served viewer fills, wires and reveals them; the markup
+-- here is static, carries no behaviour, and starts @hidden@ so a viewer bundle
+-- without navigation shows no dead controls.
 viewerNavBar :: Text
 viewerNavBar =
   T.intercalate "\n"
-    [ "<nav class='nav-bar' id='navBar' aria-label='Viewer navigation'>"
+    [ "<nav class='nav-bar' id='navBar' aria-label='Viewer navigation' hidden>"
     , "  <button type='button' class='nav-history-btn' id='navHistoryBack' title='Back to the previous viewer position' aria-label='Back' disabled>&#8592;</button>"
     , "  <button type='button' class='nav-history-btn' id='navHistoryForward' title='Forward to the next viewer position' aria-label='Forward' disabled>&#8594;</button>"
     , "  <div class='breadcrumb' id='breadcrumb' aria-label='Position'></div>"
@@ -333,9 +334,9 @@ viewerNavBar =
     ]
 
 -- | Mount point of the path endpoints and summary (sidebar, under the node
--- detail panel), hidden until a node is selected or an endpoint is marked.
+-- detail panel), hidden until the viewer has something to show in it.
 viewerPathPanel :: Text
-viewerPathPanel = "      <div class='sidebar-section path-panel' id='pathPanel'></div>"
+viewerPathPanel = "      <div class='sidebar-section path-panel' id='pathPanel' hidden></div>"
 
 -- | Mount point of the keyboard help overlay, hidden until opened.
 viewerHelpOverlay :: Text
