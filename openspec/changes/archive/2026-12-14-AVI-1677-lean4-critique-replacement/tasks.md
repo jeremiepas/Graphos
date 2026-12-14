@@ -48,7 +48,7 @@
 ## 6. Parity, performance, cutover
 - [x] 6.1 Golden fixture parity — `tests/fixtures/golden/lean-critique/` (88-row score table; `boundary`, `single-source`, `generated` fixtures: per-edge scores + ranked surprises) written only by the Haskell reference; Lean reproduces all four byte for byte and `analyzeWith` Lean = `analyze`; 3 real graphs (86,281 edges) 0 mismatches, identical top-1000 surprises
 - [x] 6.2 Memory/leak and performance checks — 0 B Haskell allocation per call over 2 x 20M calls, RSS flat (+4 KiB), valgrind on the C ABI: 0 errors / 0 leaks; Lean FFI 14 ns/call vs 3 ns inlined Haskell, graph-level surprises unchanged (1.58 s vs 1.52-1.65 s on 82,854 edges) (design.md, evidence table)
-- [ ] 6.3 Decide cutover (delete Haskell path or keep fallback) — **human decision pending**; recommendation with evidence in design.md ("Cutover recommendation"): keep the Haskell path, keep Lean opt-in
+- [x] 6.3 Decide cutover (delete Haskell path or keep fallback) — **decided by the owner on 2026-12-14: keep the Haskell path as the default, Lean stays opt-in** behind the `lean-critique` flag (evidence in design.md "Cutover recommendation"; parity exact on 86,281 real edges, no run-time gain)
 - [x] 6.4 Update docs/PRD/workflow references — new `docs/reference/lean-critique-backend.md` (indexed in `docs/README.md`), Stage 6 of `docs/workflows/01-full-pipeline.md`, spike README, CHANGELOG, contract inventory (Graphos pin); no PRD document exists in the repository for this change, so there was none to update
 
 ## 7. Governance

@@ -141,7 +141,14 @@ Library: release 0.2.1 (asset SHA256 `85eb615a…91b4`), linked statically.
 | graph-level cost | surprises over the 82,854-edge graph: reference 1.52-1.65 s, Lean 1.58 s (scoring is noise next to traversal and ranking) |
 | bridge `lake build` (V.1) | 0 errors, 0 warnings, no `sorry`/`admit`; header C99/C++17, ABI smoke test, GHC consumer, pkg-config and version-sync checks pass |
 
-## Cutover recommendation (task 6.3, pending the human decision)
+## Cutover decision (task 6.3)
+
+Decided by the owner on 2026-12-14: the recommendation below is adopted. The Haskell
+implementation stays the default and the reference; Lean stays opt-in behind the
+`lean-critique` Cabal flag and `GRAPHOS_CRITIQUE_BACKEND`. Revisit (flag on for release
+builds) only after the report-only parity job has stayed green for a sustained period.
+
+### Recommendation that was adopted
 
 Recommendation: **keep the Haskell path, keep Lean opt-in.** Do not delete the
 Haskell implementation and do not flip the `lean-critique` default in this
