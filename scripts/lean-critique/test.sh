@@ -22,8 +22,11 @@ cd "$repo"
 prefix=$("$here/fetch.sh")
 builddir=${LEAN_CRITIQUE_BUILDDIR:-dist-newstyle-lean-critique}
 
+# --enable-tests: a clean checkout (CI) has no cabal.project.local turning
+# test suites on, and the solver then refuses to build graphos-lean-parity.
 cabal_args=(
   --builddir="$builddir"
+  --enable-tests
   --flags=+lean-critique
   --extra-lib-dirs="$prefix/static"
   --extra-include-dirs="$prefix/include"
