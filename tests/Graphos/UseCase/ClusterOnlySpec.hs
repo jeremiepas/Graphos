@@ -22,7 +22,9 @@ import Test.Hspec
 
 import Graphos.Domain.Types
 import qualified Data.Map.Strict as Map
-import Graphos.Domain.Graph (buildGraph, gCompositions)
+import Graphos.Domain.Graph (buildGraph, gCompositions, gNodes)
+import Data.Char (isDigit)
+import Data.Maybe (fromMaybe)
 import Graphos.Domain.Community.Composition (CommunityComposition(..))
 import Graphos.UseCase.Load (LoadResult(..), loadGraphFromFile)
 import Graphos.Domain.Config (defaultOtelConfig)
@@ -59,6 +61,7 @@ pipelineLogs fresh = withSystemTempDirectory "graphos-ckpt-log" $ \tmp -> do
 
 spec :: Spec
 spec = do
+ htmlCommunitySpec
  describe "checkpoint decision logging (checkpoint-and-cluster-only-controls 2.3)" $ do
   it "logs a full extraction under --fresh" $ do
     logs <- pipelineLogs True
@@ -102,6 +105,60 @@ spec = do
             Map.keys comps `shouldBe` Map.keys (lrCommunities lr)
             sum (map ccCodeCount (Map.elems comps)) `shouldBe` length fixtureNodes
             sum (map ccDocCount (Map.elems comps)) `shouldBe` 0
+
+-- | GH #404: the @graph.html@ a run writes carries, node for node, the
+-- community ids of the @graph.json@ it writes. The HTML payload lists its
+-- nodes in node-id order (the order of the loaded graph's node map), and a
+-- node without a community is @-1@ there.
+htmlCommunitySpec :: Spec
+htmlCommunitySpec = describe "graph.html community ids (GH #404)" $ do
+  it "graph.html carries the same community ids as graph.json (--cluster-only)" $
+    withSystemTempDirectory "graphos-html-comm" $ \out -> do
+      let graph = buildGraph True (extractionFromLists fixtureNodes fixtureEdges)
+      ExportJSON.saveCheckpoint graph (out </> "graph.checkpoint.json") (T.pack out)
+      obsEnv <- initObservability LogError defaultOtelConfig Nothing (out </> "traces")
+      let appEnv = productionAppEnvWithConfig (otelLogEnv obsEnv) obsEnv defaultGraphosConfig
+          config = defaultConfig
+            { cfgOutputDir = out, cfgInputPath = out, cfgDirected = True
+            , cfgNoViz = False, cfgClusterOnly = True }
+      result <- runClusterOnlyPipeline appEnv config
+      result `shouldSatisfy` either (const False) (> 0)
+      assertHtmlMatchesJson out
+  it "graph.html carries the same community ids as graph.json (full build)" $
+    withSystemTempDirectory "graphos-html-comm-full" $ \tmp -> do
+      input <- makeAbsolute "example/ts-lsp-test"
+      obsEnv <- initObservability LogError defaultOtelConfig Nothing (tmp </> "traces")
+      let appEnv = productionAppEnvWithConfig (otelLogEnv obsEnv) obsEnv defaultGraphosConfig
+          out = tmp </> "out"
+          config = defaultConfig
+            { cfgInputPath = input, cfgOutputDir = out, cfgNoViz = False
+            , cfgFresh = True, cfgMetricsPort = Nothing, cfgNoObservability = True }
+      result <- runPipeline appEnv config
+      either (expectationFailure . T.unpack) (const (pure ())) result
+      assertHtmlMatchesJson out
+
+-- | Compare the per-node community ids of @out/graph.json@ with those of the
+-- payload embedded in @out/graph.html@; at least one node must be clustered.
+assertHtmlMatchesJson :: FilePath -> IO ()
+assertHtmlMatchesJson out = do
+  loaded <- loadGraphFromFile (out </> "graph.json")
+  case loaded of
+    Left e -> expectationFailure (T.unpack e)
+    Right lr -> do
+      let jsonIds = [ fromMaybe (-1) (nodeCommunityId n) | n <- Map.elems (gNodes (lrGraph lr)) ]
+      html <- BSL.readFile (out </> "graph.html")
+      let htmlIds = payloadCommunityIds (T.pack (map (toEnum . fromEnum) (BSL.unpack html)))
+      jsonIds `shouldSatisfy` any (>= 0)
+      htmlIds `shouldBe` jsonIds
+
+-- | Every @"community_id":N@ value of an embedded payload, in order.
+payloadCommunityIds :: T.Text -> [Int]
+payloadCommunityIds html =
+  [ read (T.unpack (sign <> digits))
+  | chunk <- drop 1 (T.splitOn "\"community_id\":" html)
+  , let (sign, rest) = T.span (== '-') chunk
+        digits = T.takeWhile isDigit rest
+  , not (T.null digits) ]
 
 -- | Number of entries under @graph.metadata.graphos.communities@.
 communityCount :: Maybe Value -> Int
