@@ -1,0 +1,9 @@
+-- Project settings of the portable Linux release asset (openspec change
+-- portable-release-binary). Used only by scripts/release/build-portable.sh
+-- inside the ubuntu:22.04 release container; dev and CI builds use
+-- cabal.project through devenv.
+import: cabal.project
+
+with-compiler: ghc-9.10.3
+flags: +release
+tests: True

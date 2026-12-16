@@ -18,7 +18,9 @@ import Data.Time (getCurrentTime)
 import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import System.Process (createProcess, proc, waitForProcess)
 import qualified System.Process as Process
-import System.Environment (getArgs, getExecutablePath, withArgs, lookupEnv, getEnvironment)
+import System.Environment (getArgs, withArgs, lookupEnv, getEnvironment)
+import Graphos.Infrastructure.System.Reexec (ReexecTarget(..), resolveReexecTarget, reexecCommand)
+import Graphos.Infrastructure.System.Encoding (useUtf8UnderCLocale)
 import Text.Read (readMaybe)
 import System.FilePath ((</>), isAbsolute)
 import Graphos.CLI.Research (runResearch, ResearchRun(..))
@@ -236,26 +238,39 @@ establishMemoryBudget config = do
 -- | Re-execute the binary with RTS flags (@-M@ heap cap and/or profiling),
 -- marking the child via 'reexecEnvVar', then wait and exit with the child's
 -- exit code — so heap-exhaustion (2) and pre-flight (1) exits survive the
--- re-exec unchanged.
-reexecWithRTS :: Bool -> Maybe Integer -> IO a
+-- re-exec unchanged. When the binary was started through a dynamic loader,
+-- the child is the loader again with the Graphos path (portable-release-binary
+-- D3); when that path is unknown this returns 'Nothing' after a WARN and the
+-- run continues in-process, uncapped.
+reexecWithRTS :: Bool -> Maybe Integer -> IO (Maybe Integer)
 reexecWithRTS profile mBudgetBytes = do
   originalArgs <- getArgs
-  exePath <- getExecutablePath
+  target <- resolveReexecTarget
   envs <- getEnvironment
   let rtsFlags = concat
         [ if profile then ["-s", "-hT"] else []
         , maybe [] (\b -> ["-M" ++ show b]) mBudgetBytes
         ]
-  hPutStrLn stderr $ "[graphos] Re-executing with RTS flags: +RTS " ++ unwords rtsFlags
-  hFlush stderr
-  let (cleanArgs, _, _) = stripRTSFlags originalArgs
-      finalArgs = ["+RTS"] ++ rtsFlags ++ ["--"] ++ cleanArgs
-      childEnv = (reexecEnvVar, maybe "" show mBudgetBytes)
-                   : filter ((/= reexecEnvVar) . fst) envs
-      spec = (proc exePath finalArgs) { Process.env = Just childEnv }
-  (_, _, _, ph) <- createProcess spec
-  code <- waitForProcess ph
-  exitWith code
+      (cleanArgs, _, _) = stripRTSFlags originalArgs
+      programArgs = ["+RTS"] ++ rtsFlags ++ ["--"] ++ cleanArgs
+  case reexecCommand target programArgs of
+    Nothing -> do
+      let loader = case target of
+            ReexecLoaderUnknownProgram l -> l
+            ReexecViaLoader l _ _        -> l
+            ReexecDirect e               -> e
+      hPutStrLn stderr $ "[memory] WARNING: no budget applied (started through the dynamic loader "
+        ++ loader ++ " and the graphos binary path is unknown) — the run is uncapped"
+      pure Nothing
+    Just (exe, finalArgs) -> do
+      hPutStrLn stderr $ "[graphos] Re-executing with RTS flags: +RTS " ++ unwords rtsFlags
+      hFlush stderr
+      let childEnv = (reexecEnvVar, maybe "" show mBudgetBytes)
+                       : filter ((/= reexecEnvVar) . fst) envs
+          spec = (proc exe finalArgs) { Process.env = Just childEnv }
+      (_, _, _, ph) <- createProcess spec
+      code <- waitForProcess ph
+      exitWith code
 
 runClusterOnlyMode :: AppEnv -> LogEnv -> ObservabilityEnv -> PipelineConfig -> IO ()
 runClusterOnlyMode appEnv env obsEnv config' = do
@@ -284,6 +299,9 @@ runClusterOnlyMode appEnv env obsEnv config' = do
 
 main :: IO ()
 main = do
+  -- Under an unset, C or POSIX locale GHC would read and write ASCII only
+  -- (portable-release-binary D4): switch to UTF-8 before anything is decoded.
+  _ <- useUtf8UnderCLocale
   rawArgs <- getArgs
   -- Strip RTS flags passed by parent process (+RTS ... --) but preserve CLI flags
   let args = case break (== "--") rawArgs of
