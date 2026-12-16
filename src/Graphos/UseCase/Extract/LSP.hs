@@ -9,16 +9,27 @@ module Graphos.UseCase.Extract.LSP
   , SessionOps(..)
   , extractFilesWithRestart
   , extractFromFile
+    -- * Pending references (lsp-extraction-edges D2)
+  , LSPGroupResult(..)
+  , ReferenceResolution(..)
+  , resolvePendingReferences
+  , finishLSPPass
   ) where
 
+import Control.Monad (unless)
+import Data.IORef (newIORef, modifyIORef', readIORef)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
-import Data.List (stripPrefix)
+import Data.Text.Short (toText)
+import Data.List (find, sortOn, stripPrefix)
 import System.Directory (canonicalizePath)
 import System.FilePath (makeRelative, takeExtension, isAbsolute)
 import System.FilePath ((</>))
 
-import Graphos.Domain.Types (PipelineConfig(..), Extraction(..), ExtractionError(..), extractionFromLists)
+import Graphos.Domain.Types
+  ( PipelineConfig(..), Extraction(..), ExtractionError(..), extractionFromLists
+  , Node(..), Edge(..), EdgeId(..), NodeId, Relation(..), Confidence(..), relationToText )
+import Graphos.LSP.Extraction (LSPExtraction(..), PendingReference(..))
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.ExtractionPort
   ( ExtractionPort(..), LSPHandle(..), LSPSessionOptions(..), SymbolResult(..), sessionOptionsFor )
@@ -28,6 +39,18 @@ import Graphos.Domain.Cobol (normaliseCobolExtension)
 
 -- | A group of files sharing the same LSP server command
 type FileGroup = (String, [FilePath])
+
+-- | The extractions of one LSP server group, in file order, and the
+-- reference locations their servers returned, still to resolve once every
+-- group of the build is extracted ('finishLSPPass').
+data LSPGroupResult = LSPGroupResult
+  { lgrExtractions :: [Extraction]
+  , lgrPending     :: [PendingReference]
+  }
+
+-- | Results without pending references.
+plainGroup :: [Extraction] -> LSPGroupResult
+plainGroup exts = LSPGroupResult exts []
 
 -- | A stub extraction that records why @fp@ contributed nothing
 -- (custom-extractors 7.1): an LSP failure is per-file, never fatal.
@@ -48,11 +71,11 @@ groupByLSPServer langServerCmds files =
       Nothing       -> "stub"
 
 -- | Extract all files in a group using a single shared LSP connection
-extractGroup :: AppEnv -> FilePath -> PipelineConfig -> FileGroup -> IO [Extraction]
+extractGroup :: AppEnv -> FilePath -> PipelineConfig -> FileGroup -> IO LSPGroupResult
 extractGroup appEnv absRoot _config (serverCmd, files) =
   let logDebug = lpLogDebug (loggingPort appEnv)
   in if serverCmd == "stub"
-    then mapM (\fp -> do
+    then fmap plainGroup $ mapM (\fp -> do
       logDebug $ T.pack $ "  [stub] " ++ fp
       -- A stub mode is a deliberate fallback, not a failure: no error recorded.
       pure (extractionFromLists [makeStubNode fp] [])
@@ -60,19 +83,27 @@ extractGroup appEnv absRoot _config (serverCmd, files) =
     else doExtractWithSharedLSP appEnv absRoot serverCmd files
 
 -- | Connect to an LSP server once and extract all files for it.
-doExtractWithSharedLSP :: AppEnv -> FilePath -> String -> [FilePath] -> IO [Extraction]
+doExtractWithSharedLSP :: AppEnv -> FilePath -> String -> [FilePath] -> IO LSPGroupResult
 doExtractWithSharedLSP appEnv absRoot serverCmd files = do
   let ep = extractionPort appEnv
       lp = loggingPort appEnv
       logInfo  = lpLogInfo lp
       logDebug = lpLogDebug lp
       logWarn  = lpLogWarn lp
+  -- Every per-file extraction of the group goes through 'extractOne', which
+  -- keeps the pending references aside; a file extracted again after a
+  -- server restart only repeats references that resolve to the same edges.
+  pendingRef <- newIORef []
+  let extractOne h fp = do
+        LSPExtraction ext pend <- epExtractViaLSP ep h fp
+        modifyIORef' pendingRef (pend :)
+        pure ext
 
   -- The options of the first extension of the group apply to the session.
   let groupExt = normaliseCobolExtension (takeExtension (case files of (f:_) -> f; [] -> ""))
   mbLSPOpts <- epFindLSPServer ep groupExt
   case mbLSPOpts of
-    Nothing -> mapM (\fp -> do
+    Nothing -> fmap plainGroup $ mapM (\fp -> do
       logWarn $ T.pack $ "  LSP " ++ serverCmd ++ " disappeared for " ++ fp
       pure (lspFailure fp ("LSP server '" <> T.pack serverCmd <> "' is no longer available"))
       ) files
@@ -83,7 +114,7 @@ doExtractWithSharedLSP appEnv absRoot serverCmd files = do
       case result of
         Left err -> do
           logWarn $ T.pack $ "  [lsp] Connection failed: " ++ T.unpack err
-          mapM (\fp -> pure (lspFailure fp ("connection to '" <> T.pack serverCmd <> "' failed: " <> err))) files
+          plainGroup <$> mapM (\fp -> pure (lspFailure fp ("connection to '" <> T.pack serverCmd <> "' failed: " <> err))) files
         Right handle0 -> do
           hasWsSym <- epHasWorkspaceSymbols ep handle0
           (extractions, handle) <- if hasWsSym
@@ -101,32 +132,38 @@ doExtractWithSharedLSP appEnv absRoot serverCmd files = do
                       if Map.null (extractionNodes base)
                         then do
                           logDebug $ T.pack $ "  [lsp] workspace/symbol yielded 0 nodes for " ++ fp ++ ", falling back to per-file extraction"
-                          epExtractViaLSP ep handle0 fp
+                          extractOne handle0 fp
                         else pure base
                       ) files
                   | otherwise -> do
                     logDebug $ T.pack $ "  [lsp] workspace/symbol returned empty — falling back to per-file extraction"
-                    extractFilesWithLSP appEnv opts handle0 files
+                    extractFilesWithLSP appEnv opts extractOne handle0 files
                 Left err -> do
                   logWarn $ T.pack $ "  [lsp] workspace/symbol failed: " ++ T.unpack err ++ " — falling back to per-file extraction"
-                  extractFilesWithLSP appEnv opts handle0 files
+                  extractFilesWithLSP appEnv opts extractOne handle0 files
             else do
               logDebug $ T.pack $ "  [lsp] Server does not support workspace/symbol — using per-file extraction"
-              extractFilesWithLSP appEnv opts handle0 files
+              extractFilesWithLSP appEnv opts extractOne handle0 files
           mapM_ (\(fp, ext) -> do
             let nNodes = Map.size (extractionNodes ext)
                 nEdges = Map.size (extractionEdges ext)
             logDebug $ T.pack $ "  [lsp] " ++ fp ++ " → " ++ show nNodes ++ " nodes, " ++ show nEdges ++ " edges"
             ) (zip files extractions)
           enriched <- mapM (\(fp, ext) ->
-            if Map.null (extractionNodes ext) && takeExtension fp `elem` [".hs", ".lhs"]
+            if hasNoSymbols ext && takeExtension fp `elem` [".hs", ".lhs"]
               then do
                 logDebug $ T.pack $ "  [haskell-stub] LSP gave 0 symbols for " ++ fp ++ ", using parser fallback"
                 epExtractHaskellStub ep fp
               else pure ext
             ) (zip files extractions)
           epDisconnectLSP ep handle
-          pure enriched
+          pending <- concat . reverse <$> readIORef pendingRef
+          pure (LSPGroupResult enriched pending)
+
+-- | An extraction with no node but its file's @Module@ node (an LSP
+-- extraction always has one) or no node at all.
+hasNoSymbols :: Extraction -> Bool
+hasNoSymbols ext = all ((== Just "Module") . fmap toText . nodeKind) (Map.elems (extractionNodes ext))
 
 -- | Build an Extraction from a port SymbolResult.
 extractionFromPortSymbols :: FilePath -> SymbolResult -> Extraction
@@ -139,11 +176,12 @@ extractionFromPortSymbols _filePath symResult =
 -- to the session's @max_restarts@ (lsp-project-session D6). Returns the
 -- extractions in file order and the handle of the last session, which the
 -- caller disconnects.
-extractFilesWithLSP :: AppEnv -> LSPSessionOptions -> LSPHandle -> [FilePath] -> IO ([Extraction], LSPHandle)
-extractFilesWithLSP appEnv opts handle files =
+extractFilesWithLSP :: AppEnv -> LSPSessionOptions -> (LSPHandle -> FilePath -> IO Extraction)
+                    -> LSPHandle -> [FilePath] -> IO ([Extraction], LSPHandle)
+extractFilesWithLSP appEnv opts extractOne handle files =
   let ep = extractionPort appEnv
       ops = SessionOps
-        { soExtract    = epExtractViaLSP ep
+        { soExtract    = extractOne
         , soConnected  = epIsServerConnected ep
         , soExitStatus = epServerExitStatus ep
         , soReconnect  = epConnectLSP ep opts
@@ -260,9 +298,79 @@ extractFromFile appEnv filePath = do
           logWarn $ T.pack $ "  [lsp] Connection failed for " ++ filePath ++ ": " ++ T.unpack err
           pure (extractionFromLists [makeStubNode filePath] [])
         Right handle -> do
-          extraction <- epExtractViaLSP ep handle filePath
+          LSPExtraction ext0 pending <- epExtractViaLSP ep handle filePath
           epDisconnectLSP ep handle
+          let resolved = resolvePendingReferences (Map.elems (extractionNodes ext0)) pending
+              extraction = ext0 { extractionEdges = Map.union (extractionEdges ext0)
+                                    (Map.fromList [ (edgeId e, e) | e <- rrEdges resolved ]) }
           let nNodes = Map.size (extractionNodes extraction)
               nEdges = Map.size (extractionEdges extraction)
           logDebug $ T.pack $ "  [lsp] " ++ filePath ++ " → " ++ show nNodes ++ " nodes, " ++ show nEdges ++ " edges"
           pure extraction
+
+-- ───────────────────────────────────────────────
+-- Pending references (lsp-extraction-edges D2, D3)
+-- ───────────────────────────────────────────────
+
+-- | The @references@ edges of a set of pending references, and how many
+-- locations fell in a file that is not part of the build.
+data ReferenceResolution = ReferenceResolution
+  { rrEdges   :: [Edge]
+  , rrOutside :: !Int
+  } deriving (Eq, Show)
+
+-- | Resolve pending references against the nodes of the LSP pass. A
+-- location goes to the innermost node of its file whose line span holds its
+-- line (the narrowest span; the first by start line on a tie), or to the
+-- file's @Module@ node when no symbol span holds it. A location in a file
+-- with no @Module@ node among @nodes@ is outside the build: no edge, counted.
+-- A reference from the asked symbol to itself (recursion) gives no edge.
+resolvePendingReferences :: [Node] -> [PendingReference] -> ReferenceResolution
+resolvePendingReferences nodes pending =
+  let fileOf n = T.unpack (toText (nodeSourceFile n))
+      isModule n = fmap toText (nodeKind n) == Just "Module"
+      modules = Map.fromList [ (fileOf n, nodeId n) | n <- nodes, isModule n ]
+      -- per file, the symbol spans narrowest first: the first span holding a
+      -- line is the innermost one
+      spans = Map.map (sortOn (\(s, e, _) -> (e - s, s))) $ Map.fromListWith (++)
+        [ (fileOf n, [(s, e, nodeId n)])
+        | n <- nodes, not (isModule n)
+        , Just s <- [nodeLineStart n], Just e <- [nodeLineEnd n] ]
+      resolveOne pr = case Map.lookup (prFile pr) modules of
+        Nothing  -> Nothing
+        Just modId ->
+          let holder = maybe modId (\(_, _, i) -> i) $
+                find (\(s, e, _) -> s <= prLine pr && prLine pr <= e)
+                     (Map.findWithDefault [] (prFile pr) spans)
+          in Just (holder, prTarget pr)
+      outcomes = map resolveOne pending
+      edges = Map.elems $ Map.fromList
+        [ (edgeId e, e)
+        | Just (src, tgt) <- outcomes, src /= tgt
+        , let e = referenceEdge src tgt ]
+  in ReferenceResolution edges (length [ () | Nothing <- outcomes ])
+
+referenceEdge :: NodeId -> NodeId -> Edge
+referenceEdge src tgt = Edge
+  { edgeId         = EdgeId (src <> "->" <> tgt <> ":" <> relationToText References)
+  , edgeSource     = src
+  , edgeTarget     = tgt
+  , edgeRelation   = References
+  , edgeConfidence = Confidence 0.8
+  , edgeWeight     = 0.8
+  , edgeExtra      = Nothing
+  }
+
+-- | The extractions of every LSP group of a build, followed by one
+-- extraction holding the resolved @references@ edges. Logs once how many
+-- references were resolved and how many fell outside the build.
+finishLSPPass :: AppEnv -> [LSPGroupResult] -> IO [Extraction]
+finishLSPPass appEnv groups = do
+  let exts = concatMap lgrExtractions groups
+      pending = concatMap lgrPending groups
+      res = resolvePendingReferences (concatMap (Map.elems . extractionNodes) exts) pending
+  unless (null pending) $
+    lpLogInfo (loggingPort appEnv) $ T.pack $ "  [lsp] references: " ++ show (length (rrEdges res))
+      ++ " edges from " ++ show (length pending) ++ " locations, "
+      ++ show (rrOutside res) ++ " outside the build"
+  pure (exts ++ [ extractionFromLists [] (rrEdges res) | not (null (rrEdges res)) ])

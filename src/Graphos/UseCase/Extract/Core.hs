@@ -102,7 +102,7 @@ import Graphos.Infrastructure.Extract.TreeSitter.Terraform (hclParseErrorCounts)
 import Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar
   ( QueryKind(..), queryKindFile, resolveRuntimePath )
 import Graphos.UseCase.Extract.Haskell (haskellDeclsVersion)
-import Graphos.UseCase.Extract.LSP (FileGroup, groupByLSPServer, extractGroup)
+import Graphos.UseCase.Extract.LSP (FileGroup, groupByLSPServer, extractGroup, LSPGroupResult(..), finishLSPPass)
 import Graphos.UseCase.Extract.TreeSitter
   ( extractViaTreeSitterFFI, grammarForFile
   , grammarSelectionForFile, hasRuntimeGrammar, effectiveExtension )
@@ -380,20 +380,25 @@ extractAll appEnv config0 detection mProvenance = do
             numGroups = length fileGroups
             lspConcurrency = cfgLspConcurrency config
         logInfo $ T.pack $ "  LSP server groups: " ++ show numGroups ++ " (lsp-concurrency: " ++ show lspConcurrency ++ ")"
-        if numThreads <= 1
-          then mapM_ (\grp -> do
-            exts <- extractGroupIsolated appEnv absRoot config grp
-            mapM_ (\ext -> epPushExtractionStreaming ep config ext >> accumulate codeNodeMapRef codeEdgeAccRef ext >> mergeIntoRunning ext) exts
+        -- Every group is extracted before any is accumulated: the pending
+        -- references of one group may point into another group's files
+        -- (lsp-extraction-edges D2).
+        results <- if numThreads <= 1
+          then mapM (\grp -> do
+            r <- extractGroupIsolated appEnv absRoot config grp
             mapM_ (\_ -> logProgress) grp
+            pure r
             ) fileGroups
           else do
             sem <- newQSemN lspConcurrency
-            results <- mapConcurrently (\grp -> bracket_
+            rs <- mapConcurrently (\grp -> bracket_
               (waitQSemN sem 1)
               (signalQSemN sem 1)
               (extractGroupIsolated appEnv absRoot config grp)) fileGroups
-            mapM_ (\ext -> epPushExtractionStreaming ep config ext >> accumulate codeNodeMapRef codeEdgeAccRef ext >> mergeIntoRunning ext) (concat results)
             mapM_ (\grp -> mapM_ (\_ -> logProgress) grp) fileGroups
+            pure rs
+        lspExts <- finishLSPPass appEnv results
+        mapM_ (\ext -> epPushExtractionStreaming ep config ext >> accumulate codeNodeMapRef codeEdgeAccRef ext >> mergeIntoRunning ext) lspExts
         performGC
 
         mapM_ (\fp -> do
@@ -616,12 +621,12 @@ extractionFailure fp extractorName msg =
 -- | Extract one LSP server group in isolation. A crash while serving a group
 -- becomes a per-file stub with a recorded error for every file in that group,
 -- so one misbehaving server cannot abort the build (custom-extractors 7.1).
-extractGroupIsolated :: AppEnv -> FilePath -> PipelineConfig -> FileGroup -> IO [Extraction]
+extractGroupIsolated :: AppEnv -> FilePath -> PipelineConfig -> FileGroup -> IO LSPGroupResult
 extractGroupIsolated appEnv absRoot config grp@(serverCmd, files) = do
   result <- tryJust synchronousFailureText (extractGroup appEnv absRoot config grp)
   case result of
-    Right exts -> pure exts
-    Left msg   -> pure [ extractionFailure fp (T.pack serverCmd) msg | fp <- files ]
+    Right r  -> pure r
+    Left msg -> pure (LSPGroupResult [ extractionFailure fp (T.pack serverCmd) msg | fp <- files ] [])
 
 -- | Path an 'ImageSource' names, used for per-file error reporting.
 imageSourcePath :: ImageSource -> FilePath
@@ -1511,7 +1516,7 @@ extractChangedFiles appEnv config0 changedFiles = do
   mapM_ (\ext -> epPushExtractionStreaming ep config ext) tsExtractions
 
   let fileGroups = groupByLSPServer (epLanguageServerCommands ep) lspFiles
-  lspExtractions <- concatMapM (extractGroupIsolated appEnv absRoot config) fileGroups
+  lspExtractions <- finishLSPPass appEnv =<< mapM (extractGroupIsolated appEnv absRoot config) fileGroups
   mapM_ (\ext -> epPushExtractionStreaming ep config ext) lspExtractions
 
   -- Command route (custom-extractors 5.1): same gate, same cache write-through
@@ -1612,8 +1617,8 @@ countExtractedNodes appEnv config fp = do
         else do
           absRoot <- canonicalizePath (cfgInputPath config)
           let groups = groupByLSPServer (epLanguageServerCommands (extractionPort appEnv)) [fp]
-          extractions <- mapM (extractGroupIsolated appEnv absRoot config) groups
-          pure (List.foldl' mergeExtractions emptyExtraction (concat extractions))
+          extractions <- finishLSPPass appEnv =<< mapM (extractGroupIsolated appEnv absRoot config) groups
+          pure (List.foldl' mergeExtractions emptyExtraction extractions)
    pure $ length [ () | n <- Map.elems (extractionNodes ext), toText (nodeSourceFile n) == T.pack fp ]
 
 -- | Build a single representative node for a detected file, tagging it with the

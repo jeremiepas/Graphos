@@ -411,6 +411,33 @@ Graph {
 | video | `.mp4`, `.mov`, `.mkv`, `.webm`, `.avi`, `.m4v` |
 | office | `.docx`, `.xlsx`, `.doc`, `.ppt` |
 
+### 6.3 What an LSP graph contains
+
+A file extracted with `mode: lsp` (graphos-lsp-extract 0.2) gives:
+
+- **One `Module` node for the file.** Its id is the id the tree-sitter
+  extractors give the same file (`<dirHash>_<stem>_Module:<file name>`), so
+  imports resolved by Graphos and LSP symbols meet on one node. Its lines
+  are 0-based, like the symbol nodes of an LSP extraction.
+- **One node per document symbol** (`documentSymbol`), with its kind and
+  0-based line span.
+- **`contains` edges** from the `Module` node to every top-level symbol, and
+  from each symbol to every symbol nested directly in it (an interface to
+  each of its methods, an object literal to each of its members).
+- **`calls` edges** (confidence 0.9) from `callHierarchy/incomingCalls`, as
+  `call_hierarchy` and `call_hierarchy_max_symbols` say.
+- **`references` edges** (confidence 0.8) for at most 10 symbols per file,
+  by kind priority. Each `textDocument/references` location is kept until
+  every LSP file of the build is extracted, then the edge goes from the
+  innermost node whose line span holds the location (or the file's `Module`
+  node when no symbol holds it) to the asked symbol. The symbol's own
+  declaration gives no edge. A location in a file that is not part of the
+  build gives none either; the build log counts them on one line
+  (`[lsp] references: … outside the build`).
+
+Every edge of an LSP extraction has both ends among the build's nodes, so an
+LSP build drops no edge for unknown endpoints on its own files.
+
 ---
 
 ## 7. Development Environment

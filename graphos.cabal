@@ -490,7 +490,7 @@ library
      , graphos-leiden        >= 0.1 && < 0.2
      , graphos-cypher        >= 0.1 && < 0.2
      , graphos-context       >= 0.1 && < 0.2
-     , graphos-lsp-extract   >= 0.1.1 && < 0.2
+     , graphos-lsp-extract   >= 0.2 && < 0.3
      , graphos-graph-export  >= 0.1 && < 0.2
 
 -- ───────────────────────────────────────────────
@@ -720,6 +720,7 @@ test-suite graphos-test
     Graphos.UseCase.CobolWatchSpec
     Graphos.UseCase.WatchGraphJsonSpec
     Graphos.UseCase.CobolLspDispatchSpec
+    Graphos.UseCase.LSPExtractionEdgesSpec
     Graphos.UseCase.TerraformReferencesSpec
     Graphos.UseCase.DetectClassificationSpec
     Graphos.Fidelity.ImportEdgesSpec
