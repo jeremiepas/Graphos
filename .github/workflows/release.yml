@@ -38,8 +38,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     container:
-      # ubuntu:22.04 (glibc 2.35, the asset's floor), pinned by digest.
-      image: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+      # ubuntu:22.04 (glibc 2.35, the asset's floor), pinned by digest. Pulled
+      # from the public ECR mirror of the Docker official images (same digest):
+      # anonymous Docker Hub pulls from the runners fail authorization.
+      image: public.ecr.aws/docker/library/ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
     permissions:
       contents: read
     steps:
@@ -94,8 +96,8 @@ jobs:
       - name: Run in debian:bookworm-slim and ubuntu:22.04 under env -i
         run: |
           scripts/release/smoke-test.sh dist/release/graphos-linux-x86_64 \
-            debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e \
-            ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+            public.ecr.aws/docker/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e \
+            public.ecr.aws/docker/library/ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 
   release:
     name: Publish the GitHub release

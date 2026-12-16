@@ -43,8 +43,12 @@ check() {
 # the same image. Prints the reference to run.
 pull_image() {
   local image=$1 ref attempt
-  local mirror="public.ecr.aws/docker/library/${image#docker.io/library/}"
-  for ref in "$image" "$mirror"; do
+  local refs=("$image")
+  case "$image" in
+    public.ecr.aws/*) ;;
+    *) refs+=("public.ecr.aws/docker/library/${image#docker.io/library/}") ;;
+  esac
+  for ref in "${refs[@]}"; do
     for attempt in 1 2 3; do
       if "$rt" pull -q "$ref" >/dev/null; then
         printf '%s\n' "$ref"

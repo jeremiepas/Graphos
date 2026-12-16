@@ -46,3 +46,8 @@
   embedding call that must fail on an unreadable file) fail, and the suite reads its
   UTF-8 fixtures through the locale encoding like in the devenv shell. The asset itself
   is checked without any locale by `smoke-test.sh`.
+- **Container images come from the public ECR mirror.** The build container and the gate
+  images are the Docker official `ubuntu:22.04` and `debian:bookworm-slim`, pinned by digest
+  and pulled from `public.ecr.aws/docker/library/` (same digests): anonymous Docker Hub
+  pulls from the GitHub runners failed authorization. `smoke-test.sh` given a Docker Hub
+  reference retries and falls back to the mirror.
