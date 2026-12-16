@@ -43,3 +43,25 @@ threshold is a constant, not an option.
 - [Large drop lists] → JSONL is streamed by the atomic writer; DEBUG lines appear only with
   `--verbose`.
 - [Source file is a guess for both-missing edges] → the record says `unknown` rather than guess.
+
+## Implementation notes (deviations)
+
+- The reporting (log lines, JSONL write/removal) lives in a small module
+  `UseCase/Pipeline/BuildDrops.hs` rather than inline in `Pipeline/Core.hs`, so the full
+  build and the `--watch` tick (`Pipeline/Incremental.hs`) share it. The watch tick rebuilds
+  the whole corpus into the same output directory, so it reports drops and refreshes
+  `cache/build-drops.jsonl` too. The single-file `ingest` path and the post-inference rebuilds
+  (inferred edges between existing nodes, which cannot drop for an unknown endpoint) are left
+  unchanged; neither logged drops before.
+- The `Build drops:` line now also says how many edges were handed to Build
+  (`(of N handed to Build)`), which is the denominator of the WARN threshold. The breakdown rows
+  are logged at the same level as the summary (WARN above one half), so a WARN-level log keeps
+  them.
+- "Edge id file part" (D2) is the text before the first `->` of the edge id when it has a `/` or
+  a file extension and no `:`.
+- Docs: there is no `docs/how-to/` directory; the how-to guides are `docs/workflows/`, so the
+  troubleshooting entry is a section "Troubleshooting: Build drops" of
+  `docs/workflows/01-full-pipeline.md`.
+- Task 2.1 is verified at the `reportBuildDrops` level with a capturing logging port on a
+  synthetic 154/142 extraction (a full pipeline run cannot be fed a synthetic extraction); the
+  real-world run on the LSP repro is recorded in the PR.
