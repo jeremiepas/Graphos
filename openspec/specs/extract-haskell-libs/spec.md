@@ -1,4 +1,12 @@
-## ADDED Requirements
+# extract-haskell-libs Specification
+
+## Purpose
+Define the six Haskell libraries extracted from Graphos (graphos-types,
+graphos-leiden, graphos-cypher, graphos-context, graphos-lsp-extract,
+graphos-graph-export): their repositories, CI, package contents and how
+Graphos depends on them.
+
+## Requirements
 
 ### Requirement: Library repository scaffold
 
@@ -56,11 +64,6 @@ SHALL stay in Graphos.
 - **THEN** it compiles without referencing the `graphos` package
 - **AND** all type modules and their Aeson instances are exposed
 
-#### Scenario: graphos-types is published
-- **WHEN** the maintainer releases a version
-- **THEN** `graphos-types` is uploaded to Hackage
-- **AND** `cabal install graphos-types` succeeds in a clean shell
-
 ### Requirement: graphos-leiden package
 
 The system SHALL extract `Domain/Community.hs` and `Domain/Community/Label.hs`
@@ -75,12 +78,6 @@ expose `detectCommunities`, `detectCommunitiesWithResolution`,
 - **WHEN** `cabal build` is run in the `graphos-leiden` repo
 - **THEN** it compiles depending only on `graphos-types` and external libs
 - **AND** `cabal test` passes the community-detection test suite
-
-#### Scenario: graphos-leiden is published
-- **WHEN** the maintainer releases a version
-- **THEN** `graphos-leiden` is uploaded to Hackage
-- **AND** `cabal install graphos-leiden` succeeds in a clean shell without
-  installing the `graphos` executable package
 
 ### Requirement: graphos-cypher package
 
@@ -97,11 +94,6 @@ depend on `graphos-types` and expose `CypherQuery`, `PatternElem`, `NodePat`,
 - **THEN** it compiles depending only on `graphos-types` and external libs
 - **AND** `cabal test` passes the Cypher parser and evaluator tests
 
-#### Scenario: graphos-cypher is published
-- **WHEN** the maintainer releases a version
-- **THEN** `graphos-cypher` is uploaded to Hackage
-- **AND** `cabal install graphos-cypher` succeeds in a clean shell
-
 ### Requirement: graphos-context package
 
 The system SHALL extract `Domain/Context.hs`, `UseCase/SelectContext.hs`,
@@ -117,11 +109,6 @@ formatting. The package SHALL depend on `graphos-types` and expose
 - **WHEN** `cabal build` is run in the `graphos-context` repo
 - **THEN** it compiles depending only on `graphos-types` and external libs
 - **AND** `cabal test` passes the context-selection and formatting tests
-
-#### Scenario: graphos-context is published
-- **WHEN** the maintainer releases a version
-- **THEN** `graphos-context` is uploaded to Hackage
-- **AND** `cabal install graphos-context` succeeds in a clean shell
 
 ### Requirement: graphos-lsp-extract package
 
@@ -143,11 +130,6 @@ nodes and edges, the package SHALL depend on `graphos-types` and on no other
 - **THEN** it compiles depending only on `graphos-types` and external libs
 - **AND** `cabal test` passes the LSP transport tests
 
-#### Scenario: graphos-lsp-extract is published
-- **WHEN** the maintainer releases a version
-- **THEN** `graphos-lsp-extract` is uploaded to Hackage
-- **AND** `cabal install graphos-lsp-extract` succeeds in a clean shell
-
 ### Requirement: graphos-graph-export package
 
 The system SHALL extract `Infrastructure/Export/Neo4j.hs`,
@@ -164,11 +146,6 @@ Graphos' diff use case through the canvas writer.
 - **THEN** it compiles depending only on `graphos-types`, `graphos-leiden`
   and external libs
 - **AND** `cabal test` passes the export test suite
-
-#### Scenario: graphos-graph-export is published
-- **WHEN** the maintainer releases a version
-- **THEN** `graphos-graph-export` is uploaded to Hackage
-- **AND** `cabal install graphos-graph-export` succeeds in a clean shell
 
 ### Requirement: Graphos depends on the extracted packages
 
