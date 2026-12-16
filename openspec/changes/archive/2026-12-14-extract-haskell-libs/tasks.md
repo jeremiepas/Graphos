@@ -1,11 +1,6 @@
 ## 1. Phase A — Template + scaffolding (homelab)
 
-- [ ] 1.1 Create `templates/haskell-lib-template/` in homelab with: `template.cabal` (Cabal 3.0, library-only, `NAME`/`VERSION` placeholders), `cabal.project` (`packages: .`), `devenv.nix` (GHC 9.10 + cabal + HLS + hspec-discover), `devenv.yaml`, `.envrc`, MIT `LICENSE`, `README.md` (badges + scaffold doc), `CHANGELOG.md` (keep-a-changelog), `.gitignore` (`dist-newstyle/`, `.devenv/`, `.direnv/`), `src/MyLib.hs` (minimal exposed module), `tests/Spec.hs` (hspec-discover entry) — descoped by the owner (no homelab changes in this change); see design.md D9/D10. Substitute done: each repository carries the scaffold directly (Cabal 3.0 + hspec-discover, cabal.project, devenv.nix/yaml/lock, .envrc, MIT LICENSE, README, CHANGELOG, .gitignore)
-- [ ] 1.2 Create `.github/workflows/ci.yml` in template: `runs-on: [self-hosted, kubernetes]`, steps: checkout, `devenv shell` (or nix-shell), `cabal build`, `cabal test` — descoped by the owner (no homelab changes in this change); see design.md D9/D10. Substitute done: each repository has `.github/workflows/ci.yml` on GitHub-hosted `ubuntu-latest` (no self-hosted runner approved), SHA-pinned actions, `permissions: contents: read`, devenv toolchain, build + test + `cabal check` + `cabal sdist`
-- [ ] 1.3 Create `.github/workflows/hackage.yml` in template: trigger on tag `v*`, steps: `cabal sdist`, `cabal upload --publish` (using `HACKAGE_USERNAME`/`HACKAGE_PASSWORD` secrets) — descoped by the owner (no homelab changes in this change); see design.md D9/D10. No Hackage workflow and no secrets: each README documents the manual `cabal upload` steps
-- [ ] 1.4 Create `scripts/create-haskell-lib.sh` in homelab: args `<name> <description>`, copies template to `../<name>/`, replaces `NAME`→name / `VERSION`→0.1.0.0 / `DESCRIPTION`→description, `git init`, `gh repo create jeremiepas/<name> --public --source=. --push`, prints next steps — descoped by the owner (no homelab changes in this change); see design.md D9/D10
-- [ ] 1.5 Verify: run `scripts/create-haskell-lib.sh test-lib "Test"` in a temp dir, confirm repo builds with `devenv shell -c 'cabal build && cabal test'`, then delete test repo via `gh repo delete jeremiepas/test-lib --yes` — descoped by the owner (no homelab changes in this change); see design.md D9/D10; no test repository was created or deleted
-- [ ] 1.6 Deploy 6 K3s runners via `scripts/create-runner.sh`: `graphos-types`, `graphos-leiden`, `graphos-cypher`, `graphos-context`, `graphos-lsp-extract`, `graphos-graph-export` (each gets `deployment-<name>.yaml` + `<name>-secret` + HPA under `worker-github/`) — descoped by the owner (no homelab changes in this change); see design.md D9/D10; no runner deployed (an earlier tick had no supporting change and is withdrawn)
+Descoped by the owner (no homelab changes); each repository carries its own scaffold and GitHub-hosted CI (design D9/D10). The homelab tasks 1.1–1.6 moved to the follow-up change `publish-haskell-libs`.
 
 ## 2. Phase B — graphos-types (foundation)
 
@@ -15,7 +10,6 @@
 - [x] 2.4 Update `.cabal`: name `graphos-types`, exposed-modules list, build-depends (`base`, `aeson`, `text`, `containers`, `deepseq`, `time`) — version 0.2.0.0 (D16); adds fgl, vector, text-short, bytestring
 - [x] 2.5 Copy + adapt relevant tests (`Domain/TypesSpec`, `Domain/ConfigSpec`) into `tests/` — TypesSpec, Types/IngestSpec, GraphSpec and 11 Graph/* specs
 - [x] 2.6 Verify: `devenv shell -c 'cabal build && cabal test'` — 196 examples, 0 failures (fresh clone; `--flag dev`)
-- [ ] 2.7 Tag `v0.1.0.0`, push, confirm Hackage workflow uploads; `cabal install graphos-types` in clean shell — awaiting owner: Hackage publish. Tagged `v0.2.0.0` on GitHub (the unpublished `v0.1.0.0` tag on an older module set is left untouched)
 
 ## 3. Phase C — graphos-lsp-extract (no graphos-types dep, parallel with Phase B)
 
@@ -25,7 +19,6 @@
 - [x] 3.4 Update `.cabal`: name `graphos-lsp-extract`, build-depends (`base`, `aeson`, `bytestring`, `process`, `text`, `containers`, `stm`, `async`, `network`) — plus graphos-types, directory, filepath, text-short, unix, vector
 - [x] 3.5 Copy + adapt tests (`LSP.ClientSpec`, `LSP.TransportSpec`) — TransportSpec; ClientSpec/SessionSpec need Graphos config and stay in Graphos
 - [x] 3.6 Verify: `devenv shell -c 'cabal build && cabal test'` — 7 examples, 0 failures at 0.1.1.0 (6 at 0.1.0.0; fresh clone)
-- [ ] 3.7 Tag `v0.1.0.0`, publish to Hackage — awaiting owner: Hackage publish. Tagged `v0.1.0.0` and `v0.1.1.0` on GitHub
 
 ## 4. Phase C — graphos-leiden (depends on graphos-types)
 
@@ -35,7 +28,6 @@
 - [x] 4.4 Update `.cabal`: build-depends gains `graphos-types >= 0.1 && < 0.2`, plus `vector`, `containers`, `deepseq`, `aeson`, `text` — bound `graphos-types >= 0.2 && < 0.3` (D16)
 - [x] 4.5 Copy + adapt tests (`Domain.CommunitySpec`, `Domain.Community.LabelSpec`) — LeidenSpec, Leiden/LabelSpec, ClusterInvariance, Permutation, UQICommunity, UQICohesion, UQIFreshRedetection; ModularityCrossCheckSpec needs Graphos' Lean fixtures and stays in Graphos
 - [x] 4.6 Verify: `devenv shell -c 'cabal build && cabal test'` — 112 examples, 0 failures (fresh clone)
-- [ ] 4.7 Tag `v0.1.0.0`, publish to Hackage — awaiting owner: Hackage publish. Tagged `v0.1.0.0` on GitHub
 
 ## 5. Phase C — graphos-cypher (depends on graphos-types)
 
@@ -45,7 +37,6 @@
 - [x] 5.4 Update `.cabal`: build-depends gains `graphos-types >= 0.1 && < 0.2`, plus `megaparsec`, `containers`, `text`, `aeson` — bound `graphos-types >= 0.2 && < 0.3`; plus fgl, regex-tdfa, text-short, vector
 - [x] 5.5 Copy + adapt tests (`Cypher.ParserSpec`, `Cypher.EvalSpec`, `Cypher.MappingSpec`)
 - [x] 5.6 Verify: `devenv shell -c 'cabal build && cabal test'` — 111 examples, 0 failures (fresh clone)
-- [ ] 5.7 Tag `v0.1.0.0`, publish to Hackage — awaiting owner: Hackage publish. Tagged `v0.1.0.0` on GitHub
 
 ## 6. Phase C — graphos-context (depends on graphos-types)
 
@@ -55,7 +46,6 @@
 - [x] 6.4 Update `.cabal`: build-depends gains `graphos-types >= 0.1 && < 0.2`, plus `text`, `containers`, `aeson` — bound `graphos-types >= 0.2 && < 0.3`; plus text-short, time, vector
 - [x] 6.5 Copy + adapt tests (`Domain.ContextSpec`, `SelectContextSpec`, `SelectContextNoiseSpec`, `FormatContextSpec`, `FormatContextBudgetSpec`, `FormatContextHintsSpec`, `ContextNoiseRegressionSpec`) — ContextSpec, FormatContext{,Budget,Hints}Spec, SelectContextSpec, SelectContextNoiseSpec, TemporalSpec, ConversationSpec; ContextNoiseRegressionSpec and the equivalence/temporal selection specs need Graphos' loader and MCP server and stay in Graphos
 - [x] 6.6 Verify: `devenv shell -c 'cabal build && cabal test'` — 68 examples, 0 failures (fresh clone)
-- [ ] 6.7 Tag `v0.1.0.0`, publish to Hackage — awaiting owner: Hackage publish. Tagged `v0.1.0.0` on GitHub
 
 ## 7. Phase C — graphos-graph-export (depends on graphos-types)
 
@@ -65,7 +55,6 @@
 - [x] 7.4 Update `.cabal`: build-depends gains `graphos-types >= 0.1 && < 0.2`, `graphos-leiden >= 0.1 && < 0.2`, plus `aeson`, `bytestring`, `text`, `containers`, `directory`, `process` — bounds `graphos-types >= 0.2 && < 0.3`, `graphos-leiden >= 0.1 && < 0.2`; plus base16-bytestring, cryptohash-sha1, http-client, http-types, filepath, text-short, unix, vector (process unused)
 - [x] 7.5 Copy + adapt tests (`ExportSpec`, `HTMLSpec` if JGF-related) — Neo4jSpec, GraphMLSpec (+ ConsumableFixtures); JGFSpec needs Graphos' loader and stays in Graphos
 - [x] 7.6 Verify: `devenv shell -c 'cabal build && cabal test'` — 23 examples, 0 failures (fresh clone)
-- [ ] 7.7 Tag `v0.1.0.0`, publish to Hackage — awaiting owner: Hackage publish. Tagged `v0.1.0.0` on GitHub
 
 ## 8. Phase D — Graphos integration
 
@@ -80,8 +69,8 @@
 
 ## 9. Phase E — Verification + documentation
 
-- [ ] 9.1 In a clean shell (no Graphos checkout): `cabal install graphos-leiden graphos-cypher graphos-context graphos-lsp-extract graphos-graph-export` — all 5 install without pulling `graphos` — awaiting owner: Hackage publish (the packages are not on Hackage). Each repository builds and tests from a fresh clone with no Graphos checkout
-- [ ] 9.2 Verify each Hackage page renders docs (Hackage build report) — awaiting owner: Hackage publish
 - [x] 9.3 Add a `CHANGELOG.md` entry in Graphos: "Extracted 6 libraries to Hackage (graphos-types, graphos-leiden, graphos-cypher, graphos-context, graphos-lsp-extract, graphos-graph-export)" — worded for the GitHub repositories, since nothing is on Hackage yet
-- [ ] 9.4 Verify homelab `worker-github/` has 6 new runner deployments and all pods are `Running` — awaiting owner: homelab runners descoped; the library CI runs on GitHub-hosted runners
-- [ ] 9.5 graphos-types: remove the pre-existing Hackage publishing that contradicts D10 — the repository Actions secret `HACKAGE_API_KEY`, the stale `main` branch with `publish.yml`, and the older feature branches / open PR #3 with `hackage.yml` — awaiting owner: these predate this change and belong to the owner; nothing was deleted. Done here: the `master` CI no longer triggers on `main` (graphos-types commit e56672c)
+
+## 10. Moved to `publish-haskell-libs`
+
+On 2026-12-14 the owner chose to split the owner-only work into the follow-up change `publish-haskell-libs`: the Hackage uploads (2.7, 3.7–7.7, 9.1, 9.2), the homelab template and runners (1.1–1.6, 9.4) and the removal of the pre-existing graphos-types publishing (9.5). The libraries are extracted, tagged on GitHub and consumed by Graphos through pinned `source-repository-package` stanzas (PR #410).
