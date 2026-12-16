@@ -30,6 +30,8 @@ import Graphos.Domain.Types
   ( PipelineConfig(..), Extraction(..), ExtractionError(..), extractionFromLists
   , Node(..), Edge(..), EdgeId(..), NodeId, Relation(..), Confidence(..), relationToText )
 import Graphos.LSP.Extraction (LSPExtraction(..), PendingReference(..))
+import Graphos.LSP.Coverage
+  ( CoverageSeverity(..), emptyCoverageCounts, addCoverageCounts, callHierarchyCoverageLine )
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Port.ExtractionPort
   ( ExtractionPort(..), LSPHandle(..), LSPSessionOptions(..), SymbolResult(..), sessionOptionsFor )
@@ -84,7 +86,17 @@ extractGroup appEnv absRoot _config (serverCmd, files) =
 
 -- | Connect to an LSP server once and extract all files for it.
 doExtractWithSharedLSP :: AppEnv -> FilePath -> String -> [FilePath] -> IO LSPGroupResult
-doExtractWithSharedLSP appEnv absRoot serverCmd files = do
+doExtractWithSharedLSP appEnv0 absRoot serverCmd files = do
+  -- Every session of the group adds its call hierarchy coverage when it is
+  -- disconnected (a restart retires the dead session); the group logs the
+  -- sum once, at the end (lsp-call-hierarchy-coverage D2).
+  coverageRef <- newIORef emptyCoverageCounts
+  let ep0 = extractionPort appEnv0
+      retire h = do
+        c <- epCallHierarchyCoverage ep0 h
+        modifyIORef' coverageRef (addCoverageCounts c)
+        epDisconnectLSP ep0 h
+      appEnv = appEnv0 { extractionPort = ep0 { epDisconnectLSP = retire } }
   let ep = extractionPort appEnv
       lp = loggingPort appEnv
       logInfo  = lpLogInfo lp
@@ -157,6 +169,10 @@ doExtractWithSharedLSP appEnv absRoot serverCmd files = do
               else pure ext
             ) (zip files extractions)
           epDisconnectLSP ep handle
+          coverage <- readIORef coverageRef
+          case callHierarchyCoverageLine cmd groupExt coverage of
+            (CoverageWarn, line) -> logWarn (T.pack ("  " ++ line))
+            (CoverageInfo, line) -> logInfo (T.pack ("  " ++ line))
           pending <- concat . reverse <$> readIORef pendingRef
           pure (LSPGroupResult enriched pending)
 

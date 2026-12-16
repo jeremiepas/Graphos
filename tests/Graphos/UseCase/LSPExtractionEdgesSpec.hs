@@ -3,11 +3,15 @@
 -- id (D1), pending references resolve after the LSP pass (D2, D3), and the
 -- port repro of @test-corpus/lsp-port-calls/@ builds without unknown
 -- endpoints (pending when @typescript-language-server@ is not on PATH).
+-- lsp-call-hierarchy-coverage: the same repro gives every incoming call with
+-- the default cap, and a WARN coverage line with a cap of 5.
 module Graphos.UseCase.LSPExtractionEdgesSpec (spec) where
 
 import Test.Hspec
 import Test.QuickCheck hiding (Confidence)
 
+import Data.Containers.ListUtils (nubOrd)
+import Data.IORef (newIORef, modifyIORef', readIORef)
 import Data.List (intercalate)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust)
@@ -39,6 +43,7 @@ import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Extract.LSP
   ( ReferenceResolution(..), resolvePendingReferences, doExtractWithSharedLSP, finishLSPPass )
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..))
+import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
 
 -- | The module id the tree-sitter import resolvers give a file
 -- ('Graphos.Infrastructure.Extract.TreeSitter.Imports.pythonModuleId').
@@ -136,7 +141,7 @@ spec = do
           root <- canonicalizePath "test-corpus/lsp-port-calls"
           let files = [ root </> "src" </> f
                       | f <- ["contracts/ports.ts", "db/thing-repository.ts", "services/service.ts"] ]
-          appEnv <- tsEnv tmp
+          appEnv <- tsEnv tmp (Just 0)
           group <- doExtractWithSharedLSP appEnv root "typescript-language-server" files
           exts <- finishLSPPass appEnv [group]
           let merged = foldl mergeExtractions emptyExtraction exts
@@ -155,15 +160,58 @@ spec = do
                , edgeTarget e == LSPX.makeNodeId ports "findThingNumber07" ]
             `shouldBe` [()]
           isJust (Map.lookup (moduleNodeId service) (extractionNodes merged)) `shouldBe` True
+
+  describe "call hierarchy coverage on the port repro (lsp-call-hierarchy-coverage 2.3)" $ do
+    it "gives 60 calls edges from 30 callers and an INFO coverage line with the default cap" $
+      withPortRepro Nothing $ \edges logs -> do
+        let calls = [ e | e <- edges, edgeRelation e == Calls ]
+        length calls `shouldBe` 60
+        length (nubOrd (map edgeSource calls)) `shouldBe` 30
+        let cov = [ l | l@(_, t) <- logs, "call hierarchy coverage" `T.isInfixOf` t ]
+        map fst cov `shouldBe` ["INFO"]
+        map snd cov `shouldSatisfy` all (\t -> "0 files cut, 0 symbols not asked" `T.isInfixOf` t)
+
+    it "gives 10 calls edges and a WARN naming call_hierarchy_max_symbols and .ts with a cap of 5" $
+      withPortRepro (Just 5) $ \edges logs -> do
+        length [ () | e <- edges, edgeRelation e == Calls ] `shouldBe` 10
+        let cov = [ l | l@(_, t) <- logs, "call hierarchy coverage" `T.isInfixOf` t ]
+        map fst cov `shouldBe` ["WARN"]
+        map snd cov `shouldSatisfy` all (\t -> all (`T.isInfixOf` t)
+          [ "3 files cut", "77 symbols not asked", "call_hierarchy_max_symbols", "\".ts\"" ])
   where
+    -- Build the port repro in LSP mode with the given cap (Nothing: the
+    -- @lsp:@ entry has no call_hierarchy_max_symbols key), and hand the
+    -- merged edges and the INFO / WARN log lines to the check.
+    withPortRepro mCap check = do
+      mExe <- findExecutable "typescript-language-server"
+      case mExe of
+        Nothing -> pendingWith "typescript-language-server is not on PATH"
+        Just _ -> withSystemTempDirectory "graphos-lsp-coverage" $ \tmp -> do
+          root <- canonicalizePath "test-corpus/lsp-port-calls"
+          let files = [ root </> "src" </> f
+                      | f <- ["contracts/ports.ts", "db/thing-repository.ts", "services/service.ts"] ]
+          logRef <- newIORef []
+          appEnv0 <- tsEnv tmp mCap
+          let record lvl t = modifyIORef' logRef ((lvl, t) :)
+              lp = (loggingPort appEnv0) { lpLogInfo = record ("INFO" :: Text), lpLogWarn = record "WARN" }
+              appEnv = appEnv0 { loggingPort = lp }
+          group <- doExtractWithSharedLSP appEnv root "typescript-language-server" files
+          exts <- finishLSPPass appEnv [group]
+          logs <- reverse <$> readIORef logRef
+          mapM_ (\(l, t) -> putStrLn ("    " ++ T.unpack l ++ " " ++ T.unpack t))
+            [ x | x@(_, t) <- logs, "call hierarchy coverage" `T.isInfixOf` t ]
+          let merged = foldl mergeExtractions emptyExtraction exts
+          check (Map.elems (extractionEdges merged)) logs
+
     -- The production env with an LSP port that serves @.ts@ with
-    -- typescript-language-server and call_hierarchy_max_symbols 0.
-    tsEnv tmp = do
+    -- typescript-language-server and the given call_hierarchy_max_symbols
+    -- (Nothing: the default of an entry without the key).
+    tsEnv tmp mCap = do
       logEnv <- defaultLogEnv LogError
       obsEnv <- initObservability LogError defaultOtelConfig Nothing (tmp </> "debug")
       let base = productionAppEnv logEnv obsEnv
-          cfg = (lspServer "typescript-language-server" ["--stdio"] "typescript")
-                  { lspCallHierarchyMaxSymbols = 0 }
+          cfg0 = lspServer "typescript-language-server" ["--stdio"] "typescript"
+          cfg = maybe cfg0 (\n -> cfg0 { lspCallHierarchyMaxSymbols = n }) mCap
           ep = (extractionPort base)
             { epFindLSPServer = \ext ->
                 pure (if ext == ".ts" then Just ("typescript-language-server", ["--stdio"]) else Nothing)

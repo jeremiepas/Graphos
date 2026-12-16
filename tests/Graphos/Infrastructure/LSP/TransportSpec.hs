@@ -5,6 +5,7 @@ import Data.IORef (newIORef, readIORef)
 import System.Process (ProcessHandle, createProcess, proc, terminateProcess, StdStream(CreatePipe), std_in, std_out, std_err)
 import Test.Hspec
 
+import Graphos.LSP.Coverage (emptyCoverageCounts)
 import Graphos.LSP.Protocol (ServerCapabilities(..), lspShutdown)
 import Graphos.LSP.Transport
   ( LSPClient(..)
@@ -27,6 +28,7 @@ mkTestClient = do
   idVar <- newMVar 100
   connectedRef <- newIORef True
   chDisabled <- newIORef False
+  coverage <- newIORef emptyCoverageCounts
   pure LSPClient
     { lspHandle     = ph
     , lspStdin      = inh
@@ -37,6 +39,7 @@ mkTestClient = do
     , lspServerCaps = ServerCapabilities False False False False False
     , lspConnected  = connectedRef
     , lspCallHierarchyDisabled = chDisabled
+    , lspCoverage = coverage
     }
 
 spec :: Spec

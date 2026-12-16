@@ -58,3 +58,15 @@ follow if the counts show the need.
 
 Release with the library bump. Users who want the old speed set `call_hierarchy_max_symbols: 5`.
 No data migration: graph.json gains edges only.
+
+## Implementation notes
+
+- The library ships as `graphos-lsp-extract` **0.2.1.0**, not the 0.1.2 of the
+  proposal: the change is stacked on `lsp-extraction-edges`, which moved the
+  library to 0.2.0.0.
+- D2: the counters are in the library (`LSPClient.lspCoverage`) and the line
+  is built by the library (`callHierarchyCoverageLine cmd ext counts`), but
+  Graphos prints it at the end of the server's group, because only Graphos
+  knows the `lsp:` extension the spec asks the WARN to name. See README.md for
+  this and the other deviations (measured capped counts: 3 files cut, 77
+  symbols not asked).

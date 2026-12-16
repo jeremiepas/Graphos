@@ -36,6 +36,7 @@ import Graphos.Domain.Config.Extraction hiding (lspCommand, lspArgs)
 import Graphos.Domain.Config.Validation (validateLSPServerEntry, configSectionErrors)
 import Graphos.Domain.Types (Edge(..), Extraction(..), ExtractionError(..), Relation(..), extractionFromLists)
 import Graphos.LSP.CapabilityParse (parseServerCapabilities)
+import Graphos.LSP.Coverage (CoverageCounts(..), emptyCoverageCounts)
 import Graphos.LSP.Extraction
   ( callHierarchyGate, capSymbols, isMethodNotFound, callerNodePath
   , incomingCallToEdge, makeNodeId, extractCallHierarchy )
@@ -45,7 +46,7 @@ import Graphos.LSP.Protocol
 import Graphos.LSP.Transport
   ( LSPClient(..), LSPClientConfig(..), defaultLSPConfig, serverExitStatus
   , capabilityLogLine, readLSPMessage, sendLSPMessage, connectToLSP
-  , isServerConnected, disconnectLSP )
+  , isServerConnected, disconnectLSP, callHierarchyCoverage )
 import Graphos.UseCase.Extract.LSP (SessionOps(..), extractFilesWithRestart)
 
 -- ───────────────────────────────────────────────
@@ -92,11 +93,13 @@ withFakeServer cfg advertised answer act = do
   idVar <- newMVar 10
   connected <- newIORef True
   disabled <- newIORef False
+  coverage <- newIORef emptyCoverageCounts
   let client = LSPClient
         { lspHandle = ph, lspStdin = toServer, lspStdout = fromServer, lspStderr = errh
         , lspConfig = cfg, lspMessageId = idVar
         , lspServerCaps = ServerCapabilities True True advertised False False
-        , lspConnected = connected, lspCallHierarchyDisabled = disabled }
+        , lspConnected = connected, lspCallHierarchyDisabled = disabled
+        , lspCoverage = coverage }
   bracket (forkIO (void loop)) killThread $ \_ -> do
     r <- act client methods
     terminateProcess ph
@@ -253,7 +256,8 @@ spec = do
         Right c -> do
           c `shouldBe` lspServer "typescript-language-server" ["--stdio"] "typescript"
           lspCallHierarchyMode c `shouldBe` CallHierarchyAuto
-          lspCallHierarchyMaxSymbols c `shouldBe` 5
+          -- lsp-call-hierarchy-coverage: no symbol cap by default.
+          lspCallHierarchyMaxSymbols c `shouldBe` 0
           lspTimeoutSeconds c `shouldBe` 300
           lspMaxRestarts c `shouldBe` 1
           isNothing (lspInitializationOptions c) `shouldBe` True
@@ -347,10 +351,18 @@ spec = do
       withFakeServer (sessionCfg CallHierarchyAuto 0) True callingServer $ \c ms -> do
         _ <- extractCallHierarchy c "/work/p/a.ts" twelve
         countOf "textDocument/prepareCallHierarchy" <$> readIORef ms `shouldReturn` 12
-    it "asks the first 5 symbols by default" $
+    it "asks every symbol with the default cap" $
+      withFakeServer (sessionCfg CallHierarchyAuto defaultCallHierarchyMaxSymbols) True callingServer $ \c ms -> do
+        _ <- extractCallHierarchy c "/work/p/a.ts" twelve
+        countOf "textDocument/prepareCallHierarchy" <$> readIORef ms `shouldReturn` 12
+        callHierarchyCoverage c `shouldReturn` CoverageCounts
+          { ccSymbolsAsked = 12, ccFilesCut = 0, ccSymbolsNotAsked = 0, ccTimedOut = 0 }
+    it "asks the first 5 symbols with an explicit cap of 5 and counts the cut" $
       withFakeServer (sessionCfg CallHierarchyAuto 5) True callingServer $ \c ms -> do
         _ <- extractCallHierarchy c "/work/p/a.ts" twelve
         countOf "textDocument/prepareCallHierarchy" <$> readIORef ms `shouldReturn` 5
+        callHierarchyCoverage c `shouldReturn` CoverageCounts
+          { ccSymbolsAsked = 5, ccFilesCut = 1, ccSymbolsNotAsked = 7, ccTimedOut = 0 }
 
   describe "serverExitStatus" $
     it "reports the exit status of a dead server" $
