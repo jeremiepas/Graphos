@@ -51,3 +51,8 @@
   and pulled from `public.ecr.aws/docker/library/` (same digests): anonymous Docker Hub
   pulls from the GitHub runners failed authorization. `smoke-test.sh` given a Docker Hub
   reference retries and falls back to the mirror.
+- **A missing home directory no longer aborts a run.** The gate on GitHub runs the asset
+  as the runner's uid, which has no passwd entry in the stock images; with `env -i` there
+  is no `HOME` either, and `globalConfigPath` (`Graphos.Infrastructure.Config`) threw
+  `getHomeDirectory: no such user`. It now returns `Nothing` and the global config layer
+  is skipped. (Found by the gate on the PR; not in the original task list.)

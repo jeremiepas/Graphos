@@ -32,7 +32,14 @@ jobs=${GRAPHOS_BUILD_JOBS:-$(nproc)}
 
 echo "=== system packages ==="
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+# Ubuntu mirrors are sometimes caught mid-sync ("File has unexpected size"):
+# retry the index download instead of failing the release.
+for i in 1 2 3 4 5; do
+  if apt-get update -qq; then break; fi
+  if [ "$i" -eq 5 ]; then exit 1; fi
+  echo "apt-get update attempt $i failed, retrying in $((i * 20))s"
+  sleep $((i * 20))
+done
 apt-get install -y -qq --no-install-recommends \
   build-essential curl ca-certificates git xz-utils pkg-config \
   libgmp-dev libffi-dev libnuma-dev zlib1g-dev libtinfo-dev \
