@@ -80,7 +80,9 @@ cabal --project-file=cabal.project.release build -j"$jobs" exe:graphos
 
 if [ "$run_tests" -eq 1 ]; then
   echo "=== cabal test graphos-test ==="
-  cabal --project-file=cabal.project.release test -j"$jobs" graphos-test \
+  # The test suite reads UTF-8 fixtures through the locale encoding, as in the
+  # devenv shell; the asset itself needs no locale (smoke-test.sh checks it).
+  LANG=C.UTF-8 cabal --project-file=cabal.project.release test -j"$jobs" graphos-test \
     --test-show-details=streaming
 fi
 
