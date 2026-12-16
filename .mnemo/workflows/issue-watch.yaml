@@ -1,0 +1,31 @@
+# The heartbeat of the GitHub issues of Graphos (space graphos). A timer runs it every few minutes:
+#
+#   mnemo-graphos run issue-watch
+#
+# For every open issue a collaborator labelled `mnemo`, and that waits for us (never answered, or a
+# collaborator wrote after our last comment), it queues an `issue-intake` run; the heartbeat of the
+# space (`mnemo-graphos orchestrate`) starts it. So a question asked on an issue waits for its
+# answer without holding a run: the next round starts when a collaborator replies.
+#
+# For every proposal waiting at `accept-proposal`, it approves the gate when a collaborator comments
+# `/approve` on the pull request (or approves the pull request) after the approval request.
+#
+# Labels: mnemo (the trigger, set by a person), mnemo:working (a run is queued or running),
+# mnemo:waiting (questions asked), mnemo:answered, mnemo:proposal, mnemo:done.
+workflow: issue-watch
+params: []
+steps:
+
+  - id: scan
+    executor: command
+    timeout_seconds: 900
+    queues: [issue-intake]
+    argv: [sh, -c, '"$(git rev-parse --show-toplevel)/scripts/mnemo/issue.sh" "$@"', issue, watch]
+    parse: json
+    output:
+      type: object
+      required: [queued, approved, released]
+      properties:
+        queued: {type: array, items: {type: string}}
+        approved: {type: array, items: {type: string}}
+        released: {type: array, items: {type: string}}
