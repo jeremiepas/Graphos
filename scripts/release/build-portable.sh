@@ -79,11 +79,28 @@ done
 cabal --project-file=cabal.project.release build -j"$jobs" exe:graphos
 
 if [ "$run_tests" -eq 1 ]; then
-  echo "=== cabal test graphos-test ==="
-  # The test suite reads UTF-8 fixtures through the locale encoding, as in the
-  # devenv shell; the asset itself needs no locale (smoke-test.sh checks it).
-  LANG=C.UTF-8 cabal --project-file=cabal.project.release test -j"$jobs" graphos-test \
-    --test-show-details=streaming
+  echo "=== graphos-test (unprivileged, in a copy of the checkout) ==="
+  cabal --project-file=cabal.project.release build -j"$jobs" test:graphos-test
+  test_bin=$(cabal --project-file=cabal.project.release list-bin test:graphos-test)
+  # Several tests check permission failures (chmod, a swap that must fail),
+  # which root bypasses, and others write into the working directory: run the
+  # suite as `nobody` in a private copy. The suite reads UTF-8 fixtures through
+  # the locale encoding, as in the devenv shell; the asset itself needs no
+  # locale (smoke-test.sh checks that).
+  testdir=$(mktemp -d /tmp/graphos-test.XXXXXX)
+  tar -C . --exclude=./dist-newstyle --exclude=./dist -cf - . | tar -C "$testdir" -xf -
+  cp "$test_bin" "$testdir/graphos-test"
+  # Some tests create scratch directories under dist-newstyle/ and run the
+  # built graphos executable from its dist-newstyle path.
+  exe_bin=$(cabal --project-file=cabal.project.release list-bin exe:graphos)
+  exe_rel=${exe_bin#"$PWD/"}
+  mkdir -p "$testdir/$(dirname "$exe_rel")"
+  cp "$exe_bin" "$testdir/$exe_rel"
+  chown -R 65534:65534 "$testdir"
+  (cd "$testdir" && setpriv --reuid=65534 --regid=65534 --clear-groups \
+    env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 HOME="$testdir" \
+      graphos_datadir="$testdir" ./graphos-test)
+  rm -rf "$testdir"
 fi
 
 mkdir -p dist/release

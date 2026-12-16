@@ -40,3 +40,9 @@
   `/lib64/ld-linux-x86-64.so.2` and must re-exec with `-M` through the loader.
 - **The Nix build left `release.yml`.** CI (`haskell.yml`) still builds and tests in
   devenv; the release asset now comes only from the container.
+- **The container test run is unprivileged.** The `build-release` job runs `graphos-test`
+  as `nobody` in a copy of the checkout, under `LANG=C.UTF-8`: as root, four existing
+  tests that expect permission failures (chmod, a staged swap that must fail, an
+  embedding call that must fail on an unreadable file) fail, and the suite reads its
+  UTF-8 fixtures through the locale encoding like in the devenv shell. The asset itself
+  is checked without any locale by `smoke-test.sh`.
