@@ -38,12 +38,36 @@ check() {
   if "$@"; then echo "ok   $what"; else echo "FAIL $what"; fail=1; fi
 }
 
+# Pull an image with retries. A Docker Hub official image that cannot be
+# pulled is taken from its public ECR mirror instead: pinned by digest, it is
+# the same image. Prints the reference to run.
+pull_image() {
+  local image=$1 ref attempt
+  local mirror="public.ecr.aws/docker/library/${image#docker.io/library/}"
+  for ref in "$image" "$mirror"; do
+    for attempt in 1 2 3; do
+      if "$rt" pull -q "$ref" >/dev/null; then
+        printf '%s\n' "$ref"
+        return 0
+      fi
+      echo "pull of $ref failed (attempt $attempt)" >&2
+      sleep $((attempt * 5))
+    done
+  done
+  return 1
+}
+
 # shellcheck disable=SC2329 # invoked through check
 quiet() { "$@" >/dev/null; }
 
 for image in "${images[@]}"; do
   tag=$(printf '%s' "$image" | tr -c 'a-zA-Z0-9' '_')
   echo "=== $image ==="
+  if ! ref=$(pull_image "$image"); then
+    echo "FAIL $image: cannot pull the image"
+    fail=1
+    continue
+  fi
   # shellcheck disable=SC2329 # invoked through check
   run() {
     "$rt" run --rm "${userns[@]}" --user "$(id -u):$(id -g)" \
@@ -51,7 +75,7 @@ for image in "${images[@]}"; do
       -v "$root/test-corpus/cobol-sample:/corpus/cobol-sample:ro" \
       -v "$work/utf8:/corpus/utf8:ro" \
       -v "$work/out:/out" \
-      "$image" env -i "$@"
+      "$ref" env -i "$@"
   }
   check "$image: graphos --help" quiet run /opt/graphos/graphos --help
 
