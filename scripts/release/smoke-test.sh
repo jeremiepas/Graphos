@@ -21,6 +21,9 @@ if [ "${#images[@]}" -eq 0 ]; then
   images=(debian:bookworm-slim ubuntu:22.04)
 fi
 rt=${CONTAINER_RUNTIME:-docker}
+userns=()
+# Rootless podman maps --user to a sub-uid; keep-id makes the outputs readable.
+[ "$rt" = podman ] && userns=(--userns=keep-id)
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 
 work=$(mktemp -d)
@@ -43,7 +46,7 @@ for image in "${images[@]}"; do
   echo "=== $image ==="
   # shellcheck disable=SC2329 # invoked through check
   run() {
-    "$rt" run --rm --user "$(id -u):$(id -g)" \
+    "$rt" run --rm "${userns[@]}" --user "$(id -u):$(id -g)" \
       -v "$asset:/opt/graphos/graphos:ro" \
       -v "$root/test-corpus/cobol-sample:/corpus/cobol-sample:ro" \
       -v "$work/utf8:/corpus/utf8:ro" \
@@ -67,7 +70,7 @@ for image in "${images[@]}"; do
   check "$image: build started through /lib64/ld-linux-x86-64.so.2" \
     run /lib64/ld-linux-x86-64.so.2 /opt/graphos/graphos /corpus/cobol-sample \
       -o "/out/$tag-loader" --no-viz 2> "$work/$tag-loader.err"
-  check "$image: the memory-budget re-exec went through the loader" \
+  check "$image: the memory-budget re-exec ran with -M (the build above then succeeded through the loader)" \
     grep -q 'Re-executing with RTS flags: +RTS .*-M' "$work/$tag-loader.err"
   check "$image: no uncapped-loader warning" \
     bash -c "! grep -q 'graphos binary path is unknown' '$work/$tag-loader.err'"
