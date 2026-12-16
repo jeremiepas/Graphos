@@ -98,6 +98,7 @@ withFakeServer cfg advertised answer act = do
         { lspHandle = ph, lspStdin = toServer, lspStdout = fromServer, lspStderr = errh
         , lspConfig = cfg, lspMessageId = idVar
         , lspServerCaps = ServerCapabilities True True advertised False False
+        , lspServerInfo = Nothing
         , lspConnected = connected, lspCallHierarchyDisabled = disabled
         , lspCoverage = coverage }
   bracket (forkIO (void loop)) killThread $ \_ -> do

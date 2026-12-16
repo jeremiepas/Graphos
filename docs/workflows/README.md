@@ -25,6 +25,7 @@
 | 17 | [Cypher](17-cypher.md) | `graphos cypher "<query>"` | Read-only openCypher/GQL subset (MATCH/WHERE/RETURN) over the property graph |
 | 18 | [Cypher Write](18-cypher-write.md) | `graphos cypher "<statement>" --write` | openCypher write subset (CREATE/MERGE/SET/REMOVE/DELETE) with optional graph.json persistence |
 | 19 | [View Files](19-view-files.md) | drop `graphos-out/views/<id>.json`, then `graphos serve` | Render a hand-made or LLM-made nodes/edges JSON (vis-network or Cytoscape.js) in `graph.html` without running the pipeline |
+| 20 | [TypeScript in LSP mode](20-typescript-lsp.md) | `graphos lservers`, then `graphos .` with `.ts` in `mode: lsp` | Extract TypeScript through `typescript-language-server`, check that it can serve symbols, and read the fallback when it cannot |
 
 ## Workflow Dependency Map
 

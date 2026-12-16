@@ -37,6 +37,7 @@ mkTestClient = do
     , lspConfig     = (defaultLSPConfig "") { lspTimeout = 5 }
     , lspMessageId  = idVar
     , lspServerCaps = ServerCapabilities False False False False False
+    , lspServerInfo = Nothing
     , lspConnected  = connectedRef
     , lspCallHierarchyDisabled = chDisabled
     , lspCoverage = coverage

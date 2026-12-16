@@ -21,6 +21,7 @@ import Data.Text (Text)
 import Graphos.Domain.Types (Extraction, Node, Edge)
 import Graphos.LSP.Extraction (LSPExtraction)
 import Graphos.LSP.Coverage (CoverageCounts)
+import Graphos.LSP.Protocol (ServerInfo)
 import Graphos.Domain.Config.Extraction
   ( ExtractorConfig, Granularity, LSPServerConfig(..), CallHierarchyMode, lspCallHierarchyMode
   , lspServer )
@@ -99,6 +100,11 @@ data ExtractionPort = ExtractionPort
     -- | Call hierarchy coverage counted so far in the session
     -- (lsp-call-hierarchy-coverage).
   , epCallHierarchyCoverage :: LSPHandle -> IO CoverageCounts
+    -- | Whether the server advertised @documentSymbolProvider@ at
+    -- @initialize@; a session without it is unusable (lsp-unusable-server).
+  , epHasDocumentSymbols   :: LSPHandle -> IO Bool
+    -- | The @serverInfo@ the server sent at @initialize@, if any.
+  , epServerInfo           :: LSPHandle -> IO (Maybe ServerInfo)
     -- LSP extraction
     -- | One file's extraction and the reference locations still to resolve
     -- against the whole LSP pass (lsp-extraction-edges D2).

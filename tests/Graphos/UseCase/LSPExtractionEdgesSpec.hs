@@ -41,7 +41,8 @@ import Graphos.LSP.Extraction (PendingReference(..), moduleNodeId)
 import qualified Graphos.LSP.Extraction as LSPX
 import Graphos.UseCase.AppEnv (AppEnv(..))
 import Graphos.UseCase.Extract.LSP
-  ( ReferenceResolution(..), resolvePendingReferences, doExtractWithSharedLSP, finishLSPPass )
+  ( ReferenceResolution(..), resolvePendingReferences, doExtractWithSharedLSP, finishLSPPass
+  , noTotalFallback )
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
 
@@ -143,7 +144,7 @@ spec = do
                       | f <- ["contracts/ports.ts", "db/thing-repository.ts", "services/service.ts"] ]
           appEnv <- tsEnv tmp (Just 0)
           group <- doExtractWithSharedLSP appEnv root "typescript-language-server" files
-          exts <- finishLSPPass appEnv [group]
+          exts <- finishLSPPass appEnv (noTotalFallback (const (pure emptyExtraction))) [group]
           let merged = foldl mergeExtractions emptyExtraction exts
               (_, (unknown, _)) = buildGraphWithStats True merged
               nodes = Map.elems (extractionNodes merged)
@@ -196,7 +197,7 @@ spec = do
               lp = (loggingPort appEnv0) { lpLogInfo = record ("INFO" :: Text), lpLogWarn = record "WARN" }
               appEnv = appEnv0 { loggingPort = lp }
           group <- doExtractWithSharedLSP appEnv root "typescript-language-server" files
-          exts <- finishLSPPass appEnv [group]
+          exts <- finishLSPPass appEnv (noTotalFallback (const (pure emptyExtraction))) [group]
           logs <- reverse <$> readIORef logRef
           mapM_ (\(l, t) -> putStrLn ("    " ++ T.unpack l ++ " " ++ T.unpack t))
             [ x | x@(_, t) <- logs, "call hierarchy coverage" `T.isInfixOf` t ]

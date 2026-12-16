@@ -88,6 +88,7 @@ import qualified Graphos.UseCase.Port.ExportPort as UEP
 import Graphos.UseCase.Port.ExportPort (ExportPort(..))
 import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiSources, extensionsByCategory, pathIgnoredUnder)
 import Graphos.UseCase.Extract (extractAll, collapseDetectedFiles)
+import Graphos.UseCase.Extract.Core (extractionFellBackEntirely)
 import Graphos.UseCase.Build (buildGraphFromExtractions, buildGraphFromExtractionsWithStats)
 import Graphos.Infrastructure.Extract.Cobol (cobolParseErrorLine)
 import Graphos.Infrastructure.Extract.ImportResolution (PathsConfig, loadPathsConfigs, ImportScope(..), resolveCorpusImportsIn, ResolutionStats(..))
@@ -503,6 +504,9 @@ data PipelineResult = PipelineResult
   , prGraphPath    :: FilePath
   , prHtmlPath     :: Maybe FilePath
   , prNeo4jPath   :: Maybe FilePath
+  , prLspFallbackTotal :: Bool
+    -- ^ every code file of the build fell back from LSP
+    -- (lsp-unusable-server): the CLI exits 3 unless @--allow-lsp-fallback@
   } deriving (Eq, Show)
 
 -- | Result of the shared clustering / analysis stage. Both the full pipeline
@@ -695,6 +699,7 @@ runPipelineStages appEnv config = do
       extractStart <- getCurrentTime
       rawExtraction <- withHeapGuard lp mBudget "extract" $
         extractAll appEnv configWithStreaming detection mProvenance
+      let lspFallbackTotal = extractionFellBackEntirely configWithStreaming detection rawExtraction
       -- bunch-real-projects D4: resolve extension-less, alias and tsconfig
       -- `paths` import targets against the extracted corpus.
       pathsConfigs <- loadPathsConfigs rawExtraction
@@ -857,6 +862,7 @@ runPipelineStages appEnv config = do
               , prGraphPath   = UEP.erJSON exports
               , prHtmlPath    = UEP.erHTML exports
               , prNeo4jPath  = UEP.erNeo4j exports
+              , prLspFallbackTotal = lspFallbackTotal
               }
         lpLogInfo lp "Graph complete!"
         pure $ Right result
