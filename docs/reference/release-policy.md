@@ -75,7 +75,8 @@ If (1) fails, the verdict is **"no release this week"** — record it with evide
    annotated tag `vX.Y.Z` on `main` named in the release issue (the release CI then builds
    the asset in `ubuntu:22.04`, tests it, gates it — ELF interpreter, glibc ≤ 2.35, `NEEDED`
    allow-list, runs in `debian:bookworm-slim` and `ubuntu:22.04` — and only then publishes
-   the GitHub Release with `graphos-linux-x86_64` + `.sha256` assets automatically). Pull
+   the GitHub Release with `graphos-linux-x86_64`, `graphos_<version>_amd64.deb`, their
+   `.sha256` files and the `ghcr.io/jeremiepas/graphos:<version>` image automatically). Pull
    requests that touch `release.yml`, `scripts/release/`, the cabal files or `app/Main.hs`
    run the same build and gate without publishing. Both SHA and release URL are recorded on the merge-gate lane.
 5. The next weekly release run audits the outcome: release exists, assets present, cabal

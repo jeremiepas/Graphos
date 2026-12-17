@@ -33,6 +33,13 @@
   the README's Libraries section.
 
 ### Added
+- **Debian package and container image (release-container-and-deb).** Each
+  release also publishes `graphos_<version>_amd64.deb` (Debian 12+, Ubuntu
+  22.04+) and `ghcr.io/jeremiepas/graphos:<version>` (`latest` for stable
+  releases), both holding the gated binary byte for byte and smoke-tested
+  before publication, with GitHub build-provenance attestations. The GitHub
+  release is created last, with every asset, so a failed push or attestation
+  publishes nothing. See `docs/install.md`.
 - **Viewer navigation (viewer-navigation).** The `graph.html` document now
   has mount points for the history controls, the breadcrumb, the path panel
   and the keyboard help overlay; the graphos-studio viewer fills them. With

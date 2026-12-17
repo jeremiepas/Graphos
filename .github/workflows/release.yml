@@ -101,60 +101,6 @@ jobs:
             public.ecr.aws/docker/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e \
             public.ecr.aws/docker/library/ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 
-  release:
-    name: Publish the GitHub release
-    # release-container-and-deb: nothing is published unless the Debian
-    # package and the container image passed their smoke tests too.
-    needs: [gate, package-deb, image]
-    # Publishing happens only for a `v*` tag pushed by the owner; pull requests
-    # and manual runs stop after the gate.
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.actor == 'jeremiepas'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download the gated asset
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: graphos-linux-x86_64
-          path: dist/release
-
-      - name: Generate SHA256 checksum
-        run: |
-          cd dist/release
-          chmod +x graphos-linux-x86_64
-          sha256sum graphos-linux-x86_64 > graphos-linux-x86_64.sha256
-          cat graphos-linux-x86_64.sha256
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: Graphos ${{ github.ref_name }}
-          body: |
-            ## Graphos ${{ github.ref_name }}
-
-            **Changes**: See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)
-
-            ### Assets
-            | File | Description |
-            |------|-------------|
-            | `graphos-linux-x86_64` | Linux x86_64, glibc 2.35 or newer (Debian 12+, Ubuntu 22.04+); no other system library needed |
-            | `graphos-linux-x86_64.sha256` | SHA256 checksum |
-
-            ### Third-party components
-            The Linux binary statically links `libstdc++` and `libgcc` (GCC Runtime
-            Library Exception), `libgmp` (LGPL-3.0-or-later; relink on request from the
-            tagged sources with `scripts/release/build-portable.sh`), `libffi` (MIT),
-            `libnuma` (LGPL-2.1) and `zlib` (zlib licence). glibc stays dynamically linked.
-          files: |
-            dist/release/graphos-linux-x86_64
-            dist/release/graphos-linux-x86_64.sha256
-          draft: false
-          # Tags carrying "-rc." (e.g. v0.1.2-rc.1) publish as pre-releases;
-          # stable tags (v0.1.2) keep publishing as full releases.
-          prerelease: ${{ contains(github.ref_name, '-rc.') }}
-
   # release-container-and-deb: the gated binary wrapped as a Debian package
   # (never rebuilt) and as a container image installing that package. Both run
   # on pull requests too, without publishing; only `publish` is tag-guarded.
@@ -264,10 +210,11 @@ jobs:
           retention-days: 14
 
   publish:
-    name: Publish the package and the image, attest the three artifacts
-    # After the release exists (it is created only once every smoke test has
-    # passed): push the image, attest, attach the .deb, note the image digest.
-    needs: [package-deb, image, release]
+    name: Publish the release, the package and the image, attest the three artifacts
+    # Runs only once every smoke test has passed. The GitHub release is created
+    # in the last step, with every asset at once: if the push or an attestation
+    # fails, no release exists and rerunning the job publishes it whole.
+    needs: [gate, package-deb, image]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.actor == 'jeremiepas'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -284,6 +231,13 @@ jobs:
         with:
           name: graphos-linux-x86_64
           path: dist/release
+
+      - name: Generate SHA256 checksum
+        run: |
+          cd dist/release
+          chmod +x graphos-linux-x86_64
+          sha256sum graphos-linux-x86_64 > graphos-linux-x86_64.sha256
+          cat graphos-linux-x86_64.sha256
 
       - name: Download the package
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -339,13 +293,27 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
-      - name: Attach the package and the image digest to the release
+      - name: Create the GitHub release with every asset
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ github.ref_name }}
           name: Graphos ${{ github.ref_name }}
-          append_body: true
           body: |
+            ## Graphos ${{ github.ref_name }}
+
+            **Changes**: See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)
+
+            ### Assets
+            | File | Description |
+            |------|-------------|
+            | `graphos-linux-x86_64` | Linux x86_64, glibc 2.35 or newer (Debian 12+, Ubuntu 22.04+); no other system library needed |
+            | `graphos-linux-x86_64.sha256` | SHA256 checksum |
+
+            ### Third-party components
+            The Linux binary statically links `libstdc++` and `libgcc` (GCC Runtime
+            Library Exception), `libgmp` (LGPL-3.0-or-later; relink on request from the
+            tagged sources with `scripts/release/build-portable.sh`), `libffi` (MIT),
+            `libnuma` (LGPL-2.1) and `zlib` (zlib licence). glibc stays dynamically linked.
 
             ### Debian package and container image
             | Artifact | Reference |
@@ -363,7 +331,11 @@ jobs:
             `gh attestation verify <file> --repo ${{ github.repository }}`, or
             `gh attestation verify oci://${{ steps.push.outputs.name }}@${{ steps.push.outputs.digest }} --repo ${{ github.repository }}`.
           files: |
+            dist/release/graphos-linux-x86_64
+            dist/release/graphos-linux-x86_64.sha256
             dist/deb/graphos_${{ env.VERSION }}_amd64.deb
             dist/deb/graphos_${{ env.VERSION }}_amd64.deb.sha256
           draft: false
+          # Tags carrying "-rc." (e.g. v0.1.2-rc.1) publish as pre-releases;
+          # stable tags (v0.1.2) keep publishing as full releases.
           prerelease: ${{ contains(github.ref_name, '-rc.') }}

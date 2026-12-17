@@ -17,25 +17,18 @@ Stacked on `portable-release-binary` (#414): the jobs below consume its gated
 
 ## Workflow shape
 
-`build-release` → `gate` → `package-deb` → `image` → `release` → `publish`.
+`build-release` → `gate` → `package-deb` → `image` → `publish`.
 
 - `package-deb` and `image` run on pull requests (the `pull_request` paths now include
   `packaging/**`) and on `workflow_dispatch`, like `build-release` and `gate`; they publish
   nothing. Outside a tag the package version is the cabal version.
-- `release` (#414's job, unchanged except `needs: [gate, package-deb, image]`) creates the
-  GitHub release only after the package and image tests passed.
 - `publish` is tag-guarded with the owner check, and is the only job with `packages: write`,
-  `id-token: write` and `attestations: write` (plus `contents: write` to attach assets).
+  `id-token: write` and `attestations: write` (plus `contents: write` to create the release).
+  It replaces #414's `release` job: it pushes the image, attests the three artifacts, and
+  creates the GitHub release last, with the binary, the `.deb` and their `.sha256` at once.
 
 ## Deviations from design.md
 
-- **Two publishing jobs instead of one (D4).** #414 owns the `release` job that creates the
-  release with the raw binary; this change keeps it and adds `publish` after it, which pushes
-  the image, attests the three artifacts, attaches the `.deb` and its `.sha256`, and appends
-  the image digest and the install commands to the release notes (`append_body`). Every smoke
-  test still runs before anything is published. A failure inside `publish` (e.g. a GHCR outage)
-  leaves a release with the raw binary only; rerun the `publish` job. Merging the two jobs
-  into one is a follow-up once #414 has landed.
 - **The tested image is pushed, not rebuilt.** `image` saves the image it tested
   (`docker save`) as the `graphos-image` artifact; `publish` loads, tags and pushes it with the
   docker CLI. No buildx action is needed; the only new actions are
@@ -57,14 +50,6 @@ Stacked on `portable-release-binary` (#414): the jobs below consume its gated
 - **Outputs written by the image are 0600, owned by UID 10001.** The spec scenario (no
   `--user`) holds; the install page and the release notes recommend
   `--user "$(id -u):$(id -g)"` so the outputs belong to the caller on the host.
-- **No CHANGELOG entry yet.** `CHANGELOG.md` is edited by #414, which is still open; to avoid
-  a conflict on the stacked branch the entry is left for after #414 merges. Proposed text,
-  under `## Unreleased` / `### Added`:
-  > **Debian package and container image (release-container-and-deb).** Each release also
-  > publishes `graphos_<version>_amd64.deb` (Debian 12+, Ubuntu 22.04+) and
-  > `ghcr.io/jeremiepas/graphos:<version>` (`latest` for stable releases), both holding the
-  > gated binary byte for byte and smoke-tested before publication, with GitHub
-  > build-provenance attestations. See `docs/install.md`.
 
 ## Owner-only steps (not done)
 
