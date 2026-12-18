@@ -56,6 +56,7 @@ and exports to `graphos-out/`.
 | `--cluster-level L` | `1` | Bunch: the level whose clusters become the communities; beyond the last kept level, the last one is used and the log says so. Config key `clustering.bunch.level` |
 | `--ignore GLOB` | — | Extra ignore pattern (repeatable) |
 | `--no-command-extractors` | command extractors on | Disable external `mode: command` extractors declared in `graphos.yaml` |
+| `--allow-lsp-fallback` | off | Exit 0 instead of 3 when every code file fell back from LSP (see [Exit codes](#exit-codes)) |
 | `--verbose, -v`, `--debug` | off | DEBUG / TRACE logging |
 
 Without the flags, the Leiden parameters are tuned by graph size
@@ -67,6 +68,28 @@ Without the flags, the Leiden parameters are tuned by graph size
 | 1k–10k | 0.8 | 5 | 30 |
 | 10k–100k | 0.5 | 10 | 20 |
 | ≥ 100k | 0.4 | 15 | 12 |
+
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | The build succeeded |
+| 1 | An error, or a pre-flight check failed (`--fail-on-low-memory`, a corrupt `graph.json`, an invalid config) |
+| 2 | The heap budget was exhausted |
+| 3 | Every code file fell back from LSP; the outputs are written. `--allow-lsp-fallback` exits 0 instead |
+
+A file in `mode: lsp` falls back to the extraction it would get with no server
+configured (tree-sitter when a grammar exists for its extension, otherwise a
+stub node) when its server is not found, does not answer `initialize`,
+advertises no `documentSymbol`, or dies with no restart left. Each such file
+carries an `lsp` extraction error, and one line at the end of the LSP pass
+counts the files by reason, for example
+`[lsp] 3 files fell back from LSP to tree-sitter or stub (no documentSymbol: 3)`.
+The line is an INFO when other code files were extracted (for example `.py`
+files by tree-sitter next to `.ts` files in LSP mode), and a WARN followed by
+exit code 3 when no code file was. Data files read as one node (`.json`,
+`.yaml`, …) are not counted as code files. Exit code 3 applies to the one-shot
+pipeline, not to `--watch` updates.
 
 Each flag overrides only its own value. The effective gamma is logged at INFO
 before clustering. Higher gamma gives more, smaller communities, and lower gamma
@@ -395,7 +418,14 @@ edge similarity, a random baseline, and the Leiden point. Flags: `--graph`,
 
 `graphos lservers` — list language servers detected on `PATH`. This is only
 needed for `mode: lsp`; tree-sitter, runtime-grammar, and `mode: command`
-extractors work without a language server.
+extractors work without a language server. Each server is started once in the
+current directory (30 s to answer `initialize`) and its row gives the
+extensions it serves and one status: `usable (documentSymbol, …)` with the
+capabilities it advertises, `unusable (no documentSymbol)` when it advertises
+no `documentSymbolProvider` (an LSP build refuses its sessions and its files
+fall back), or `not started: <reason>`. The server's `serverInfo` name and
+version follow in brackets when it sends them. See
+[TypeScript in LSP mode](../workflows/20-typescript-lsp.md).
 
 ### `serve`
 

@@ -361,6 +361,7 @@ library
                      Graphos.CLI.Research
                      Graphos.CLI.GraphOutputs
                      Graphos.CLI.Cypher
+                     Graphos.CLI.LServers
                      -- Domain - research-view term palette (exposed for tests)
                      Graphos.Domain.HexColor
 
@@ -503,7 +504,7 @@ library
      , graphos-leiden        >= 0.1 && < 0.2
      , graphos-cypher        >= 0.1 && < 0.2
      , graphos-context       >= 0.1 && < 0.2
-     , graphos-lsp-extract   >= 0.2.1 && < 0.3
+     , graphos-lsp-extract   >= 0.2.2 && < 0.3
      , graphos-graph-export  >= 0.1 && < 0.2
 
 -- ───────────────────────────────────────────────
@@ -727,6 +728,7 @@ test-suite graphos-test
     Graphos.Infrastructure.Export.GraphMLSpec
     Graphos.CLI.SubcommandHelpSpec
     Graphos.CLI.GraphOutputsSpec
+    Graphos.CLI.LServersSpec
     Graphos.UseCase.ResearchSpec
     Graphos.CLI.ResearchSpec
     Graphos.Infrastructure.Server.ResearchAPISpec
@@ -738,6 +740,7 @@ test-suite graphos-test
     Graphos.UseCase.CobolWatchSpec
     Graphos.UseCase.WatchGraphJsonSpec
     Graphos.UseCase.CobolLspDispatchSpec
+    Graphos.UseCase.LSPUnusableServerSpec
     Graphos.UseCase.LSPExtractionEdgesSpec
     Graphos.UseCase.TerraformReferencesSpec
     Graphos.UseCase.DetectClassificationSpec

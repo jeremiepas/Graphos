@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Changed (exit code)
+- **An LSP build that extracts nothing through LSP exits 3 (lsp-unusable-server).**
+  A language server that answers `initialize` without `documentSymbolProvider`
+  (for example `typescript-language-server` with only TypeScript 7 installed)
+  used to give one empty extraction per file and exit 0. Graphos now shuts such
+  a session down, logs a WARN naming the command, the server's `serverInfo` and
+  the extensions, and extracts its files as if no server were configured:
+  tree-sitter when a grammar exists (an `extractors` entry in `mode: lsp` that
+  names no grammar uses the built-in one), otherwise a stub, each with an `lsp`
+  extraction error. A server that is not found, fails to connect or dies with
+  no restart left now takes the same path (it used to give stubs). One line at
+  the end of the LSP pass counts the fallen-back files by reason (`not found`,
+  `connection failed`, `no documentSymbol`, `server died`). When every code
+  file of the build fell back, that line is a WARN and the run exits with the
+  new **exit code 3** after writing its outputs; `--allow-lsp-fallback` keeps
+  exit 0. A CI job that runs LSP mode without a usable server now fails: add
+  the flag if the tree-sitter fallback is acceptable. `graphos lservers` now
+  starts each server once and marks one without `documentSymbol` as
+  `unusable (no documentSymbol)`. Requires graphos-lsp-extract 0.2.2. See the
+  new how-to `docs/workflows/20-typescript-lsp.md`.
+
 ### Changed (build time)
 - **LSP mode asks every symbol for its callers (lsp-call-hierarchy-coverage).**
   The default of `call_hierarchy_max_symbols` is now 0 (no cap) instead of 5.

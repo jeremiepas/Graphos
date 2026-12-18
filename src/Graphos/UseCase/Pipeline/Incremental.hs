@@ -312,6 +312,7 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
         , prGraphPath   = UEP.erJSON exports
         , prHtmlPath    = UEP.erHTML exports
         , prNeo4jPath   = UEP.erNeo4j exports
+        , prLspFallbackTotal = False
         }
   lpLogInfo lp "[watch] Incremental pipeline complete!"
   pure $ Right result
