@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-18
+
+This section also holds the changes shipped in 0.3.1 to 0.3.5, which were
+tagged without rolling this file. New in 0.4.0: the LSP fixes from field
+feedback (module nodes and complete nesting, resolved references, no call
+hierarchy cap by default with a coverage line per server, refusal of a server
+without `documentSymbol` and exit code 3 when nothing used LSP), the Build drop
+diagnostics, and the portable release binary with its Debian package and
+container image.
+
 ### Changed (exit code)
 - **An LSP build that extracts nothing through LSP exits 3 (lsp-unusable-server).**
   A language server that answers `initialize` without `documentSymbolProvider`
