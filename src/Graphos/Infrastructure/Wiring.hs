@@ -214,6 +214,10 @@ productionExtractionPort logEnv graphosCfg = ExtractionPort
       case fromDynamic dynHandle of
         Just client -> LSP.serverExitStatus client
         Nothing     -> pure Nothing
+  , epCallHierarchyCoverage = \(LSPHandle dynHandle _ _ _) ->
+      case fromDynamic dynHandle of
+        Just client -> LSP.callHierarchyCoverage client
+        Nothing     -> pure LSP.emptyCoverageCounts
   , epExtractViaLSP = \(LSPHandle dynHandle _ _ _) fp ->
       case fromDynamic dynHandle of
         Just client -> LSPX.extractViaLSP client fp

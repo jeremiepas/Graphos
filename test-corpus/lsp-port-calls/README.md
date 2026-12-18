@@ -31,3 +31,12 @@ a `references` edge from `use07` to `findThingNumber07`.
 
 The LSP fidelity test is pending when `typescript-language-server` is not on
 `PATH`.
+
+## Call hierarchy coverage
+
+Without `call_hierarchy_max_symbols` (the default, 0) the build gives 60
+`calls` edges from 30 callers and logs an INFO coverage line
+(`92 symbols asked, 0 files cut, 0 symbols not asked, 0 requests timed out`).
+With `call_hierarchy_max_symbols: 5` it gives 10 `calls` edges and a WARN
+line reporting 3 files cut and 77 symbols not asked, naming the option and
+`.ts` (OpenSpec change `lsp-call-hierarchy-coverage`).

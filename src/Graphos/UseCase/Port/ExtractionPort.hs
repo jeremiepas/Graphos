@@ -20,6 +20,7 @@ import Data.Map.Strict (Map)
 import Data.Text (Text)
 import Graphos.Domain.Types (Extraction, Node, Edge)
 import Graphos.LSP.Extraction (LSPExtraction)
+import Graphos.LSP.Coverage (CoverageCounts)
 import Graphos.Domain.Config.Extraction
   ( ExtractorConfig, Granularity, LSPServerConfig(..), CallHierarchyMode, lspCallHierarchyMode
   , lspServer )
@@ -95,6 +96,9 @@ data ExtractionPort = ExtractionPort
   , epIsServerConnected    :: LSPHandle -> IO Bool
     -- | Exit status of the server process once it has exited.
   , epServerExitStatus     :: LSPHandle -> IO (Maybe Int)
+    -- | Call hierarchy coverage counted so far in the session
+    -- (lsp-call-hierarchy-coverage).
+  , epCallHierarchyCoverage :: LSPHandle -> IO CoverageCounts
     -- LSP extraction
     -- | One file's extraction and the reference locations still to resolve
     -- against the whole LSP pass (lsp-extraction-edges D2).

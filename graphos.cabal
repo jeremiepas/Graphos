@@ -503,7 +503,7 @@ library
      , graphos-leiden        >= 0.1 && < 0.2
      , graphos-cypher        >= 0.1 && < 0.2
      , graphos-context       >= 0.1 && < 0.2
-     , graphos-lsp-extract   >= 0.2 && < 0.3
+     , graphos-lsp-extract   >= 0.2.1 && < 0.3
      , graphos-graph-export  >= 0.1 && < 0.2
 
 -- ───────────────────────────────────────────────

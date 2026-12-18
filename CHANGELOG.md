@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Changed (build time)
+- **LSP mode asks every symbol for its callers (lsp-call-hierarchy-coverage).**
+  The default of `call_hierarchy_max_symbols` is now 0 (no cap) instead of 5.
+  The cap applies to the callee's file, so a port with 30 methods used to get
+  the callers of 5 of them: on the 30-method repro (`test-corpus/lsp-port-calls`)
+  a default build now gives 60 `calls` edges instead of 10. LSP builds get
+  slower in proportion to the number of symbols (two requests per symbol, each
+  bounded by a 5 s timeout); `call_hierarchy_max_symbols: 5` in an `lsp:` entry
+  restores the old behaviour. Each LSP server now logs one coverage line at the
+  end of its pass (symbols asked, files cut by the cap, symbols not asked,
+  timed-out requests): INFO when nothing is missing, WARN naming the option and
+  the extension otherwise. Requires graphos-lsp-extract 0.2.1.
+
 ### Fixed
 - **LSP graphs keep their edges (lsp-extraction-edges).** With
   graphos-lsp-extract 0.2, an LSP-extracted file has a `Module` node, with
