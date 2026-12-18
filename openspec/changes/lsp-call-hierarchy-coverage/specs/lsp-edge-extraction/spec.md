@@ -19,7 +19,7 @@ cap SHALL name the option `call_hierarchy_max_symbols` and the `lsp:` extension 
 
 - **GIVEN** the same repro with `call_hierarchy_max_symbols: 5` for `.ts`
 - **WHEN** Graphos builds it in LSP mode
-- **THEN** the graph SHALL contain 10 `calls` edges, and a WARN line SHALL report 2 files cut, 50 symbols not asked, and name `call_hierarchy_max_symbols` and `.ts`
+- **THEN** the graph SHALL contain 10 `calls` edges, and a WARN line SHALL report 3 files cut, 77 symbols not asked, and name `call_hierarchy_max_symbols` and `.ts`
 
 #### Scenario: Timeouts are counted
 

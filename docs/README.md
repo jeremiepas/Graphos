@@ -44,6 +44,7 @@ complete map.
 - [17 — Cypher](workflows/17-cypher.md)
 - [18 — Cypher write](workflows/18-cypher-write.md)
 - [19 — View files](workflows/19-view-files.md)
+- [20 — TypeScript in LSP mode](workflows/20-typescript-lsp.md)
 
 ## Reference
 

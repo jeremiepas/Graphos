@@ -38,7 +38,7 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/jeremiepas/graphos-lsp-extract.git
-  tag: 079531d4df11efc2f84be33a78259c2ad110f847
+  tag: f6ec2fefd8bc4417a55eac26a287d66f704d0d8a
 
 source-repository-package
   type: git

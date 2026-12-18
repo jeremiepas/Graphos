@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+### Changed (exit code)
+- **An LSP build that extracts nothing through LSP exits 3 (lsp-unusable-server).**
+  A language server that answers `initialize` without `documentSymbolProvider`
+  (for example `typescript-language-server` with only TypeScript 7 installed)
+  used to give one empty extraction per file and exit 0. Graphos now shuts such
+  a session down, logs a WARN naming the command, the server's `serverInfo` and
+  the extensions, and extracts its files as if no server were configured:
+  tree-sitter when a grammar exists (an `extractors` entry in `mode: lsp` that
+  names no grammar uses the built-in one), otherwise a stub, each with an `lsp`
+  extraction error. A server that is not found, fails to connect or dies with
+  no restart left now takes the same path (it used to give stubs). One line at
+  the end of the LSP pass counts the fallen-back files by reason (`not found`,
+  `connection failed`, `no documentSymbol`, `server died`). When every code
+  file of the build fell back, that line is a WARN and the run exits with the
+  new **exit code 3** after writing its outputs; `--allow-lsp-fallback` keeps
+  exit 0. A CI job that runs LSP mode without a usable server now fails: add
+  the flag if the tree-sitter fallback is acceptable. `graphos lservers` now
+  starts each server once and marks one without `documentSymbol` as
+  `unusable (no documentSymbol)`. Requires graphos-lsp-extract 0.2.2. See the
+  new how-to `docs/workflows/20-typescript-lsp.md`.
+
+### Changed (build time)
+- **LSP mode asks every symbol for its callers (lsp-call-hierarchy-coverage).**
+  The default of `call_hierarchy_max_symbols` is now 0 (no cap) instead of 5.
+  The cap applies to the callee's file, so a port with 30 methods used to get
+  the callers of 5 of them: on the 30-method repro (`test-corpus/lsp-port-calls`)
+  a default build now gives 60 `calls` edges instead of 10. LSP builds get
+  slower in proportion to the number of symbols (two requests per symbol, each
+  bounded by a 5 s timeout); `call_hierarchy_max_symbols: 5` in an `lsp:` entry
+  restores the old behaviour. Each LSP server now logs one coverage line at the
+  end of its pass (symbols asked, files cut by the cap, symbols not asked,
+  timed-out requests): INFO when nothing is missing, WARN naming the option and
+  the extension otherwise. Requires graphos-lsp-extract 0.2.1.
+
+### Fixed
+- **LSP graphs keep their edges (lsp-extraction-edges).** With
+  graphos-lsp-extract 0.2, an LSP-extracted file has a `Module` node, with
+  the id tree-sitter gives the same file, and a `contains` edge from it to
+  each top-level symbol; every nested symbol gets its `contains` edge from
+  its parent, not only the first child; and a `references` edge now goes
+  from the node that holds the reference location to the referenced
+  symbol, resolved once every LSP file is extracted (a location outside
+  the build is counted in the log, not turned into an edge). These edges
+  used to point at ids no node carried and were dropped by the build: the
+  30-method port repro (`test-corpus/lsp-port-calls`) went from 162 edges
+  dropped for unknown endpoints to 0. LSP graphs gain `Module` nodes,
+  `contains` and `references` edges, so their clusters and reports change;
+  the `graph.json` schema does not. LSP extractions are never read from the
+  extraction cache, so no `--fresh` is needed after the upgrade.
+
 ### Changed
 - **Portable Linux release binary (portable-release-binary).** The
   `graphos-linux-x86_64` release asset is built in an `ubuntu:22.04` container
@@ -33,6 +83,17 @@
   the README's Libraries section.
 
 ### Added
+- **Build drop diagnostics (build-drop-diagnostics).** Stage 3 Build no longer
+  reports only a count of the edges it drops for an unknown endpoint. The
+  `Build drops:` line now says how many edges Build was handed and is followed
+  by a breakdown by relation and missing end (`source`, `target`, `both`),
+  largest group first, at most 10 groups, each with an example edge id; it is
+  a WARN when more than half of the edges were dropped. `--verbose` logs every
+  dropped edge at DEBUG. Every build writes the full list to
+  `<output>/cache/build-drops.jsonl` (id, relation, source, target, missing
+  end, source file) through the atomic writer and removes it when nothing was
+  dropped; `--watch` ticks do the same. See "Troubleshooting: Build drops" in
+  `docs/workflows/01-full-pipeline.md`.
 - **Debian package and container image (release-container-and-deb).** Each
   release also publishes `graphos_<version>_amd64.deb` (Debian 12+, Ubuntu
   22.04+) and `ghcr.io/jeremiepas/graphos:<version>` (`latest` for stable

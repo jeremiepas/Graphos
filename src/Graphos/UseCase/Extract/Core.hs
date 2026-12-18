@@ -53,6 +53,12 @@ module Graphos.UseCase.Extract.Core
   , collectEmbeddedImages
   , collapseDetectedFiles
   , applyTaggingSources
+    -- * Fallback from LSP (lsp-unusable-server)
+  , lspFallbackExtraction
+  , fallbackGrammarSelection
+  , lspVerdictFiles
+  , lspFallbackTotal
+  , extractionFellBackEntirely
   ) where
 
 import Control.Concurrent (newQSemN, waitQSemN, signalQSemN)
@@ -69,7 +75,8 @@ import qualified Data.Text as T
 import Data.Text (Text)
 import Data.Map (Map)
 import Data.Text.Short (fromText, toText)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
+import qualified Data.Set as Set
 import qualified Crypto.Hash.SHA256 as SHA256
 import qualified Data.ByteString as BS
 import qualified Data.Text.Encoding as TE
@@ -91,7 +98,7 @@ import Graphos.UseCase.Port.FileSystemPort (FileSystemPort(..), AnnotatedPattern
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..), CommandGate(..))
 import Graphos.UseCase.Port.LoggingPort (LoggingPort(..))
 import Graphos.Graph (makeStubNode, makeFileLevelNode)
-import Graphos.Domain.Config.Extraction (isFileLevelFile, exceedsDataFileCap, maxDataFileBytes, builtInExtractorGrammars)
+import Graphos.Domain.Config.Extraction (isFileLevelFile, exceedsDataFileCap, maxDataFileBytes, builtInExtractorGrammars, defaultExtractors)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (makeNodeId)
 import Graphos.Infrastructure.Extract.Resolve
   ( resolveExtraction, resolveOverrideWarnings, resolveTotal
@@ -102,9 +109,11 @@ import Graphos.Infrastructure.Extract.TreeSitter.Terraform (hclParseErrorCounts)
 import Graphos.Infrastructure.Extract.TreeSitter.RuntimeGrammar
   ( QueryKind(..), queryKindFile, resolveRuntimePath )
 import Graphos.UseCase.Extract.Haskell (haskellDeclsVersion)
-import Graphos.UseCase.Extract.LSP (FileGroup, groupByLSPServer, extractGroup)
+import Graphos.UseCase.Extract.LSP
+  ( FileGroup, groupByLSPServer, extractGroup, LSPGroupResult(..), finishLSPPass
+  , LSPFallbackPlan(..), noTotalFallback, lspFallbackFiles )
 import Graphos.UseCase.Extract.TreeSitter
-  ( extractViaTreeSitterFFI, grammarForFile
+  ( GrammarSelection(..), extractViaTreeSitterFFI, grammarForFile
   , grammarSelectionForFile, hasRuntimeGrammar, effectiveExtension )
 import Graphos.UseCase.Detect (scriptExtensionsOf)
 import Data.Aeson (object, (.=))
@@ -380,20 +389,28 @@ extractAll appEnv config0 detection mProvenance = do
             numGroups = length fileGroups
             lspConcurrency = cfgLspConcurrency config
         logInfo $ T.pack $ "  LSP server groups: " ++ show numGroups ++ " (lsp-concurrency: " ++ show lspConcurrency ++ ")"
-        if numThreads <= 1
-          then mapM_ (\grp -> do
-            exts <- extractGroupIsolated appEnv absRoot config grp
-            mapM_ (\ext -> epPushExtractionStreaming ep config ext >> accumulate codeNodeMapRef codeEdgeAccRef ext >> mergeIntoRunning ext) exts
+        -- Every group is extracted before any is accumulated: the pending
+        -- references of one group may point into another group's files
+        -- (lsp-extraction-edges D2).
+        results <- if numThreads <= 1
+          then mapM (\grp -> do
+            r <- extractGroupIsolated appEnv absRoot config grp
             mapM_ (\_ -> logProgress) grp
+            pure r
             ) fileGroups
           else do
             sem <- newQSemN lspConcurrency
-            results <- mapConcurrently (\grp -> bracket_
+            rs <- mapConcurrently (\grp -> bracket_
               (waitQSemN sem 1)
               (signalQSemN sem 1)
               (extractGroupIsolated appEnv absRoot config grp)) fileGroups
-            mapM_ (\ext -> epPushExtractionStreaming ep config ext >> accumulate codeNodeMapRef codeEdgeAccRef ext >> mergeIntoRunning ext) (concat results)
             mapM_ (\grp -> mapM_ (\_ -> logProgress) grp) fileGroups
+            pure rs
+        let fallbackPlan = LSPFallbackPlan
+              { lfpExtract = lspFallbackExtraction appEnv config importCtx
+              , lfpIsTotal = lspFallbackTotal config codeFiles . Set.fromList }
+        lspExts <- finishLSPPass appEnv fallbackPlan results
+        mapM_ (\ext -> epPushExtractionStreaming ep config ext >> accumulate codeNodeMapRef codeEdgeAccRef ext >> mergeIntoRunning ext) lspExts
         performGC
 
         mapM_ (\fp -> do
@@ -616,12 +633,75 @@ extractionFailure fp extractorName msg =
 -- | Extract one LSP server group in isolation. A crash while serving a group
 -- becomes a per-file stub with a recorded error for every file in that group,
 -- so one misbehaving server cannot abort the build (custom-extractors 7.1).
-extractGroupIsolated :: AppEnv -> FilePath -> PipelineConfig -> FileGroup -> IO [Extraction]
+extractGroupIsolated :: AppEnv -> FilePath -> PipelineConfig -> FileGroup -> IO LSPGroupResult
 extractGroupIsolated appEnv absRoot config grp@(serverCmd, files) = do
   result <- tryJust synchronousFailureText (extractGroup appEnv absRoot config grp)
   case result of
-    Right exts -> pure exts
-    Left msg   -> pure [ extractionFailure fp (T.pack serverCmd) msg | fp <- files ]
+    Right r  -> pure r
+    Left msg -> pure (LSPGroupResult [ extractionFailure fp (T.pack serverCmd) msg | fp <- files ] [] [])
+
+-- | The extraction of a file that fell back from LSP: what it gets when no
+-- server is configured for its extension (lsp-unusable-server D2). That is
+-- tree-sitter when a grammar exists for it ('fallbackGrammarSelection'),
+-- otherwise a stub node. 'finishLSPPass' adds the @lsp@ error.
+lspFallbackExtraction :: AppEnv -> PipelineConfig -> ImportContext -> FilePath -> IO Extraction
+lspFallbackExtraction appEnv config importCtx fp = do
+  let ep = extractionPort appEnv
+      lp = loggingPort appEnv
+      sel = fallbackGrammarSelection config fp
+      g = gsGrammarName sel
+      available = g `elem` builtInExtractorGrammars || g == "haskell"
+        || isJust (gsGrammarPath sel) || epHasTreeSitterGrammar ep g
+  if available
+    then do
+      lpLogDebug lp $ T.pack $ "  [lsp] " ++ fp ++ ": falling back to tree-sitter (" ++ g ++ ")"
+      isolateFileExtraction lp fp (T.pack g) $
+        extractViaTreeSitterFFI appEnv importCtx (granularityForFile config fp) sel fp
+    else do
+      lpLogDebug lp $ T.pack $ "  [lsp] " ++ fp ++ ": falling back to a stub (no grammar for " ++ g ++ ")"
+      pure (extractionFromLists [makeStubNode fp] [])
+
+-- | The grammar a file falls back to when its LSP server is unusable: the one
+-- its @extractors@ entry names (or a runtime grammar it declares), else the
+-- one the built-in entry of its extension names. An @extractors: { ".ts":
+-- { mode: lsp } }@ entry names no grammar, and still falls back to the
+-- built-in TypeScript grammar.
+fallbackGrammarSelection :: PipelineConfig -> FilePath -> GrammarSelection
+fallbackGrammarSelection config fp =
+  let sel = grammarSelectionForFile config fp
+      ext = effectiveExtension config fp
+      named = Map.lookup ext (gcExtractors (cfgGraphosConfig config)) >>= ecGrammar
+  in case (named, gsGrammarPath sel, Map.lookup ext defaultExtractors >>= ecGrammar) of
+       (Nothing, Nothing, Just builtIn) -> sel { gsGrammarName = builtIn }
+       _                                -> sel
+
+-- | The code files the "every code file fell back" verdict counts
+-- (lsp-unusable-server D3): the files routed to a structural extractor
+-- (tree-sitter, LSP or command), except the data formats read as one node at
+-- file granularity (@package.json@, @graphos.yaml@, …), which no LSP mode
+-- would extract anyway.
+lspVerdictFiles :: PipelineConfig -> [FilePath] -> [FilePath]
+lspVerdictFiles config = filter counted
+  where
+    counted fp = case Map.lookup (effectiveExtension config fp) (gcExtractors (cfgGraphosConfig config)) of
+      Just ec -> ecMode ec /= ExtractStub && ecGranularity ec /= Just GranularityFile
+      Nothing -> False
+
+-- | True when every code file of the build ('lspVerdictFiles') fell back
+-- from LSP: the WARN level of the summary line, and exit code 3.
+lspFallbackTotal :: PipelineConfig -> [FilePath] -> Set.Set FilePath -> Bool
+lspFallbackTotal config codeFiles fellBack =
+  let counted = lspVerdictFiles config codeFiles
+  in not (null counted) && all (`Set.member` fellBack) counted
+
+-- | 'lspFallbackTotal' for a whole build, from its detection and the
+-- extraction 'extractAll' returned (the pipeline's exit code 3).
+extractionFellBackEntirely :: PipelineConfig -> Detection -> Extraction -> Bool
+extractionFellBackEntirely config0 detection extraction =
+  let config = config0 { cfgScriptExtensions =
+        Map.union (detectionScriptExtensions detection) (cfgScriptExtensions config0) }
+      codeFiles = Map.findWithDefault [] CodeFiles (detectionFiles detection)
+  in lspFallbackTotal config codeFiles (lspFallbackFiles extraction)
 
 -- | Path an 'ImageSource' names, used for per-file error reporting.
 imageSourcePath :: ImageSource -> FilePath
@@ -1511,7 +1591,8 @@ extractChangedFiles appEnv config0 changedFiles = do
   mapM_ (\ext -> epPushExtractionStreaming ep config ext) tsExtractions
 
   let fileGroups = groupByLSPServer (epLanguageServerCommands ep) lspFiles
-  lspExtractions <- concatMapM (extractGroupIsolated appEnv absRoot config) fileGroups
+  lspExtractions <- finishLSPPass appEnv (noTotalFallback (lspFallbackExtraction appEnv config importCtx))
+    =<< mapM (extractGroupIsolated appEnv absRoot config) fileGroups
   mapM_ (\ext -> epPushExtractionStreaming ep config ext) lspExtractions
 
   -- Command route (custom-extractors 5.1): same gate, same cache write-through
@@ -1612,8 +1693,12 @@ countExtractedNodes appEnv config fp = do
         else do
           absRoot <- canonicalizePath (cfgInputPath config)
           let groups = groupByLSPServer (epLanguageServerCommands (extractionPort appEnv)) [fp]
-          extractions <- mapM (extractGroupIsolated appEnv absRoot config) groups
-          pure (List.foldl' mergeExtractions emptyExtraction (concat extractions))
+              fallback f = do
+                ctx <- epImportContext (extractionPort appEnv) config [f]
+                lspFallbackExtraction appEnv config ctx f
+          extractions <- finishLSPPass appEnv (noTotalFallback fallback)
+            =<< mapM (extractGroupIsolated appEnv absRoot config) groups
+          pure (List.foldl' mergeExtractions emptyExtraction extractions)
    pure $ length [ () | n <- Map.elems (extractionNodes ext), toText (nodeSourceFile n) == T.pack fp ]
 
 -- | Build a single representative node for a detected file, tagging it with the

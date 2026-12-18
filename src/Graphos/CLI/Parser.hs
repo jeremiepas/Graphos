@@ -230,6 +230,8 @@ pipelineOpts = PipelineConfig
       <*> option (boundedIntReader "--html-embed-threshold" 0 maxBound) (long "html-embed-threshold" <> metavar "BYTES" <> value defaultHtmlEmbedThreshold
              <> help "Estimated payload bytes (200 B/node + 24 B/edge) above which --html-mode auto emits a remote document (default: 33554432; ignored by the default embedded mode)")
       <*> pure Map.empty                     -- cfgScriptExtensions: set by the extract stage from detection
+      <*> switch (long "allow-lsp-fallback"
+             <> help "Exit 0 instead of 3 when every code file fell back from LSP to tree-sitter or stub (no server, no documentSymbol, connection failed, server died)")
 
 -- | Build flags selecting and tuning the clustering algorithm
 -- (bunch-search-based-modularization D7). Every value is optional: an

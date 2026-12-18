@@ -57,6 +57,7 @@ import Graphos.UseCase.Port.LLMPort (LLMPort(..), ImageAnalysis(..), ImageKind(.
 -- Infrastructure imports (only Wiring imports Infrastructure directly)
 import qualified Graphos.Infrastructure.Config as Cfg
 import qualified Graphos.LSP.Client as LSP
+import qualified Graphos.LSP.Extraction as LSPX
 import qualified Graphos.LSP.Protocol as LSPProtocol
 import Graphos.Infrastructure.Extract.TreeSitter.Core (parseWithGrammar, extractedSourceFile, defaultTruncationBudget)
 import Graphos.Infrastructure.Extract.TreeSitter.Convert (tsNodesToExtraction, tsNodesToExtractionWith)
@@ -213,10 +214,22 @@ productionExtractionPort logEnv graphosCfg = ExtractionPort
       case fromDynamic dynHandle of
         Just client -> LSP.serverExitStatus client
         Nothing     -> pure Nothing
+  , epCallHierarchyCoverage = \(LSPHandle dynHandle _ _ _) ->
+      case fromDynamic dynHandle of
+        Just client -> LSP.callHierarchyCoverage client
+        Nothing     -> pure LSP.emptyCoverageCounts
+  , epHasDocumentSymbols = \(LSPHandle dynHandle _ _ _) ->
+      case fromDynamic dynHandle of
+        Just client -> pure $ LSPProtocol.scpDocumentSymbolProvider (LSP.lspServerCaps client)
+        Nothing     -> pure False
+  , epServerInfo = \(LSPHandle dynHandle _ _ _) ->
+      case fromDynamic dynHandle of
+        Just client -> pure (LSP.lspServerInfo client)
+        Nothing     -> pure Nothing
   , epExtractViaLSP = \(LSPHandle dynHandle _ _ _) fp ->
       case fromDynamic dynHandle of
-        Just client -> LSP.extractViaLSP client fp
-        Nothing     -> pure (extractionFromLists [makeStubNode fp] [])
+        Just client -> LSPX.extractViaLSP client fp
+        Nothing     -> pure (LSPX.LSPExtraction (extractionFromLists [makeStubNode fp] []) [])
   , epHasWorkspaceSymbols = \(LSPHandle dynHandle _ _ _) ->
       case fromDynamic dynHandle of
         Just client -> pure $ LSPProtocol.scpWorkspaceSymbolProvider (LSP.lspServerCaps client)
@@ -231,7 +244,9 @@ productionExtractionPort logEnv graphosCfg = ExtractionPort
               pure $ Right $ Map.map
                 (\symbols -> SymbolResult
                   { srNodes = LSP.symbolToNodes "<workspace>" symbols
-                  , srEdges = LSP.symbolTreeToEdges "<workspace>" symbols
+                  -- nesting only: these nodes carry no file of their own,
+                  -- so no Module node can hold the top-level symbols
+                  , srEdges = LSP.symbolNestingEdges "<workspace>" symbols
                   }
                 ) fileMap
             Left err -> pure $ Left err

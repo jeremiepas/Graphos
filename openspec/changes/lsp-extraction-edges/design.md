@@ -61,3 +61,41 @@ are kept in the pending record for a later refinement, but symbol nodes carry li
 Library release, then the Graphos pin. A cached LSP extraction from an older version is
 invalidated by the extractor version already part of the cache key; if it is not, `--fresh` is
 documented in the CHANGELOG.
+
+## Implementation notes
+
+- **D1, where the id function lives.** The tree-sitter module id is built in
+  Graphos (`Infrastructure.Extract.TreeSitter.Core.makeNodeId` with
+  `extractedSourceFile`, used by `Imports.pythonModuleId`), which the library
+  cannot depend on. `moduleNodeId` is therefore written in
+  `graphos-lsp-extract` (`Graphos.LSP.Extraction`), with the same layout
+  and stem rules (full file name for C/C++, shell, HCL and COBOL; name and a
+  dot for an extensionless file; base name otherwise). Graphos uses it for
+  the module fallback of reference resolution, and
+  `tests/Graphos/UseCase/LSPExtractionEdgesSpec.hs` checks it against the
+  tree-sitter id by a property over generated `.ts`, `.py` and `.hs` paths
+  and against the Module node tree-sitter really emits for a `.ts` and a
+  `.py` file. graphos-types was left unchanged.
+- **The `Module` node's lines are 0-based** (0 to line count − 1), like the
+  LSP symbol nodes it sits with, so the reference resolver compares like
+  with like. It has a line span, so the import resolver treats it as the
+  file's own module node, not a placeholder.
+- **Resolution scope.** The interval index covers the nodes of every LSP
+  extraction of the build (all server groups). A location in a file with no
+  LSP `Module` node (outside the build, or extracted by another route) is
+  counted as outside the build. A reference whose holder is the asked symbol
+  itself (recursion) gives no edge.
+- **Plumbing.** `extractViaLSP` returns `LSPExtraction { lxExtraction,
+  lxPendingReferences }`; `extractGroup` returns `LSPGroupResult`; the
+  extraction stage calls `finishLSPPass` once every group is extracted and
+  before accumulation, which appends one edge-only extraction with the
+  resolved `references` edges. `extractFromFile` (single file) resolves
+  against its own nodes.
+- **workspace/symbol path.** Its nodes are built for the pseudo-file
+  `<workspace>`, so it keeps nesting edges only (`symbolNestingEdges`) and
+  gets no `Module` node; that path is unchanged otherwise.
+- **The Haskell parser fallback** now triggers when an LSP extraction has no
+  node other than its `Module` node (it used to test for no node at all).
+- **Cache (2.4).** LSP extractions never enter the extraction cache
+  (`UseCase/Extract/Core.hs`: only tree-sitter, command and stub files
+  consult it), so a library upgrade re-extracts every LSP file.

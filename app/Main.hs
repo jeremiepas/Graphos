@@ -77,7 +77,7 @@ import Graphos.UseCase.Query.Explorer
 import Graphos.UseCase.Source (readNodeSource, renderSourceText, renderSourceJSON, sourceSucceeded, sourceWarnings)
 import Graphos.UseCase.Query.Render (CommonQueryOpts(..), renderQueryResponseText, renderQueryResponseJSON, renderSymbolResultText, renderSymbolResultJSON, renderNeighborsResultText, renderNeighborsResultJSON, renderPathResultJSON, renderExplainResultJSON, renderAmbiguousText, renderAmbiguousJSON, renderNotFoundText, renderNotFoundJSON, renderCallResultText, renderCallResultJSON)
 import Graphos.Leiden (detectCommunities, scoreAllCohesion, Resolution(..), MergeStrategy(..), resolutionEcho)
-import Graphos.LSP.Capabilities (LanguageServerInfo(..), discoverLanguageServers)
+import Graphos.CLI.LServers (runLServers)
 import Graphos.Infrastructure.Logging (LogLevel(..), defaultLogEnv, LogEnv(..), logInfo, logDebug, logError)
 import Graphos.Export.Neo4j (pushSubgraphToNeo4j, pushCommunityGraphToNeo4j, pushToNeo4jWithCommunities)
 import Graphos.Infrastructure.Export.Memgraph (pushToMemgraphWithCommunities, pushSubgraphToMemgraph, pushCommunityGraphToMemgraph)
@@ -489,6 +489,11 @@ main = do
                    case prNeo4jPath res of
                      Just cypher -> logInfo env $ T.pack $ "  Neo4j: " ++ cypher
                      Nothing     -> pure ()
+                   -- lsp-unusable-server D3: a build asked for LSP and got
+                   -- none of it fails visibly, after its outputs are written.
+                   when (prLspFallbackTotal res && not (cfgAllowLspFallback config')) $ do
+                     logError env "Every code file fell back from LSP (see the [lsp] lines above); exit code 3. Pass --allow-lsp-fallback to accept the fallback."
+                     exitWith (ExitFailure 3)
 
     QueryCmd question mode qopts fopts -> withExplorerFilter fopts $ \ef -> do
       -- In JSON mode raise the threshold so INFO/DEBUG never reach stdout
@@ -1014,14 +1019,7 @@ main = do
 
     DiffCmd da -> runDiff stdout stderr da >>= exitWith
 
-    LServers -> do
-      putStrLn "[graphos] Discovering available LSP servers..."
-      servers <- discoverLanguageServers
-      if null servers
-        then putStrLn "  No LSP servers found. Install language servers for the languages you use."
-        else do
-          putStrLn $ "  Found " ++ show (length servers) ++ " LSP server(s):"
-          mapM_ (\s -> putStrLn $ "    " ++ T.unpack (lsiName s) ++ " (" ++ lsiCommand s ++ ") - " ++ show (lsiExtensions s)) servers
+    LServers -> runLServers
 
     MigrateGraphCmd graphPath mOutputPath -> do
       let outPath = maybe graphPath id mOutputPath
