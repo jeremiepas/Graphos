@@ -3,6 +3,19 @@
 ## Unreleased
 
 ### Changed
+- **Portable Linux release binary (portable-release-binary).** The
+  `graphos-linux-x86_64` release asset is built in an `ubuntu:22.04` container
+  with GHC from ghcup instead of the Nix shell. It requests the standard
+  loader `/lib64/ld-linux-x86-64.so.2`, needs glibc 2.35 or newer and links
+  `libgmp`, `libffi`, `libnuma`, `zlib`, `libstdc++` and `libgcc` statically,
+  so it runs on Debian 12+ and Ubuntu 22.04+ with no extra package (it was
+  advertised as static but needed Nix's glibc 2.42 loader). A release gate
+  checks the ELF interpreter, the glibc symbol versions and the needed
+  libraries, then runs the asset in stock `debian:bookworm-slim` and
+  `ubuntu:22.04` containers before anything is published. The binary
+  switches to UTF-8 by itself under an unset, `C` or `POSIX` locale, and the
+  memory-budget re-exec works when the binary is started through a dynamic
+  loader (`/lib64/ld-linux-x86-64.so.2 ./graphos …`).
 - **Extracted 6 libraries (extract-haskell-libs).** The core types and graph
   algebra, Leiden community detection, the Cypher subset, LLM context
   selection, the LSP extraction client and the Neo4j / GraphML / JSON

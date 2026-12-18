@@ -1,4 +1,11 @@
 # AVI-1521: actions are pinned to full commit SHAs and perms are least-privilege; see scripts/check-workflow-pinning.sh.
+#
+# portable-release-binary: the Linux asset is built in an ubuntu:22.04
+# container (glibc 2.35, GHC from ghcup), checked by the gate job (ELF checks,
+# then runs in stock debian:bookworm-slim and ubuntu:22.04 containers) and
+# published only on a `v*` tag pushed by the owner. Release tags cannot be
+# pushed from a pull request, so pull requests that touch the build, the gate
+# or the binary's startup run build-release and gate without publishing.
 
 name: Release
 
@@ -6,90 +13,140 @@ on:
   push:
     tags:
       - "v*"
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "scripts/release/**"
+      - "cabal.project"
+      - "cabal.project.release"
+      - "graphos.cabal"
+      - "app/Main.hs"
+      - "src/Graphos/Infrastructure/System/Reexec.hs"
+      - "src/Graphos/Infrastructure/System/Encoding.hs"
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  release:
-    if: github.actor == 'jeremiepas'
+  build-release:
+    name: Build the portable Linux asset (ubuntu:22.04)
     runs-on: ubuntu-latest
-
+    timeout-minutes: 150
+    container:
+      # ubuntu:22.04 (glibc 2.35, the asset's floor), pinned by digest. Pulled
+      # from the public ECR mirror of the Docker official images (same digest):
+      # anonymous Docker Hub pulls from the runners fail authorization.
+      image: public.ecr.aws/docker/library/ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+    permissions:
+      contents: read
     steps:
-    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-    # AVI-1488: third-party action in a `contents: write` job — pin to SHA.
-    - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+      - name: Restore ghcup and cabal store cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.ghcup
+            ~/.cabal/packages
+            ~/.local/state/cabal/store
+            ~/.cabal/store
+          key: release-ubuntu2204-ghc9103-${{ hashFiles('graphos.cabal', 'cabal.project', 'cabal.project.release', 'scripts/release/build-portable.sh') }}
+          restore-keys: |
+            release-ubuntu2204-ghc9103-
 
-    - uses: cachix/cachix-action@3ba601ff5bbb07c7220846facfa2cd81eeee15a1 # v16
-      with:
-        name: devenv
+      # Installs ghcup (pinned version, checked SHA-256), GHC 9.10.3 and cabal,
+      # builds `exe:graphos` with the `release` flag and runs the test suite.
+      - name: Build and test
+        run: scripts/release/build-portable.sh
 
-    # AVI-1521: bootstrap from the nixpkgs rev recorded in devenv.lock instead
-    # of the floating `nixpkgs` channel.
-    - name: Install devenv.sh (nixpkgs rev from devenv.lock)
-      run: |
-        rev=$(jq -r '.nodes.nixpkgs.locked.rev' devenv.lock)
-        echo "Bootstrapping devenv from nixpkgs@${rev}"
-        nix profile add "github:NixOS/nixpkgs/${rev}#devenv"
+      - name: Upload the asset for the gate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: graphos-linux-x86_64
+          path: dist/release/graphos-linux-x86_64
+          if-no-files-found: error
+          retention-days: 14
 
-    - name: Restore cabal store cache
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-      with:
-        path: |
-          ~/.local/state/cabal/store
-          ~/.cabal/store
-        key: cabal-${{ runner.os }}-ghc910-${{ hashFiles('graphos.cabal', 'cabal.project', 'devenv.nix') }}
-        restore-keys: |
-          cabal-${{ runner.os }}-ghc910-${{ hashFiles('graphos.cabal', 'cabal.project', 'devenv.nix') }}-
-          cabal-${{ runner.os }}-ghc910-
+  gate:
+    name: Gate (ELF checks, Debian 12 and Ubuntu 22.04 runs)
+    needs: build-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-    - name: Build
-      run: devenv tasks run ci:release-build
+      - name: Download the asset
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: graphos-linux-x86_64
+          path: dist/release
 
-    - name: Run tests
-      run: devenv tasks run ci:release-test
+      - name: ELF checks (interpreter, glibc <= 2.35, NEEDED allow-list)
+        run: |
+          chmod +x dist/release/graphos-linux-x86_64
+          scripts/release/check-elf.sh dist/release/graphos-linux-x86_64
 
-    - name: Cleanup disk space
-      run: |
-        echo "Disk usage before cleanup"
-        df -h
-        rm -rf ~/.cabal/store ~/.local/state/cabal/store
-        sync
-        echo "Disk usage after cleanup"
-        df -h
+      - name: Run in debian:bookworm-slim and ubuntu:22.04 under env -i
+        run: |
+          scripts/release/smoke-test.sh dist/release/graphos-linux-x86_64 \
+            public.ecr.aws/docker/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e \
+            public.ecr.aws/docker/library/ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 
-    - name: Generate SHA256 checksums
-      run: |
-        mkdir -p dist/release
-        BIN_PATH=$(devenv shell -- cabal list-bin graphos 2>/dev/null | grep -E '^/' | tail -n 1)
-        cp "$BIN_PATH" dist/release/graphos-linux-x86_64
-        cd dist/release
-        sha256sum graphos-linux-x86_64 > graphos-linux-x86_64.sha256
+  release:
+    name: Publish the GitHub release
+    needs: gate
+    # Publishing happens only for a `v*` tag pushed by the owner; pull requests
+    # and manual runs stop after the gate.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.actor == 'jeremiepas'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the gated asset
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: graphos-linux-x86_64
+          path: dist/release
 
-    - name: Extract version from tag
-      id: version
-      run: echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+      - name: Generate SHA256 checksum
+        run: |
+          cd dist/release
+          chmod +x graphos-linux-x86_64
+          sha256sum graphos-linux-x86_64 > graphos-linux-x86_64.sha256
+          cat graphos-linux-x86_64.sha256
 
-    - name: Create GitHub Release
-      uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-      with:
-        tag_name: ${{ github.ref_name }}
-        name: Graphos ${{ github.ref_name }}
-        body: |
-          ## Graphos ${{ github.ref_name }}
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Graphos ${{ github.ref_name }}
+          body: |
+            ## Graphos ${{ github.ref_name }}
 
-          **Changes**: See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)
+            **Changes**: See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)
 
-          ### Assets
-          | File | Description |
-          |------|-------------|
-          | `graphos-linux-x86_64` | Static Linux binary (x86_64) |
-          | `graphos-linux-x86_64.sha256` | SHA256 checksum |
-        files: |
-          dist/release/graphos-linux-x86_64
-          dist/release/graphos-linux-x86_64.sha256
-        draft: false
-        # Tags carrying "-rc." (e.g. v0.1.2-rc.1) publish as pre-releases;
-        # stable tags (v0.1.2) keep publishing as full releases.
-        prerelease: ${{ contains(github.ref_name, '-rc.') }}
+            ### Assets
+            | File | Description |
+            |------|-------------|
+            | `graphos-linux-x86_64` | Linux x86_64, glibc 2.35 or newer (Debian 12+, Ubuntu 22.04+); no other system library needed |
+            | `graphos-linux-x86_64.sha256` | SHA256 checksum |
+
+            ### Third-party components
+            The Linux binary statically links `libstdc++` and `libgcc` (GCC Runtime
+            Library Exception), `libgmp` (LGPL-3.0-or-later; relink on request from the
+            tagged sources with `scripts/release/build-portable.sh`), `libffi` (MIT),
+            `libnuma` (LGPL-2.1) and `zlib` (zlib licence). glibc stays dynamically linked.
+          files: |
+            dist/release/graphos-linux-x86_64
+            dist/release/graphos-linux-x86_64.sha256
+          draft: false
+          # Tags carrying "-rc." (e.g. v0.1.2-rc.1) publish as pre-releases;
+          # stable tags (v0.1.2) keep publishing as full releases.
+          prerelease: ${{ contains(github.ref_name, '-rc.') }}

@@ -28,6 +28,8 @@ import qualified Graphos.Domain.Config.SemanticSearchSpec
 import qualified Graphos.Domain.Config.SummarizationSpec
 import qualified Graphos.Domain.Config.MemorySpec
 import qualified Graphos.Infrastructure.System.MemorySpec
+import qualified Graphos.Infrastructure.System.ReexecSpec
+import qualified Graphos.Infrastructure.System.EncodingSpec
 import qualified Graphos.Domain.Types.IngestSpec
 import qualified Graphos.Domain.GraphSpec
 import qualified Graphos.Domain.CommunitySpec
@@ -224,6 +226,8 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.Config.SummarizationSpec.spec
   Graphos.Domain.Config.MemorySpec.spec
   Graphos.Infrastructure.System.MemorySpec.spec
+  Graphos.Infrastructure.System.ReexecSpec.spec
+  Graphos.Infrastructure.System.EncodingSpec.spec
   Graphos.Domain.Types.IngestSpec.spec
   Graphos.Domain.GraphSpec.spec
   Graphos.Domain.CommunitySpec.spec
