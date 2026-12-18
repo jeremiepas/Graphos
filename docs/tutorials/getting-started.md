@@ -13,6 +13,12 @@ cabal install graphos
 You need GHC 9.10 and Cabal. Nothing else: extraction is tree-sitter-first, so
 there is no language server to install for the first run.
 
+On Linux x86_64 with glibc 2.35 or newer (Debian 12+, Ubuntu 22.04+) you can
+instead download `graphos-linux-x86_64` from the
+[GitHub releases](https://github.com/jeremiepas/Graphos/releases), make it
+executable and put it on your `PATH` as `graphos`. It needs no other package
+and no locale setting.
+
 ## 2. Run it on a small repository
 
 Pick a repository you know, ideally a few dozen files:

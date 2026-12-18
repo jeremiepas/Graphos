@@ -115,6 +115,16 @@ flag dev
   description: Enable development mode (warnings as errors)
   default:     False
 
+flag release
+  description: Link the C runtime libraries (libgmp, libffi, libnuma, libz,
+               libstdc++, libgcc) statically into the graphos executable, for
+               the portable Linux release asset (openspec change
+               portable-release-binary). Expects the static archives in
+               /opt/graphos-static/lib (scripts/release/build-portable.sh).
+               glibc stays dynamic so runtime grammars can be dlopen'ed.
+  default:     False
+  manual:      True
+
 flag lean-critique
   description: Link the Lean 4 critique library (graphos-lean-critique) at build time
   default:     False
@@ -174,6 +184,7 @@ library
                      Graphos.UseCase.Pipeline.Core
                       Graphos.UseCase.Pipeline.Incremental
                       Graphos.UseCase.Pipeline.Staging
+                      Graphos.UseCase.Pipeline.BuildDrops
                       Graphos.UseCase.Subgraph
                       Graphos.UseCase.Diff
                      Graphos.UseCase.Detect
@@ -234,6 +245,8 @@ library
                          Graphos.Infrastructure.Config
                          -- Infrastructure - System
                          Graphos.Infrastructure.System.Memory
+                         Graphos.Infrastructure.System.Reexec
+                         Graphos.Infrastructure.System.Encoding
                       -- Infrastructure - Wiring
                       Graphos.Infrastructure.Wiring
                           -- Infrastructure - TreeSitter
@@ -512,6 +525,9 @@ executable graphos
   main-is:        Main.hs
   hs-source-dirs: app
   ghc-options:    -threaded -rtsopts -with-rtsopts=-N
+  if flag(release)
+    ghc-options:    -optl-static-libgcc -optl-static-libstdc++
+    extra-lib-dirs: /opt/graphos-static/lib
   build-depends:
       base
     , graphos
@@ -560,6 +576,8 @@ test-suite graphos-test
     Graphos.Domain.Config.SummarizationSpec
     Graphos.Domain.Config.MemorySpec
     Graphos.Infrastructure.System.MemorySpec
+    Graphos.Infrastructure.System.ReexecSpec
+    Graphos.Infrastructure.System.EncodingSpec
     Graphos.Domain.Types.IngestSpec
     Graphos.Domain.GraphSpec
     Graphos.Domain.CommunitySpec
@@ -736,6 +754,7 @@ test-suite graphos-test
     Graphos.Infrastructure.FileSystem.WatcherSpec
     Graphos.UseCase.UpdateConfluenceSpec
     Graphos.UseCase.ClusterOnlySpec
+    Graphos.UseCase.BuildDropsSpec
     Graphos.UseCase.WatchCacheSpec
     Graphos.Domain.Intent.ClassifierSpec
     Graphos.Domain.Intent.ProjectionSpec

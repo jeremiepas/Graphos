@@ -19,6 +19,19 @@
   extraction cache, so no `--fresh` is needed after the upgrade.
 
 ### Changed
+- **Portable Linux release binary (portable-release-binary).** The
+  `graphos-linux-x86_64` release asset is built in an `ubuntu:22.04` container
+  with GHC from ghcup instead of the Nix shell. It requests the standard
+  loader `/lib64/ld-linux-x86-64.so.2`, needs glibc 2.35 or newer and links
+  `libgmp`, `libffi`, `libnuma`, `zlib`, `libstdc++` and `libgcc` statically,
+  so it runs on Debian 12+ and Ubuntu 22.04+ with no extra package (it was
+  advertised as static but needed Nix's glibc 2.42 loader). A release gate
+  checks the ELF interpreter, the glibc symbol versions and the needed
+  libraries, then runs the asset in stock `debian:bookworm-slim` and
+  `ubuntu:22.04` containers before anything is published. The binary
+  switches to UTF-8 by itself under an unset, `C` or `POSIX` locale, and the
+  memory-budget re-exec works when the binary is started through a dynamic
+  loader (`/lib64/ld-linux-x86-64.so.2 ./graphos …`).
 - **Extracted 6 libraries (extract-haskell-libs).** The core types and graph
   algebra, Leiden community detection, the Cypher subset, LLM context
   selection, the LSP extraction client and the Neo4j / GraphML / JSON
@@ -36,6 +49,17 @@
   the README's Libraries section.
 
 ### Added
+- **Build drop diagnostics (build-drop-diagnostics).** Stage 3 Build no longer
+  reports only a count of the edges it drops for an unknown endpoint. The
+  `Build drops:` line now says how many edges Build was handed and is followed
+  by a breakdown by relation and missing end (`source`, `target`, `both`),
+  largest group first, at most 10 groups, each with an example edge id; it is
+  a WARN when more than half of the edges were dropped. `--verbose` logs every
+  dropped edge at DEBUG. Every build writes the full list to
+  `<output>/cache/build-drops.jsonl` (id, relation, source, target, missing
+  end, source file) through the atomic writer and removes it when nothing was
+  dropped; `--watch` ticks do the same. See "Troubleshooting: Build drops" in
+  `docs/workflows/01-full-pipeline.md`.
 - **Viewer navigation (viewer-navigation).** The `graph.html` document now
   has mount points for the history controls, the breadcrumb, the path panel
   and the keyboard help overlay; the graphos-studio viewer fills them. With

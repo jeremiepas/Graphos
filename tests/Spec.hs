@@ -28,6 +28,8 @@ import qualified Graphos.Domain.Config.SemanticSearchSpec
 import qualified Graphos.Domain.Config.SummarizationSpec
 import qualified Graphos.Domain.Config.MemorySpec
 import qualified Graphos.Infrastructure.System.MemorySpec
+import qualified Graphos.Infrastructure.System.ReexecSpec
+import qualified Graphos.Infrastructure.System.EncodingSpec
 import qualified Graphos.Domain.Types.IngestSpec
 import qualified Graphos.Domain.GraphSpec
 import qualified Graphos.Domain.CommunitySpec
@@ -199,6 +201,7 @@ import qualified Graphos.Infrastructure.FileSystem.CacheSpec
 import qualified Graphos.UseCase.LabelCacheSpec
 import qualified Graphos.UseCase.UpdateConfluenceSpec
 import qualified Graphos.UseCase.ClusterOnlySpec
+import qualified Graphos.UseCase.BuildDropsSpec
 import qualified Graphos.UseCase.WatchCacheSpec
 import qualified Graphos.Domain.Intent.ClassifierSpec
 import qualified Graphos.Domain.Intent.ProjectionSpec
@@ -224,6 +227,8 @@ main = Test.Hspec.hspec $ do
   Graphos.Domain.Config.SummarizationSpec.spec
   Graphos.Domain.Config.MemorySpec.spec
   Graphos.Infrastructure.System.MemorySpec.spec
+  Graphos.Infrastructure.System.ReexecSpec.spec
+  Graphos.Infrastructure.System.EncodingSpec.spec
   Graphos.Domain.Types.IngestSpec.spec
   Graphos.Domain.GraphSpec.spec
   Graphos.Domain.CommunitySpec.spec
@@ -395,6 +400,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.LabelCacheSpec.spec
   Graphos.UseCase.UpdateConfluenceSpec.spec
   Graphos.UseCase.ClusterOnlySpec.spec
+  Graphos.UseCase.BuildDropsSpec.spec
   Graphos.UseCase.WatchCacheSpec.spec
   Graphos.Domain.Intent.ClassifierSpec.spec
   Graphos.Domain.Intent.ProjectionSpec.spec
