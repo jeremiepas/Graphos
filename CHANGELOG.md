@@ -33,6 +33,17 @@
   the README's Libraries section.
 
 ### Added
+- **Build drop diagnostics (build-drop-diagnostics).** Stage 3 Build no longer
+  reports only a count of the edges it drops for an unknown endpoint. The
+  `Build drops:` line now says how many edges Build was handed and is followed
+  by a breakdown by relation and missing end (`source`, `target`, `both`),
+  largest group first, at most 10 groups, each with an example edge id; it is
+  a WARN when more than half of the edges were dropped. `--verbose` logs every
+  dropped edge at DEBUG. Every build writes the full list to
+  `<output>/cache/build-drops.jsonl` (id, relation, source, target, missing
+  end, source file) through the atomic writer and removes it when nothing was
+  dropped; `--watch` ticks do the same. See "Troubleshooting: Build drops" in
+  `docs/workflows/01-full-pipeline.md`.
 - **Viewer navigation (viewer-navigation).** The `graph.html` document now
   has mount points for the history controls, the breadcrumb, the path panel
   and the keyboard help overlay; the graphos-studio viewer fills them. With

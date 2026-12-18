@@ -200,6 +200,7 @@ import qualified Graphos.Infrastructure.FileSystem.CacheSpec
 import qualified Graphos.UseCase.LabelCacheSpec
 import qualified Graphos.UseCase.UpdateConfluenceSpec
 import qualified Graphos.UseCase.ClusterOnlySpec
+import qualified Graphos.UseCase.BuildDropsSpec
 import qualified Graphos.UseCase.WatchCacheSpec
 import qualified Graphos.Domain.Intent.ClassifierSpec
 import qualified Graphos.Domain.Intent.ProjectionSpec
@@ -397,6 +398,7 @@ main = Test.Hspec.hspec $ do
   Graphos.UseCase.LabelCacheSpec.spec
   Graphos.UseCase.UpdateConfluenceSpec.spec
   Graphos.UseCase.ClusterOnlySpec.spec
+  Graphos.UseCase.BuildDropsSpec.spec
   Graphos.UseCase.WatchCacheSpec.spec
   Graphos.Domain.Intent.ClassifierSpec.spec
   Graphos.Domain.Intent.ProjectionSpec.spec
