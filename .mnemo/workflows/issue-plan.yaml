@@ -1,0 +1,92 @@
+# From an issue's OpenSpec proposal to its build workflow (space graphos), as hlib-plan does for the
+# Haskell libraries. Queued by `issue-intake` when the proposal's pull request is open:
+#
+#   mnemo-graphos run issue-plan --param change=add-graph-export --param issue=42
+#
+# The task graph, a check of the plan by a second model, then ONE gate on the pull request: nothing
+# is implemented before a person approves (a collaborator comments `/approve` on the pull request,
+# which `issue-watch` turns into the approval, or `mnemo approve RUN accept-proposal --by NAME`).
+# Approved, `generate` writes `issue-build-<change>` from tasks.graph.json (one step per task, a
+# review loop with no round limit, a merge only when the last review says CAN MERGE or IMPROVEMENT),
+# imports it and queues its run.
+workflow: issue-plan
+params: [change, issue]
+steps:
+
+  - id: tree
+    executor: command
+    timeout_seconds: 600
+    argv: [sh, -c, '"$(git rev-parse --show-toplevel)/scripts/mnemo/issue.sh" "$@"', issue, plan-tree, "${change}"]
+    parse: json
+    output:
+      type: object
+      required: [worktree, branch]
+      properties:
+        worktree: {type: string}
+        branch: {type: string}
+
+  # cabal build --flag dev && cabal test pass before any code.
+  - id: baseline
+    executor: command
+    depends_on: [tree]
+    timeout_seconds: 10800
+    max_attempts: 2
+    argv: [sh, -c, '"$(git rev-parse --show-toplevel)/scripts/mnemo/issue.sh" "$@"', issue, baseline, "${change}"]
+
+  # tasks.md is a list; this makes it a graph: each task, what it waits for, its kind, its files.
+  - id: task-graph
+    executor: command
+    depends_on: [baseline]
+    timeout_seconds: 3600
+    max_attempts: 3
+    argv: [sh, -c, '"$(git rev-parse --show-toplevel)/scripts/mnemo/issue.sh" "$@"', issue, task-graph, "${change}", "${attempt}", "${previous_failure}", "${previous_note}"]
+    evidence:
+      - command_ok: [sh, -c, '"$(git rev-parse --show-toplevel)/scripts/mnemo/issue.sh" "$@"', issue, check-graph, "${change}"]
+
+  # A second model checks the plan against the issue: ALLOW, or REVISE (revised, then checked again).
+  - id: check-plan
+    executor: command
+    depends_on: [task-graph]
+    timeout_seconds: 5400
+    max_attempts: 3
+    argv: [sh, -c, '"$(git rev-parse --show-toplevel)/scripts/mnemo/issue.sh" "$@"', issue, check-plan, "${change}", "${issue}", "${attempt}", "${previous_failure}", "${previous_note}"]
+
+  # Commit and push the plan; ask for approval on the pull request, with every link.
+  - id: request-approval
+    executor: command
+    depends_on: [check-plan]
+    timeout_seconds: 600
+    argv: [sh, -c, '"$(git rev-parse --show-toplevel)/scripts/mnemo/issue.sh" "$@"', issue, request-approval, "${change}", "${issue}"]
+    parse: json
+    output:
+      type: object
+      required: [pr, head]
+      properties:
+        pr: {type: integer}
+        head: {type: string}
+
+  # The one gate before the code.
+  - id: accept-proposal
+    executor: human
+    depends_on: [request-approval]
+    instruction: |
+      Read the pull request of this change: proposal.md, design.md, specs/, tasks.md,
+      tasks.graph.json and plan-check.md (the approval comment links them at the head), and the
+      issue it answers. Approve to generate the build workflow and start the implementation in the
+      pull request. Nothing is merged before a review says CAN MERGE or IMPROVEMENT.
+
+  # Write issue-build-<change> from tasks.graph.json, import it and queue its run.
+  - id: generate
+    executor: command
+    depends_on: [accept-proposal]
+    timeout_seconds: 600
+    queues: ["issue-build-${change}"]
+    argv: [sh, -c, '"$(git rev-parse --show-toplevel)/scripts/mnemo/issue.sh" "$@"', issue, generate, "${change}", "${issue}"]
+    parse: json
+    output:
+      type: object
+      required: [workflow, run]
+      properties:
+        workflow: {type: string}
+        run: {type: string}
+        file: {type: string}

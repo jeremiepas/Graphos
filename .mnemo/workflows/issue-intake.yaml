@@ -1,0 +1,74 @@
+# One round on one GitHub issue (space graphos), queued by `issue-watch`:
+#
+#   mnemo-graphos run issue-intake --param issue=42
+#
+# The intake agent reads the thread (the issue and the comments of collaborators only) and decides:
+#
+#   questions  it asks on the issue and the round ends; `issue-watch` queues the next round when a
+#              collaborator replies (label mnemo:waiting)
+#   answer     a reply on the issue is enough (label mnemo:answered)
+#   proposal   the proposal agent writes the OpenSpec change on openspec/<change>. If it needs an
+#              answer to write it, it asks instead of guessing, as for `questions`. A complete
+#              proposal opens a draft pull request (`Closes #<issue>`) and queues `issue-plan`.
+#
+# mnemo has no conditional step: `propose` does nothing unless the mode is proposal, and `publish`
+# acts on the mode. A retry note (`mnemo retry ... --note`) reaches the agent of the attempt.
+workflow: issue-intake
+params: [issue]
+steps:
+
+  - id: read
+    executor: command
+    timeout_seconds: 300
+    max_attempts: 2
+    argv: [sh, -c, '"$(git rev-parse --show-toplevel)/scripts/mnemo/issue.sh" "$@"', issue, read, "${issue}"]
+    parse: json
+    output:
+      type: object
+      required: [issue, title, thread]
+      properties:
+        issue: {type: integer}
+        title: {type: string}
+        thread: {type: string}
+
+  - id: intake
+    executor: command
+    depends_on: [read]
+    timeout_seconds: 3600
+    max_attempts: 3
+    argv: [sh, -c, '"$(git rev-parse --show-toplevel)/scripts/mnemo/issue.sh" "$@"', issue, intake, "${issue}", "${attempt}", "${previous_failure}", "${previous_note}"]
+    parse: json
+    output:
+      type: object
+      required: [mode, summary]
+      properties:
+        mode: {type: string, enum: [questions, answer, proposal]}
+        change: {type: string}
+        summary: {type: string}
+
+  - id: propose
+    executor: command
+    depends_on: [intake]
+    timeout_seconds: 7200
+    max_attempts: 3
+    argv: [sh, -c, '"$(git rev-parse --show-toplevel)/scripts/mnemo/issue.sh" "$@"', issue, propose, "${issue}", "${attempt}", "${previous_failure}", "${previous_note}"]
+    parse: json
+    output:
+      type: object
+      required: [mode]
+      properties:
+        mode: {type: string}
+
+  - id: publish
+    executor: command
+    depends_on: [propose]
+    timeout_seconds: 600
+    max_attempts: 2
+    queues: [issue-plan]
+    argv: [sh, -c, '"$(git rev-parse --show-toplevel)/scripts/mnemo/issue.sh" "$@"', issue, publish, "${issue}"]
+    parse: json
+    output:
+      type: object
+      required: [mode]
+      properties:
+        mode: {type: string}
