@@ -21,7 +21,7 @@ import Graphos.Infrastructure.Logging (defaultLogEnv)
 import Graphos.Infrastructure.Observability.SDK (initObservability)
 import Graphos.Infrastructure.Wiring (productionAppEnv)
 import Graphos.UseCase.AppEnv (AppEnv(..))
-import Graphos.UseCase.Extract.LSP (doExtractWithSharedLSP, extractFromFile, groupByLSPServer)
+import Graphos.UseCase.Extract.LSP (LSPGroupResult(..), doExtractWithSharedLSP, extractFromFile, groupByLSPServer)
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..), LSPSessionOptions(..))
 
 spec :: Spec
@@ -35,7 +35,7 @@ spec = describe "COBOL language-server dispatch with upper-case extensions" $ do
   it "finds and configures the session by the lower-case extension, upper-case file first" $
     withSystemTempDirectory "graphos-cobol-lsp" $ \tmp -> do
       (appEnv, looked, sessions) <- fakeEnv tmp
-      exs <- doExtractWithSharedLSP appEnv tmp "superbol-free" ["Z.CBL", "a.cbl"]
+      exs <- lgrExtractions <$> doExtractWithSharedLSP appEnv tmp "superbol-free" ["Z.CBL", "a.cbl"]
       readIORef looked `shouldReturn` [".cbl"]
       map lsoTimeoutSeconds <$> readIORef sessions `shouldReturn` [77]
       -- the fake server refuses the connection: the error is the connection's,

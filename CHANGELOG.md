@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Fixed
+- **LSP graphs keep their edges (lsp-extraction-edges).** With
+  graphos-lsp-extract 0.2, an LSP-extracted file has a `Module` node, with
+  the id tree-sitter gives the same file, and a `contains` edge from it to
+  each top-level symbol; every nested symbol gets its `contains` edge from
+  its parent, not only the first child; and a `references` edge now goes
+  from the node that holds the reference location to the referenced
+  symbol, resolved once every LSP file is extracted (a location outside
+  the build is counted in the log, not turned into an edge). These edges
+  used to point at ids no node carried and were dropped by the build: the
+  30-method port repro (`test-corpus/lsp-port-calls`) went from 162 edges
+  dropped for unknown endpoints to 0. LSP graphs gain `Module` nodes,
+  `contains` and `references` edges, so their clusters and reports change;
+  the `graph.json` schema does not. LSP extractions are never read from the
+  extraction cache, so no `--fresh` is needed after the upgrade.
+
 ### Changed
 - **Portable Linux release binary (portable-release-binary).** The
   `graphos-linux-x86_64` release asset is built in an `ubuntu:22.04` container
