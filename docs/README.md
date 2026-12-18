@@ -22,6 +22,8 @@ Learning-oriented, one path, no alternatives.
 Task-oriented workflows. The [workflows index](workflows/README.md) is the
 complete map.
 
+- [Install](install.md) — Debian package, container image, raw binary or
+  source; verifying the release attestations.
 - [Workflows index](workflows/README.md)
 - [01 — Full pipeline](workflows/01-full-pipeline.md)
 - [02 — Incremental pipeline](workflows/02-incremental-pipeline.md)

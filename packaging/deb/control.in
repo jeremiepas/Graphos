@@ -1,0 +1,16 @@
+Package: graphos
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Graphos Contributors <graphos@dev>
+Installed-Size: @INSTALLED_SIZE@
+Depends: libc6 (>= 2.35)
+Section: devel
+Priority: optional
+Homepage: https://github.com/jeremiepas/Graphos
+Description: knowledge graph builder for code, docs and papers
+ Graphos turns a folder of code, documentation, papers or images into a
+ navigable knowledge graph with community detection, using tree-sitter and
+ the Language Server Protocol for extraction.
+ .
+ This package holds the prebuilt graphos-linux-x86_64 release binary
+ (glibc 2.35 or newer), installed as /usr/bin/graphos.
