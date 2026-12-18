@@ -89,7 +89,8 @@ import Graphos.UseCase.Port.ExportPort (ExportPort(..))
 import Graphos.UseCase.Detect (detectFilesWithExtensionsAndIgnore', detectMultiSources, extensionsByCategory, pathIgnoredUnder)
 import Graphos.UseCase.Extract (extractAll, collapseDetectedFiles)
 import Graphos.UseCase.Extract.Core (extractionFellBackEntirely)
-import Graphos.UseCase.Build (buildGraphFromExtractions, buildGraphFromExtractionsWithStats)
+import Graphos.UseCase.Build (buildGraphFromExtractions, buildGraphFromExtractionsWithDrops)
+import Graphos.UseCase.Pipeline.BuildDrops (reportBuildDrops)
 import Graphos.Infrastructure.Extract.Cobol (cobolParseErrorLine)
 import Graphos.Infrastructure.Extract.ImportResolution (PathsConfig, loadPathsConfigs, ImportScope(..), resolveCorpusImportsIn, ResolutionStats(..))
 import Graphos.UseCase.CallResolution
@@ -758,10 +759,10 @@ runPipelineStages appEnv config = do
 
       lpLogInfo lp "Step 3: Building graph..."
       buildStart <- getCurrentTime
-      (builtGraph, (unknownEndpointDrops, duplicateKeyDrops)) <- withHeapGuard lp mBudget "build" $ do
-        let (g, drops) = buildGraphFromExtractionsWithStats (cfgDirected configWithStreaming) [collapsedExtraction]
+      (builtGraph, (_unknownEndpointDrops, duplicateKeyDrops), handedEdges, droppedList) <- withHeapGuard lp mBudget "build" $ do
+        let (g, counts, handed, dropped) = buildGraphFromExtractionsWithDrops (cfgDirected configWithStreaming) [collapsedExtraction]
         _ <- evaluate (Map.size (gNodes g) + Map.size (gEdges g))
-        g `deepseq` pure (g, drops)
+        g `deepseq` pure (g, counts, handed, dropped)
       buildEnd <- getCurrentTime
       opRecordHistogram op "graphos_build_duration_seconds" (realToFrac (diffUTCTime buildEnd buildStart) :: Double)
       opIncCounter op "graphos_pipeline_steps_total" 1
@@ -769,7 +770,9 @@ runPipelineStages appEnv config = do
       opSetGauge op "graphos_graph_edges" (fromIntegral $ Map.size (gEdges builtGraph))
       opDebugTraceSpan op "build" (StartTime buildStart) (EndTime buildEnd) (Map.fromList [("nodes", T.pack $ show $ Map.size (gNodes builtGraph)), ("edges", T.pack $ show $ Map.size (gEdges builtGraph))])
       lpLogInfo lp $ T.pack $ "  Graph: " ++ show (Map.size (gNodes builtGraph)) ++ " nodes, " ++ show (Map.size (gEdges builtGraph)) ++ " edges"
-      lpLogInfo lp $ T.pack $ "  Build drops: " ++ show unknownEndpointDrops ++ " edges with unknown endpoints, " ++ show duplicateKeyDrops ++ " collapsed duplicate (source,target) keys"
+      -- build-drop-diagnostics: summary (WARN above one half), breakdown by
+      -- relation and missing end, DEBUG line per edge, cache/build-drops.jsonl.
+      reportBuildDrops lp (cfgOutputDir configWithStreaming) handedEdges duplicateKeyDrops droppedList
 
       let codeFiles = length $ Map.findWithDefault [] CodeFiles (detectionFiles detection)
           nonCodeFiles = detectionTotalFiles detection - codeFiles

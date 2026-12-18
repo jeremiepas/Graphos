@@ -23,6 +23,20 @@ cabal install graphos
 
 Requires GHC 9.10 and Cabal. `stack install graphos` also works.
 
+Or download the prebuilt Linux binary `graphos-linux-x86_64` from the
+[GitHub releases](https://github.com/jeremiepas/Graphos/releases) (check it
+against `graphos-linux-x86_64.sha256`):
+
+```bash
+chmod +x graphos-linux-x86_64 && ./graphos-linux-x86_64 --help
+```
+
+It runs on Linux x86_64 with glibc 2.35 or newer — Debian 12 and later, Ubuntu
+22.04 and later, Fedora 36 and later — with no other package, no Nix and no
+locale setting. RHEL 9 and its rebuilds (glibc 2.34), older distributions,
+Alpine (musl), arm64 and macOS are not supported by this binary: build from
+source there.
+
 ## Quickstart
 
 ```bash
