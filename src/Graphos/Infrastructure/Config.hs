@@ -155,12 +155,16 @@ instance FromJSON ConfigFile where
 
 -- | Path to the global user config file.
 -- Falls back to ~/.config/graphos/graphos.yaml (XDG_CONFIG_HOME/graphos/graphos.yaml).
-globalConfigPath :: IO FilePath
+-- 'Nothing' when no home directory can be found at all (no @HOME@ and no
+-- passwd entry for the user, as in @docker run --user 1001 … env -i@): the
+-- global layer is then skipped instead of aborting the run
+-- (portable-release-binary).
+globalConfigPath :: IO (Maybe FilePath)
 globalConfigPath = do
-  xdgDir <- catch (getXdgDirectory XdgConfig "graphos") (\(_ :: SomeException) -> do
-    home <- getHomeDirectory
-    pure $ home </> ".config" </> "graphos")
-  pure $ xdgDir </> "graphos.yaml"
+  xdgDir <- catch (Just <$> getXdgDirectory XdgConfig "graphos") (\(_ :: SomeException) ->
+    catch (Just . (\home -> home </> ".config" </> "graphos") <$> getHomeDirectory)
+          (\(_ :: SomeException) -> pure Nothing))
+  pure $ (</> "graphos.yaml") <$> xdgDir
 
 -- | Load Graphos configuration with the standard layered merge:
 --   1. Built-in defaults
@@ -185,7 +189,14 @@ loadConfigWithGlobal = loadConfigWithGlobal' True
 loadConfigWithGlobal' :: Bool -> FilePath -> IO GraphosConfig
 loadConfigWithGlobal' verbose projectPath = do
   globalPath <- globalConfigPath
-  loadConfigLayered verbose globalPath projectPath
+  case globalPath of
+    Just path -> loadConfigLayered verbose path projectPath
+    -- No home directory: only the project file and the defaults apply.
+    Nothing   -> do
+      (projectCfg, _) <- loadConfigFromPresent projectPath
+      when (verbose && projectCfg /= defaultGraphosConfig) $
+        putStrLn $ "[config] Project: " ++ projectPath
+      pure projectCfg
 
 -- | Load a global and a project config file and merge them (project over
 -- global). A data-egress section ('egressSections') written in the project

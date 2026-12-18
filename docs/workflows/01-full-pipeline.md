@@ -119,6 +119,51 @@ entries, so changing any of them invalidates cached extractions.
 
 **Why separate from extract**: Build is pure — testable without any IO. Extraction is IO-heavy (LSP servers, LLM calls). Separating them keeps the pure logic isolated.
 
+### Troubleshooting: Build drops
+
+Build drops every edge whose source or target is not a node of the merged
+extraction. The log says how many, out of how many edges it was handed, and
+then which kinds, largest group first (at most 10 groups), each with one
+example edge id:
+
+```
+  Build drops: 162 edges with unknown endpoints (of 1904 handed to Build), 12 collapsed duplicate (source,target) keys
+    contains / source missing: 92 (e.g. …)
+    references / target missing: 70 (e.g. …)
+```
+
+The line is a WARN when more than half of the edges were dropped: at that
+rate an extractor is usually broken, not merely pointing outside the corpus.
+What each group usually means:
+
+| Group | Usual cause |
+|-------|-------------|
+| `… / target missing` | The edge points at a symbol or file outside the corpus: a dependency (`node_modules`, the standard library), an ignored or excluded file, or a definition the language server returned outside the input root. Often expected. |
+| `… / source missing` | The extractor emitted an edge from a node it never emitted, typically a file or container node built under a different id than the one the node itself got (for example a `contains` edge whose source is the bare file stem `ports` instead of the file node's id). This is an extractor bug worth reporting. |
+| `… / both missing` | Neither end is a node: the edge came from a file whose nodes were all discarded (a placeholder dropped by import resolution, a collapsed or failed file). |
+
+`--verbose` logs every dropped edge at DEBUG, one line each, with its id,
+relation, source, target and source file. Every build also writes the full
+list to `graphos-out/cache/build-drops.jsonl`, one JSON object per line, and
+removes the file when nothing was dropped, so it always describes the last
+build (a `--watch` tick refreshes it too):
+
+```json
+{"id":"…","relation":"contains","source":"…","target":"…","missing":"source","source_file":"src/a.ts"}
+```
+
+`missing` is `source`, `target` or `both`. `source_file` is the source file
+of the endpoint that exists; when both are missing it is the file part of the
+edge id when the id has one, else `unknown`. To count the groups yourself:
+
+```bash
+jq -r '"\(.relation) / \(.missing)"' graphos-out/cache/build-drops.jsonl | sort | uniq -c | sort -rn
+jq -r '.source_file' graphos-out/cache/build-drops.jsonl | sort | uniq -c | sort -rn | head
+```
+
+Duplicate (source,target) keys are not listed: they collapse into one edge and
+lose no connection.
+
 ---
 
 ## Stage 4: Cluster
