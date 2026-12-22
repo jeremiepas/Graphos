@@ -133,6 +133,7 @@ data PipelineConfig = PipelineConfig
 , cfgHtmlEmbedThreshold     :: Int                     -- ^ --html-embed-threshold: estimated payload bytes above which auto mode emits a remote document
 , cfgScriptExtensions       :: Map FilePath String     -- ^ effective extension of the extensionless files detected by shebang
                                                        --   (shell-script-extraction D2); set by the extract stage from 'detectionScriptExtensions', not a CLI flag
+, cfgAllowLspFallback       :: Bool                    -- ^ --allow-lsp-fallback: exit 0 instead of 3 when every code file fell back from LSP (lsp-unusable-server)
      } deriving (Eq, Show)
 
 -- | Edge density level for inference
@@ -272,6 +273,7 @@ defaultConfig = PipelineConfig
 , cfgHtmlMode = HtmlModeEmbedded
 , cfgHtmlEmbedThreshold = defaultHtmlEmbedThreshold
 , cfgScriptExtensions = Map.empty
+, cfgAllowLspFallback = False
     }
 
 -- | Neo4j streaming push configuration — pushed node-by-node during extraction.

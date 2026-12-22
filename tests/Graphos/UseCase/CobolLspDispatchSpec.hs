@@ -16,12 +16,13 @@ import System.FilePath ((</>))
 import Graphos.Domain.Config (defaultOtelConfig)
 import Graphos.Domain.Config.Extraction (LSPServerConfig(..), lspServer)
 import Graphos.Domain.Logging (LogLevel(..))
-import Graphos.Domain.Types (Extraction(..), ExtractionError(..))
 import Graphos.Infrastructure.Logging (defaultLogEnv)
 import Graphos.Infrastructure.Observability.SDK (initObservability)
 import Graphos.Infrastructure.Wiring (productionAppEnv)
 import Graphos.UseCase.AppEnv (AppEnv(..))
-import Graphos.UseCase.Extract.LSP (doExtractWithSharedLSP, extractFromFile, groupByLSPServer)
+import Graphos.UseCase.Extract.LSP
+  ( LSPGroupResult(..), LSPFallback(..), LSPFallbackReason(..)
+  , doExtractWithSharedLSP, extractFromFile, groupByLSPServer )
 import Graphos.UseCase.Port.ExtractionPort (ExtractionPort(..), LSPSessionOptions(..))
 
 spec :: Spec
@@ -35,13 +36,13 @@ spec = describe "COBOL language-server dispatch with upper-case extensions" $ do
   it "finds and configures the session by the lower-case extension, upper-case file first" $
     withSystemTempDirectory "graphos-cobol-lsp" $ \tmp -> do
       (appEnv, looked, sessions) <- fakeEnv tmp
-      exs <- doExtractWithSharedLSP appEnv tmp "superbol-free" ["Z.CBL", "a.cbl"]
+      fbs <- lgrFallbacks <$> doExtractWithSharedLSP appEnv tmp "superbol-free" ["Z.CBL", "a.cbl"]
       readIORef looked `shouldReturn` [".cbl"]
       map lsoTimeoutSeconds <$> readIORef sessions `shouldReturn` [77]
-      -- the fake server refuses the connection: the error is the connection's,
-      -- not "no longer available"
-      map (map eeMessage . extractionErrors) exs
-        `shouldBe` replicate 2 ["connection to 'superbol-free' failed: no server in this test"]
+      -- the fake server refuses the connection: both files fall back with
+      -- the connection's error, not "no longer available"
+      map (\f -> (lfReason f, lfMessage f)) fbs
+        `shouldBe` replicate 2 (FallbackConnectionFailed, "connection to 'superbol-free' failed: no server in this test")
 
   it "reads a single upper-case file through the .cbl entry" $
     withSystemTempDirectory "graphos-cobol-lsp" $ \tmp -> do

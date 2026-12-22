@@ -1,0 +1,11 @@
+extractors:
+  ".ts":
+    mode: lsp
+    language_id: typescript
+    call_hierarchy_max_symbols: 0
+lsp:
+  ".ts":
+    command: typescript-language-server
+    args: ["--stdio"]
+    language_id: typescript
+    call_hierarchy_max_symbols: 0

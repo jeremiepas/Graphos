@@ -155,12 +155,16 @@ instance FromJSON ConfigFile where
 
 -- | Path to the global user config file.
 -- Falls back to ~/.config/graphos/graphos.yaml (XDG_CONFIG_HOME/graphos/graphos.yaml).
-globalConfigPath :: IO FilePath
+-- 'Nothing' when no home directory can be found at all (no @HOME@ and no
+-- passwd entry for the user, as in @docker run --user 1001 … env -i@): the
+-- global layer is then skipped instead of aborting the run
+-- (portable-release-binary).
+globalConfigPath :: IO (Maybe FilePath)
 globalConfigPath = do
-  xdgDir <- catch (getXdgDirectory XdgConfig "graphos") (\(_ :: SomeException) -> do
-    home <- getHomeDirectory
-    pure $ home </> ".config" </> "graphos")
-  pure $ xdgDir </> "graphos.yaml"
+  xdgDir <- catch (Just <$> getXdgDirectory XdgConfig "graphos") (\(_ :: SomeException) ->
+    catch (Just . (\home -> home </> ".config" </> "graphos") <$> getHomeDirectory)
+          (\(_ :: SomeException) -> pure Nothing))
+  pure $ (</> "graphos.yaml") <$> xdgDir
 
 -- | Load Graphos configuration with the standard layered merge:
 --   1. Built-in defaults
@@ -185,7 +189,14 @@ loadConfigWithGlobal = loadConfigWithGlobal' True
 loadConfigWithGlobal' :: Bool -> FilePath -> IO GraphosConfig
 loadConfigWithGlobal' verbose projectPath = do
   globalPath <- globalConfigPath
-  loadConfigLayered verbose globalPath projectPath
+  case globalPath of
+    Just path -> loadConfigLayered verbose path projectPath
+    -- No home directory: only the project file and the defaults apply.
+    Nothing   -> do
+      (projectCfg, _) <- loadConfigFromPresent projectPath
+      when (verbose && projectCfg /= defaultGraphosConfig) $
+        putStrLn $ "[config] Project: " ++ projectPath
+      pure projectCfg
 
 -- | Load a global and a project config file and merge them (project over
 -- global). A data-egress section ('egressSections') written in the project
@@ -471,7 +482,11 @@ configDocComments = unlines
   , "# values above are the defaults. initialization_options is sent verbatim"
   , "# in `initialize`; call_hierarchy is auto (when the server advertises it),"
   , "# on (always, until the server answers MethodNotFound) or off;"
-  , "# call_hierarchy_max_symbols 0 asks every symbol of a file for its callers;"
+  , "# call_hierarchy_max_symbols 0 (the default) asks every symbol of a file"
+  , "# for its callers: two requests per symbol, each with a 5 s timeout. A cap"
+  , "# leaves the callers of the other symbols out of the graph, and the build"
+  , "# logs a WARN coverage line naming the option; set 5 to restore the old,"
+  , "# faster behaviour on a large tree (call_hierarchy_max_symbols: 5)."
   , "# max_restarts bounds the restarts of a server that dies during a build."
   , "# lsp:"
   , "#   \".ts\":"

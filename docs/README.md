@@ -22,6 +22,8 @@ Learning-oriented, one path, no alternatives.
 Task-oriented workflows. The [workflows index](workflows/README.md) is the
 complete map.
 
+- [Install](install.md) — Debian package, container image, raw binary or
+  source; verifying the release attestations.
 - [Workflows index](workflows/README.md)
 - [01 — Full pipeline](workflows/01-full-pipeline.md)
 - [02 — Incremental pipeline](workflows/02-incremental-pipeline.md)
@@ -42,6 +44,7 @@ complete map.
 - [17 — Cypher](workflows/17-cypher.md)
 - [18 — Cypher write](workflows/18-cypher-write.md)
 - [19 — View files](workflows/19-view-files.md)
+- [20 — TypeScript in LSP mode](workflows/20-typescript-lsp.md)
 
 ## Reference
 

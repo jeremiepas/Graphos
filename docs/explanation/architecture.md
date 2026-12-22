@@ -318,7 +318,7 @@ lsp:                      # file extension → language server (used by `mode: l
     initialization_options: { tsserver: { maxTsServerMemory: 6144 } }  # sent verbatim
     timeout_seconds: 300            # initialize timeout (> 0)
     call_hierarchy: auto            # auto | on | off — when `calls` edges are asked
-    call_hierarchy_max_symbols: 5   # symbols per file asked for callers; 0 = all
+    call_hierarchy_max_symbols: 0   # symbols per file asked for callers; 0 = all (default)
     max_restarts: 1                 # restarts of a dead server per build; 0 = none
   # When several extensions share one server, the options of the first
   # extension of the file group apply to the session.
@@ -410,6 +410,48 @@ Graph {
 | image | `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif` |
 | video | `.mp4`, `.mov`, `.mkv`, `.webm`, `.avi`, `.m4v` |
 | office | `.docx`, `.xlsx`, `.doc`, `.ppt` |
+
+### 6.3 What an LSP graph contains
+
+A file extracted with `mode: lsp` (graphos-lsp-extract 0.2) gives:
+
+- **One `Module` node for the file.** Its id is the id the tree-sitter
+  extractors give the same file (`<dirHash>_<stem>_Module:<file name>`), so
+  imports resolved by Graphos and LSP symbols meet on one node. Its lines
+  are 0-based, like the symbol nodes of an LSP extraction.
+- **One node per document symbol** (`documentSymbol`), with its kind and
+  0-based line span.
+- **`contains` edges** from the `Module` node to every top-level symbol, and
+  from each symbol to every symbol nested directly in it (an interface to
+  each of its methods, an object literal to each of its members).
+- **`calls` edges** (confidence 0.9) from `callHierarchy/incomingCalls`, as
+  `call_hierarchy` and `call_hierarchy_max_symbols` say. The edges are
+  incoming calls, so the cap applies to the callee's file: with
+  a cap of 5 a 30-method interface gets the callers of
+  its first five methods only. The default, 0, asks every symbol. Each
+  asked symbol costs two requests (`prepareCallHierarchy`, then
+  `incomingCalls`), each bounded by a 5 s timeout; a timed-out request gives
+  no edge and is not retried. On the 30-method port repro
+  (`test-corpus/lsp-port-calls`) the default gives 60 `calls` edges, a cap of
+  5 gives 10. Set `call_hierarchy_max_symbols: 5` to restore the old, faster
+  behaviour on a large tree.
+- **One coverage line per server** at the end of its LSP pass:
+  `[lsp] <server> call hierarchy coverage: N symbols asked, N files cut,
+  N symbols not asked, N requests timed out`. It is INFO when nothing was cut
+  and nothing timed out, and WARN otherwise; a WARN caused by the cap names
+  `call_hierarchy_max_symbols` and the extension whose `lsp:` entry set it.
+  The counts add up over the restarts of the server.
+- **`references` edges** (confidence 0.8) for at most 10 symbols per file,
+  by kind priority. Each `textDocument/references` location is kept until
+  every LSP file of the build is extracted, then the edge goes from the
+  innermost node whose line span holds the location (or the file's `Module`
+  node when no symbol holds it) to the asked symbol. The symbol's own
+  declaration gives no edge. A location in a file that is not part of the
+  build gives none either; the build log counts them on one line
+  (`[lsp] references: … outside the build`).
+
+Every edge of an LSP extraction has both ends among the build's nodes, so an
+LSP build drops no edge for unknown endpoints on its own files.
 
 ---
 

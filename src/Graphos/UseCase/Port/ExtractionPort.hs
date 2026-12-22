@@ -19,6 +19,9 @@ import Data.Dynamic (Dynamic)
 import Data.Map.Strict (Map)
 import Data.Text (Text)
 import Graphos.Domain.Types (Extraction, Node, Edge)
+import Graphos.LSP.Extraction (LSPExtraction)
+import Graphos.LSP.Coverage (CoverageCounts)
+import Graphos.LSP.Protocol (ServerInfo)
 import Graphos.Domain.Config.Extraction
   ( ExtractorConfig, Granularity, LSPServerConfig(..), CallHierarchyMode, lspCallHierarchyMode
   , lspServer )
@@ -94,8 +97,18 @@ data ExtractionPort = ExtractionPort
   , epIsServerConnected    :: LSPHandle -> IO Bool
     -- | Exit status of the server process once it has exited.
   , epServerExitStatus     :: LSPHandle -> IO (Maybe Int)
+    -- | Call hierarchy coverage counted so far in the session
+    -- (lsp-call-hierarchy-coverage).
+  , epCallHierarchyCoverage :: LSPHandle -> IO CoverageCounts
+    -- | Whether the server advertised @documentSymbolProvider@ at
+    -- @initialize@; a session without it is unusable (lsp-unusable-server).
+  , epHasDocumentSymbols   :: LSPHandle -> IO Bool
+    -- | The @serverInfo@ the server sent at @initialize@, if any.
+  , epServerInfo           :: LSPHandle -> IO (Maybe ServerInfo)
     -- LSP extraction
-  , epExtractViaLSP        :: LSPHandle -> FilePath -> IO Extraction
+    -- | One file's extraction and the reference locations still to resolve
+    -- against the whole LSP pass (lsp-extraction-edges D2).
+  , epExtractViaLSP        :: LSPHandle -> FilePath -> IO LSPExtraction
   , epHasWorkspaceSymbols  :: LSPHandle -> IO Bool
   , epExtractWorkspaceSymbols :: LSPHandle -> IO (Either Text (Map FilePath SymbolResult))
     -- TreeSitter extraction. The two 'Maybe FilePath' arguments are the

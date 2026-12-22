@@ -49,7 +49,8 @@ import qualified Graphos.UseCase.Port.ExportPort as UEP
 import Graphos.UseCase.Port.ExportPort (ExportPort(..))
 import Graphos.UseCase.Extract (extractChangedFiles)
 import Graphos.UseCase.Extract.Core (applyTaggingSources, watchExtractionSets, watchProvenance)
-import Graphos.UseCase.Build (buildGraphFromExtractions)
+import Graphos.UseCase.Build (buildGraphFromExtractions, buildGraphFromExtractionsWithDrops)
+import Graphos.UseCase.Pipeline.BuildDrops (reportBuildDrops)
 import Graphos.UseCase.Cluster (clusterGraphWithResolution, clusterSingle, ShapeSettings(..), shapeSettingsFromConfig, shapeParamsFor, shapeLargeGraph, joinCommunitiesToNodes, computeCommunityAggregates, scorePartitionAs, clusterAlgorithmFromConfig, ClusterAlgorithm)
 import Graphos.UseCase.Analyze (analyzeGraph)
 import Graphos.UseCase.Infer (inferNonSemanticEdgesWith, inferSemanticEdgesForMode, semanticMode, SemanticMode(..))
@@ -160,7 +161,8 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
   pathsConfigs <- loadPathsConfigs corpus
   scope <- importScopeFor configWithStreaming (fileSystemPort appEnv)
   let (resolvedCorpus, resolution, declLinks, callResolution) = resolveCorpusWithLinksIn scope pathsConfigs corpus
-      graph = buildGraphFromExtractions directed [resolvedCorpus]
+      (graph, (_, watchDuplicateDrops), watchHanded, watchDropped) =
+        buildGraphFromExtractionsWithDrops directed [resolvedCorpus]
       addedA = [nid | nid <- Map.keys (gNodes graph)
                    , case retained of
                        Just old -> not (Map.member nid (gNodes old))
@@ -176,6 +178,10 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
                ++ show (crsScopedAmbiguous callResolution) ++ " ambiguous, "
                ++ show (crsScopedExternal callResolution) ++ " external"
           else "")
+  -- build-drop-diagnostics: a watch tick rebuilds the whole corpus into the
+  -- same output, so it reports its drops and refreshes cache/build-drops.jsonl
+  -- like the full build.
+  reportBuildDrops lp (cfgOutputDir configWithStreaming) watchHanded watchDuplicateDrops watchDropped
 
   -- Wire-incremental-update 5.2: when embeddings are enabled, generate
   -- embeddings for the merged graph through the content-addressed cache.
@@ -306,6 +312,7 @@ runIncrementalPipeline appEnv config changedFiles0 = catch (do
         , prGraphPath   = UEP.erJSON exports
         , prHtmlPath    = UEP.erHTML exports
         , prNeo4jPath   = UEP.erNeo4j exports
+        , prLspFallbackTotal = False
         }
   lpLogInfo lp "[watch] Incremental pipeline complete!"
   pure $ Right result
